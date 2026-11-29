@@ -26,16 +26,18 @@ Those marked with an * are core features, don't replace them.
 26 Type 33 Symbol Generator, implemented
 27 Type 33 Symbol Generator
 
+NOTE that the PDP-1 automatically clears the IO register
+before IOT 30-37 is called, you can't pass an argument in it!
 30 * rrb
 31
 32 BBN timesharing clock, implemented
 33 * cks
-34 Demo, a 36 bit random number in AC and IO (IOTs/Demos, built by hand)
+34
 35
 36 IBM 1301 disk, the 131D data channel's location counter
 37
 
-40 Demo, an example of polling (IOTs/Demos, built by hand)
+40 UFS, not authentic, it is for the Unix V1 port to allow access to host filesystem files
 41
 42
 43
@@ -50,9 +52,9 @@ Those marked with an * are core features, don't replace them.
 54 * lsm
 55 * esm
 56 * cbs
-57 Demo, an example IOT handler that works with demo57.mac (IOTs/Demos, built by hand)
+57
 
-60 NOTE 60 is nonstandard and can be used to allow sbs16 to be enabled and disabled (IOTs/Demos, built by hand)
+60
 61 Type 23 Parallel Drum, implemented
 62 Type 23 Parallel Drum
 63 Type 23 Parallel Drum

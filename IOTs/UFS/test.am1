@@ -1,0 +1,68 @@
+IOT 40 test
+#include "ufsdefs.h"
+
+100/
+    lio [fob        // open the file, create if needed
+    ufsopen
+    spi
+    hlt
+    dio fd          // IO now has the fd
+    dio fab
+    dio fsb
+
+    lio [fab
+    ufswrite        // write 31 bytes
+    spi
+    hlt
+
+    law msg2
+    dac fab+1
+    law 0d13
+    dac fab+2
+    lio [fab
+    ufswrite        // write 13 more bytes
+    spi
+    hlt
+
+    lio [fsb        // back to the second message
+    ufsseek
+    spi
+    hlt
+
+    law buffer
+    dac fab + 1
+    lio [fab        // read it back
+    ufsread
+    spi
+    hlt
+
+    lio [fab
+    ufswrite        // write 13 more bytes from the buffer we read
+    spi
+    hlt
+
+    lio fd          // close the file
+    ufsclose
+    hlt
+
+
+fob, UFS_MODE_RDWR | UFS_MODE_CREAT | UFS_MODE_TRUNC
+    0644
+    fname
+
+fab, 0
+    msg
+    0d31
+
+fsb, 0
+    UFS_SEEK_SET
+    0
+    0d31
+
+fname, ascii "/tmp/iot40.txt"
+fd, 0
+msg, ascii "Hello, this is from the PDP-1\n"
+msg2, ascii "Hello again\n"
+buffer,
+table 0d20
+start 100

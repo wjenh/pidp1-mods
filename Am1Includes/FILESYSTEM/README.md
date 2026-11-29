@@ -5,9 +5,12 @@ The calls are the same on every device.
 A device's specific layer mounts and formats its volumes and moves its
 blocks, see `MICROTAPE/` for the Type 550 Microtape and `DRUM/` for the Type 23 Parallel Drum.
 
-This is version 2.1\
-12-Nov-2026
-Initial version.
+This also has access toa nonstandard IOT 40, access to the host file system.
+This is for the Unix V1 implementation and the C99 c1 cross compiler.
+
+This is version 2.2\
+29-Nov-2026\
+Add UFS.
 
 ## What's here?
 
@@ -409,6 +412,21 @@ A device supports the file system with a layer in its own directory that include
 
 The Microtape's layer, `MICROTAPE/mtblock.ac`, `mtmount.ac` and `mtformat.ac`, and the drum's,
 `DRUM/drblock.ac`, `drmount.ac` and `drformat.ac`, are the models.
+
+## The UFS IOT
+
+As stated, this is a nonstandard IOT that never existed on any PDP-1, although there were
+IOTs for accessing other computers, such as the MIT TX-0 bridge and the Stanford IBM 7090 bridge,
+so this could be viewed as a similar custom IOT.
+
+It allows access to the host compputer's Linux filesystem, implementing IOT 40 with 6 subcommands
+that map onto the Linux open, close, remove, read, write, and lseek operations.
+
+The ufsdefs.ah file contains defines for using it, but if you do so, your program will be restricted to the
+pidp1-mods emulator.
+It is a copy of the C version in IOTs/UFS.
+
+Detailed usage is intentionally not documented, but the test program in IOTs/UFS gives an example.
 
 # See also
 

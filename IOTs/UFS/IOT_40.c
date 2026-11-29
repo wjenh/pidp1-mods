@@ -175,6 +175,9 @@ char buffer[MAXXFER];
             }
             else
             {
+//#if LOG_OPEN
+                iotCondLog(LOG_OPEN, "File '%s' open, cwd '%s'\n", str, getcwd(buffer, sizeof(buffer)));
+//#endif
                 if( (mode = mapMode(fob.mode)) < 0 )
                 {
                     err = UFS_ERR_MODE;

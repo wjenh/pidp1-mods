@@ -105,7 +105,10 @@ bool unpackBytes(PDP1P pdp1P, char *srcP, int to, int bytes);
 extern char *getFileName(PDP1P pdp1P, unsigned int addr, char *bufP, size_t bufLen);
 
 // Called when the emulator transitions to run state.
-// Mark all files as closed.
+// If this is the first call, Mark all files as closed.
+// If already called, close all open files and mark as closed.
+// When a program is restarted, it should not see open files from
+// its previous run.
 void
 iotStart()
 {
@@ -120,24 +123,14 @@ int i;
             fds[i] = -1;        // nothing open
         }
     }
-}
-
-// Called when the emulator transitions to stop state.
-// Close any files that are open.
-void
-iotStop()
-{
-int i;
-
-    iotCondLog(LOG_STOP, "UFS stop, initialized %d.\n", initialized);
-    if( initialized )
+    else
     {
-        initialized = false;
         for( i = 0; i < MAXFILES; ++i )
         {
             if( fds[i] != -1 )
             {
                 close( fds[i] );
+                fds[i] = -1;
             }
         }
     }
@@ -391,7 +384,7 @@ char buffer[MAXXFER];
                     else
                     {
                         // An error still sets the high bit, we don't set it here.
-                        IO(pdp1P) = (pos >> 18) & 0377777;
+                        err = (pos >> 18) & 0377777;    // will be copied into IO on return
                         AC(pdp1P) = pos & 0777777;
                         iotCondLog(LOG_SEEK, "File %d lseek to %ld.\n", fsb.fd, (long)pos);
                     }

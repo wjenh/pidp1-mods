@@ -2,8 +2,8 @@
 
 This document describes the funcionality and how to create your own IOTs.
 
-Updated 9-Nov-2026\
-minor corrections
+Updated 28-Nov-2026\
+add iotContine()
 
 ## What is a dynamic IOT?
 
@@ -150,9 +150,13 @@ or you trashed memory.
 
 ## Starting and stopping
 
-If your IOT implements *iotStart()*, then whenever the pidp-1 enters run state via the start, continue, or read-in
+If your IOT implements *iotStart()*, then whenever the pidp-1 enters run state via the start or read-in
 switches, it will be called.
 This can be used to do any initialization or reinitialization needed.
+
+If your IOT implements *iotContinue()*, then whenever the pidp-1 enters run state via the continue
+switch, it will be called.
+Note that *iotStart()* is not called on a continue.
 
 If your IOT implements *iotStop()*, then whenever the pidp-1 enters stop state via the halt switch or power off
 switch, this will be called.
@@ -163,8 +167,8 @@ A STOP leaves a device as it was while power clear resets its control state.
 If your IOT implements *iotPowerClear()*, it is called once when the power switch goes off, before *iotStop()*.
 You can then implement the power off behavior you need.
 
- It has no *PDP1* argument, so a flag kept in the *PDP1* struct, such as a *cks* bit, must be cleared at
-the next call that has one, *iotIOPoll()* for example.
+It has no *PDP1* argument, so a flag kept in the *PDP1* struct, such as a *cks* bit, must be cleared at
+the next call that is passed it, *iotIOPoll()* for example.
 
 Before this is called, every deadline set with *iotPollAt()* will have been canceled, an operation the
 device was timing does not complete after the power comes back.

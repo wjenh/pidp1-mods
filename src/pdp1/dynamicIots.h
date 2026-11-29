@@ -5,6 +5,7 @@
 int dynamicIotProcessor(PDP1 *pdpP, int device, int pulse, int completion);
 void dynamicIotProcessorStart(void);
 void dynamicIotProcessorStop(void);
+void dynamicIotProcessorContinue(void);
 void dynamicIotProcessorPowerClear(void);
 void dynamicIotProcessorUpdate(void);
 void dynamicIotProcessorSetPDP1(PDP1 *pdpP);
@@ -38,13 +39,18 @@ void dynamicIotSetPollingState(void *, int); // really gets called with a pointe
 // again with the start pulse goes low.
 typedef int (*IotHandlerP)(PDP1 *, int, int, int);
 
-// If implemented, will be called when the emulator goes into run
+// If implemented, will be called when the emulator goes into run,
+// but not called if a continue was done.
 // The IOT handler implements a function 'void iotStart()'.
 typedef void (*IotStartP)(void);
 
 // If implemented, will be called when the emulator goes into halt
 // The IOT handler implements a function 'void iotStop()'.
 typedef void (*IotStopP)(void);
+
+// If implemented, will be called when a continue is issued.
+// The IOT handler implements a function 'void iotStop()'.
+typedef void (*IotContinueP)(void);
 
 // If implemented, will be called once when the power switch goes off, before iotStop()
 // The IOT handler implements a function 'void iotPowerClear()'.
@@ -91,6 +97,7 @@ typedef struct _IotEntry
     IotHandlerP handlerP;
     IotStartP startP;
     IotStopP stopP;
+    IotContinueP continueP;
     IotUpdateP updateP;
     IotPollP pollP;
     IotIOPollP ioPollP;     // 19-Jun-2026 wje, see IotIOPollP above

@@ -229,6 +229,22 @@ IotStopP stopP;
     stopped = 1;
 }
 
+// Called when the emulator continue switch is used.
+void
+dynamicIotProcessorContinue(void)
+{
+int i;
+IotContinueP continueP;
+
+    for( i = 0; i < 64; ++i )
+    {
+        if( (continueP = handles[i].continueP) && !handles[i].isAlias )
+        {
+            continueP();
+        }
+    }
+}
+
 // Called once when the power switch goes off, before dynamicIotProcessorStop(). The power clear
 // ends whatever a device was timing, so every deadline is disarmed first; then each plugin's
 // iotPowerClear() drops what else it holds that the hardware's power clear would reset.
@@ -558,6 +574,7 @@ char fname[256];
     // not required to be implemented
     entryP->startP = (IotStartP)dlsym(entryP->dlHandleP, "iotStart");
     entryP->stopP = (IotStopP)dlsym(entryP->dlHandleP, "iotStop");
+    entryP->continueP = (IotContinueP)dlsym(entryP->dlHandleP, "iotContinue");
     entryP->powerClearP = (IotPowerClearP)dlsym(entryP->dlHandleP, "iotPowerClear");
     entryP->updateP = (IotUpdateP)dlsym(entryP->dlHandleP, "iotUpdate");
 

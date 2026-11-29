@@ -64,6 +64,7 @@
  *    cleanup that writes coremem no longer runs in signal context.
  * Claude 08-Nov-2026 the panel's lamp tallies wrap instead of saturating, and the panels read them as
  *    differences instead of resetting them (panel1.c).
+ * wje 29-Nov-2026 add dynamicIotProcessorContinue()
 */
 
 #include <errno.h>
@@ -277,7 +278,15 @@ bool ran;               // the pass ran the machine, a stolen cycle included
                 // We don't check for a bp hit until spec() runs, it sets the pc
                 spec(pdp1P);
                 HSCreset();
-                dynamicIotProcessorStart();
+                if( Edge(start_sw) )
+                {
+                    dynamicIotProcessorStart();
+                }
+                else if( Edge(continue_sw) )
+                {
+                    dynamicIotProcessorContinue();
+                }
+
                 logger(LOG_BREAK, "Spec-cycle PC %06o\n", pdp->epc | pdp->pc);
                 if( checkBreakpoints(pdp) || checkWatches(pdp) )
                 {

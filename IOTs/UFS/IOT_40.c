@@ -79,7 +79,7 @@ typedef struct {
 // This is NOT the same as a 1's or 2's complement number!
 // It is packed in 2 PDP-1 18-bit words.
 // Should be enough.
-// On success the resulting position is written back into IO and AC, low 10 bits in AC,
+// On success the resulting position is written back into IO and AC, low 18 bits in AC,
 // high 17 bits in IO.
 typedef struct {
     uint32_t fd;            // the fd assigned from the open call

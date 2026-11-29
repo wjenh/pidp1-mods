@@ -2,9 +2,9 @@
 
 This document describes pdp1central, the desktop control window for the pidp-1 emulator.
 
-This is version 1.18\
-Edit date 22-Nov-2026\
-The Drums tab's Pick sets drumfile in pidp1.config
+This is version 1.19\
+Edit date 29-Nov-2026\
+Load and Save drum now use Tk's file dialog under zenity 4, the z4 version had a bug losing its filter.
 
 ## What is pdp1central?
 
@@ -546,6 +546,8 @@ Nuklear is included in src/pdp1central, unmodified.
 
 Its file dialogs, for Mount..., Load..., Save punch to..., the Microtape and Drums tabs, run bin/askfile,
 which needs Python 3, and shows zenity's file chooser or Python's Tk one when zenity is missing.
+Under zenity 4, Load..., Save drum... and the Microtape tab use Tk's chooser;
+zenity 4's chooser stops filtering after a click on its path bar.
 Fast load and the Microtape and Drums tabs run bin/fastload, bin/ovlload, bin/mtp and bin/drumlist,
 which the install builds.
 If zenity, Python 3 or its Tk is missing, use:

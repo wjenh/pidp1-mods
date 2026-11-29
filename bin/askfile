@@ -5,7 +5,7 @@
 # both exiting 0; a failure exits 1 and prints its reason.
 # Usage: askfile MODE DIR       DIR is the directory the dialog starts in
 #   mount       an existing paper tape, for the reader
-#   load        an existing rim tape, or a program's .ovl, to fast load
+#   load        an existing rim or bin tape, or a program's .ovl, to fast load
 #   punch       a file to save the punched tape to; replacing one is asked first
 #   microtape   an existing microtape or a new name: mounting never overwrites, so nothing
 #               is asked about replacing
@@ -16,11 +16,15 @@
 # zenity's stderr is kept from pdp1central's log: every dialog warns there that it has no
 # parent window. zenity 4 exits 0 on a cancel, and also when it cannot open the display, which
 # only its stderr says. Its save dialog (GTK4) always asks before replacing a file, so a
-# microtape is chosen with Tk under zenity 4.
+# microtape is chosen with Tk under zenity 4. GTK4's dialog also stops filtering after a click
+# on its path bar, until the filter is chosen again, so load and drum, the two modes with
+# filters, are chosen with Tk under zenity 4 too.
 #
 # 09-Oct-2026 wje (Claude) - written, replacing tkaskmicrotape for pdp1central.
 # 18-Oct-2026 wje (Claude) - load's filter also shows .ovl files, which fast load takes.
 # 25-Oct-2026 wje (Claude) - drum, libfile and libfolder, for the image libraries.
+# 29-Nov-2026 wje (Claude) - load and drum use Tk under zenity 4, whose dialog loses their
+#     filter; load's filter also shows .bin tapes.
 
 import os
 import shutil
@@ -36,6 +40,16 @@ TITLES = {
     'libfile': 'Add a file to the library',
     'libfolder': 'Add a folder to the library',
 }
+
+# Each mode's filters, the first chosen when the dialog opens: a name and its patterns.
+FILTERS = {
+    'load': [('rim, bin and overlay tapes', '*.rim *.bin *.ovl'), ('All files', '*')],
+    'drum': [('drum images', '*.drm'), ('All files', '*')],
+}
+
+# The modes chosen with Tk under zenity 4 (when Tk is there): GTK4's save dialog cannot be kept
+# from asking about replacing a file, and GTK4's dialog stops filtering after a path-bar click.
+TK_UNDER_ZENITY4 = ('microtape', 'load', 'drum')
 
 
 def fail(why):
@@ -65,16 +79,13 @@ def haveTk():
 def askZenity(zenity, mode, start):
     args = [zenity, '--file-selection', '--title=' + TITLES[mode],
             '--filename=' + os.path.join(start, '')]
-    if mode == 'load':
-        args += ['--file-filter=rim and overlay tapes | *.rim *.ovl', '--file-filter=All files | *']
-    elif mode == 'punch':
+    if mode in ('punch', 'drum'):
         args += ['--save', '--confirm-overwrite']   # zenity 3 needs it; 4 always asks
     elif mode == 'microtape':
         args += ['--save']
-    elif mode == 'drum':
-        args += ['--save', '--confirm-overwrite', '--file-filter=drum images | *.drm', '--file-filter=All files | *']
     elif mode == 'libfolder':
         args += ['--directory']
+    args += [('--file-filter=%s | %s' % f) for f in FILTERS.get(mode, [])]
 
     try:
         r = subprocess.run(args, stdin=subprocess.DEVNULL, capture_output=True, text=True)
@@ -99,15 +110,16 @@ def askTk(mode, start):
         fail('Tk cannot open a window: %s' % e)
     root.withdraw()
 
+    filters = ({'filetypes': FILTERS[mode]} if (mode in FILTERS) else {})
     if mode in ('punch', 'drum'):
-        path = tkinter.filedialog.asksaveasfilename(initialdir=start, title=TITLES[mode])
+        path = tkinter.filedialog.asksaveasfilename(initialdir=start, title=TITLES[mode], **filters)
     elif mode == 'microtape':
         path = tkinter.filedialog.asksaveasfilename(initialdir=start, confirmoverwrite=False,
                                                     title=TITLES[mode])
     elif mode == 'libfolder':
         path = tkinter.filedialog.askdirectory(initialdir=start, mustexist=True, title=TITLES[mode])
     else:
-        path = tkinter.filedialog.askopenfilename(initialdir=start, title=TITLES[mode])
+        path = tkinter.filedialog.askopenfilename(initialdir=start, title=TITLES[mode], **filters)
 
     if path:                    # a cancel gives '' or ()
         print(path)
@@ -121,7 +133,7 @@ start = sys.argv[2]
 zenity = shutil.which('zenity')
 tk = haveTk()
 
-if zenity and ((mode != 'microtape') or (not tk) or zenityBefore4(zenity)):
+if zenity and ((mode not in TK_UNDER_ZENITY4) or (not tk) or zenityBefore4(zenity)):
     askZenity(zenity, mode, start)
 elif tk:
     askTk(mode, start)

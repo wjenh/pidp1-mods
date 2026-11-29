@@ -1,23 +1,29 @@
-#ifndef UFSEDEFS_H
-#define UFSEDEFS_H
+#ifndef UFSDEFS_H
+#define UFSDEFS_H
 // These are for use with the UFS host filesystem access IOT 40.
 // It is completely nonstandard.
 // The closest historical equivalent would have been the MIT TX-0 link
 // or the Stanford IBM 7090 link, but it is still not something
 // that would have existed.
+//
 // It is here because the reality of emulation is that there is no
 // actual PDP-1 running, it is just a program hosted on a native
 // operating system.
 // This is to allow the Unix V1 and the c1 C compiler access to
 // the actual host file system.
+//
 // Transfers are in PDP-1 9 bit bytes mapped onto the host 8 bit bytes.
 // Even bytes are in the high 9 bits, odd in the low.
 // Transfers from the host to the PDP-1 side always fill full words,
-// padding the low 9 bits with 0 if an odd number of bytes are tranferred.
+// padding the low 9 bits with 0 if an odd number of bytes are transferred.
 // Transfers from the PDP-1 side to the host always transfer the
 // exact number of bytes requested.
-// The semnatics match those of Unix open, close, remove, read, write, and lseek.
-// This is a copy of the ufsdefs.h file from the IOTs/UFS directory.
+// The semantics match those of Unix open, close, remove, read, write, and lseek.
+// On success IO holds the fd for open, the bytes moved for read and write,
+// 0 from read at EOF, and 0 for the rest except seek.
+// A seek returns the resulting position in IO and AC, IO holding the high 17 bits,
+// AC the low 18 bits.
+// A successful seek will always leave IO positive, a negative value is an error.
 
 #define ufsopen iot 0040
 #define ufsclose iot 0140

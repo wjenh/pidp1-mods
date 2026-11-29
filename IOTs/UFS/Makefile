@@ -1,7 +1,7 @@
 INC= -I../../src/common -I../../src/pdp1 -I.. -I../Lib
-%.o:%.c ../iotHandler.h ../../src/pdp1/dynamicIots.h ../../src/pdp1/pdp1.h ../../src/pdp1/ad1intf.h ../Lib/iotLogger.h
+%.o:%.c ../iotHandler.h ../../src/pdp1/dynamicIots.h ../../src/pdp1/pdp1.h ../../src/pdp1/ad1intf.h ../Lib/iotLogger.h ufsdefs.h
 	gcc $(INC) -O3 -fPIC -c $< -o $@
-%.so:%.o ../Lib/iotLogger.o
+%.so:%.o ../Lib/iotLogger.o ../Lib/filenames.o
 	gcc -shared $< ../Lib/iotLogger.o ../Lib/filenames.o -o $@
 
 install: IOT_40.so

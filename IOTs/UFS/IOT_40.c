@@ -19,14 +19,39 @@
  *   IO holding the high 17 bits, AC the low 18 bits.
  *   A success return will always result in a positive IO, negative is an error.
  *
- * The transfer lengths are always in bytes, proper conversion from
- * Unix bytes to PDP-1 bytes is done.
+ * The transfer lengths in text mode is always in bytes, proper conversion from
+ * Unix 8-bit bytes to PDP-1 9-bit bytes is done.
+ * This means that the high bit in the PDP-1 byte is lost on a write and always 0 on a read.
+ *
+ * In binary mode, each PDP-1 word of 18 bits is stored as 4 8-bit bytes.
+ * The low 8 bits are the first host byte, the next 8 the second host byte, the last 2 in
+ * the third host byte, the fourth host byte is unused.
+ * However, which byte is first depends upon the native ordering of the machine
+ * this is running on.
+ *
+ * This allows easier use of a PDP-1 file by native host applications.
+ * A seek operation is still a byte address, but of a PDP-1 byte.
+ * The use of 4 host bytes is transparent, a PDP-1 byte is addressed as if it was
+ * a 9-bit byte on the host, but it is actually assembled by reading 4 host bytes
+ * and selecting the appropriate 9 bits from it.
+ *
+ * A host offset cannot represent the low half of a word, so a binary file's byte position is
+ * kept here, per fd, and the host offset is not used.
+ * A transfer that starts or ends at a low half rewrites that host word, its other half kept.
+ * A file written to an odd byte count reads back one 0 byte longer, and an append starts
+ * at the word boundary after the end.
+ * A read that gests a host word with any of its high 14 bits set or the final partial
+ * word of a file whose size is not a multiple of 4 fails with UFS_ERR_WORD.
+ * Such a file is a host byte file, not PDP-1 words.
+ * However, a host file read in text mode will always work.
+ *
  * A read or a write moves at most MAXXFER bytes, more is UFS_ERR_TOOBIG.
  * This IOT always completes immediately, i and C do nothing and if set,
  * a completion pulse will be issued automatically.
  * There is also no memory transfer delay time.
  *
  * 29-Nov-2026 - fix some byte/word errors and status returns.
+ * 30-Nov-2026 - binary mode, UFS_MODE_BINARY: PDP-1 words, 4 host bytes each.
  *
  */
 #include <unistd.h>
@@ -36,6 +61,7 @@
 #include <errno.h>
 #include <fcntl.h>
 #include <sys/types.h>
+#include <sys/stat.h>
 
 #include "iotHandler.h"
 #include "ufsdefs.h"
@@ -55,6 +81,13 @@
 #define MAXFILES 10         // most files open at one time
 #define MAXXFER 16384       // max bytes for a read or a write, 8192 PDP-1 words
 #define MAXSEEK 0377777777777L  // largest seek position the block's 35 bits can hold
+
+#define STATE_BINARY 0x1          // a file open in binary mode
+#define STATE_APPEND 0x2          // a binary file open to append, done here, not by the host
+#define STATE_WRONLY 0x4          // a binary file open write-only, the host fd read-write
+
+#define HOSTWORD ((off_t)sizeof(uint32_t))     // host bytes in a binary file's word
+#define WORDBITS 0777777                        // the PDP-1 word in a host word
 
 // The fields are explicitly 32 bits just in case some random compiler thinks otherwise
 typedef struct {
@@ -88,19 +121,35 @@ typedef struct {
     uint32_t low;           // low 18 bits of the lseek address
     } FileSeekBlock, *FileSeekBlockP;
 
+// How we remember what is open
+typedef struct {
+    int fd;
+    int flags;              // STATE_BINARY, STATE_APPEND
+    off_t pos;              // a binary file's position in PDP-1 bytes
+    } FileState, *FileStateP;
+
 static bool initialized = false;
 
-static int fds[MAXFILES];   // all we keep after a file is opened
+static FileState fds[MAXFILES];   // all we keep after a file is opened
+
+// A binary transfer's host words: one that starts at a low half spans one word more.
+static uint32_t hostWords[(MAXXFER / 2) + 1];
 
 static bool readMem(PDP1P pdp1P, int from, void *destP, int words);
 static bool writeMem(PDP1P pdp1P, void *srcP, int to, int words);
-static bool addFd(int fd);
+static bool addFd(int fd, int flags);
 static bool removeFd(int fd);
-static bool hasFd(int fd);
+static FileStateP hasFd(int fd);
 static int mapMode(uint32_t mode);
 static int mapErrno(int hostErr, int otherErr);
-bool packBytes(PDP1P pdp1P, int from, char *destP, int bytes);
-bool unpackBytes(PDP1P pdp1P, char *srcP, int to, int bytes);
+static int binaryOpen(const char *nameP, int mode, int permissions, int *flagsP);
+static off_t binaryLength(int fd, bool *partialP);
+static bool readHostWord(int fd, off_t word, uint32_t *wordP);
+static int binaryRead(PDP1P pdp1P, FileStateP stateP, int to, int bytes);
+static int binaryWrite(PDP1P pdp1P, FileStateP stateP, int from, int bytes);
+static off_t binarySeek(FileStateP stateP, off_t offset, int whence);
+bool packTextBytes(PDP1P pdp1P, int from, char *destP, int bytes);
+bool unpackTextBytes(PDP1P pdp1P, char *srcP, int to, int bytes);
 
 extern char *getFileName(PDP1P pdp1P, unsigned int addr, char *bufP, size_t bufLen);
 
@@ -120,17 +169,21 @@ int i;
         initialized = true;
         for( i = 0; i < MAXFILES; ++i )
         {
-            fds[i] = -1;        // nothing open
+            fds[i].fd = -1;        // nothing open
+            fds[i].flags = 0;
+            fds[i].pos = 0;
         }
     }
     else
     {
         for( i = 0; i < MAXFILES; ++i )
         {
-            if( fds[i] != -1 )
+            if( fds[i].fd != -1 )
             {
-                close( fds[i] );
-                fds[i] = -1;
+                close( fds[i].fd );
+                fds[i].fd = -1;
+                fds[i].flags = 0;
+                fds[i].pos = 0;
             }
         }
     }
@@ -143,6 +196,7 @@ int cmd;
 int fd;
 int mode;
 int err;
+int flags;
 long got;
 off_t pos;
 uint32_t posWords[2];
@@ -150,6 +204,7 @@ uint32_t posWords[2];
 FileOpenBlock fob;
 FileAccessBlock fab;
 FileSeekBlock fsb;
+FileStateP stateP;
 
 char str[512];
 char buffer[MAXXFER];
@@ -175,25 +230,37 @@ char buffer[MAXXFER];
             }
             else
             {
-//#if LOG_OPEN
+#if LOG_OPEN
                 iotCondLog(LOG_OPEN, "File '%s' open, cwd '%s'\n", str, getcwd(buffer, sizeof(buffer)));
-//#endif
+#endif
+                // A binary append is done here at a word boundary.
+                flags = 0;
+                if( fob.mode & UFS_MODE_BINARY )
+                {
+                    flags = STATE_BINARY;
+                    if( fob.mode & UFS_MODE_APPEND )
+                    {
+                        flags = (flags | STATE_APPEND);
+                        fob.mode = (fob.mode & ~UFS_MODE_APPEND);
+                    }
+                }
+
                 if( (mode = mapMode(fob.mode)) < 0 )
                 {
                     err = UFS_ERR_MODE;
                     iotCondLog(LOG_OPEN, "File '%s' open failed, bad mode %d.\n", str, fob.mode);
                 }
-                else if( (fd = open(str, mode, fob.permissions)) < 0 )
+                else if( (fd = binaryOpen(str, mode, fob.permissions, &flags)) < 0 )
                 {
                     err = mapErrno(errno, UFS_ERR_OPEN);
                     iotCondLog(LOG_OPEN, "File '%s' open failed, %s.\n", str, strerror(errno));
                 }
                 else
                 {
-                    if( addFd(fd) )
+                    if( addFd(fd, flags) )
                     {
                         err = fd;       // for no error, IO has the fd
-                        iotCondLog(LOG_OPEN, "File '%s' opened as %d.\n", str, fd);
+                        iotCondLog(LOG_OPEN, "File '%s' opened as %d, flags %o.\n", str, fd, flags);
                     }
                     else
                     {
@@ -267,7 +334,13 @@ char buffer[MAXXFER];
                 err = UFS_ERR_ADDR;
                 iotCondLog(LOG_READ, "File %d read buffer %d runs past memory.\n", fab.fd, fab.buffer);
             }
-            else if( hasFd(fab.fd) )
+            else if( (stateP = hasFd(fab.fd)) && (stateP->flags & STATE_BINARY) )
+            {
+                err = binaryRead(pdp1P, stateP, fab.buffer, fab.length);
+                iotCondLog(LOG_READ, "File %d binary read %d bytes to %d, result %o.\n",
+                    fab.fd, fab.length, fab.buffer, err);
+            }
+            else if( stateP )
             {
                 iotCondLog(LOG_READ, "File %d read %d bytes to %d.\n", fab.fd, fab.length, fab.buffer);
                 if( (got = read(fab.fd, buffer, fab.length)) < 0 )
@@ -277,7 +350,7 @@ char buffer[MAXXFER];
                 }
                 else
                 {
-                    unpackBytes(pdp1P, buffer, fab.buffer, got);
+                    unpackTextBytes(pdp1P, buffer, fab.buffer, got);
                     err = got;          // for no error, the bytes we read, 0 at end of file
                     iotCondLog(LOG_READ, "File %d read %ld bytes.\n", fab.fd, got);
                 }
@@ -309,13 +382,19 @@ char buffer[MAXXFER];
                 err = UFS_ERR_ADDR;
                 iotCondLog(LOG_WRITE, "File %d write buffer %d runs past memory.\n", fab.fd, fab.buffer);
             }
-            else if( hasFd(fab.fd) )
+            else if( (stateP = hasFd(fab.fd)) && (stateP->flags & STATE_BINARY) )
             {
-                if( packBytes(pdp1P, fab.buffer, buffer, fab.length) )
+                err = binaryWrite(pdp1P, stateP, fab.buffer, fab.length);
+                iotCondLog(LOG_WRITE, "File %d binary write %d bytes from %d, result %o.\n",
+                    fab.fd, fab.length, fab.buffer, err);
+            }
+            else if( stateP )
+            {
+                if( packTextBytes(pdp1P, fab.buffer, buffer, fab.length) )
                 {
                     if( (got = write(fab.fd, buffer, fab.length)) < 0 )
                     {
-                        iotCondLog(LOG_WRITE, "File %d failed.\n", fab.fd);
+                        iotCondLog(LOG_WRITE, "File %d text write failed.\n", fab.fd);
                         err = UFS_ERR_ACCESS;
                     }
                     else
@@ -346,7 +425,7 @@ char buffer[MAXXFER];
     case 05:            // seek
         if( readMem(pdp1P, IO(pdp1P), &fsb, sizeof(fsb)/sizeof(uint32_t)) )
         {
-            if( hasFd(fsb.fd) )
+            if( (stateP = hasFd(fsb.fd)) )
             {
                 switch( fsb.mode )
                 {
@@ -366,21 +445,30 @@ char buffer[MAXXFER];
 
                 if( err == UFS_ERR_NONE )
                 {
-                    // widen before the shift, an int would overflow from a high word of 020000
+                    // Widen before the shift, an int would overflow from a high word of 020000
                     pos = (((off_t)(fsb.high & 0377777)) << 18) | (fsb.low & 0777777);
                     if( fsb.high & 0400000 )
                     {
                         pos = -pos;
                     }
 
-                    if( (pos = lseek(fsb.fd, pos, mode)) < 0 )
+                    if( stateP->flags & STATE_BINARY )
+                    {
+                        pos = binarySeek(stateP, pos, mode);
+                    }
+                    else
+                    {
+                        pos = lseek(fsb.fd, pos, mode);
+                    }
+
+                    if( pos < 0 )
                     {
                         err = UFS_ERR_SEEK;
                         iotCondLog(LOG_SEEK, "File %d lseek whence %d failed.\n", fsb.fd, mode);
                     }
                     else if( pos > MAXSEEK )
                     {
-                        // the host may go where the block cannot say, so report it rather than truncate
+                        // Report a seek we can't represent rather than truncate.
                         err = UFS_ERR_SEEK;
                         iotCondLog(LOG_SEEK, "File %d lseek to %ld past 35 bits.\n", fsb.fd, (long)pos);
                     }
@@ -459,7 +547,7 @@ writeMem(PDP1P pdp1P, void *srcP, int to, int words)
 // in the high 9 bits, next byte in the low 9 bits.
 // True for success, false for out-of-bounds.
 bool
-packBytes(PDP1P pdp1P, int from, char *destP, int bytes)
+packTextBytes(PDP1P pdp1P, int from, char *destP, int bytes)
 {
 uint32_t word;
 
@@ -488,7 +576,7 @@ uint32_t word;
 // If bytes is not full words, pad the last low 9-bit byte with 0.
 // True for success, false for out-of-bounds.
 bool
-unpackBytes(PDP1P pdp1P, char *srcP, int to, int bytes)
+unpackTextBytes(PDP1P pdp1P, char *srcP, int to, int bytes)
 {
 uint32_t word;
 
@@ -497,7 +585,7 @@ uint32_t word;
         return(false);
     }
 
-    // mask before shifting: char may be signed, and a negative shift is undefined
+    // Mask before shifting: char may be signed, and a negative shift is undefined.
     while( bytes > 0 )
     {
         word = ((*srcP++ & 0377) << 9);
@@ -513,6 +601,283 @@ uint32_t word;
     return(true);
 }
 
+// Open host file nameP with the Unix mode bits mode.
+// A binary write at a low half reads the host word it rewrites, so a binary file opened
+// write-only is actually opened read-write, and marked STATE_WRONLY in *flagsP so a read
+// is still refused.
+// Returns the host fd, or -1 with errno set.
+static int
+binaryOpen(const char *nameP, int mode, int permissions, int *flagsP)
+{
+int fd;
+
+    if( (*flagsP & STATE_BINARY) && ((mode & O_ACCMODE) == O_WRONLY) )
+    {
+        *flagsP = (*flagsP | STATE_WRONLY);
+        if( (fd = open(nameP, ((mode & ~O_ACCMODE) | O_RDWR), permissions)) >= 0 )
+        {
+            return(fd);
+        }
+    }
+
+    return(open(nameP, mode, permissions));
+}
+
+// The length of fd's binary file in PDP-1 bytes, 2 for each host word.
+// *partialP is set when the host size is not a multiple of 4, a partial word at the end.
+// Returns the length, or -1 when the host cannot support the size.
+static off_t
+binaryLength(int fd, bool *partialP)
+{
+struct stat st;
+
+    if( fstat(fd, &st) < 0 )
+    {
+        return(-1);
+    }
+
+    *partialP = ((st.st_size % HOSTWORD) != 0);
+    return((st.st_size / HOSTWORD) * 2);
+}
+
+// Read host word number word of fd's binary file into *wordP, 0 if the file ends
+// before the offset.
+// Returns true, or false when the host read fails.
+static bool
+readHostWord(int fd, off_t word, uint32_t *wordP)
+{
+struct stat st;
+
+    *wordP = 0;
+    if( fstat(fd, &st) < 0 )
+    {
+        return(false);
+    }
+
+    if( (word * HOSTWORD) >= st.st_size )
+    {
+        return(true);
+    }
+
+    if( pread(fd, wordP, sizeof(uint32_t), (word * HOSTWORD)) < 0 )
+    {
+        return(false);
+    }
+
+    *wordP = (*wordP & WORDBITS);
+    return(true);
+}
+
+// Read up to bytes PDP-1 bytes of a binary file from its position into core at to,
+// byte 0 in the high half of the first word whatever the position, an odd count's last
+// low half 0.
+// Returns the bytes read, 0 at end of file, or UFS_ERR_WORD for a host word that is not a
+// PDP-1 word or a read reaching a final partial word, UFS_ERR_ACCESS for a host failure.
+// Nothing is transferred on an error.
+static int
+binaryRead(PDP1P pdp1P, FileStateP stateP, int to, int bytes)
+{
+int i;
+int words;
+bool partial;
+off_t len;
+off_t first;
+off_t at;
+uint32_t word;
+uint32_t byte;
+
+    if( stateP->flags & STATE_WRONLY )
+    {
+        return(UFS_ERR_ACCESS);
+    }
+
+    if( (len = binaryLength(stateP->fd, &partial)) < 0 )
+    {
+        return(UFS_ERR_ACCESS);
+    }
+
+    if( partial && ((stateP->pos + bytes) > len) )
+    {
+        return(UFS_ERR_WORD);
+    }
+
+    if( stateP->pos >= len )
+    {
+        return(0);
+    }
+
+    if( bytes > (len - stateP->pos) )
+    {
+        bytes = (len - stateP->pos);
+    }
+
+    if( bytes == 0 )
+    {
+        return(0);
+    }
+
+    first = (stateP->pos / 2);
+    words = (((stateP->pos + bytes - 1) / 2) - first) + 1;
+    if( pread(stateP->fd, hostWords, (words * HOSTWORD), (first * HOSTWORD)) != (words * HOSTWORD) )
+    {
+        return(UFS_ERR_ACCESS);
+    }
+
+    // Every word is checked before any is stored, a refused read leaves core as it was.
+    for( i = 0; i < words; ++i )
+    {
+        if( hostWords[i] & ~WORDBITS )
+        {
+            return(UFS_ERR_WORD);
+        }
+    }
+
+    for( i = 0; i < bytes; ++i )
+    {
+        at = (stateP->pos + i);
+        word = hostWords[(at / 2) - first];
+        byte = ( (at & 1)?(word & 0777):((word >> 9) & 0777) );
+        if( i & 1 )
+        {
+            pdp1P->core[to + (i / 2)] |= byte;
+        }
+        else
+        {
+            pdp1P->core[to + (i / 2)] = (byte << 9);
+        }
+    }
+
+    stateP->pos = (stateP->pos + bytes);
+    return(bytes);
+}
+
+// Write bytes PDP-1 bytes from core at from, byte 0 in the high half of the first word,
+// to a binary file at its current position, or if STATE_APPEND, at the word boundary after its end.
+// The host word with only one byte written is // rewritten, its other half kept.
+// Returns the bytes written,or UFS_ERR_ACCESS for a host error.
+static int
+binaryWrite(PDP1P pdp1P, FileStateP stateP, int from, int bytes)
+{
+int words;
+int i;
+long got;
+bool partial;
+off_t len;
+off_t first;
+off_t last;
+off_t at;
+off_t done;
+uint32_t word;
+uint32_t byte;
+
+    if( stateP->flags & STATE_APPEND )
+    {
+        if( (len = binaryLength(stateP->fd, &partial)) < 0 )
+        {
+            return(UFS_ERR_ACCESS);
+        }
+
+        stateP->pos = ( partial?(len + 2):len );
+    }
+
+    if( bytes == 0 )
+    {
+        return(0);
+    }
+
+    first = (stateP->pos / 2);
+    last = ((stateP->pos + bytes - 1) / 2);
+    words = ((last - first) + 1);
+    memset(hostWords, 0, (words * HOSTWORD));
+
+    // the halves this write does not cover, kept
+    if( stateP->pos & 1 )
+    {
+        if( !readHostWord(stateP->fd, first, &word) )
+        {
+            return(UFS_ERR_ACCESS);
+        }
+
+        hostWords[0] = (word & 0777000);
+    }
+
+    if( !((stateP->pos + bytes - 1) & 1) )
+    {
+        if( !readHostWord(stateP->fd, last, &word) )
+        {
+            return(UFS_ERR_ACCESS);
+        }
+
+        hostWords[words - 1] |= (word & 0777);
+    }
+
+    for( i = 0; i < bytes; ++i )
+    {
+        at = (stateP->pos + i);
+        word = pdp1P->core[from + (i / 2)];
+        byte = ( (i & 1)?(word & 0777):((word >> 9) & 0777) );
+        hostWords[(at / 2) - first] |= ( (at & 1)?byte:(byte << 9) );
+    }
+
+    if( (got = pwrite(stateP->fd, hostWords, (words * HOSTWORD), (first * HOSTWORD))) < 0 )
+    {
+        return(UFS_ERR_ACCESS);
+    }
+
+    // a short write counts only the bytes whose whole host word went out
+    done = ((((first + (got / HOSTWORD)) * 2)) - stateP->pos);
+    if( done > bytes )
+    {
+        done = bytes;
+    }
+    else if( done < 0 )
+    {
+        done = 0;
+    }
+
+    stateP->pos = (stateP->pos + done);
+    return((int)done);
+}
+
+// Move a binary file's position offset PDP-1 bytes from whence, SEEK_END counting
+// 2 bytes for each host word.
+// Returns the new position, or -1, the position unchanged, for a seek before the start,
+// past what the seek block can return, or a host error.
+static off_t
+binarySeek(FileStateP stateP, off_t offset, int whence)
+{
+off_t base;
+off_t pos;
+bool partial;
+
+    switch( whence )
+    {
+    case SEEK_CUR:
+        base = stateP->pos;
+        break;
+
+    case SEEK_END:
+        if( (base = binaryLength(stateP->fd, &partial)) < 0 )
+        {
+            return(-1);
+        }
+        break;
+
+    default:
+        base = 0;
+        break;
+    }
+
+    pos = (base + offset);
+    if( (pos < 0) || (pos > MAXSEEK) )
+    {
+        return(-1);
+    }
+
+    stateP->pos = pos;
+    return(pos);
+}
+
 // Scan the fds table, mark the passed fd as invalid if found.
 // Return true on success, false if the fd is not in the table.
 bool
@@ -522,9 +887,11 @@ int i;
 
     for( i = 0; i < MAXFILES; ++i )
     {
-        if( fds[i] == fd )
+        if( fds[i].fd == fd )
         {
-            fds[i] = -1;
+            fds[i].fd = -1;
+            fds[i].flags = 0;
+            fds[i].pos = 0;
             return(true);
         }
     }
@@ -532,18 +899,20 @@ int i;
     return(false);
 }
 
-// Scan the fds table, find an open slot and add the passed fd.
+// Scan the fds table, find an open slot and add the passed fd, its position 0.
 // Return true on success, false if there is no free slot.
 bool
-addFd(int fd)
+addFd(int fd, int flags)
 {
 int i;
 
     for( i = 0; i < MAXFILES; ++i )
     {
-        if( fds[i] == -1 )
+        if( fds[i].fd == -1 )
         {
-            fds[i] = fd;
+            fds[i].fd = fd;
+            fds[i].flags = flags;
+            fds[i].pos = 0;
             return(true);
         }
     }
@@ -552,21 +921,27 @@ int i;
 }
 
 // Scan the fds table, see if the passed fd is in it.
-// Return true on success, false if not.
-bool
+// Return the FileState pointer on success, NULL if not.
+FileStateP
 hasFd(int fd)
 {
 int i;
 
+    // -1 marks a free slot, never an open file
+    if( fd < 0 )
+    {
+        return(NULL);
+    }
+
     for( i = 0; i < MAXFILES; ++i )
     {
-        if( fds[i] == fd )
+        if( fds[i].fd == fd )
         {
-            return(true);
+            return( &fds[i] );
         }
     }
 
-    return(false);
+    return(NULL);
 }
 
 // Map a set of UFS_MODE bits to the Unix O_x bits.
@@ -614,8 +989,7 @@ int umode;
     return( umode );
 }
 
-// Map a host errno from open() or remove() to a UFS error, so the PDP-1 side can tell
-// a missing file from a protected one.
+// Map a host errno from open() or remove() to a UFS error.
 // Returns UFS_ERR_NOFILE, UFS_ERR_ACCESS or UFS_ERR_EXIST, else otherErr.
 int
 mapErrno(int hostErr, int otherErr)

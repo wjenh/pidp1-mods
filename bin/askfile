@@ -26,6 +26,7 @@
 # 25-Oct-2026 wje (Claude) - drum, libfile and libfolder, for the image libraries.
 # 29-Nov-2026 wje - add .bin files to the load filter
 # 01-Dec-2026 wje (Claude) - yad first, for every mode, when it is installed.
+# 01-Dec-2026 wje (Claude) - yad's and zenity's dialogs open at WIDTH by HEIGHT.
 
 import os
 import shutil
@@ -47,6 +48,11 @@ FILTERS = {
     'load': ['rim, bin, and overlay tapes | *.rim *.ovl *.bin', 'All files | *'],
     'drum': ['drum images | *.drm', 'All files | *'],
 }
+
+# The size, in pixels, yad's and zenity's dialogs open at; without one, yad's is the chooser's
+# smallest. Tk's dialog keeps its own size.
+WIDTH = 900
+HEIGHT = 600
 
 # yad's status for Escape and the window's close button, a cancel like its Cancel button's 1.
 YAD_ESCAPE = 252
@@ -96,7 +102,8 @@ def runDialog(name, args, cancels):
 
 
 def askYad(yad, mode, start):
-    args = [yad, '--file', '--title=' + TITLES[mode], '--filename=' + os.path.join(start, '')]
+    args = [yad, '--file', '--title=' + TITLES[mode], '--filename=' + os.path.join(start, ''),
+            '--width=%d' % WIDTH, '--height=%d' % HEIGHT]
     if mode in ('punch', 'drum'):
         args += ['--save', '--confirm-overwrite=' + YAD_REPLACE]
     elif mode == 'microtape':
@@ -109,7 +116,7 @@ def askYad(yad, mode, start):
 
 def askZenity(zenity, mode, start):
     args = [zenity, '--file-selection', '--title=' + TITLES[mode],
-            '--filename=' + os.path.join(start, '')]
+            '--filename=' + os.path.join(start, ''), '--width=%d' % WIDTH, '--height=%d' % HEIGHT]
     if mode in ('punch', 'drum'):
         args += ['--save', '--confirm-overwrite']   # zenity 3 needs it; 4 always asks
     elif mode == 'microtape':

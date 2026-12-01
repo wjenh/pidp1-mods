@@ -2,9 +2,9 @@
 
 This document describes pdp1central, the desktop control window for the pidp-1 emulator.
 
-This is version 1.18\
-Edit date 29-Nov-2026\
-Add .bin to load picker, note the picker bugs
+This is version 1.20\
+Edit date 01-Dec-2026\
+The file dialogs use yad's chooser when yad is installed; the Drums tab's drumfile text is back
 
 ## What is pdp1central?
 
@@ -139,16 +139,19 @@ the emulator is not running or ad1port is off in pidp1.config.
 Only one client can be connected.
 With ad1 attached the load fails and the reason is shown.
 
-**NOTE** that the file chooser has a few bugs.\
-These are not pdp1cental bugs, but the GTK/Zenity picker itself.
-If you select a parent directory from the top of the picker, it forgets the filter
-and shows all files.
-You can correct this by changing the filter to all, then back to the filtered set.
-It also sometimes doesn't add a selection to the recent list.
+**NOTE** that the file chooser is yad's GTK3 version when yad is installed.
+Without yad, zenity's chooser is used, and it has a bug that is not pdp1central's:
+if you select a parent directory from the top of the chooser, it forgets the filter and shows
+all files until you change the filter to all and back to the filtered set.
 
-You can switch choosers to a simpler but less user-friendly one by copying
-/opt/pidp1/bin/askfile.tk over askfile in the same directory, but it is
-suggested you keep a copy of askfile to restore if you don't like the alternate.
+The pdp1-mods install.sh script will install yad.
+If you want to install it yourself:
+```
+sudo apt install yad
+```
+
+Both the yad and zenity versions also sometimes don't add a selection to the recent list.
+Again, this is not a pdp1central bug.
 
 A program with drum overlays (UsingOverlays.md) is loaded with ovlload which then writes the overlays
 to the drum and loads the root tape.
@@ -332,32 +335,44 @@ is on.
 
 ### The Drums tab
 
-The drum images in /opt/pidp1-mods/Drums, then what its index.txt lists (see Libraries below),
-and beside them what the chosen image holds, as drumlist lists it: Adventure, a Z-machine story,
+The drum images in /opt/pidp1-mods/Drums, then what its index.txt lists, see Libraries below,
+with what the image holds as drumlist lists it, e.g.,  Adventure, a Z-machine story,
 drumupdater's tracks, file system volumes, or overlays.
 
-- Pick puts the chosen image on the drum:
-  1. The drum as it is now is copied to /opt/pidp1-mods/pdp23drum.bak, replacing the last one.
-  2. The tab asks whether to save the current drum to the library first:
-     Save as... opens Save drum's dialog and picks once the drum is saved;
-     Don't save picks at once; Cancel picks nothing, leaving pdp23drum.bak as made.
-  3. The image is copied onto /opt/pidp1-mods/pdp23drum.
-     The emulator reads the new drum in at its next drum transfer, whether it is running or
-     halted.
-     An image shorter than a whole drum is fine; the rest of the drum reads as 0.
+- Pick makes the chosen image the drum by setting drumfile in pidp1.config.
+  The drum IOT copies the image into /opt/pidp1-mods/pdp23drum, runs using pdp23drum, and copies
+  pdp23drum back over the image at each stop, power off and exit, and before another image is
+  copied in.
+  - When drumfile already lists an image, Pick sets the new one immediately in the configuration file.
+    The drum IOT will then handle the update itself.
+  - With no drumfile, pdp23drum is the drum, so first:
+    1. The drum as it is now is copied to /opt/pidp1-mods/pdp23drum.bak, replacing any prior one;
+    2. The tab asks whether to save the current drum to the library first:
+       Save as... opens Save drum's dialog and picks once the drum is saved.
+       Don't save picks at once, Cancel picks nothing, leaving pdp23drum.bak as-is.
+  - With pidp1 running, Pick then reloads the configuration and the drum IOT copies the image.
+    With pidp1 stopped, the image is copied in when it next starts.
+  - Pick is refused while the Settings tab has unsaved changes since it saves pidp1.config and
+    for a path longer than 63 characters or holding a space, which is invalid.
+  - An image shorter than a whole drum is fine, the rest of the drum reads as 0.
 - Save drum... opens a file dialog in Drums and copies the drum to the chosen file.
   A name with no extension gets .drm.
-  A file saved outside Drums also gets an index.txt line, so it is listed.
+  All saved files get an index.txt lines so they can be listed.
 
-With no drum file yet, Pick puts the image there without asking, and Save drum has nothing to
-save.
+The tab's last notes show the current drumfile, or say if there is none.
 
-**IMPORTANT!** While pidp1 is running, the tab warns that a program writing the drum during a
-Pick or Save drum can leave a mix of old and new words.
-The drum writes its file a few seconds behind the program, so halt the program first to be sure.
+**IMPORTANT!** The image picked is the drum from then on.
+What a program writes to the drum is copied back into that image at the next stop.
+To keep an image as it is, Save drum... to a new name and pick that.
 
-Fast load with overlays writes its tracks onto the drum: a Pick afterwards replaces them, and a
-fast load after a Pick writes over part of the image.
+With no drum file yet, Pick sets drumfile without asking, Save drum has nothing to save.
+
+While pidp1 is running, the tab warns that a program writing the drum during a Save drum can
+leave a mix of old and new words in the saved file.
+The drum writes pdp23drum a few seconds behind the program, so halt the program first to be sure.
+
+Fast load with overlays writes its tracks onto the drum.
+A Pick afterwards replaces them, and a fast load after a Pick writes over part of the image.
 Pick first, then load.
 
 ### Libraries
@@ -543,12 +558,13 @@ pdp1central is C, using the Nuklear toolkit on SDL2 (2.0.18 or later).
 Nuklear is included in src/pdp1central, unmodified.
 
 Its file dialogs, for Mount..., Load..., Save punch to..., the Microtape and Drums tabs, run bin/askfile,
-which needs Python 3, and shows zenity's file chooser or Python's Tk one when zenity is missing.
+which needs Python 3, and shows yad's file chooser.
+Without yad it shows zenity's, and without zenity Python's Tk one.
 Fast load and the Microtape and Drums tabs run bin/fastload, bin/ovlload, bin/mtp and bin/drumlist,
 which the install builds.
-If zenity, Python 3 or its Tk is missing, use:
+If yad, zenity, Python 3 or its Tk is missing, use:
 ```
-sudo apt install zenity python3 python3-tk
+sudo apt install yad zenity python3 python3-tk
 ```
 
 To build pdp1central, in /pidp1-mods/src/pdp1central:

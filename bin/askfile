@@ -1,11 +1,11 @@
 #!/usr/bin/env python3
 
-# The file dialog pdp1central runs: the desktop's own GTK file chooser through zenity when
-# zenity is installed, else Tk's. A chosen path is printed alone, and a cancel prints nothing,
-# both exiting 0; a failure exits 1 and prints its reason.
+# The file dialog pdp1central runs: GTK3's file chooser through yad when yad is installed, else
+# the desktop's GTK file chooser through zenity, else Tk's. A chosen path is printed alone, and
+# a cancel prints nothing, both exiting 0; a failure exits 1 and prints its reason.
 # Usage: askfile MODE DIR       DIR is the directory the dialog starts in
 #   mount       an existing paper tape, for the reader
-#   load        an existing rim tape, or a program's .ovl, to fast load
+#   load        an existing rim or bin tape, or a program's .ovl, to fast load
 #   punch       a file to save the punched tape to; replacing one is asked first
 #   microtape   an existing microtape or a new name: mounting never overwrites, so nothing
 #               is asked about replacing
@@ -13,15 +13,19 @@
 #   libfile     an existing file of any kind, to add to a library's index.txt
 #   libfolder   an existing folder, to add to a library's index.txt
 #
-# zenity's stderr is kept from pdp1central's log: every dialog warns there that it has no
-# parent window. zenity 4 exits 0 on a cancel, and also when it cannot open the display, which
-# only its stderr says. Its save dialog (GTK4) always asks before replacing a file, so a
-# microtape is chosen with Tk under zenity 4.
+# yad comes first because zenity 4's chooser is GTK4's, which forgets its filter after a click
+# on its path bar, sometimes leaves a choice off the recent list, and always asks before
+# replacing a file. yad's is GTK3's, which asks only when told to, so it serves every mode.
+# The dialogs' stderr is kept from pdp1central's log: every dialog warns there that it has no
+# parent window. yad exits 1 both on a cancel and when it cannot open the display; zenity 4
+# exits 0 on both. Only stderr tells them apart. Under zenity 4 without yad, a microtape is
+# chosen with Tk.
 #
 # 09-Oct-2026 wje (Claude) - written, replacing tkaskmicrotape for pdp1central.
 # 18-Oct-2026 wje (Claude) - load's filter also shows .ovl files, which fast load takes.
 # 25-Oct-2026 wje (Claude) - drum, libfile and libfolder, for the image libraries.
 # 29-Nov-2026 wje - add .bin files to the load filter
+# 01-Dec-2026 wje (Claude) - yad first, for every mode, when it is installed.
 
 import os
 import shutil
@@ -37,6 +41,18 @@ TITLES = {
     'libfile': 'Add a file to the library',
     'libfolder': 'Add a folder to the library',
 }
+
+# Each mode's filters for yad and zenity, the first chosen when the dialog opens.
+FILTERS = {
+    'load': ['rim, bin, and overlay tapes | *.rim *.ovl *.bin', 'All files | *'],
+    'drum': ['drum images | *.drm', 'All files | *'],
+}
+
+# yad's status for Escape and the window's close button, a cancel like its Cancel button's 1.
+YAD_ESCAPE = 252
+
+# yad's question before replacing a file; its own is "File exist. Overwrite?".
+YAD_REPLACE = 'That file already exists. Replace it?'
 
 
 def fail(why):
@@ -63,31 +79,45 @@ def haveTk():
     return True
 
 
-def askZenity(zenity, mode, start):
-    args = [zenity, '--file-selection', '--title=' + TITLES[mode],
-            '--filename=' + os.path.join(start, '')]
-    if mode == 'load':
-        args += ['--file-filter=rim, bin, and overlay tapes | *.rim *.ovl *.bin', '--file-filter=All files | *']
-    elif mode == 'punch':
-        args += ['--save', '--confirm-overwrite']   # zenity 3 needs it; 4 always asks
-    elif mode == 'microtape':
-        args += ['--save']
-    elif mode == 'drum':
-        args += ['--save', '--confirm-overwrite', '--file-filter=drum images | *.drm', '--file-filter=All files | *']
-    elif mode == 'libfolder':
-        args += ['--directory']
-
+# Runs a dialog; prints its first line of output, the path, if there is one. With none, the
+# statuses in cancels are a cancel unless stderr says the display could not be opened.
+def runDialog(name, args, cancels):
     try:
         r = subprocess.run(args, stdin=subprocess.DEVNULL, capture_output=True, text=True)
     except OSError as e:
-        fail('cannot run zenity: %s' % e)
+        fail('cannot run %s: %s' % (name, e))
 
     lines = r.stdout.splitlines()
     if lines and lines[0]:
         print(lines[0])
-    elif (r.returncode not in (0, 1)) or ('open display' in r.stderr):
+    elif (r.returncode not in cancels) or ('open display' in r.stderr):
         why = r.stderr.strip().splitlines()
-        fail('zenity failed, status %d: %s' % (r.returncode, (why[-1] if why else 'no reason given')))
+        fail('%s failed, status %d: %s' % (name, r.returncode, (why[-1] if why else 'no reason given')))
+
+
+def askYad(yad, mode, start):
+    args = [yad, '--file', '--title=' + TITLES[mode], '--filename=' + os.path.join(start, '')]
+    if mode in ('punch', 'drum'):
+        args += ['--save', '--confirm-overwrite=' + YAD_REPLACE]
+    elif mode == 'microtape':
+        args += ['--save']
+    elif mode == 'libfolder':
+        args += ['--directory']
+    args += [('--file-filter=' + f) for f in FILTERS.get(mode, [])]
+    runDialog('yad', args, (1, YAD_ESCAPE))
+
+
+def askZenity(zenity, mode, start):
+    args = [zenity, '--file-selection', '--title=' + TITLES[mode],
+            '--filename=' + os.path.join(start, '')]
+    if mode in ('punch', 'drum'):
+        args += ['--save', '--confirm-overwrite']   # zenity 3 needs it; 4 always asks
+    elif mode == 'microtape':
+        args += ['--save']
+    elif mode == 'libfolder':
+        args += ['--directory']
+    args += [('--file-filter=' + f) for f in FILTERS.get(mode, [])]
+    runDialog('zenity', args, (0, 1))
 
 
 def askTk(mode, start):
@@ -119,12 +149,15 @@ if (len(sys.argv) != 3) or (sys.argv[1] not in TITLES):
 
 mode = sys.argv[1]
 start = sys.argv[2]
+yad = shutil.which('yad')
 zenity = shutil.which('zenity')
 tk = haveTk()
 
-if zenity and ((mode != 'microtape') or (not tk) or zenityBefore4(zenity)):
+if yad:
+    askYad(yad, mode, start)
+elif zenity and ((mode != 'microtape') or (not tk) or zenityBefore4(zenity)):
     askZenity(zenity, mode, start)
 elif tk:
     askTk(mode, start)
 else:
-    fail('needs zenity or python3-tk')
+    fail('needs yad, zenity or python3-tk')

@@ -357,7 +357,7 @@ drumupdater's tracks, file system volumes, or overlays.
   - An image shorter than a whole drum is fine, the rest of the drum reads as 0.
 - Save drum... opens a file dialog in Drums and copies the drum to the chosen file.
   A name with no extension gets .drm.
-  All saved files get an index.txt lines so they can be listed.
+  All files outside of Drums get index.txt lines so they can be listed.
 
 The tab's last notes show the current drumfile, or say if there is none.
 

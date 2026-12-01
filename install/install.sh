@@ -66,9 +66,9 @@ while true; do
             sudo apt update
             #Install SDL2, optionally used for PDP-11 graphics terminal emulation
             sudo apt install -y libsdl2-dev
-	    sudo apt install -y libsdl2-ttf-dev
+            sudo apt install -y libsdl2-ttf-dev
             #Install SDL2-image. Strictly speaking, only needed for virtual panel, not PiDP-1
-	    sudo apt install -y libsdl2-image-dev
+            sudo apt install -y libsdl2-image-dev
             if apt-cache show libsdl3-dev >/dev/null 2>&1; then
                 echo "SDL3 is available, installing."
                 sudo apt install -y libsdl3-dev
@@ -80,20 +80,19 @@ while true; do
             # Install screen
             sudo apt install -y screen
 
-	    # not needed for Pi OS but for generic Linux
-	    sudo apt install lxterminal
+            # not needed for Pi OS but for generic Linux
+            sudo apt install lxterminal
 
-	    # telnet is no longer part of standard linux...
-	    sudo apt install telnet
+            # telnet is no longer part of standard linux...
+            sudo apt install telnet
 
             # needed to build am1
-	    sudo apt -y install flex
-	    sudo apt -y install bison
+            sudo apt -y install flex
+            sudo apt -y install bison
 
-            # Python, Tk and zenity: askfile, pdp1central's file dialog, uses zenity's file
-            # chooser, and Tk for a microtape; the gui uses tkaskopenfile
-	    sudo apt install -y python3 python3-tk zenity
-
+            # Python, Tk, yad and zenity: askfile, pdp1central's file dialog, uses yad's
+            # GTK3 file chooser, falling back to zenity's and Tk's; the gui uses tkaskopenfile
+            sudo apt install -y python3 python3-tk zenity yad
 	    break
 	    ;;
         [Nn]* ) 

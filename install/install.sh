@@ -181,19 +181,22 @@ while true; do
 		# this makes the virtual pdp-1 panel, used if no PiDP-1 hardware is attached:
 		make -C $INSTALLDIR/src/vpanel_pdp1 	# panel driver
 
-                # The am1 macro assembler, also installs fastload
+         # The am1 assembler, also installs fastload
 		make -C $INSTALLDIR/Tools/AM1 install
 		make -C $INSTALLDIR/Tools/AM1 clean
-                # The ad1 symbolic debugger
+        # The ad1 symbolic debugger
 		make -C $INSTALLDIR/Tools/AD1 install
 		make -C $INSTALLDIR/Tools/AD1 clean
-                # The drum tools
+        # The c1 C cross-assembler
+		make -C $INSTALLDIR/Tools/C1 install
+		make -C $INSTALLDIR/Tools/C1 clean
+        # The drum tools
 		make -C $INSTALLDIR/Tools/Drumupdater install
 		make -C $INSTALLDIR/Tools/Drumupdater clean
-                # The microtape tools
+        # The microtape tools
 		make -C $INSTALLDIR/Tools/Utils install
 		make -C $INSTALLDIR/Tools/Utils clean
-                # The overlay tools
+          # The overlay tools
 		make -C $INSTALLDIR/Tools/Ovlload install
 		make -C $INSTALLDIR/Tools/Ovlload clean
 
@@ -275,6 +278,7 @@ while true; do
 	    sudo ln -sf $INSTALLDIR/bin/disassemble /usr/local/bin/disassemble
 	    #
 	    sudo ln -sf $INSTALLDIR/bin/am1 /usr/local/bin/am1
+	    sudo ln -sf $INSTALLDIR/bin/c1 /usr/local/bin/c1
 	    sudo ln -sf $INSTALLDIR/bin/fastload /usr/local/bin/fastload
 	    sudo ln -sf $INSTALLDIR/bin/ad1 /usr/local/bin/ad1
 	    sudo ln -sf $INSTALLDIR/bin/drumupdater /usr/local/bin/drumupdater

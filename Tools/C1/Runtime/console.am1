@@ -1,0 +1,455 @@
+// console.am1 - c1's run-time console, one character out (putchar) or in
+// (__c1_getc) on the console of the moment.
+// That is the word __cons, 0 the paper-tape punch, 1 the typewriter, 2 DCS2
+// line 0 (dcs.am1, linked as C1_DCS).
+// The start-up code sets __cons (crt0.am1); console_punch, console_tty,
+// console_dcs and console_auto change it, and console_which reads it
+// (<pdp1/console.h>).
+// c1 copies this file into a program that calls any of them.
+// Bank 0, extend mode on; uses the PDP-1D's lai.
+//
+// The punch takes the character's low 8 bits as they are, and has no
+// input.
+// The typewriter takes FIODEC with case shifts.
+// Each ASCII character is looked up in __fiotab and a shift code is typed
+// first whenever its case is not the one last typed.
+// __pccase holds that case, 0 when unknown (the start-up code clears it,
+// since another program may have left the typewriter in either case), and
+// a shift key typed sets it too, since the typewriter has one case for its
+// keys and its printing.
+// A newline is the carriage return, which also feeds a line; a character
+// with no FIODEC form is dropped.
+// A key is read through __tyitab, the inverse of __fiotab, the case unknown
+// read as lower; the typewriter prints what is typed, so nothing is echoed
+// here.
+// Sense switch 3 turned on while a read waits, on either console, is read
+// as 003, the library's ^C (__gcsw3).
+
+// int putchar(int c) -- write c on the console.
+// Entry: c in __putchar_p1.
+// Exit:  AC = c.
+// AC is the result, IO is clobbered.
+// Called by the C convention, with the return address in AC.
+// Under C1_JDA_PUTCHAR, which c1 defines above -O0 when a call gains by
+// it, __putchar_p1 is the entry word.
+// jda c_putchar stores c there, and every other call enters at
+// c_putchar+01.
+c_putchar,
+#ifdef C1_JDA_PUTCHAR
+__putchar_p1,
+    0
+#endif
+    dac __pcrtn
+    lac __cons
+    sad [1]                     // skip unless the typewriter
+    jmp __pctyp
+#ifdef C1_DCS
+    sad [2]                     // skip unless DCS2
+    jmp __pcdcs
+#endif
+    lio __putchar_p1
+    ppa
+    jmp __pcdone
+
+#ifdef C1_DCS
+__pcdcs,
+    lac __putchar_p1
+    and [0377]
+    dac __dsch
+    jsp __dcsput
+    jmp __pcdone
+#endif
+
+    // The table word holds characters 2n and 2n+1, the even one high.
+__pctyp,
+    lac __putchar_p1
+    and [0177]
+    dac __pcch
+    rar 1s
+    and [077]
+    add [__fiotab]
+    dac __pcptr
+    lac i __pcptr
+    dac __pcwd
+    lac __pcch
+    and [1]
+    sza                         // skip for an even character
+    jmp __pclow
+    lac __pcwd
+    rar 9s
+    jmp __pchalf
+__pclow,
+    lac __pcwd
+__pchalf,
+    and [0777]
+    dac __pccode
+
+    // Bits 0300 of the entry are 0 for no case, 0100 lower, 0200 upper,
+    // 0300 no character at all.
+    and [0300]
+    sad [0300]                  // skip if there is a character
+    jmp __pcdone
+    sza i                       // skip if it has a case
+    jmp __pcout
+    sad __pccase                // skip if the case changes
+    jmp __pcout
+    dac __pccase
+    sad [0100]                  // skip for upper case
+    jmp __pclcs
+    lio [074]
+    jmp __pcshift
+__pclcs,
+    lio [072]
+__pcshift,
+    tyo
+__pcout,
+    lac __pccode
+    and [077]
+    dac __pcwd
+    lio __pcwd
+    tyo
+__pcdone,
+    lac __putchar_p1
+    jmp i __pcrtn
+
+// int __c1_getc(void) -- the next character typed on the console, waiting
+// for it, unedited (the library's getchar collects and edits a line from
+// these).
+// Exit:  AC = the ASCII character, or -1 (EOF) on the punch, which has no
+//        input, and when the DCS2 caller is lost.
+//        AC = 003, which no typewriter key gives, when sense switch 3 is
+//        turned on while it waits (__gcsw3), the library's ^C as a DCS2
+//        caller's 003 is.
+// AC is the result, IO is clobbered.
+// Called by the C convention.
+c___c1_getc,
+    dac __gcrtn
+    lac __cons
+    sad [1]                     // skip unless the typewriter
+    jmp __gctty
+#ifdef C1_DCS
+    sad [2]                     // skip unless DCS2
+    jmp __gcdcs
+#endif
+    law i 1
+    jmp i __gcrtn
+
+#ifdef C1_DCS
+__gcdcs,
+    jsp __dcsget
+    jmp i __gcrtn
+#endif
+
+    // Program flag 1 is set when a key is struck; tyi leaves it set.
+__gctty,
+    szf i 1                     // skip once a key is struck
+#ifdef C1_GETC
+    jmp __gctsw                 // no key yet, so test sense switch 3
+#else
+    jmp __gctty
+#endif
+    cli
+    tyi
+    clf 1
+    lai
+    and [077]
+    sad [072]                   // skip unless the lower-case shift
+    jmp __gclcs
+    sad [074]                   // skip unless the upper-case shift
+    jmp __gcucs
+    dac __gcch
+    lac __pccase
+    sad [0200]                  // skip unless upper case
+    jmp __gcup
+    lac __gcch
+    jmp __gclook
+__gcup,
+    lac __gcch
+    add [0100]
+
+    // The table word holds entries 2n and 2n+1, the even one high.
+__gclook,
+    dac __gcch
+    rar 1s
+    and [077]
+    add [__tyitab]
+    dac __pcptr
+    lac i __pcptr
+    dac __pcwd
+    lac __gcch
+    and [1]
+    sza                         // skip for an even entry
+    jmp __gcodd
+    lac __pcwd
+    rar 9s
+    jmp __gchalf
+__gcodd,
+    lac __pcwd
+__gchalf,
+    and [0777]
+    sza i                       // skip if the key reads as a character
+    jmp __gctty
+    jmp i __gcrtn
+__gclcs,
+    law 0100
+    dac __pccase
+    jmp __gctty
+__gcucs,
+    law 0200
+    dac __pccase
+    jmp __gctty
+
+#ifdef C1_GETC
+__gctsw,
+    jsp __gcsw3
+    sza i                       // skip if it fired
+    jmp __gctty
+    jmp i __gcrtn               // AC 003, the library's ^C
+
+// __gcsw3 -- test sense switch 3, the console's interrupt, read on each pass
+// of a console read's wait, the typewriter's here and DCS2's in dcs.am1.
+// It fires when it is seen on after it was last seen off.
+// __gcarm is 1 once it is seen off, and the start-up code clears it, so a
+// switch already on at the first read waits to be turned off and on again,
+// and so does one that has just fired.
+// Exit:  AC = 003 when it fires, else 0.
+// AC is the result, IO is preserved.
+// Called via jsp.
+__gcsw3,
+    dac __g3rtn
+    szs 30                      // skip if switch 3 is off
+    jmp __g3on
+    law 1
+    dac __gcarm                 // seen off, so armed
+    cla
+    jmp i __g3rtn
+__g3on,
+    lac __gcarm
+    sza i                       // skip if armed
+    jmp i __g3rtn               // AC 0
+    dzm __gcarm                 // fired
+    law 3
+    jmp i __g3rtn
+#endif
+
+// void console_punch(void), void console_tty(void) -- the console is the
+// punch, or the typewriter, from here on.
+// int console_which(void) -- the console of the moment, CONSOLE_PUNCH 0,
+// CONSOLE_TTY 1 or CONSOLE_DCS 2.
+// AC is clobbered (console_which's is the result), IO is preserved.
+// Called by the C convention.
+c_console_punch,
+    dac __cnrtn
+    dzm __cons
+    jmp i __cnrtn
+c_console_tty,
+    dac __cnrtn
+    law 1
+    dac __cons
+    jmp i __cnrtn
+c_console_which,
+    dac __cnrtn
+    lac __cons
+    jmp i __cnrtn
+
+#ifdef C1_FIOCODE
+// void __c1_tyocode(int code) -- type one FIODEC code as it is, whatever
+// the console (<pdp1/fiodec.h>'s fiodec_puts).
+// A shift typed sets __pccase, so a later putchar shifts only when it must.
+// AC and IO are clobbered.
+// Called by the C convention.
+// Under C1_JDA_TYOCODE the code's word is the entry word, as putchar's is
+// under C1_JDA_PUTCHAR.
+c___c1_tyocode,
+#ifdef C1_JDA_TYOCODE
+____c1_tyocode_p1,
+    0
+#endif
+    dac __tcrtn
+    lac ____c1_tyocode_p1
+    and [077]
+    dac __tccode
+    sad [072]                   // skip unless the lower-case shift
+    jmp __tclcs
+    sad [074]                   // skip unless the upper-case shift
+    jmp __tcucs
+    jmp __tcout
+__tclcs,
+    law 0100
+    dac __pccase
+    jmp __tcout
+__tcucs,
+    law 0200
+    dac __pccase
+__tcout,
+    lio __tccode
+    tyo
+    jmp i __tcrtn
+
+__tcrtn, 0
+#ifndef C1_JDA_TYOCODE
+____c1_tyocode_p1, 0
+#endif
+__tccode, 0
+#endif
+
+__pcrtn, 0
+#ifndef C1_JDA_PUTCHAR
+__putchar_p1, 0
+#endif
+__pcch, 0
+__pcptr, 0
+__pcwd, 0
+__pccode, 0
+__pccase, 0
+__gcrtn, 0
+__gcch, 0
+#ifdef C1_GETC
+__g3rtn, 0
+__gcarm, 0
+#endif
+__cnrtn, 0
+__cons, 0
+
+// ASCII to FIODEC, two 9-bit entries a word, character 2n in the high half.
+// Each entry is the case bits as above, then the 6-bit code.
+// It follows the emulator's ASCII-to-concise table, except that newline
+// (012) is the carriage return 077 and return (015) is dropped.
+__fiotab,
+    0377377                     // 000 001
+    0377377                     // 002 003
+    0377377                     // 004 005
+    0377377                     // 006 007
+    0075036                     // 010 011: backspace, tab
+    0077377                     // 012 013: newline
+    0377377                     // 014 015
+    0377377                     // 016 017
+    0377377                     // 020 021
+    0377377                     // 022 023
+    0377377                     // 024 025
+    0377377                     // 026 027
+    0377377                     // 030 031
+    0377377                     // 032 033
+    0377377                     // 034 035
+    0377377                     // 036 037
+    0000205                     // space !
+    0201204                     // " #
+    0377377                     // $ %
+    0206202                     // & '
+    0157155                     // ( )
+    0273254                     // * +
+    0133154                     // , -
+    0173121                     // . /
+    0120101                     // 0 1
+    0102103                     // 2 3
+    0104105                     // 4 5
+    0106107                     // 6 7
+    0110111                     // 8 9
+    0377377                     // : ;
+    0207233                     // < =
+    0210221                     // > ?
+    0140261                     // @ A
+    0262263                     // B C
+    0264265                     // D E
+    0266267                     // F G
+    0270271                     // H I
+    0241242                     // J K
+    0243244                     // L M
+    0245246                     // N O
+    0247250                     // P Q
+    0251222                     // R S
+    0223224                     // T U
+    0225226                     // V W
+    0227230                     // X Y
+    0231257                     // Z [
+    0220255                     // \ ]
+    0211240                     // ^ _
+    0156161                     // ` a
+    0162163                     // b c
+    0164165                     // d e
+    0166167                     // f g
+    0170171                     // h i
+    0141142                     // j k
+    0143144                     // l m
+    0145146                     // n o
+    0147150                     // p q
+    0151122                     // r s
+    0123124                     // t u
+    0125126                     // v w
+    0127130                     // x y
+    0131377                     // z {
+    0256377                     // | }
+    0203377                     // ~ 0177
+
+// FIODEC to ASCII, __fiotab inverted.
+// Entry k is code k in lower case for k below 0100, code k-0100 in upper
+// case above; two 9-bit entries a word, entry 2n in the high half.
+// An entry is 0 for a code that reads as no character (the shifts, the
+// color codes, codes the typewriter lacks).
+// A code with no case (space, tab, backspace, carriage return) is in both
+// halves.
+__tyitab,
+    0040061                     // lower 000 001: space 1
+    0062063                     // lower 002 003: 2 3
+    0064065                     // lower 004 005: 4 5
+    0066067                     // lower 006 007: 6 7
+    0070071                     // lower 010 011: 8 9
+    0000000                     // lower 012 013
+    0000000                     // lower 014 015
+    0000000                     // lower 016 017
+    0060057                     // lower 020 021: 0 /
+    0163164                     // lower 022 023: s t
+    0165166                     // lower 024 025: u v
+    0167170                     // lower 026 027: w x
+    0171172                     // lower 030 031: y z
+    0000054                     // lower 032 033: , at 033
+    0000000                     // lower 034 035
+    0011000                     // lower 036 037: tab
+    0100152                     // lower 040 041: @ j
+    0153154                     // lower 042 043: k l
+    0155156                     // lower 044 045: m n
+    0157160                     // lower 046 047: o p
+    0161162                     // lower 050 051: q r
+    0000000                     // lower 052 053
+    0055051                     // lower 054 055: - )
+    0140050                     // lower 056 057: ` (
+    0000141                     // lower 060 061: a at 061
+    0142143                     // lower 062 063: b c
+    0144145                     // lower 064 065: d e
+    0146147                     // lower 066 067: f g
+    0150151                     // lower 070 071: h i
+    0000056                     // lower 072 073: . at 073
+    0000010                     // lower 074 075: backspace at 075
+    0000012                     // lower 076 077: newline at 077
+    0040042                     // upper 000 001: space "
+    0047176                     // upper 002 003: ' ~
+    0043041                     // upper 004 005: # !
+    0046074                     // upper 006 007: & <
+    0076136                     // upper 010 011: > ^
+    0000000                     // upper 012 013
+    0000000                     // upper 014 015
+    0000000                     // upper 016 017
+    0134077                     // upper 020 021: \ ?
+    0123124                     // upper 022 023: S T
+    0125126                     // upper 024 025: U V
+    0127130                     // upper 026 027: W X
+    0131132                     // upper 030 031: Y Z
+    0000075                     // upper 032 033: = at 033
+    0000000                     // upper 034 035
+    0011000                     // upper 036 037: tab
+    0137112                     // upper 040 041: _ J
+    0113114                     // upper 042 043: K L
+    0115116                     // upper 044 045: M N
+    0117120                     // upper 046 047: O P
+    0121122                     // upper 050 051: Q R
+    0000000                     // upper 052 053
+    0053135                     // upper 054 055: + ]
+    0174133                     // upper 056 057: | [
+    0000101                     // upper 060 061: A at 061
+    0102103                     // upper 062 063: B C
+    0104105                     // upper 064 065: D E
+    0106107                     // upper 066 067: F G
+    0110111                     // upper 070 071: H I
+    0000052                     // upper 072 073: * at 073
+    0000010                     // upper 074 075: backspace at 075
+    0000012                     // upper 076 077: newline at 077

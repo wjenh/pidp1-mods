@@ -1,0 +1,211 @@
+// stack.am1 - c1's recursion stack, in bank 0, linked when a function is
+// recursive.
+// A function's frame stays static.
+// A call from one function of a cycle to another saves the callee's frame
+// here before the first argument is stored, and restores it once the call
+// returns, so an active call's words survive the one it makes.
+// The stack is one run of words in one bank, from C1_STFIRST up to the word
+// before C1_STEND, both full 16-bit addresses that c1 defines.
+// __stp, the full address of the next free word, is set at start-up
+// (crt0.am1).
+// The words move by lac i and dac i, extend mode on, so a frame in any bank
+// goes to the stack in any bank.
+//
+// A function whose variables' addresses are taken has an activation block
+// on the stack too, reserved at its entry and released at its exit by its
+// code, which moves __stp.
+// The frames pushed and the blocks reserved nest, last in, first out.
+//
+// In a program that reaches longjmp (C1_LONGJMP) every entry on the stack
+// ends in a tag, so longjmp can walk the stack down from its top
+// (setjmp.am1).
+// A push writes two words above its run, a copy of the run's first word's
+// full address, then minus its count on top; a pop drops them.
+// The tag is a copy, not the push's operand words, since those are code and
+// the overlay holding them may have been evicted.
+// An activation block's reservation writes one word above the block, its
+// count of words, which is positive, by __stag, since a function in another
+// bank cannot store through __stp; the block's release drops it with the
+// block.
+//
+// Under C1_STACKCHECK (c1's -stackcheck) each push first checks that the
+// frame fits below C1_STEND, and stops in __fault with code 2 at the jsp
+// that called __push when it does not; a reservation is checked by __schk
+// the same way.
+// Both count the tag words.
+// Without it nothing checks, and a stack that overflows writes over what
+// follows it.
+//
+// No routine here is reentrant; the break level never recurses.
+
+// __push -- push a run of words.
+// Entry: two inline words follow the jsp, the run's first word's full
+//        address, and minus its count of words, at least 1.
+// Exit:  returns past the two words.
+// AC is clobbered, IO is preserved.
+// Called via jsp __push, or jsp i [__push:0] from another bank.
+// Under C1_LONGJMP the two words are copied above the run as its tag, kept
+// meanwhile in __sto and __sdrop, which only __pop otherwise uses.
+__push,
+    dac __sret
+    lac i __sret                // the run's first word
+    dac __sfrom
+#ifdef C1_LONGJMP
+    dac __sto
+#endif
+    idx __sret
+    lac i __sret                // minus its words
+    dac __scnt
+#ifdef C1_LONGJMP
+    dac __sdrop
+#endif
+    idx __sret                  // past the two words, to the return address
+#ifdef C1_STACKCHECK
+#ifdef C1_LONGJMP
+    lac [C1_STEND-2]            // the end less the tag's two words
+#else
+    lac [C1_STEND]
+#endif
+    add __scnt                  // the end less the run's words
+    sub __stp                   // less the pointer, negative if it does not fit
+    spa                         // skip if the run fits
+    jmp __sover
+#endif
+__spsh,
+    lac i __sfrom
+    dac i __stp
+    idx __sfrom
+    idx __stp
+    isp __scnt
+    jmp __spsh
+#ifdef C1_LONGJMP
+    lac __sto                   // the tag, the run's address
+    dac i __stp
+    idx __stp
+    lac __sdrop                 // then minus its words, on top
+    dac i __stp
+    idx __stp
+#endif
+    jmp i __sret
+
+#ifdef C1_STACKCHECK
+// The run does not fit, so fault 2 at the jsp three words before the return
+// address (__fault prints the word two before __fltpc).
+__sover,
+    lac __sret
+    sub [1]
+    dac __fltpc
+    law 2
+    jmp __fault
+#endif
+
+#ifdef C1_SCHK
+// __schk -- check the stack after an activation block's reservation.
+// Entry: the function's entry has moved __stp past its block inline.
+// Exit:  returns when __stp is at most C1_STEND, as __push's check takes
+//        it; else stops in __fault with code 2 at the jsp.
+// AC is clobbered, IO is preserved.
+// Called via jsp.
+// Assembled only under -stackcheck, in a program that reserves a block
+// (C1_SCHK).
+// Under C1_LONGJMP the block's tag is written after the check, at __stp, so
+// the check leaves a word for it.
+__schk,
+    dac __sret
+#ifdef C1_LONGJMP
+    lac [C1_STEND-1]
+#else
+    lac [C1_STEND]
+#endif
+    sub __stp                   // the room left, negative past the end
+    spa                         // skip if the block fits
+    jmp __schko
+    jmp i __sret
+
+// The block does not fit, so fault 2 at the jsp, the word before the return
+// address (__fault prints the word two before __fltpc).
+__schko,
+    lac __sret
+    dac __fltpc
+    idx __fltpc
+    law 2
+    jmp __fault
+#endif
+
+#ifdef C1_STAG
+// __stag -- store an activation block's tag.
+// Entry: the function's entry has moved __stp past its block, and checked
+//        it under -stackcheck; one inline word follows the jsp, the
+//        block's count of words.
+// Exit:  the count is at the old __stp, which moves past it; returns past
+//        the inline word.
+// AC is clobbered, IO is preserved.
+// Called via jsp __stag, or jsp i [__stag:0] from another bank.
+// Assembled only in a program that reaches longjmp and reserves a block.
+__stag,
+    dac __sret
+    lac i __sret                // the block's count of words
+    dac i __stp
+    idx __stp
+    idx __sret                  // past the count, to the return address
+    jmp i __sret
+#endif
+
+// __pop, __popx -- pop a run of words.
+// Entry: jsp __pop is followed by the same two inline words as the push
+//        that saved them.
+//        jsp __popx is followed by a third word before those two, minus the
+//        words first dropped from the top of the stack, unrestored (a
+//        struct result's block, which holds the result just returned).
+// Exit:  returns past the inline words, with AC from __sac, which the
+//        caller sets before the call when it has a result to keep.
+// AC is __sac, IO is preserved.
+// Called via jsp.
+//
+// Under C1_LONGJMP __pop drops the push's two tag words first.
+// __popx drops none, since it always follows a __pop of the same push,
+// which dropped them (gen.c's genRestore).
+__popx,
+    dac __sret
+    lac i __sret                // minus the words to drop
+    dac __sdrop
+    idx __sret
+    jmp __spb
+__pop,
+    dac __sret
+#ifdef C1_LONGJMP
+    law i 2                     // the tag's two words
+    dac __sdrop
+#else
+    dzm __sdrop
+#endif
+__spb,
+    lac i __sret                // the run's first word
+    dac __sto
+    idx __sret
+    lac i __sret                // minus its words
+    dac __scnt
+    idx __sret
+    lac __stp
+    add __sdrop
+    add __scnt
+    dac __stp
+    dac __sfrom
+__spop,
+    lac i __sfrom
+    dac i __sto
+    idx __sfrom
+    idx __sto
+    isp __scnt
+    jmp __spop
+    lac __sac
+    jmp i __sret
+
+__stp, 0                        // the next free word's full address
+__sret, 0
+__sfrom, 0
+__sto, 0
+__scnt, 0
+__sdrop, 0
+__sac, 0                        // the result a pop hands back in AC
+__stmp, 0                       // a pointer entry's return address, pushed

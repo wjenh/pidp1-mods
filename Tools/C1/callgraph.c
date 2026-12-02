@@ -1,0 +1,3725 @@
+// callgraph.c - c1's whole program, linked, and its call graph.
+// Each checked file is added as it is read.
+// progLink then joins the externals across files by name, follows every
+// call from main to find what the program reaches, and finds the call
+// graph's strongly connected components.
+// A function in a component holding a cycle is recursive, and a call from
+// one function of a component to another saves the callee's frame on the
+// stack.
+// A function or variable the program names but no file defines may come
+// from the run-time library, which provides a few in am1 under the C
+// calling convention; anything else is an undefined reference.
+// The library's C files are units too, entered after the program's, and a
+// definition of theirs yields to one of the program's of the same name, as
+// an archive member the program does not need is never linked.
+//
+// A function whose address is taken (named other than as the function of a
+// call) is reached at that point, and gets the entry a call through a
+// pointer uses.
+// A call through a pointer reaches every such function of a compatible
+// type, so once the whole program has been walked each one becomes an edge
+// to each of them, and recursion through a pointer is found as any other.
+//
+// The library's __c1_closeall is a second root when the program may open a
+// descriptor, since the start-up code calls it at every end.
+// So is its __c1_atexitrun when the program calls atexit, since the start-up
+// code calls it at main's return and at exit.
+//
+// The break handler (#pragma interrupt) is a third root, walked last, at
+// break level.
+// A function main also reaches gets a copy for the break level, a separate
+// FuncInfo with a separate frame (twinP joins the two), so the handler can
+// call it while main is inside it.
+// A function only the handler reaches is a break-level copy itself.
+// The break level may not reach the library's devices, call through a
+// pointer, take a function's address, share a library function's words
+// with main, or reach a cycle; each refusal names the path from the
+// handler.
+
+#include <ctype.h>
+#include <stdio.h>
+#include <stdlib.h>
+#include <string.h>
+
+#include "check.h"
+#include "gen.h"
+#include "opt.h"
+
+#define MAX_PATH_DEPTH 1024
+
+// A run-time library function, with its C name, parameter count, the am1
+// source in the run-time directory that defines it, and the RT_ section of
+// that source it is in, 0 for one always assembled.
+typedef struct RuntimeFunc
+{
+    const char *nameP;
+    int paramCount;
+    const char *fileP;
+    int section;
+} RuntimeFunc;
+
+// A run-time library variable.
+typedef struct RuntimeData
+{
+    const char *nameP;
+    const char *fileP;
+} RuntimeData;
+
+typedef struct Unit
+{
+    Node *itemsP;
+    int fileIndex;
+    int isLibrary;              // one of the library's files
+    struct Unit *nextP;
+} Unit;
+
+Program gProgram;
+
+static const RuntimeFunc gRuntimeFuncs[] =
+{
+    { "putchar", 1, "console.am1", 0 },
+    { "__c1_getc", 0, "console.am1", 0 },
+    { "console_punch", 0, "console.am1", 0 },
+    { "console_tty", 0, "console.am1", 0 },
+    { "console_which", 0, "console.am1", 0 },
+    { "console_dcs", 0, "dcs.am1", 0 },
+    { "console_auto", 0, "dcs.am1", 0 },
+    { "exit", 1, "crt0.am1", 0 },
+    { "abort", 0, "fault.am1", 0 },
+    // raise's halves in am1, the dispatch and fault 8.
+    { "__c1_sigraise", 1, "signal.am1", 0 },
+    { "__c1_sigdie", 2, "fault.am1", RT_SIGDIE },
+    // <setjmp.h>'s two; setjmp's macro calls __setjmp.
+    { "__setjmp", 1, "setjmp.am1", 0 },
+    { "longjmp", 2, "setjmp.am1", 0 },
+    // -heapcheck's fault 7, which lib/malloc.c calls.
+    { "__c1_heapfault", 1, "fault.am1", RT_HEAPFAULT },
+    // The drivers' halves in am1.
+    { "__c1_ttyput", 1, "devio.am1", RT_TTYIO },
+    { "__c1_ttyget", 0, "devio.am1", RT_TTYIO },
+    { "__c1_ttyrdy", 0, "devio.am1", RT_TTYIO },
+    { "__c1_ttyopen", 0, "devio.am1", RT_TTYIO },
+    { "__c1_ptpput", 1, "devio.am1", RT_PTPIO },
+    { "__c1_ptrget", 1, "devio.am1", RT_PTRIO },
+    { "__c1_dcsrst", 0, "devio.am1", RT_DCSIO },
+    { "__c1_dcsset", 3, "devio.am1", RT_DCSIO },
+    { "__c1_dcsmod", 2, "devio.am1", RT_DCSIO },
+    { "__c1_dcsscb", 1, "devio.am1", RT_DCSIO },
+    { "__c1_dcsstat", 1, "devio.am1", RT_DCSIO },
+    { "__c1_dcsrd", 1, "devio.am1", RT_DCSIO },
+    { "__c1_dcswr", 2, "devio.am1", RT_DCSIO },
+    { "__c1_dcs0open", 0, "dcs.am1", RT_DCS0IO },
+    { "__c1_dcs0st", 0, "dcs.am1", RT_DCS0IO },
+    { "__c1_dcs0set", 1, "dcs.am1", RT_DCS0IO },
+    { "__c1_drio", 5, "devio.am1", RT_DRUMIO },
+    { "__c1_ovcount", 0, "devio.am1", RT_DRUMIO },
+    { "__c1_ovtrack", 1, "devio.am1", RT_DRUMIO },
+    { "__c1_mtio", 5, "devio.am1", RT_MTIO },
+    { "__c1_mtmount", 2, "devio.am1", RT_MTIO },
+    { "__c1_fscall", 2, "devio.am1", RT_FSIO },
+    // The displays, linked when reached, with no pragma.
+    { "pen_aperture", 1, "display.am1", RT_PENAP },
+    { "t340_start", 1, "display.am1", RT_T340 },
+    { "t340_stop", 0, "display.am1", RT_T340 },
+    { "t340_resume", 0, "display.am1", RT_T340 },
+    { "t340_clear", 0, "display.am1", RT_T340 },
+    { "t340_flags", 0, "display.am1", RT_T340 },
+    { "t340_wait", 0, "display.am1", RT_T340 },
+    { "t340_where", 0, "display.am1", RT_T340 },
+    { "t340_pen", 2, "display.am1", RT_T340 },
+    // <pdp1/fiodec.h>'s raw typewriter output.
+    { "__c1_tyocode", 1, "console.am1", RT_FIOCODE },
+    // The decimal conversions strtod and printf call, fconv.am1, pasted
+    // with float.am1, so their section is an FL_ one, not an RT_ one.
+    { "__c1_fcvbeg", 0, "fconv.am1", FL_CONV },
+    { "__c1_fcvdig", 2, "fconv.am1", FL_CONV },
+    { "__c1_fcvend", 2, "fconv.am1", FL_CONV },
+    { "__c1_fcvexp", 1, "fconv.am1", FL_CONV },
+    { "__c1_fcvrnd", 2, "fconv.am1", FL_CONV },
+    { "__c1_fcvchk", 0, "fconv.am1", FL_CONV },
+    { NULL, 0, NULL, 0 }
+};
+
+// A call to one of these from the program's code, with no #pragma device,
+// is warned of, since only the console's names can then open.
+static const char *const gOpenNames[] =
+{
+    "open", "fopen", "freopen", NULL
+};
+
+// These have nothing to open, so with no #pragma device there is no file
+// system for them and they always fail.
+// A call to one is warned of with a separate message.
+static const char *const gNoFsNames[] =
+{
+    "remove", "rename", "tmpfile", "tmpnam", NULL
+};
+
+// Data the C library names that c1 writes or the run-time holds, the
+// "file" saying which.
+static const RuntimeData gRuntimeData[] =
+{
+    // The heap's runs, which c1 writes when this is reached.
+    { "__c1_hruns", "heap" },
+    { NULL, NULL }
+};
+
+static Unit *gUnitsP = NULL;
+static Unit *gUnitTailP = NULL;
+static FuncInfo *gFuncTailP = NULL;
+static DataInfo *gDataTailP = NULL;
+static FuncInfo *gPathP[MAX_PATH_DEPTH];
+static int gPathDepth = 0;
+// The outermost loop of the function being walked that holds the node being
+// walked, or NULL.
+// Two overlays called in one loop may evict each other on every pass.
+static Node *gLoopP = NULL;
+
+// The break handler #pragma interrupt names, and where; NULL for none.
+static const char *gHandlerNameP = NULL;
+static SrcLoc gHandlerLoc;
+// Nonzero while the walk from the handler is under way, so what it reaches
+// is at break level.
+// gBreakPathPP holds the functions from the handler to the one being
+// walked, for the refusals' messages.
+static int gBreakWalk = 0;
+static FuncInfo *gBreakPathPP[MAX_PATH_DEPTH];
+static int gBreakDepth = 0;
+// Where each function on the path was called, the handler's at its
+// pragma; gBreakCallLoc is the call about to be followed.
+// A refusal inside the library is reported at the program's call into it,
+// once.
+static SrcLoc gBreakCallLocs[MAX_PATH_DEPTH];
+static SrcLoc gBreakCallLoc;
+static FuncInfo *gBreakRefusedP = NULL;
+
+// #pragma stack(words[, bank]) and where it is; gStackWords 0 for none.
+static long gStackWords = 0;
+static long gStackBank = -1;
+static SrcLoc gStackLoc;
+
+// #pragma heap(words or all[, bank]) and where it is; gHeapNamed 0 for
+// none.
+static int gHeapNamed = 0;
+static long gHeapWords = 0;
+static int gHeapAll = 0;
+static long gHeapBank = -1;
+static SrcLoc gHeapLoc;
+
+static void heapLink(void);
+
+// #pragma args or args("prompt") and where it is.
+// gArgsPromptP is the prompt's string literal as written, quotes and
+// escapes included, NULL for the bare form, which prompts with the
+// program's name.
+static int gArgsNamed = 0;
+static char *gArgsPromptP = NULL;
+static SrcLoc gArgsLoc;
+
+// The components' search (Tarjan's), with the functions visited and not yet
+// given a component, and the count of visits and of components.
+static FuncInfo **gSccStackPP = NULL;
+static int gSccDepth = 0;
+static int gSccVisits = 0;
+static int gSccCount = 0;
+
+// The run-time sources and the library's files whose state is a device's
+// or a stream's, one set of words shared with main.
+// The break level may not reach them.
+static const char *const gDeviceFiles[] =
+{
+    "console.am1", "dcs.am1", "devio.am1", "stdio.c", "stream.c", "fd.c", NULL
+};
+
+// The library's file of the heap, whose free list main may be changing
+// when a break comes.
+// The break level may not reach any of it, whether or not main does.
+static const char *const gHeapFiles[] =
+{
+    "malloc.c", NULL
+};
+
+// The library's file of <signal.h>, which the break level may not reach.
+static const char *const gSignalFiles[] =
+{
+    "signal.c", NULL
+};
+
+// The walk from the signal handlers, with the functions from a handler to
+// the one being walked and where each was called, for the refusals'
+// messages.
+// A refusal inside the library is reported at the program's call into it,
+// once.
+static FuncInfo *gSigPathPP[MAX_PATH_DEPTH];
+static SrcLoc gSigCallLocs[MAX_PATH_DEPTH];
+static int gSigDepth = 0;
+static FuncInfo *gSigRefusedP = NULL;
+
+// Keep a checked file for linking; isLibrary for the library's files,
+// which are added after the program's.
+void progAddUnit(Node *unitP, int fileIndex, int isLibrary)
+{
+    Unit *uP;
+
+    uP = treeAlloc(sizeof(Unit));
+    uP->itemsP = unitP;
+    uP->fileIndex = fileIndex;
+    uP->isLibrary = isLibrary;
+    if( gUnitTailP )
+    {
+        gUnitTailP->nextP = uP;
+    }
+    else
+    {
+        gUnitsP = uP;
+    }
+    gUnitTailP = uP;
+}
+
+// Nonzero for a variable of static duration with linkage, one at file
+// scope or one declared extern in a block.
+int progIsStatic(Symbol *symP)
+{
+    return ( (symP->kind == SYM_VAR) && ((symP->scopeLevel == FILE_SCOPE) || (symP->storage == SC_EXTERN)) );
+}
+
+// The am1 label of a function, or of a variable with linkage, named in the
+// file fileIndex.
+// It is c_name for external linkage, cs<file>_name for internal, so no two
+// files' statics meet and no name meets an am1 keyword.
+const char *progSymLabel(Symbol *symP, int fileIndex)
+{
+    char *labelP;
+    size_t size;
+
+    size = strlen(symP->nameP) + 32;
+    labelP = treeAlloc(size);
+    if( symP->linkage == LINK_INTERNAL )
+    {
+        snprintf(labelP, size, "cs%d_%s", fileIndex, symP->nameP);
+    }
+    else
+    {
+        snprintf(labelP, size, "c_%s", symP->nameP);
+    }
+    return labelP;
+}
+
+// The am1 label of the function a call in the file fileIndex reaches.
+// It is the file's inline definition, ci<file>_name, when it has one, else
+// progSymLabel's; the C99 standard, 6.7.4p7, lets a call use either.
+// The function's address, in any file, is the external definition's, so it
+// is the same everywhere.
+static const char *callLabel(Symbol *symP, int fileIndex)
+{
+    char *labelP;
+    size_t size;
+
+    if( !symP->inlineDef )
+    {
+        return progSymLabel(symP, fileIndex);
+    }
+    size = strlen(symP->nameP) + 32;
+    labelP = treeAlloc(size);
+    snprintf(labelP, size, "ci%d_%s", fileIndex, symP->nameP);
+    return labelP;
+}
+
+static FuncInfo *findFunc(const char *labelP);
+
+// The function with this label, or NULL, for pfsplit.c, which names the
+// library's __pf_ entries.
+FuncInfo *progFuncByLabel(const char *labelP)
+{
+    return findFunc(labelP);
+}
+
+// Visit the items of each of the program's files, not the library's.
+void progEachOwnUnit(void (*visitP)(Node *itemsP))
+{
+    Unit *uP;
+
+    for( uP = gUnitsP; uP; uP = uP->nextP )
+    {
+        if( !uP->isLibrary )
+        {
+            visitP(uP->itemsP);
+        }
+    }
+}
+
+// Nonzero when printf.c's function format, in the library file fileIndex,
+// is reached.
+static int formatReached(int fileIndex)
+{
+    FuncInfo *fnP;
+
+    for( fnP = gProgram.funcsP; fnP; fnP = fnP->nextP )
+    {
+        if( (fnP->fileIndex == fileIndex) && (strcmp(fnP->nameP, "format") == 0) && fnP->reachable )
+        {
+            return 1;
+        }
+    }
+    return 0;
+}
+
+// The function with this label, or NULL.
+static FuncInfo *findFunc(const char *labelP)
+{
+    FuncInfo *fnP;
+
+    for( fnP = gProgram.funcsP; fnP; fnP = fnP->nextP )
+    {
+        if( strcmp(fnP->labelP, labelP) == 0 )
+        {
+            return fnP;
+        }
+    }
+    return NULL;
+}
+
+// The data word with this label, or NULL.
+static DataInfo *findData(const char *labelP)
+{
+    DataInfo *dP;
+
+    for( dP = gProgram.dataP; dP; dP = dP->nextP )
+    {
+        if( strcmp(dP->labelP, labelP) == 0 )
+        {
+            return dP;
+        }
+    }
+    return NULL;
+}
+
+// A new function record, appended to the program's.
+static FuncInfo *newFunc(const char *nameP, const char *labelP)
+{
+    FuncInfo *fnP;
+
+    fnP = treeAlloc(sizeof(FuncInfo));
+    fnP->nameP = nameP;
+    fnP->labelP = labelP;
+    if( gFuncTailP )
+    {
+        gFuncTailP->nextP = fnP;
+    }
+    else
+    {
+        gProgram.funcsP = fnP;
+    }
+    gFuncTailP = fnP;
+    return fnP;
+}
+
+// A new data record, appended to the program's.
+static DataInfo *newData(const char *nameP, const char *labelP)
+{
+    DataInfo *dP;
+
+    dP = treeAlloc(sizeof(DataInfo));
+    dP->nameP = nameP;
+    dP->labelP = labelP;
+    if( gDataTailP )
+    {
+        gDataTailP->nextP = dP;
+    }
+    else
+    {
+        gProgram.dataP = dP;
+    }
+    gDataTailP = dP;
+    return dP;
+}
+
+// Note what linking the run-time file fileP, with its section section,
+// brings in.
+static void needRuntime(const char *fileP, int section)
+{
+    if( (strcmp(fileP, "float.am1") == 0) || (strcmp(fileP, "fconv.am1") == 0) )
+    {
+        // The package itself, with the section, since the conversions'
+        // callers compute in doubles.
+        gProgram.needFloat |= (FL_BASE | section);
+        return;
+    }
+    if( strcmp(fileP, "heap") == 0 )
+    {
+        // The table of the heap's runs, which c1 writes.
+        gProgram.needHeap = 1;
+        return;
+    }
+    if( strcmp(fileP, "console.am1") == 0 )
+    {
+        gProgram.needConsole = 1;
+    }
+    else if( strcmp(fileP, "dcs.am1") == 0 )
+    {
+        // dcs.am1 is the console's DCS2 half and needs the rest of it.
+        gProgram.needConsole = 1;
+        gProgram.needDcs = 1;
+    }
+    else if( strcmp(fileP, "crt0.am1") == 0 )
+    {
+        gProgram.needExit = 1;
+    }
+    else if( strcmp(fileP, "fault.am1") == 0 )
+    {
+        // C names three entries of fault.am1.
+        // They are -heapcheck's __c1_heapfault (code 7) and raise's
+        // __c1_sigdie (codes 6 and 8), whose sections are no driver's, and
+        // abort (code 6).
+        gProgram.needFault = 1;
+        if( section & RT_HEAPFAULT )
+        {
+            gProgram.needHeapFault = 1;
+            return;
+        }
+        if( section & RT_SIGDIE )
+        {
+            gProgram.needSigDie = 1;
+            return;
+        }
+        gProgram.needAbort = 1;
+    }
+    else if( strcmp(fileP, "signal.am1") == 0 )
+    {
+        gProgram.needSigRaise = 1;
+        return;
+    }
+    else if( strcmp(fileP, "setjmp.am1") == 0 )
+    {
+        gProgram.needSetjmp = 1;
+        return;
+    }
+    if( section & RT_TTYIO )
+    {
+        // The typewriter's entries borrow the console's.
+        gProgram.needConsole = 1;
+    }
+    if( section & RT_DCS0IO )
+    {
+        // Line 0 from C shares the channels' reset and their reading.
+        section |= RT_DCSIO;
+    }
+    gProgram.needDevio |= section;
+}
+
+// Nonzero when the file fileIndex is one of the library's.
+static int isLibraryFile(int fileIndex)
+{
+    Unit *uP;
+
+    for( uP = gUnitsP; uP; uP = uP->nextP )
+    {
+        if( uP->fileIndex == fileIndex )
+        {
+            return uP->isLibrary;
+        }
+    }
+    return 0;
+}
+
+// Nonzero when the file fileIndex is one of the library's, for -map's
+// run-time section (rtmap.c).
+int progIsLibraryFile(int fileIndex)
+{
+    return isLibraryFile(fileIndex);
+}
+
+// Nonzero when nameP is one of namesPP.
+static int nameIn(const char *nameP, const char *const *namesPP)
+{
+    int i;
+
+    for( i = 0; namesPP[i]; i++ )
+    {
+        if( strcmp(namesPP[i], nameP) == 0 )
+        {
+            return 1;
+        }
+    }
+    return 0;
+}
+
+// Nonzero when a subtree names an external function among namesPP.
+static int treeNames(Node *nP, const char *const *namesPP)
+{
+    for( ; nP; nP = nP->nextP )
+    {
+        if( (nP->kind == N_IDENT) && nP->symP && (nP->symP->kind == SYM_FUNC)
+            && (nP->symP->linkage != LINK_INTERNAL) && nameIn(nP->symP->nameP, namesPP) )
+        {
+            return 1;
+        }
+        if( treeNames(nP->aP, namesPP) || treeNames(nP->bP, namesPP) || treeNames(nP->cP, namesPP)
+            || treeNames(nP->dP, namesPP) )
+        {
+            return 1;
+        }
+    }
+    return 0;
+}
+
+// Nonzero when the program's files, those added so far that are not the
+// library's, name (call, or take the address of) an external function
+// among namesPP.
+// Declarations alone do not count.
+int progNamesAny(const char *const *namesPP)
+{
+    Unit *uP;
+
+    for( uP = gUnitsP; uP; uP = uP->nextP )
+    {
+        if( !uP->isLibrary && treeNames(uP->itemsP, namesPP) )
+        {
+            return 1;
+        }
+    }
+    return 0;
+}
+
+// Nonzero for long and unsigned long.
+static int isLongType(Type *typeP)
+{
+    typeP = typeUnqualified(typeP);
+    return ( (typeP->kind == TY_LONG) || (typeP->kind == TY_ULONG) );
+}
+
+// Nonzero for float, double and long double.
+static int isFloatingType(Type *typeP)
+{
+    return typeIsFloating(typeUnqualified(typeP));
+}
+
+// Nonzero when a subtree holds a value of a type isKind accepts, or
+// declares a variable of one.
+// A typedef or a function's declaration does not count, so a header's
+// off_t or ftell costs a program nothing.
+static int treeHasType(Node *nP, int (*isKind)(Type *typeP))
+{
+    Type *typeP;
+
+    for( ; nP; nP = nP->nextP )
+    {
+        typeP = NULL;
+        if( nP->kind == N_DECL )
+        {
+            if( nP->symP && (nP->symP->kind == SYM_VAR) )
+            {
+                typeP = nP->symP->typeP;
+            }
+        }
+        else if( (nP->kind != N_FUNCDEF) && (nP->kind != N_TAGDEF) )
+        {
+            typeP = nP->typeP;
+        }
+        if( typeP && isKind(typeP) )
+        {
+            return 1;
+        }
+        if( treeHasType(nP->aP, isKind) || treeHasType(nP->bP, isKind) || treeHasType(nP->cP, isKind)
+            || treeHasType(nP->dP, isKind) )
+        {
+            return 1;
+        }
+    }
+    return 0;
+}
+
+// Nonzero when the program's files have a value or variable of a type
+// isKind accepts.
+static int progUsesType(int (*isKind)(Type *typeP))
+{
+    Unit *uP;
+
+    for( uP = gUnitsP; uP; uP = uP->nextP )
+    {
+        if( !uP->isLibrary && treeHasType(uP->itemsP, isKind) )
+        {
+            return 1;
+        }
+    }
+    return 0;
+}
+
+// Nonzero when the program's files use a long.
+// The library's long conversions (printf's %ld and the rest, __C1_LONG)
+// are compiled only then, so a program without one does not carry them.
+int progUsesLong(void)
+{
+    return progUsesType(isLongType);
+}
+
+// Nonzero when the program's files use a floating type.
+// The library's floating conversions (printf's %e %f %g, __C1_FLOAT) are
+// compiled only then, as the long ones are.
+int progUsesFloat(void)
+{
+    return progUsesType(isFloatingType);
+}
+
+// The number of parameters a function definition declares.
+static int countParams(Node *defP)
+{
+    Param *pP;
+    int count;
+
+    count = 0;
+    for( pP = defP->typeP->paramsP; pP; pP = pP->nextP )
+    {
+        count++;
+    }
+    return count;
+}
+
+// Enter one file's definitions, functions with bodies and variables defined
+// (with or without an initializer) at file scope.
+// A library file's definition of a name the program defines is passed over.
+static void enterUnit(Unit *uP)
+{
+    Node *nP;
+    Symbol *symP;
+    const char *labelP;
+    FuncInfo *fnP;
+    DataInfo *dP;
+
+    for( nP = uP->itemsP; nP; nP = nP->nextP )
+    {
+        if( nP->kind == N_FUNCDEF )
+        {
+            symP = nP->symP;
+            labelP = callLabel(symP, uP->fileIndex);
+            fnP = findFunc(labelP);
+            if( fnP && uP->isLibrary )
+            {
+                continue;
+            }
+            if( fnP )
+            {
+                diagError(nP->loc, "multiple definition of '%s'", symP->nameP);
+                continue;
+            }
+            fnP = newFunc(symP->nameP, labelP);
+            gProgram.funcCount++;
+            fnP->number = gProgram.funcCount;
+            fnP->defP = nP;
+            fnP->fileIndex = uP->fileIndex;
+            fnP->paramCount = countParams(nP);
+            fnP->typeP = nP->typeP;
+        }
+        else if( (nP->kind == N_DECL) && (nP->symP->kind == SYM_VAR) )
+        {
+            symP = nP->symP;
+            if( (symP->storage == SC_EXTERN) && !nP->aP )
+            {
+                continue;
+            }
+            labelP = progSymLabel(symP, uP->fileIndex);
+            dP = findData(labelP);
+            if( dP && uP->isLibrary )
+            {
+                continue;
+            }
+            if( !dP )
+            {
+                dP = newData(symP->nameP, labelP);
+                dP->symP = symP;
+                dP->fileIndex = uP->fileIndex;
+            }
+            if( nP->aP )
+            {
+                if( dP->initP )
+                {
+                    // nP->loc is the symbol's first declaration in this
+                    // file; defLoc is the initialized one.
+                    diagError(symP->defLoc.fileP?symP->defLoc:nP->loc, "multiple definition of '%s'", symP->nameP);
+                    continue;
+                }
+                dP->initP = nP->aP;
+                dP->symP = symP;
+                dP->fileIndex = uP->fileIndex;
+            }
+        }
+    }
+}
+
+// The function a call's function expression names directly, as its
+// identifier, or NULL when the call goes through a pointer's value.
+// f, &f, *f and (*&f) all name f.
+static Node *directIdent(Node *fP)
+{
+    for( ;; )
+    {
+        if( (fP->kind == N_CONV) && (fP->op == CV_FUNC2PTR) )
+        {
+            if( fP->aP->kind == N_IDENT )
+            {
+                return fP->aP;
+            }
+            if( fP->aP->kind != N_DEREF )
+            {
+                return NULL;
+            }
+            fP = fP->aP->aP;
+        }
+        else if( (fP->kind == N_ADDR) && (fP->aP->kind == N_IDENT) && (fP->aP->symP->kind == SYM_FUNC) )
+        {
+            return fP->aP;
+        }
+        else
+        {
+            return NULL;
+        }
+    }
+}
+
+// Nonzero when the call is the built-in __va_start(), which <stdarg.h>'s
+// va_start uses.
+// It yields the calling function's hidden parameter, the address of its
+// variable arguments, and calls nothing.
+int progIsVaStart(Node *callP)
+{
+    Node *iP;
+
+    iP = directIdent(callP->aP);
+    if( !iP )
+    {
+        return 0;
+    }
+    return ( (iP->symP->linkage != LINK_INTERNAL) && (strcmp(iP->symP->nameP, "__va_start") == 0) );
+}
+
+// Nonzero when the call is the built-in __c1_caller(), which lib/malloc.c
+// uses under -heapcheck.
+// It yields the calling function's return word, the return address of the
+// call that entered it, and calls nothing.
+// A function that uses it is never inlined (inline.c), so the word is its
+// return word.
+int progIsCaller(Node *callP)
+{
+    Node *iP;
+
+    iP = directIdent(callP->aP);
+    if( !iP )
+    {
+        return 0;
+    }
+    return ( (iP->symP->linkage != LINK_INTERNAL) && (strcmp(iP->symP->nameP, "__c1_caller") == 0) );
+}
+
+// Nonzero when the call is <setjmp.h>'s __setjmp(env), setjmp's macro.
+// It calls setjmp.am1's routine, which returns a second time from each
+// longjmp to its env.
+int progIsSetjmp(Node *callP)
+{
+    Node *iP;
+
+    iP = directIdent(callP->aP);
+    if( !iP )
+    {
+        return 0;
+    }
+    return ( (iP->symP->linkage != LINK_INTERNAL) && (strcmp(iP->symP->nameP, "__setjmp") == 0) );
+}
+
+// Nonzero when the call is one of the built-ins written as a call that
+// calls nothing, __va_start() and __c1_caller().
+int progIsBuiltinCall(Node *callP)
+{
+    return ( progIsVaStart(callP) || progIsCaller(callP) );
+}
+
+// Nonzero when the call goes through a function pointer's value.
+int progIsPtrCall(Node *callP)
+{
+    return ( directIdent(callP->aP) == NULL );
+}
+
+// The function type a call calls.
+Type *progCallType(Node *callP)
+{
+    return typeUnqualified(callP->aP->typeP)->baseP;
+}
+
+// Nonzero when a call through a pointer of function type callTypeP may
+// reach fnP, whose address is taken and whose type is compatible.
+int progPtrTarget(FuncInfo *fnP, Type *callTypeP)
+{
+    return ( fnP->addrTaken && fnP->reachable && fnP->typeP && typeCompatible(typeUnqualified(callTypeP), typeUnqualified(fnP->typeP)) );
+}
+
+// The words of __args a call of the function type with count arguments
+// fills.
+// They are a struct result's address first, then each parameter (all the
+// arguments when there is no prototype), then a variable-argument block's
+// address.
+int progArgSlots(Type *fnTypeP, int count)
+{
+    int slots;
+
+    slots = typeIsStructOrUnion(fnTypeP->baseP)?1:0;
+    slots += fnTypeP->isPrototype?fnTypeP->paramCount:count;
+    if( fnTypeP->isPrototype && fnTypeP->isVariadic )
+    {
+        slots++;
+    }
+    return slots;
+}
+
+// The label of the entry a call through a pointer enters fnP by, F<n>i for
+// a function in C, __<name>_i for a run-time one in am1, which c1 writes
+// (genWritePtrEntries).
+const char *progEntryLabel(FuncInfo *fnP)
+{
+    char *labelP;
+    size_t size;
+
+    size = strlen(fnP->nameP) + 32;
+    labelP = treeAlloc(size);
+    if( fnP->runtimeFileP )
+    {
+        snprintf(labelP, size, "__%s_i", fnP->nameP);
+    }
+    else
+    {
+        snprintf(labelP, size, "F%di", fnP->number);
+    }
+    return labelP;
+}
+
+// Nonzero when a call to calleeP passes variable arguments, because the
+// callee's definition, or for a run-time function the type the call sees,
+// ends in "...".
+// A function defined without "..." gets no hidden parameter, so a
+// declaration elsewhere that adds "..." cannot give it one.
+int progIsVariadicCall(FuncInfo *calleeP, Node *callP)
+{
+    if( calleeP->defP )
+    {
+        return calleeP->defP->typeP->isVariadic;
+    }
+    return callP->aP->typeP->baseP->isVariadic;
+}
+
+// The function a function name of file fileIndex denotes, a definition of
+// the program's or a run-time library function, recorded when first named.
+// isCall says the name is a call's, which may reach the file's inline
+// definition.
+// Returns NULL for an undefined one, reported at loc when report is set.
+static FuncInfo *funcOf(Symbol *symP, int fileIndex, SrcLoc loc, int report, int isCall)
+{
+    const char *labelP;
+    FuncInfo *fnP;
+    int i;
+
+    labelP = isCall?callLabel(symP, fileIndex):progSymLabel(symP, fileIndex);
+    fnP = findFunc(labelP);
+    if( fnP )
+    {
+        return fnP;
+    }
+    if( symP->linkage != LINK_INTERNAL )
+    {
+        for( i = 0; gRuntimeFuncs[i].nameP; i++ )
+        {
+            if( strcmp(gRuntimeFuncs[i].nameP, symP->nameP) == 0 )
+            {
+                fnP = newFunc(symP->nameP, labelP);
+                fnP->paramCount = gRuntimeFuncs[i].paramCount;
+                fnP->runtimeFileP = gRuntimeFuncs[i].fileP;
+                fnP->typeP = symP->typeP;
+                needRuntime(fnP->runtimeFileP, gRuntimeFuncs[i].section);
+                return fnP;
+            }
+        }
+    }
+    if( report )
+    {
+        diagError(loc, "undefined reference to '%s'", symP->nameP);
+    }
+    return NULL;
+}
+
+// The function a call names directly, a definition of the program's or a
+// run-time library function; an undefined one is reported.
+// Returns NULL for a call through a pointer, an undefined function or a
+// built-in written as a call (__va_start(), __c1_caller()).
+FuncInfo *progCallee(Node *callP, int fileIndex)
+{
+    Node *iP;
+
+    iP = directIdent(callP->aP);
+    if( !iP || progIsBuiltinCall(callP) )
+    {
+        return NULL;
+    }
+    return funcOf(iP->symP, fileIndex, callP->loc, 1, 1);
+}
+
+// The label of the pointer entry of the function a name of file fileIndex
+// denotes, for an address constant, or NULL when it is undefined.
+const char *progEntryOf(Symbol *symP, int fileIndex)
+{
+    FuncInfo *fnP;
+    SrcLoc noLoc;
+
+    noLoc.fileP = NULL;
+    noLoc.line = 0;
+    fnP = funcOf(symP, fileIndex, noLoc, 0, 0);
+    return fnP?progEntryLabel(fnP):NULL;
+}
+
+// The data word a variable with linkage names, a run-time one included.
+// Returns NULL for an undefined one, reported once.
+static DataInfo *dataOf(Symbol *symP, int fileIndex, SrcLoc loc)
+{
+    const char *labelP;
+    DataInfo *dP;
+    int i;
+
+    labelP = progSymLabel(symP, fileIndex);
+    dP = findData(labelP);
+    if( dP )
+    {
+        return dP;
+    }
+    dP = newData(symP->nameP, labelP);
+    dP->symP = symP;
+    dP->fileIndex = fileIndex;
+    if( symP->linkage != LINK_INTERNAL )
+    {
+        for( i = 0; gRuntimeData[i].nameP; i++ )
+        {
+            if( strcmp(gRuntimeData[i].nameP, symP->nameP) == 0 )
+            {
+                dP->runtimeFileP = gRuntimeData[i].fileP;
+                needRuntime(dP->runtimeFileP, 0);
+                return dP;
+            }
+        }
+    }
+    diagError(loc, "undefined reference to '%s'", symP->nameP);
+    // Marked as defined by the run-time so the error is not repeated and
+    // nothing tries to emit it.
+    dP->runtimeFileP = "";
+    return NULL;
+}
+
+// The data object a variable with linkage names, or NULL when there is
+// none (nothing is reported).
+DataInfo *progDataOf(Symbol *symP, int fileIndex)
+{
+    return findData(progSymLabel(symP, fileIndex));
+}
+
+static void reach(FuncInfo *fnP);
+static void reachData(DataInfo *dP, int fileIndex, SrcLoc loc);
+
+// The break level.
+
+// The path through the first count functions of pathPP, then lastP's
+// name when it is not NULL, as "tick -> report -> printf".
+static const char *pathText(FuncInfo *const *pathPP, int count, const char *lastP)
+{
+    char *textP;
+    size_t size;
+    int i;
+
+    size = 16 + (lastP?strlen(lastP):0);
+    for( i = 0; i < count; i++ )
+    {
+        size += strlen(pathPP[i]->nameP) + 4;
+    }
+    textP = treeAlloc(size);
+    for( i = 0; i < count; i++ )
+    {
+        if( i > 0 )
+        {
+            strcat(textP, " -> ");
+        }
+        strcat(textP, pathPP[i]->nameP);
+    }
+    if( lastP )
+    {
+        if( count > 0 )
+        {
+            strcat(textP, " -> ");
+        }
+        strcat(textP, lastP);
+    }
+    return textP;
+}
+
+// The path from the break handler through its first count functions,
+// then lastP's name when it is not NULL.
+static const char *breakPath(int count, const char *lastP)
+{
+    return pathText(gBreakPathPP, count, lastP);
+}
+
+// Report a refusal of the break level at loc in the function being walked.
+// fmtP is "... '%s' ...: %s", given whatP and the path from the handler,
+// lastP's name after it when not NULL.
+static void breakRefuse(SrcLoc loc, const char *fmtP, const char *whatP, const char *lastP)
+{
+    const char *calledP;
+    int k;
+
+    // Inside the library it is reported once, at the program's call into the
+    // library, naming the library function called and the path to it.
+    // A split printf's entry is named as the function the program called
+    // (pfsplit.c).
+    for( k = 0; k < gBreakDepth; k++ )
+    {
+        if( gBreakPathPP[k]->defP && isLibraryFile(gBreakPathPP[k]->fileIndex) )
+        {
+            break;
+        }
+    }
+    if( k < gBreakDepth )
+    {
+        if( gBreakPathPP[k] == gBreakRefusedP )
+        {
+            return;
+        }
+        gBreakRefusedP = gBreakPathPP[k];
+        calledP = NULL;
+        if( !strncmp(gBreakPathPP[k]->nameP, "__pf_", 5) )
+        {
+            calledP = pfSplitCallName(gBreakCallLocs[k]);
+        }
+        if( calledP )
+        {
+            diagError(gBreakCallLocs[k], fmtP, calledP, breakPath(k, calledP));
+        }
+        else
+        {
+            diagError(gBreakCallLocs[k], fmtP, gBreakPathPP[k]->nameP, breakPath((k + 1), NULL));
+        }
+        return;
+    }
+    diagError(loc, fmtP, whatP, breakPath(gBreakDepth, lastP));
+}
+
+// The last part of a path.
+static const char *baseName(const char *pathP)
+{
+    const char *slashP;
+
+    slashP = strrchr(pathP, '/');
+    return ( slashP?(slashP + 1):pathP );
+}
+
+// Nonzero when fnP uses a device's or a stream's state, as a run-time
+// function of the console, DCS2 or the drivers, or a library function of
+// the streams and descriptors.
+static int usesDevices(FuncInfo *fnP)
+{
+    if( fnP->runtimeFileP )
+    {
+        return nameIn(fnP->runtimeFileP, gDeviceFiles);
+    }
+    return ( fnP->defP && isLibraryFile(fnP->fileIndex) && fnP->defP->loc.fileP
+             && nameIn(baseName(fnP->defP->loc.fileP), gDeviceFiles) );
+}
+
+// Nonzero when fnP is a library function of the heap's.
+static int usesHeap(FuncInfo *fnP)
+{
+    return ( !fnP->runtimeFileP && fnP->defP && isLibraryFile(fnP->fileIndex) && fnP->defP->loc.fileP
+             && nameIn(baseName(fnP->defP->loc.fileP), gHeapFiles) );
+}
+
+// Nonzero when fnP is a library function of <signal.h>'s.
+static int usesSignals(FuncInfo *fnP)
+{
+    return ( !fnP->runtimeFileP && fnP->defP && isLibraryFile(fnP->fileIndex) && fnP->defP->loc.fileP
+             && nameIn(baseName(fnP->defP->loc.fileP), gSignalFiles) );
+}
+
+// The function a call from the break level reaches, fnP itself when main
+// does not reach it, else its break-level copy, made on first use.
+// A run-time function in am1 is never copied here; gen.c renames the words
+// of a run-time source both levels use (genBreakRename).
+static FuncInfo *breakVersion(FuncInfo *fnP)
+{
+    FuncInfo *cP;
+    char *labelP;
+    size_t size;
+
+    if( fnP->runtimeFileP || fnP->breakP )
+    {
+        return ( fnP->breakP?fnP->breakP:fnP );
+    }
+    // gGenShareBreak, a fault made on purpose to test c1, shares main's
+    // version, frame and all.
+    if( gGenShareBreak && fnP->reachable )
+    {
+        return fnP;
+    }
+    if( !fnP->reachable )
+    {
+        fnP->atBreak = 1;
+        fnP->breakP = fnP;
+        fnP->keepResident = 1;
+        return fnP;
+    }
+    // B goes before the label, since no C name's label (c_, cs<n>_) nor the
+    // run-time's (__) begins with it.
+    size = strlen(fnP->labelP) + 2;
+    labelP = treeAlloc(size);
+    snprintf(labelP, size, "B%s", fnP->labelP);
+    cP = newFunc(fnP->nameP, labelP);
+    gProgram.funcCount++;
+    cP->number = gProgram.funcCount;
+    cP->defP = fnP->defP;
+    cP->fileIndex = fnP->fileIndex;
+    cP->paramCount = fnP->paramCount;
+    cP->typeP = fnP->typeP;
+    cP->atBreak = 1;
+    cP->keepResident = 1;
+    cP->breakP = cP;
+    cP->twinP = fnP;
+    fnP->twinP = cP;
+    fnP->breakP = cP;
+    return cP;
+}
+
+// Take the address of a function named other than as a call's function,
+// so it gets its pointer entry, and it is reached.
+static void takeAddress(Symbol *symP, int fileIndex, SrcLoc loc)
+{
+    FuncInfo *fnP;
+
+    fnP = funcOf(symP, fileIndex, loc, 1, 0);
+    if( fnP && gBreakWalk )
+    {
+        // Its value would be main's copy's entry, and main may already have
+        // been walked without it.
+        breakRefuse(loc, "the break handler cannot reach '%s', which takes a function's address: %s",
+                    gBreakPathPP[gBreakDepth - 1]->nameP, NULL);
+        return;
+    }
+    if( fnP )
+    {
+        if( !fnP->addrTaken )
+        {
+            fnP->addrLoc = loc;
+        }
+        fnP->addrTaken = 1;
+        reach(fnP);
+    }
+}
+
+// Walk a data initializer of file fileIndex.
+// Every variable with linkage it names (an address constant's) is reached,
+// and every function it names has its address taken.
+static void walkInit(int fileIndex, Node *nP)
+{
+    for( ; nP; nP = nP->nextP )
+    {
+        if( (nP->kind == N_IDENT) && progIsStatic(nP->symP) )
+        {
+            reachData(dataOf(nP->symP, fileIndex, nP->loc), fileIndex, nP->loc);
+        }
+        else if( (nP->kind == N_IDENT) && (nP->symP->kind == SYM_FUNC) )
+        {
+            takeAddress(nP->symP, fileIndex, nP->loc);
+        }
+        walkInit(fileIndex, nP->aP);
+        walkInit(fileIndex, nP->bP);
+        walkInit(fileIndex, nP->cP);
+        walkInit(fileIndex, nP->dP);
+    }
+}
+
+// Mark a data object reached, and what its initializer names.
+static void reachData(DataInfo *dP, int fileIndex, SrcLoc loc)
+{
+    if( dP && gBreakWalk && dP->reachable && !dP->breakOnly && !dP->runtimeFileP && isLibraryFile(dP->fileIndex) )
+    {
+        // A library function's words (printf's count, rand's state) are one
+        // set, and a break inside main's use would change them under it.
+        char *fmtP;
+        size_t size;
+
+        size = strlen(dP->nameP) + 128;
+        fmtP = treeAlloc(size);
+        snprintf(fmtP, size, "the break handler cannot reach '%%s', which uses the library's '%s', as main does: %%s",
+                 dP->nameP);
+        breakRefuse(loc, fmtP, gBreakPathPP[gBreakDepth - 1]->nameP, NULL);
+        return;
+    }
+    if( !dP || dP->reachable )
+    {
+        return;
+    }
+    dP->reachable = 1;
+    dP->breakOnly = gBreakWalk;
+    if( dP->initP )
+    {
+        walkInit(dP->fileIndex?dP->fileIndex:fileIndex, dP->initP);
+    }
+}
+
+// A call edge from fnP to calleeP, at loc.
+static void addEdge(FuncInfo *fnP, FuncInfo *calleeP, SrcLoc loc)
+{
+    CallEdge *eP;
+
+    eP = treeAlloc(sizeof(CallEdge));
+    eP->calleeP = calleeP;
+    eP->loc = loc;
+    eP->loopP = gLoopP;
+    eP->nextP = fnP->callsP;
+    fnP->callsP = eP;
+}
+
+// Walk a subtree of fnP's body.
+// Every direct call becomes an edge and reaches its callee, and every call
+// through a pointer is kept for ptrEdges.
+// Every variable with linkage it names is reached, and every function it
+// names other than as a call's function has its address taken.
+static void walk(FuncInfo *fnP, Node *nP)
+{
+    FuncInfo *calleeP;
+    PtrCall *pP;
+
+    for( ; nP; nP = nP->nextP )
+    {
+        if( !gLoopP && ((nP->kind == N_WHILE) || (nP->kind == N_DO) || (nP->kind == N_FOR)) )
+        {
+            // A for's first clause runs once, before the loop.
+            if( nP->kind == N_FOR )
+            {
+                walk(fnP, nP->aP);
+            }
+            gLoopP = nP;
+            if( nP->kind != N_FOR )
+            {
+                walk(fnP, nP->aP);
+            }
+            walk(fnP, nP->bP);
+            walk(fnP, nP->cP);
+            walk(fnP, nP->dP);
+            gLoopP = NULL;
+            continue;
+        }
+        if( (nP->kind == N_SBS) && (nP->op == 0) && !gHandlerNameP )
+        {
+            diagError(nP->loc, "sbs_on() with no break handler: name one with #pragma interrupt");
+        }
+        if( (nP->kind == N_CALL) && gBreakWalk )
+        {
+            if( progIsPtrCall(nP) )
+            {
+                breakRefuse(nP->loc, "the break handler cannot reach '%s', which calls through a function pointer: %s",
+                            fnP->nameP, NULL);
+                walk(fnP, nP->aP);
+            }
+            else if( (calleeP = progCallee(nP, fnP->fileIndex)) )
+            {
+                if( usesDevices(calleeP) )
+                {
+                    breakRefuse(nP->loc, "the break handler cannot reach '%s', which uses the library's devices: %s",
+                                calleeP->nameP, calleeP->nameP);
+                }
+                else if( usesHeap(calleeP) )
+                {
+                    breakRefuse(nP->loc, "the break handler cannot reach '%s', which uses the heap: %s",
+                                calleeP->nameP, calleeP->nameP);
+                }
+                else if( usesSignals(calleeP) )
+                {
+                    breakRefuse(nP->loc, "the break handler cannot reach '%s', which uses signals: %s",
+                                calleeP->nameP, calleeP->nameP);
+                }
+                else if( progIsSetjmp(nP) )
+                {
+                    // Its jmp_buf would be the break level's, which no
+                    // longjmp may reach.
+                    breakRefuse(nP->loc, "the break handler cannot reach '%s': %s", "setjmp", "setjmp");
+                }
+                else
+                {
+                    calleeP = breakVersion(calleeP);
+                    addEdge(fnP, calleeP, nP->loc);
+                    gBreakCallLoc = nP->loc;
+                    reach(calleeP);
+                }
+            }
+            walk(fnP, nP->bP);
+            continue;
+        }
+        if( nP->kind == N_CALL )
+        {
+            if( progIsPtrCall(nP) )
+            {
+                pP = treeAlloc(sizeof(PtrCall));
+                pP->typeP = progCallType(nP);
+                pP->loc = nP->loc;
+                pP->loopP = gLoopP;
+                pP->nextP = fnP->ptrCallsP;
+                fnP->ptrCallsP = pP;
+                walk(fnP, nP->aP);
+            }
+            else if( (calleeP = progCallee(nP, fnP->fileIndex)) )
+            {
+                if( !devAny() && !isLibraryFile(fnP->fileIndex) )
+                {
+                    if( nameIn(calleeP->nameP, gOpenNames) )
+                    {
+                        diagWarning(nP->loc, "'%s' with no #pragma device: only the console's own names can open",
+                                    calleeP->nameP);
+                    }
+                    else if( nameIn(calleeP->nameP, gNoFsNames) )
+                    {
+                        diagWarning(nP->loc, "'%s' with no #pragma device: no file system, so it always fails",
+                                    calleeP->nameP);
+                    }
+                }
+                addEdge(fnP, calleeP, nP->loc);
+                reach(calleeP);
+            }
+            // A function named as the call's function is not taken.
+            walk(fnP, nP->bP);
+            continue;
+        }
+        if( (nP->kind == N_IDENT) && progIsStatic(nP->symP) )
+        {
+            reachData(dataOf(nP->symP, fnP->fileIndex, nP->loc), fnP->fileIndex, nP->loc);
+        }
+        else if( (nP->kind == N_IDENT) && (nP->symP->kind == SYM_FUNC) )
+        {
+            takeAddress(nP->symP, fnP->fileIndex, nP->loc);
+        }
+        walk(fnP, nP->aP);
+        walk(fnP, nP->bP);
+        walk(fnP, nP->cP);
+        walk(fnP, nP->dP);
+    }
+}
+
+// Mark a function reached, and everything it calls and names.
+static void reach(FuncInfo *fnP)
+{
+    Node *loopP;
+
+    if( fnP->reachable )
+    {
+        return;
+    }
+    fnP->reachable = 1;
+    if( fnP->defP )
+    {
+        if( gBreakWalk )
+        {
+            if( gBreakDepth >= MAX_PATH_DEPTH )
+            {
+                diagFatal("calls nested too deeply");
+            }
+            gBreakPathPP[gBreakDepth] = fnP;
+            gBreakCallLocs[gBreakDepth] = gBreakCallLoc;
+            gBreakDepth++;
+        }
+        // Its loops are not those of the caller being walked.
+        loopP = gLoopP;
+        gLoopP = NULL;
+        walk(fnP, fnP->defP->aP);
+        gLoopP = loopP;
+        if( gBreakWalk )
+        {
+            gBreakDepth--;
+        }
+    }
+}
+
+// Refuse each cycle a depth-first walk from the break handler finds, naming
+// the path from the handler to the call that closes the cycle.
+// There is one stack, and a break may come while main is using it.
+static void checkBreakCycles(FuncInfo *fnP)
+{
+    CallEdge *eP;
+    char *textP;
+    size_t size;
+    int i;
+
+    if( fnP->checked )
+    {
+        return;
+    }
+    if( gPathDepth >= MAX_PATH_DEPTH )
+    {
+        diagFatal("calls nested too deeply");
+    }
+    fnP->visiting = 1;
+    gPathP[gPathDepth] = fnP;
+    gPathDepth++;
+    // Edges were prepended; walk them as a list, the order is immaterial.
+    for( eP = fnP->callsP; eP; eP = eP->nextP )
+    {
+        if( eP->calleeP->visiting )
+        {
+            size = 16 + strlen(eP->calleeP->nameP);
+            for( i = 0; i < gPathDepth; i++ )
+            {
+                size += strlen(gPathP[i]->nameP) + 4;
+            }
+            textP = treeAlloc(size);
+            for( i = 0; i < gPathDepth; i++ )
+            {
+                strcat(textP, gPathP[i]->nameP);
+                strcat(textP, " -> ");
+            }
+            strcat(textP, eP->calleeP->nameP);
+            diagError(eP->loc, "the break handler cannot reach '%s', which is recursive: %s", eP->calleeP->nameP, textP);
+        }
+        else
+        {
+            checkBreakCycles(eP->calleeP);
+        }
+    }
+    gPathDepth--;
+    fnP->visiting = 0;
+    fnP->checked = 1;
+}
+
+// Find the strongly connected components of the call graph from fnP
+// (Tarjan's search), giving each function its component.
+// One in a component of two or more, or calling itself, is recursive.
+static void findComponent(FuncInfo *fnP)
+{
+    CallEdge *eP;
+    FuncInfo *cP;
+    FuncInfo *memberP;
+    int size;
+    int selfCall;
+
+    gSccVisits++;
+    fnP->sccIndex = gSccVisits;
+    fnP->sccLow = gSccVisits;
+    gSccStackPP[gSccDepth] = fnP;
+    gSccDepth++;
+    fnP->sccOnStack = 1;
+    selfCall = 0;
+    for( eP = fnP->callsP; eP; eP = eP->nextP )
+    {
+        cP = eP->calleeP;
+        if( cP == fnP )
+        {
+            selfCall = 1;
+        }
+        if( !cP->sccIndex )
+        {
+            findComponent(cP);
+            if( cP->sccLow < fnP->sccLow )
+            {
+                fnP->sccLow = cP->sccLow;
+            }
+        }
+        else if( cP->sccOnStack && (cP->sccIndex < fnP->sccLow) )
+        {
+            fnP->sccLow = cP->sccIndex;
+        }
+    }
+    if( fnP->sccLow != fnP->sccIndex )
+    {
+        return;
+    }
+    // fnP roots a component, of it and every function above it on the
+    // stack.
+    gSccCount++;
+    size = 0;
+    do
+    {
+        gSccDepth--;
+        memberP = gSccStackPP[gSccDepth];
+        memberP->sccOnStack = 0;
+        memberP->component = gSccCount;
+        size++;
+    } while( memberP != fnP );
+    if( (size > 1) || selfCall )
+    {
+        for( memberP = gProgram.funcsP; memberP; memberP = memberP->nextP )
+        {
+            if( memberP->component == gSccCount )
+            {
+                memberP->recursive = 1;
+            }
+        }
+    }
+}
+
+// Every reached function's component.
+static void findComponents(void)
+{
+    FuncInfo *fnP;
+
+    gSccStackPP = treeAlloc((gProgram.funcCount + 2) * sizeof(FuncInfo *));
+    for( fnP = gProgram.funcsP; fnP; fnP = fnP->nextP )
+    {
+        if( fnP->reachable && !fnP->sccIndex )
+        {
+            findComponent(fnP);
+        }
+    }
+}
+
+// Nonzero when a call from callerP to calleeP is within a cycle, the two in
+// one component that holds one.
+// The callee may then be active, so its frame is saved around the call.
+int progSameCycle(FuncInfo *callerP, FuncInfo *calleeP)
+{
+    return ( callerP->recursive && (callerP->component == calleeP->component) );
+}
+
+// The write summaries.
+
+int gProgSummaries = 1;
+int gProgSummaryOwnOnly = 0;
+
+// The run-time functions in am1 that write none of the program's words and
+// none of their parameter words, each read in its source.
+// They are console.am1's putchar (through dcs.am1's __dcsput, __dcsrdy and
+// __dcsdrop, and devio.am1's __c1_dcsrst), its console_ functions and
+// __c1_tyocode.
+// Any other run-time function may write any run-time word and any word a
+// pointer reaches.
+static const char *const gRuntimeOwnOnly[] =
+{
+    "putchar", "console_punch", "console_tty", "console_which",
+    "__c1_tyocode", "__c1_dcsrst", NULL
+};
+
+// The functions by their entry labels, for progSummaryOf.
+#define SUM_BUCKETS 1024
+static FuncInfo *gByLabelPP[SUM_BUCKETS];
+static FuncInfo **gByLabelNextPP = NULL;
+static int gByLabelReady = 0;
+
+static unsigned labelHash(const char *textP)
+{
+    unsigned h;
+
+    h = 5381u;
+    while( *textP )
+    {
+        h = (h * 33u) ^ (unsigned char)*textP;
+        textP++;
+    }
+    return ( h % SUM_BUCKETS );
+}
+
+// The function whose entry label is labelP, or NULL.
+static FuncInfo *funcByLabel(const char *labelP)
+{
+    FuncInfo *fnP;
+    unsigned h;
+    int i;
+
+    if( !gByLabelReady )
+    {
+        gByLabelReady = 1;
+        gByLabelNextPP = treeAlloc((size_t)(gProgram.funcCount + 2) * sizeof(FuncInfo *));
+        i = 0;
+        for( fnP = gProgram.funcsP; fnP; fnP = fnP->nextP )
+        {
+            fnP->sumIndex = i;
+            if( fnP->labelP && (i <= gProgram.funcCount) )
+            {
+                h = labelHash(fnP->labelP);
+                gByLabelNextPP[i] = gByLabelPP[h];
+                gByLabelPP[h] = fnP;
+            }
+            i++;
+        }
+    }
+    for( fnP = gByLabelPP[labelHash(labelP)]; fnP; fnP = gByLabelNextPP[fnP->sumIndex] )
+    {
+        if( strcmp(fnP->labelP, labelP) == 0 )
+        {
+            return fnP;
+        }
+    }
+    return NULL;
+}
+
+static void sumClear(WriteSummary *sP)
+{
+    memset(sP, 0, sizeof(WriteSummary));
+}
+
+static int sumHasName(const WriteSummary *sP, const char *baseP)
+{
+    int i;
+
+    for( i = 0; i < sP->nameCount; i++ )
+    {
+        if( strcmp(sP->namesPP[i], baseP) == 0 )
+        {
+            return 1;
+        }
+    }
+    return 0;
+}
+
+static void sumAddName(WriteSummary *sP, const char *baseP)
+{
+    if( sumHasName(sP, baseP) )
+    {
+        return;
+    }
+    if( sP->nameCount >= sP->nameCap )
+    {
+        sP->nameCap = (sP->nameCap * 2) + 8;
+        sP->namesPP = realloc(sP->namesPP, (size_t)sP->nameCap * sizeof(const char *));
+        if( !sP->namesPP )
+        {
+            diagFatal("out of memory");
+        }
+    }
+    sP->namesPP[sP->nameCount] = baseP;
+    sP->nameCount++;
+}
+
+// Nonzero when kept, a list of run-time words, holds baseP.
+static int sumKept(const char *const *keptPP, int count, const char *baseP)
+{
+    int i;
+
+    for( i = 0; i < count; i++ )
+    {
+        if( strcmp(keptPP[i], baseP) == 0 )
+        {
+            return 1;
+        }
+    }
+    return 0;
+}
+
+// Add what fromP may write to toP.
+// When both write run-time words, every run-time word but those both keep
+// is written; when one alone does, every one but those it keeps.
+static void sumUnion(WriteSummary *toP, const WriteSummary *fromP)
+{
+    const char **keptPP;
+    int count;
+    int i;
+
+    toP->all |= fromP->all;
+    toP->pointer |= fromP->pointer;
+    if( fromP->runtimeAll )
+    {
+        if( !toP->runtimeAll )
+        {
+            toP->runtimeAll = 1;
+            toP->keptPP = fromP->keptPP;
+            toP->keptCount = fromP->keptCount;
+        }
+        else
+        {
+            keptPP = treeAlloc((size_t)(toP->keptCount + 1) * sizeof(const char *));
+            count = 0;
+            for( i = 0; i < toP->keptCount; i++ )
+            {
+                if( sumKept(fromP->keptPP, fromP->keptCount, toP->keptPP[i]) )
+                {
+                    keptPP[count++] = toP->keptPP[i];
+                }
+            }
+            toP->keptPP = keptPP;
+            toP->keptCount = count;
+        }
+    }
+    for( i = 0; i < fromP->nameCount; i++ )
+    {
+        sumAddName(toP, fromP->namesPP[i]);
+    }
+}
+
+// Nonzero when the word baseP names the frame of function fn, F<fn>
+// followed by its part, a lower-case letter (r, p, a, t, z, ...).
+static int frameOf(const char *baseP, int fn)
+{
+    char text[32];
+    size_t len;
+
+    snprintf(text, sizeof(text), "F%d", fn);
+    len = strlen(text);
+    return ( (strncmp(baseP, text, len) == 0) && (baseP[len] >= 'a') && (baseP[len] <= 'z') );
+}
+
+// Nonzero when the summary may write the word whose base is baseP, a
+// run-time word when runtime is set.
+// A name "F<n>*" stands for every word of frame n (a pop's restore).
+// The caller applies the claim pointer, to the words a pointer may reach.
+int progSummaryWrites(const WriteSummary *sP, const char *baseP, int runtime)
+{
+    const char *starP;
+    int i;
+    int n;
+
+    if( sP->all )
+    {
+        return 1;
+    }
+    if( runtime && sP->runtimeAll && !sumKept(sP->keptPP, sP->keptCount, baseP) )
+    {
+        return 1;
+    }
+    for( i = 0; i < sP->nameCount; i++ )
+    {
+        if( strcmp(sP->namesPP[i], baseP) == 0 )
+        {
+            return 1;
+        }
+        starP = strchr(sP->namesPP[i], '*');
+        if( starP && (sscanf(sP->namesPP[i], "F%d*", &n) == 1) && frameOf(baseP, n) )
+        {
+            return 1;
+        }
+    }
+    return 0;
+}
+
+// Set the summary of a run-time function in am1.
+// For one gRuntimeOwnOnly lists it is the function's words, its parameters
+// kept; for any other, every run-time word and every word a pointer reaches.
+static void runtimeSummary(FuncInfo *fnP)
+{
+    WriteSummary *sP;
+    int k;
+
+    sP = &fnP->summary;
+    sumClear(sP);
+    sP->runtimeAll = 1;
+    sP->ready = 1;
+    for( k = 0; gRuntimeOwnOnly[k]; k++ )
+    {
+        if( strcmp(gRuntimeOwnOnly[k], fnP->nameP) == 0 )
+        {
+            break;
+        }
+    }
+    if( !gRuntimeOwnOnly[k] )
+    {
+        sP->pointer = 1;
+        return;
+    }
+    sP->keptPP = treeAlloc((size_t)(fnP->paramCount + 1) * sizeof(const char *));
+    for( k = 1; k <= fnP->paramCount; k++ )
+    {
+        sP->keptPP[sP->keptCount++] = layoutParam(fnP, k);
+    }
+}
+
+// Forget every summary before a generation's passes, so none is used before
+// its function's code is final; a run-time function's is set again.
+void progSummariesReset(void)
+{
+    FuncInfo *fnP;
+
+    memset(gByLabelPP, 0, sizeof(gByLabelPP));
+    gByLabelReady = 0;
+    for( fnP = gProgram.funcsP; fnP; fnP = fnP->nextP )
+    {
+        if( fnP->runtimeFileP && !fnP->defP )
+        {
+            runtimeSummary(fnP);
+        }
+        else
+        {
+            sumClear(&fnP->summary);
+            sumClear(&fnP->ownWrites);
+        }
+    }
+}
+
+// Add what a call of the am1 run-time routine baseP, one with no C name,
+// writes, for the byte loader __ldb its words, for any other every run-time
+// word and every word a pointer reaches.
+// The stack's routines are left to the caller to model.
+static void routineWrites(WriteSummary *sP, const char *baseP)
+{
+    sP->runtimeAll = 1;
+    sP->keptCount = 0;
+    if( strcmp(baseP, "__ldb") != 0 )
+    {
+        sP->pointer = 1;
+    }
+}
+
+// The next instruction after iP that is not a comment or a label.
+static Insn *nextWord(Insn *iP)
+{
+    for( iP = iP->nextP; iP; iP = iP->nextP )
+    {
+        if( !iP->commentP && iP->opP && !iP->deleted )
+        {
+            return iP;
+        }
+    }
+    return NULL;
+}
+
+// Record what fnP's final code itself writes, leaving its calls of C and
+// run-time functions, through a pointer too, to their summaries.
+void progSummaryOwn(FuncInfo *fnP)
+{
+    WriteSummary *sP;
+    Insn *iP;
+    Insn *dataP;
+    const Operand *oP;
+    const FrameSlot *wP;
+    const FrameSlot *xP;
+    char *starP;
+    int count;
+    int i;
+    int j;
+
+    sP = &fnP->ownWrites;
+    sumClear(sP);
+    if( fnP->ovlP )
+    {
+        // The overlay manager's words, at every call of it.
+        sP->runtimeAll = 1;
+    }
+    for( iP = fnP->codeP; iP; iP = iP->nextP )
+    {
+        if( iP->commentP || !iP->opP || iP->deleted || (iP->opP[0] == '\0') )
+        {
+            continue;
+        }
+        oP = iP->operandP;
+        if( iP->raw || !iP->infoP || (oP && (oP->kind == OPND_OPAQUE)) || (iP->infoP->writes & LOC_ALL) )
+        {
+            sP->all = 1;
+            continue;
+        }
+        if( (iP->infoP->flags & OPF_CALL) || (iP->flags & INSN_TAIL) )
+        {
+            if( (iP->infoP->flags & OPF_INDIRECT) || (oP && oP->indirect) )
+            {
+                continue;
+            }
+            if( !oP || !oP->baseP )
+            {
+                // %%ovcall writes the manager's words; its callee is an
+                // edge.
+                sP->runtimeAll = 1;
+                continue;
+            }
+            if( oP->kind == OPND_ENTRY )
+            {
+                if( !funcByLabel(oP->baseP) )
+                {
+                    sP->all = 1;
+                }
+                continue;
+            }
+            if( (strcmp(oP->baseP, "__push") == 0) )
+            {
+                continue;
+            }
+            if( (strcmp(oP->baseP, "__pop") == 0) || (strcmp(oP->baseP, "__popx") == 0) )
+            {
+                // It restores the frame its first data word names (__popx's
+                // count comes first).
+                dataP = nextWord(iP);
+                if( dataP && (strcmp(oP->baseP, "__popx") == 0) )
+                {
+                    dataP = nextWord(dataP);
+                }
+                if( !dataP || (dataP->opP[0] != '\0') || !dataP->operandP || (dataP->operandP->fn < 0) )
+                {
+                    sP->all = 1;
+                    continue;
+                }
+                starP = treeAlloc(32);
+                snprintf(starP, 32, "F%d*", dataP->operandP->fn);
+                sumAddName(sP, starP);
+                continue;
+            }
+            routineWrites(sP, oP->baseP);
+            continue;
+        }
+        if( !(iP->infoP->writes & LOC_MEM) || !oP )
+        {
+            continue;
+        }
+        if( !(iP->infoP->flags & OPF_INDIRECT) && oP->indirect )
+        {
+            sP->pointer = 1;
+            continue;
+        }
+        if( (oP->kind == OPND_FRAME) || (oP->kind == OPND_STATIC) || (oP->kind == OPND_RUNTIME) )
+        {
+            if( oP->baseP )
+            {
+                sumAddName(sP, oP->baseP);
+            }
+            else
+            {
+                sP->all = 1;
+            }
+        }
+        else if( oP->kind == OPND_ABS )
+        {
+            sP->pointer = 1;
+        }
+        else
+        {
+            sP->all = 1;
+        }
+    }
+    // A word of fnP's frame written stands for every word sharing its slot
+    // (frames.c), so a parameter a dead automatic shares is written too.
+    if( fnP->frameSlots > 0 )
+    {
+        count = sP->nameCount;
+        for( i = 0; i < count; i++ )
+        {
+            if( !frameOf(sP->namesPP[i], fnP->number) )
+            {
+                continue;
+            }
+            for( j = 0; j < fnP->slotCount; j++ )
+            {
+                wP = &fnP->slotsP[j];
+                if( strcmp(wP->labelP, sP->namesPP[i]) != 0 )
+                {
+                    continue;
+                }
+                for( xP = fnP->slotsP; xP < fnP->slotsP + fnP->slotCount; xP++ )
+                {
+                    if( (xP->slot < wP->slot + wP->width) && (wP->slot < xP->slot + xP->width) )
+                    {
+                        sumAddName(sP, xP->labelP);
+                    }
+                }
+            }
+        }
+    }
+}
+
+// Give the count members of a component in membersPP one summary, what
+// each member's code writes and what every call out of the component may
+// write.
+// A call within the cycle is never narrowed by it, since progSummaryOf
+// finds it not ready while the members' passes run.
+void progSummaryJoin(FuncInfo **membersPP, int count)
+{
+    WriteSummary sum;
+    CallEdge *eP;
+    FuncInfo *calleeP;
+    int m;
+    int k;
+
+    sumClear(&sum);
+    for( m = 0; m < count; m++ )
+    {
+        sumUnion(&sum, &membersPP[m]->ownWrites);
+    }
+    for( m = 0; (m < count) && !gProgSummaryOwnOnly; m++ )
+    {
+        for( eP = membersPP[m]->callsP; eP; eP = eP->nextP )
+        {
+            calleeP = eP->calleeP;
+            for( k = 0; (k < count) && (membersPP[k] != calleeP); k++ )
+            {
+            }
+            if( k < count )
+            {
+                continue;
+            }
+            if( !calleeP->summary.ready )
+            {
+                // Not made, so the order did not put this callee first.
+                diagFatal("internal error: no write summary for '%s', called by '%s'", calleeP->nameP, membersPP[m]->nameP);
+            }
+            sumUnion(&sum, &calleeP->summary);
+        }
+    }
+    sum.ready = 1;
+    for( m = 0; m < count; m++ )
+    {
+        membersPP[m]->summary = sum;
+    }
+}
+
+// The summary of the function or run-time function whose entry label is
+// labelP, when it is made; NULL when there is none to narrow a call by.
+const WriteSummary *progSummaryOf(const char *labelP)
+{
+    FuncInfo *fnP;
+
+    fnP = funcByLabel(labelP);
+    if( !fnP || !fnP->summary.ready )
+    {
+        return NULL;
+    }
+    return &fnP->summary;
+}
+
+static int nameOrder(const void *aP, const void *bP)
+{
+    return strcmp(*(const char *const *)aP, *(const char *const *)bP);
+}
+
+// Write -dump-ir's summary lines, one a function in the list's order,
+// saying what a call of it may write.
+void progSummaryDumpWrite(FILE *outP)
+{
+    FuncInfo *fnP;
+    const WriteSummary *sP;
+    const char **namesPP;
+    int i;
+
+    for( fnP = gProgram.funcsP; fnP; fnP = fnP->nextP )
+    {
+        if( !fnP->reachable || !fnP->defP || !fnP->summary.ready )
+        {
+            continue;
+        }
+        sP = &fnP->summary;
+        fprintf(outP, "summary %s:", fnP->labelP);
+        if( sP->all )
+        {
+            fprintf(outP, " all\n");
+            continue;
+        }
+        if( sP->pointer )
+        {
+            fprintf(outP, " pointer");
+        }
+        if( sP->runtimeAll )
+        {
+            fprintf(outP, " run-time");
+            if( sP->keptCount > 0 )
+            {
+                namesPP = treeAlloc((size_t)sP->keptCount * sizeof(const char *));
+                memcpy(namesPP, sP->keptPP, (size_t)sP->keptCount * sizeof(const char *));
+                qsort(namesPP, (size_t)sP->keptCount, sizeof(const char *), nameOrder);
+                fprintf(outP, " but");
+                for( i = 0; i < sP->keptCount; i++ )
+                {
+                    fprintf(outP, " %s", namesPP[i]);
+                }
+                fprintf(outP, " ;");
+            }
+        }
+        if( sP->nameCount > 0 )
+        {
+            namesPP = treeAlloc((size_t)sP->nameCount * sizeof(const char *));
+            memcpy(namesPP, sP->namesPP, (size_t)sP->nameCount * sizeof(const char *));
+            qsort(namesPP, (size_t)sP->nameCount, sizeof(const char *), nameOrder);
+            for( i = 0; i < sP->nameCount; i++ )
+            {
+                fprintf(outP, " %s", namesPP[i]);
+            }
+        }
+        if( !sP->pointer && !sP->runtimeAll && (sP->nameCount == 0) )
+        {
+            fprintf(outP, " none");
+        }
+        fprintf(outP, "\n");
+    }
+}
+
+// The constant parameters and results.
+//
+// gen.c notes each direct call of a function and what it stores in each
+// parameter as it generates the callers, all before any function's passes
+// run.
+// The passes then run callees first, so a callee is optimized knowing a
+// parameter every call stores one constant's bits in.
+// Its callers, optimized after it, know which parameter words it never
+// reads (their stores then die) and the bits it leaves in AC at every
+// return.
+// These are bits, never values, so a -0 stays -0.
+
+int gProgConstParamAny = 0;
+
+// The functions by their frame numbers, for progWordUnread.
+static FuncInfo **gByNumberPP = NULL;
+static int gByNumberCount = 0;
+
+// Forget the calls seen, before gen.c generates the functions (again, for
+// several banks).
+void progCallsReset(void)
+{
+    FuncInfo *fnP;
+
+    gByNumberPP = NULL;
+    gByNumberCount = 0;
+    for( fnP = gProgram.funcsP; fnP; fnP = fnP->nextP )
+    {
+        fnP->callSites = 0;
+        fnP->paramSeenP = NULL;
+        fnP->resultKnown = 0;
+        fnP->resultBits = 0;
+    }
+}
+
+void progNoteCall(FuncInfo *calleeP)
+{
+    calleeP->callSites++;
+}
+
+// Note that a direct call stores in parameter k (from 1) a one-word
+// constant's bits, when isConst is set, or anything else.
+void progNoteArg(FuncInfo *calleeP, int k, int isConst, unsigned long bits)
+{
+    ParamSeen *pP;
+
+    if( (k < 1) || (k > calleeP->paramCount) )
+    {
+        return;
+    }
+    if( !calleeP->paramSeenP )
+    {
+        calleeP->paramSeenP = treeAlloc((size_t)(calleeP->paramCount + 1) * sizeof(ParamSeen));
+        memset(calleeP->paramSeenP, 0, (size_t)(calleeP->paramCount + 1) * sizeof(ParamSeen));
+    }
+    pP = &calleeP->paramSeenP[k];
+    pP->sites++;
+    bits &= 0777777UL;
+    if( !isConst )
+    {
+        pP->varies = 1;
+    }
+    else if( !pP->constSeen )
+    {
+        pP->constSeen = 1;
+        pP->bits = bits;
+    }
+    else if( pP->bits != bits )
+    {
+        pP->varies = 1;
+    }
+}
+
+// Nonzero when the calls of fnP gen.c generated are all the calls it has.
+// It is not reached through a pointer, the overlay manager, a cycle's push
+// and pop, the run-time (main, the break handler) or variable arguments.
+static int callsAllSeen(const FuncInfo *fnP)
+{
+    if( !gProgSummaries || (gGenOpt == OPT_O0) || !fnP->defP || fnP->runtimeFileP )
+    {
+        return 0;
+    }
+    if( fnP->addrTaken || fnP->recursive || fnP->ovlP || (fnP == gProgram.handlerP) || (strcmp(fnP->nameP, "main") == 0) )
+    {
+        return 0;
+    }
+    return ( !fnP->defP->typeP->isVariadic && (fnP->callSites > 0) );
+}
+
+// Before fnP's passes, mark the parameters every call stores one constant
+// in.
+// Under -fcontrol-const-param-any, a fault made on purpose to test c1, one
+// call's constant is enough.
+void progConstDecide(FuncInfo *fnP)
+{
+    ParamSeen *pP;
+    int k;
+
+    for( k = 1; fnP->paramSeenP && (k <= fnP->paramCount); k++ )
+    {
+        pP = &fnP->paramSeenP[k];
+        pP->known = 0;
+        pP->unread = 0;
+        if( !callsAllSeen(fnP) || !pP->constSeen )
+        {
+            continue;
+        }
+        if( gProgConstParamAny || (!pP->varies && (pP->sites == fnP->callSites)) )
+        {
+            pP->known = 1;
+        }
+    }
+}
+
+// Nonzero when parameter k of the function labeled labelP is known from
+// its entry, its bits then in *bitsP.
+int progParamBits(const char *labelP, int k, unsigned long *bitsP)
+{
+    FuncInfo *fnP;
+
+    fnP = funcByLabel(labelP);
+    if( !fnP || !fnP->paramSeenP || (k < 1) || (k > fnP->paramCount) || !fnP->paramSeenP[k].known )
+    {
+        return 0;
+    }
+    *bitsP = fnP->paramSeenP[k].bits;
+    return 1;
+}
+
+// Nonzero when an operand's text names the word nameP, the name not part
+// of a longer one (F3p1 in F3p12).
+static int textNames(const char *textP, const char *nameP)
+{
+    const char *atP;
+    size_t len;
+
+    len = strlen(nameP);
+    for( atP = strstr(textP, nameP); atP; atP = strstr(atP + 1, nameP) )
+    {
+        if( ((atP == textP) || (!isalnum((unsigned char)atP[-1]) && (atP[-1] != '_')))
+            && !isalnum((unsigned char)atP[len]) && (atP[len] != '_') )
+        {
+            return 1;
+        }
+    }
+    return 0;
+}
+
+// After fnP's passes, mark the known parameters its code never names, and
+// the bits AC holds at every return when one constant load comes before
+// each, in its block, with no write of AC or skip between.
+void progConstDone(FuncInfo *fnP)
+{
+    ParamSeen *pP;
+    const Operand *oP;
+    Insn *iP;
+    const char *nameP;
+    int anyText;
+    int known;
+    int prevSkips;
+    int returns;
+    int same;
+    unsigned long bits;
+    unsigned long first;
+    long count;
+    int k;
+
+    fnP->resultKnown = 0;
+    if( !gProgSummaries || (gGenOpt == OPT_O0) || !fnP->defP || fnP->recursive || fnP->ovlP )
+    {
+        return;
+    }
+    // Counted here, the passes having set the function's counts.
+    count = 0;
+    for( k = 1; fnP->paramSeenP && (k <= fnP->paramCount); k++ )
+    {
+        count += fnP->paramSeenP[k].known;
+    }
+    optCountsSet(fnP->labelP, OPT_CONST_PARAM, count);
+    // An __asm line or an opaque operand may name any parameter.
+    anyText = 0;
+    for( iP = fnP->codeP; iP; iP = iP->nextP )
+    {
+        if( !iP->deleted && (iP->raw || (iP->operandP && (iP->operandP->kind == OPND_OPAQUE))) )
+        {
+            anyText = 1;
+        }
+    }
+    for( k = 1; fnP->paramSeenP && (k <= fnP->paramCount); k++ )
+    {
+        pP = &fnP->paramSeenP[k];
+        if( !pP->known || anyText )
+        {
+            continue;
+        }
+        nameP = layoutParamWord(fnP, k);
+        pP->unread = 1;
+        for( iP = fnP->codeP; iP && pP->unread; iP = iP->nextP )
+        {
+            if( !iP->deleted && iP->argP && textNames(iP->argP, nameP) )
+            {
+                pP->unread = 0;
+            }
+        }
+    }
+    // The result; a label joins paths, so it forgets AC.
+    known = 0;
+    bits = 0;
+    first = 0;
+    returns = 0;
+    same = 1;
+    prevSkips = 0;
+    for( iP = fnP->codeP; iP && same; iP = iP->nextP )
+    {
+        if( iP->deleted || iP->commentP )
+        {
+            continue;
+        }
+        if( iP->labelP )
+        {
+            known = 0;
+        }
+        if( !iP->opP || iP->raw || !iP->infoP )
+        {
+            known = ( known && !iP->raw );
+            prevSkips = 0;
+            continue;
+        }
+        oP = iP->operandP;
+        if( (iP->infoP->flags & OPF_JUMP) && oP && ((iP->infoP->flags & OPF_INDIRECT) || oP->indirect) && (oP->kind == OPND_FRAME) && (oP->fn == fnP->number) && (oP->part == 'r') )
+        {
+            if( !known || prevSkips )
+            {
+                same = 0;
+            }
+            else if( (returns++ == 0) )
+            {
+                first = bits;
+            }
+            else if( first != bits )
+            {
+                same = 0;
+            }
+        }
+        else if( iP->flags & INSN_TAIL )
+        {
+            same = 0;
+        }
+        else if( iP->infoP->writes & (LOC_AC | LOC_ALL) )
+        {
+            known = 0;
+            if( !prevSkips && (strcmp(iP->infoP->nameP, "cla") == 0) )
+            {
+                known = 1;
+                bits = 0;
+            }
+            else if( !prevSkips && oP && (strcmp(iP->infoP->nameP, "law") == 0) && (oP->kind == OPND_IMM) )
+            {
+                known = 1;
+                bits = ( oP->bits & 0777777UL );
+            }
+            else if( !prevSkips && oP && (strcmp(iP->infoP->nameP, "lac") == 0) && (oP->kind == OPND_CONST) && !oP->indirect )
+            {
+                known = 1;
+                bits = ( oP->bits & 0777777UL );
+            }
+        }
+        prevSkips = ( (iP->infoP->flags & OPF_SKIP) != 0 );
+    }
+    if( same && (returns > 0) )
+    {
+        fnP->resultKnown = 1;
+        fnP->resultBits = first;
+    }
+}
+
+// Nonzero when every return of the function labeled labelP leaves one
+// constant's bits in AC, the bits then in *bitsP.
+int progResultBits(const char *labelP, unsigned long *bitsP)
+{
+    FuncInfo *fnP;
+
+    fnP = funcByLabel(labelP);
+    if( !fnP || !fnP->resultKnown )
+    {
+        return 0;
+    }
+    *bitsP = fnP->resultBits;
+    return 1;
+}
+
+// Nonzero when baseP is a parameter word F<n>p<k> whose function is known
+// to hold a constant in it from its entry and never names it.
+// No code reads the word, so a caller's store of it is dead.
+int progWordUnread(const char *baseP)
+{
+    FuncInfo *fnP;
+    const char *cP;
+    int number;
+    int k;
+
+    if( !gProgSummaries || (gGenOpt == OPT_O0) || (baseP[0] != 'F') || !isdigit((unsigned char)baseP[1]) )
+    {
+        return 0;
+    }
+    number = 0;
+    for( cP = baseP + 1; isdigit((unsigned char)*cP); cP++ )
+    {
+        number = (number * 10) + (*cP - '0');
+    }
+    if( (*cP != 'p') || !isdigit((unsigned char)cP[1]) )
+    {
+        return 0;
+    }
+    k = 0;
+    for( cP++; isdigit((unsigned char)*cP); cP++ )
+    {
+        k = (k * 10) + (*cP - '0');
+    }
+    // The label may carry the parameter's C name.
+    if( !layoutNameTail(cP) )
+    {
+        return 0;
+    }
+    if( !gByNumberPP )
+    {
+        gByNumberCount = gProgram.funcCount + 2;
+        gByNumberPP = treeAlloc((size_t)gByNumberCount * sizeof(FuncInfo *));
+        memset(gByNumberPP, 0, (size_t)gByNumberCount * sizeof(FuncInfo *));
+        for( fnP = gProgram.funcsP; fnP; fnP = fnP->nextP )
+        {
+            if( fnP->defP && (fnP->number >= 0) && (fnP->number < gByNumberCount) )
+            {
+                gByNumberPP[fnP->number] = fnP;
+            }
+        }
+    }
+    if( (number >= gByNumberCount) || !(fnP = gByNumberPP[number]) )
+    {
+        return 0;
+    }
+    return ( fnP->paramSeenP && (k >= 1) && (k <= fnP->paramCount) && fnP->paramSeenP[k].unread );
+}
+
+// The frame variable, an automatic or a parameter, an lvalue names through
+// its members, or NULL.
+static Symbol *frameVar(Node *nP)
+{
+    while( nP->kind == N_MEMBER )
+    {
+        nP = nP->aP;
+    }
+    if( nP->kind == N_COMPLIT )
+    {
+        // Its unnamed object, a block of the frame in a function.
+        nP = nP->bP;
+    }
+    if( (nP->kind != N_IDENT) || !nP->symP || (nP->symP->kind != SYM_VAR) || progIsStatic(nP->symP)
+        || (nP->symP->storage == SC_STATIC) )
+    {
+        return NULL;
+    }
+    return nP->symP;
+}
+
+// A fault made on purpose to test c1.
+// No variable moves to an activation block, so the active calls of a
+// recursive function share the frame word of one whose address is taken.
+int gProgSharedActivation = 0;
+
+// The variables of the recursive function being walked that move to its
+// activation block, in the order met.
+static Symbol **gMovedPP = NULL;
+static int gMovedCount = 0;
+static int gMovedCap = 0;
+
+// Move symP, once, to fnP's activation block, its words following those
+// already there.
+static void moveToBlock(FuncInfo *fnP, Symbol *symP)
+{
+    if( symP->blockWord > 0 )
+    {
+        return;
+    }
+    if( gMovedCount >= gMovedCap )
+    {
+        gMovedCap = (gMovedCap * 2) + 8;
+        gMovedPP = realloc(gMovedPP, (gMovedCap * sizeof(Symbol *)));
+        if( !gMovedPP )
+        {
+            diagFatal("out of memory");
+        }
+    }
+    gMovedPP[gMovedCount] = symP;
+    gMovedCount++;
+    symP->blockWord = fnP->blockWords + 1;
+    fnP->blockWords += layoutWords(symP->typeP);
+}
+
+// Nonzero for an array's decay to a pointer.
+static int isDecay(Node *nP)
+{
+    return ( ((nP->kind == N_CONV) || (nP->kind == N_CAST)) && (nP->op == CV_DECAY) );
+}
+
+// The array a subscript in place reads, a[i] (*(a + i) with a decaying,
+// either way round), or NULL when nP is not one.
+static Node *subscriptArray(Node *nP)
+{
+    Node *sumP;
+
+    if( (nP->kind != N_DEREF) || !(sumP = nP->aP) )
+    {
+        return NULL;
+    }
+    if( isDecay(sumP) )
+    {
+        return sumP->aP;
+    }
+    if( ((sumP->kind == N_ADD) || (sumP->kind == N_SUB)) && sumP->aP && sumP->bP )
+    {
+        if( isDecay(sumP->aP) )
+        {
+            return sumP->aP->aP;
+        }
+        if( isDecay(sumP->bP) )
+        {
+            return sumP->bP->aP;
+        }
+    }
+    return NULL;
+}
+
+// The frame variable whose address the operand of a & or a decay gives,
+// through its members and its subscripts in place (&a[i], &s.v[2].m, a row
+// a[i] decaying) down to an automatic, a parameter or a compound literal's
+// object; NULL for anything else.
+static Symbol *addressedVar(Node *nP)
+{
+    Node *arrayP;
+
+    for( ;; )
+    {
+        if( nP->kind == N_MEMBER )
+        {
+            nP = nP->aP;
+        }
+        else if( (arrayP = subscriptArray(nP)) )
+        {
+            nP = arrayP;
+        }
+        else
+        {
+            return frameVar(nP);
+        }
+    }
+}
+
+// Walk a subtree of recursive fnP for the address of one of its frame
+// variables, which moves it to its activation block.
+// The address is &x, or an array decaying to a pointer anywhere but in its
+// subscript, a[i], which is a word read in place.
+static void walkAddresses(FuncInfo *fnP, Node *nP)
+{
+    Node *arrayP;
+    Symbol *symP;
+
+    for( ; nP; nP = nP->nextP )
+    {
+        if( (arrayP = subscriptArray(nP)) )
+        {
+            // The array's subtree and the index, not the decay.
+            if( isDecay(nP->aP) )
+            {
+                walkAddresses(fnP, arrayP);
+            }
+            else
+            {
+                walkAddresses(fnP, isDecay(nP->aP->aP)?nP->aP->aP->aP:nP->aP->aP);
+                walkAddresses(fnP, isDecay(nP->aP->bP)?nP->aP->bP->aP:nP->aP->bP);
+            }
+            continue;
+        }
+        if( ((nP->kind == N_ADDR) || isDecay(nP)) && nP->aP && (symP = addressedVar(nP->aP)) )
+        {
+            moveToBlock(fnP, symP);
+        }
+        walkAddresses(fnP, nP->aP);
+        walkAddresses(fnP, nP->bP);
+        walkAddresses(fnP, nP->cP);
+        walkAddresses(fnP, nP->dP);
+    }
+}
+
+// The object of moved variable symP in fnP's activation block, as an
+// lvalue of typeP, *(T *)(base + k), the base an int * and so a word
+// address.
+Node *progBlockRef(FuncInfo *fnP, Symbol *symP, Type *typeP, SrcLoc loc)
+{
+    Node *baseP;
+    Node *sumP;
+    Node *convP;
+    Node *oneP;
+    Node *nP;
+    Type *pointerP;
+    Type *plainP;
+
+    baseP = treeNew(N_IDENT, loc);
+    baseP->symP = fnP->blockBaseP;
+    baseP->typeP = fnP->blockBaseP->typeP;
+    baseP->isLvalue = 1;
+    sumP = baseP;
+    if( symP->blockWord > 1 )
+    {
+        sumP = treeNew(N_ADD, loc);
+        sumP->aP = baseP;
+        sumP->bP = treeConst(loc, typeBasic(TY_INT), (TaBits)(symP->blockWord - 1));
+        sumP->typeP = baseP->typeP;
+    }
+    pointerP = typePointer(typeP);
+    convP = treeNew(N_CONV, loc);
+    convP->op = ( typeIsByteAddressed(pointerP)?CV_WORD2BYTE:CV_PTR );
+    convP->typeP = pointerP;
+    convP->aP = sumP;
+    // A T reached by byte address has the word's byte address, and a lone
+    // char or _Bool, which holds its value in its word's low half, the one
+    // after it.
+    plainP = typeUnqualified(typeP);
+    if( (plainP->kind != TY_ARRAY) && typeIsByte(plainP) )
+    {
+        oneP = treeNew(N_ADD, loc);
+        oneP->aP = convP;
+        oneP->bP = treeConst(loc, typeBasic(TY_INT), 1);
+        oneP->typeP = pointerP;
+        convP = oneP;
+    }
+    nP = treeNew(N_DEREF, loc);
+    nP->aP = convP;
+    nP->typeP = typeP;
+    nP->isLvalue = 1;
+    return nP;
+}
+
+// Rewrite each use of a variable of fnP moved to its block as its object
+// there; an __asm naming one is refused, since it has no am1 symbol.
+static void rewriteMoved(FuncInfo *fnP, Node *nP)
+{
+    Node *refP;
+    Node *iP;
+
+    for( ; nP; nP = nP->nextP )
+    {
+        if( nP->kind == N_ASM )
+        {
+            for( iP = nP->aP; iP; iP = iP->nextP )
+            {
+                if( (iP->kind == N_IDENT) && iP->symP && (iP->symP->blockWord > 0) )
+                {
+                    diagError(nP->loc, "__asm cannot name '%s': its address is taken in recursive '%s', so each call has its own",
+                              iP->symP->nameP, fnP->nameP);
+                }
+            }
+            continue;
+        }
+        if( (nP->kind == N_IDENT) && nP->symP && (nP->symP->kind == SYM_VAR) && (nP->symP->blockWord > 0) )
+        {
+            refP = progBlockRef(fnP, nP->symP, nP->typeP, nP->loc);
+            nP->kind = N_DEREF;
+            nP->aP = refP->aP;
+            nP->symP = NULL;
+            nP->isLvalue = 1;
+            continue;
+        }
+        rewriteMoved(fnP, nP->aP);
+        rewriteMoved(fnP, nP->bP);
+        rewriteMoved(fnP, nP->cP);
+        rewriteMoved(fnP, nP->dP);
+    }
+}
+
+// The statement copying moved parameter symP of fnP, which its caller
+// stores in its parameter word, into its object in the block.
+static Node *paramCopy(FuncInfo *fnP, Symbol *symP, SrcLoc loc)
+{
+    Type *typeP;
+    Node *identP;
+    Node *assignP;
+    Node *stmtP;
+
+    typeP = typeUnqualified(symP->typeP);
+    identP = treeNew(N_IDENT, loc);
+    identP->symP = symP;
+    identP->typeP = typeP;
+    identP->isLvalue = 1;
+    assignP = treeNew(N_ASSIGN, loc);
+    assignP->typeP = typeP;
+    assignP->aP = progBlockRef(fnP, symP, typeP, loc);
+    assignP->bP = identP;
+    stmtP = treeNew(N_EXPRSTMT, loc);
+    stmtP->aP = assignP;
+    return stmtP;
+}
+
+// Move each recursive function's variables whose address is taken to an
+// activation block on the recursion stack, reserved at each entry.
+// A moved parameter is copied there first.
+//
+// Every active call of the function shares its frame's words, so a pointer
+// an outer call hands down would name the inner call's word, and the inner
+// call's write through it would be undone when the outer call's frame is
+// restored.
+// The moved variables' uses are rewritten through the block's base, a
+// hidden automatic.
+// A static or global is not in the frame and stays.
+static void moveFrameAddresses(void)
+{
+    FuncInfo *fnP;
+    Node *bodyP;
+    Node *firstP;
+    Node *lastP;
+    Node *stmtP;
+    Symbol *baseP;
+    int i;
+
+    if( gProgSharedActivation )
+    {
+        return;
+    }
+    for( fnP = gProgram.funcsP; fnP; fnP = fnP->nextP )
+    {
+        if( !fnP->recursive || !fnP->defP || fnP->atBreak || fnP->blockBaseP )
+        {
+            continue;
+        }
+        gMovedCount = 0;
+        walkAddresses(fnP, fnP->defP->aP);
+        if( fnP->blockWords == 0 )
+        {
+            continue;
+        }
+        baseP = symNew("__block", SYM_VAR, typePointer(typeBasic(TY_INT)), fnP->defP->loc);
+        baseP->storage = SC_AUTO;
+        baseP->scopeLevel = 1;
+        baseP->used = 1;
+        fnP->blockBaseP = baseP;
+        bodyP = fnP->defP->aP;
+        rewriteMoved(fnP, bodyP);
+        firstP = NULL;
+        lastP = NULL;
+        for( i = 0; i < gMovedCount; i++ )
+        {
+            if( !gMovedPP[i]->isParam )
+            {
+                continue;
+            }
+            stmtP = paramCopy(fnP, gMovedPP[i], fnP->defP->loc);
+            if( lastP )
+            {
+                lastP->nextP = stmtP;
+            }
+            else
+            {
+                firstP = stmtP;
+            }
+            lastP = stmtP;
+        }
+        if( firstP )
+        {
+            lastP->nextP = bodyP->aP;
+            bodyP->aP = firstP;
+        }
+    }
+}
+
+// Each call through a pointer becomes an edge to every function it may
+// reach, once the whole program has been walked and every address taken is
+// known; those functions are already reached.
+static void ptrEdges(void)
+{
+    FuncInfo *fnP;
+    FuncInfo *targetP;
+    PtrCall *pP;
+
+    for( fnP = gProgram.funcsP; fnP; fnP = fnP->nextP )
+    {
+        if( !fnP->reachable )
+        {
+            continue;
+        }
+        for( pP = fnP->ptrCallsP; pP; pP = pP->nextP )
+        {
+            for( targetP = gProgram.funcsP; targetP; targetP = targetP->nextP )
+            {
+                if( progPtrTarget(targetP, pP->typeP) )
+                {
+                    gLoopP = pP->loopP;
+                    addEdge(fnP, targetP, pP->loc);
+                    gLoopP = NULL;
+                }
+            }
+        }
+    }
+}
+
+// Nonzero when c may be part of a C name.
+static int nameChar(int c)
+{
+    return ( ((c >= 'a') && (c <= 'z')) || ((c >= 'A') && (c <= 'Z')) || ((c >= '0') && (c <= '9')) || (c == '_') );
+}
+
+// textP past its blanks.
+static const char *skipSpace(const char *textP)
+{
+    while( (*textP == ' ') || (*textP == '\t') )
+    {
+        textP++;
+    }
+    return textP;
+}
+
+// Find the function #pragma interrupt names, an external function of that
+// name, else a static one in the pragma's file, check its type, and walk
+// from it at break level; it stays in the root.
+static void linkHandler(void)
+{
+    FuncInfo *fnP;
+    FuncInfo *foundP;
+    Type *typeP;
+
+    foundP = NULL;
+    for( fnP = gProgram.funcsP; fnP; fnP = fnP->nextP )
+    {
+        if( !fnP->defP || isLibraryFile(fnP->fileIndex) || (strcmp(fnP->nameP, gHandlerNameP) != 0) )
+        {
+            continue;
+        }
+        if( (strncmp(fnP->labelP, "c_", 2) == 0)
+            || (!foundP && fnP->defP->loc.fileP && gHandlerLoc.fileP && (strcmp(fnP->defP->loc.fileP, gHandlerLoc.fileP) == 0)) )
+        {
+            foundP = fnP;
+        }
+    }
+    if( !foundP )
+    {
+        diagError(gHandlerLoc, "#pragma interrupt(%s): no function '%s' is defined", gHandlerNameP, gHandlerNameP);
+        return;
+    }
+    typeP = foundP->defP->typeP;
+    if( !typeIsVoid(typeP->baseP) || (foundP->paramCount != 0) || typeP->isVariadic )
+    {
+        diagError(foundP->defP->loc, "the break handler '%s' must be 'void %s(void)'", gHandlerNameP, gHandlerNameP);
+        return;
+    }
+    gBreakWalk = 1;
+    gBreakCallLoc = gHandlerLoc;
+    gProgram.handlerP = breakVersion(foundP);
+    reach(gProgram.handlerP);
+    gBreakWalk = 0;
+}
+
+// The signal handlers.
+
+// Report a refusal of a signal handler at loc in the function being walked,
+// as breakRefuse does at break level, with fmtP and its arguments the same.
+// Inside the library it is reported once, at the program's call into it.
+static void sigRefuse(SrcLoc loc, const char *fmtP, const char *whatP, const char *lastP)
+{
+    int k;
+
+    for( k = 0; k < gSigDepth; k++ )
+    {
+        if( gSigPathPP[k]->defP && isLibraryFile(gSigPathPP[k]->fileIndex) )
+        {
+            break;
+        }
+    }
+    if( k < gSigDepth )
+    {
+        if( gSigPathPP[k] == gSigRefusedP )
+        {
+            return;
+        }
+        gSigRefusedP = gSigPathPP[k];
+        diagError(gSigCallLocs[k], fmtP, gSigPathPP[k]->nameP, pathText(gSigPathPP, (k + 1), NULL));
+        return;
+    }
+    diagError(loc, fmtP, whatP, pathText(gSigPathPP, gSigDepth, lastP));
+}
+
+// Walk from a signal handler, entered at callLoc, marking every function it
+// can reach sigSet, its frame pushed around the handler's call (gen.c's
+// __sgpush), and keeping it in the root.
+static void sigReach(FuncInfo *fnP, SrcLoc callLoc)
+{
+    CallEdge *eP;
+    PtrCall *pP;
+
+    if( fnP->sigSet )
+    {
+        return;
+    }
+    fnP->sigSet = 1;
+    fnP->keepResident = 1;
+    if( !fnP->defP )
+    {
+        return;
+    }
+    if( gSigDepth >= MAX_PATH_DEPTH )
+    {
+        diagFatal("calls nested too deeply");
+    }
+    gSigPathPP[gSigDepth] = fnP;
+    gSigCallLocs[gSigDepth] = callLoc;
+    gSigDepth++;
+    // A call through a pointer and raise are refused, with the path; a
+    // function in an overlay is refused by overlays.c.
+    for( pP = fnP->ptrCallsP; pP; pP = pP->nextP )
+    {
+        sigRefuse(pP->loc, "a signal handler cannot reach '%s', which calls through a function pointer: %s", fnP->nameP,
+                  NULL);
+    }
+    for( eP = fnP->callsP; eP; eP = eP->nextP )
+    {
+        if( usesSignals(eP->calleeP) && (strcmp(eP->calleeP->nameP, "raise") == 0) )
+        {
+            sigRefuse(eP->loc, "a signal handler cannot reach '%s', which calls raise: %s", fnP->nameP, "raise");
+        }
+        else
+        {
+            sigReach(eP->calleeP, eP->loc);
+        }
+    }
+    gSigDepth--;
+}
+
+// Link signal.am1's dispatch for a program that reaches the library's
+// signal, and find every function a handler can reach.
+// A handler is any function whose address is taken with signal's second
+// parameter's type, as for any call through a pointer.
+static void linkSignals(FuncInfo *signalP)
+{
+    Type *handlerTypeP;
+    FuncInfo *fnP;
+    Param *pP;
+
+    gProgram.needSignal = 1;
+    gProgram.needSigRaise = 1;
+    pP = signalP->typeP?signalP->typeP->paramsP:NULL;
+    if( !pP || !pP->nextP )
+    {
+        return;
+    }
+    handlerTypeP = typeUnqualified(pP->nextP->typeP)->baseP;
+    for( fnP = gProgram.funcsP; fnP; fnP = fnP->nextP )
+    {
+        if( !fnP->atBreak && progPtrTarget(fnP, handlerTypeP) )
+        {
+            gSigDepth = 0;
+            sigReach(fnP, fnP->addrLoc);
+        }
+    }
+}
+
+// Functions that never return.
+
+int gProgNoReturn = 1;
+int gProgNoReturnAll = 0;
+
+// The labels of the functions that never return, for ir.c, which ends a
+// call's block there with no successor.
+// gNoReturnCallerP is the function whose body is being walked.
+static const char **gNoReturnLabelsPP = NULL;
+static int gNoReturnLabels = 0;
+static FuncInfo *gNoReturnCallerP = NULL;
+
+// The name a direct call calls, the expression statement's value, or NULL
+// for anything else, such as a call through a pointer or a built-in.
+static Node *directCallIdent(Node *eP)
+{
+    Node *iP;
+
+    while( eP && ((eP->kind == N_CONV) || (eP->kind == N_CAST)) )
+    {
+        eP = eP->aP;
+    }
+    if( !eP || (eP->kind != N_CALL) || progIsBuiltinCall(eP) || !(iP = directIdent(eP->aP)) || !iP->symP )
+    {
+        return NULL;
+    }
+    return iP;
+}
+
+// Nonzero when the expression statement's value is a direct call of exit,
+// _Exit or abort.
+static int exitCall(Node *eP)
+{
+    Node *iP;
+    const char *nameP;
+
+    if( !(iP = directCallIdent(eP)) || (iP->symP->linkage == LINK_INTERNAL) )
+    {
+        return 0;
+    }
+    nameP = iP->symP->nameP;
+    return ( (strcmp(nameP, "exit") == 0) || (strcmp(nameP, "_Exit") == 0) || (strcmp(nameP, "abort") == 0) );
+}
+
+// Nonzero when the expression statement's value is a direct call of exit,
+// _Exit, abort or a function found never to return.
+// A call through a pointer is taken as returning, and so is longjmp, whose
+// way back is setjmp's.
+static int noReturnCall(Node *eP)
+{
+    Node *iP;
+    FuncInfo *fnP;
+
+    if( exitCall(eP) )
+    {
+        return 1;
+    }
+    if( !(iP = directCallIdent(eP)) )
+    {
+        return 0;
+    }
+    fnP = funcOf(iP->symP, gNoReturnCallerP->fileIndex, eP->loc, 0, 1);
+    return ( fnP && fnP->noReturn );
+}
+
+// Nonzero when the statement holds a return, reached or not.
+// nP is one statement; its nextP is not followed.
+static int stmtHasReturn(Node *nP)
+{
+    Node *itemP;
+
+    if( !nP )
+    {
+        return 0;
+    }
+    switch( nP->kind )
+    {
+    case N_RETURN:
+        return 1;
+    case N_COMPOUND:
+        for( itemP = nP->aP; itemP; itemP = itemP->nextP )
+        {
+            if( stmtHasReturn(itemP) )
+            {
+                return 1;
+            }
+        }
+        return 0;
+    case N_IF:
+        return ( stmtHasReturn(nP->bP) || stmtHasReturn(nP->cP) );
+    case N_WHILE:
+    case N_DO:
+    case N_SWITCH:
+        return stmtHasReturn(nP->bP);
+    case N_FOR:
+        return stmtHasReturn(nP->dP);
+    case N_CASE:
+    case N_DEFAULT:
+    case N_LABEL:
+        return stmtHasReturn(nP->aP);
+    default:
+        return 0;
+    }
+}
+
+// Nonzero when the statement holds, on any path, an expression statement
+// that is a direct call of exit, _Exit or abort, for -fcontrol-noreturn-all.
+// A call of a function so marked is not one, or every caller of one would
+// be marked in turn.
+static int stmtHasNoReturnCall(Node *nP)
+{
+    Node *itemP;
+
+    if( !nP )
+    {
+        return 0;
+    }
+    switch( nP->kind )
+    {
+    case N_EXPRSTMT:
+        return exitCall(nP->aP);
+    case N_COMPOUND:
+        for( itemP = nP->aP; itemP; itemP = itemP->nextP )
+        {
+            if( stmtHasNoReturnCall(itemP) )
+            {
+                return 1;
+            }
+        }
+        return 0;
+    case N_IF:
+        return ( stmtHasNoReturnCall(nP->bP) || stmtHasNoReturnCall(nP->cP) );
+    case N_WHILE:
+    case N_DO:
+    case N_SWITCH:
+        return stmtHasNoReturnCall(nP->bP);
+    case N_FOR:
+        return stmtHasNoReturnCall(nP->dP);
+    case N_CASE:
+    case N_DEFAULT:
+    case N_LABEL:
+        return stmtHasNoReturnCall(nP->aP);
+    default:
+        return 0;
+    }
+}
+
+// Mark the functions that never return, the run-time's exit and abort and
+// each function whose body holds no return and cannot complete.
+static void findNoReturn(void)
+{
+    FuncInfo *fnP;
+    Node *bodyP;
+    int changed;
+    int mark;
+
+    // Not at -O0, whose code is the code before the optimizer.
+    if( !gProgNoReturn || (gGenOpt == OPT_O0) )
+    {
+        return;
+    }
+    for( fnP = gProgram.funcsP; fnP; fnP = fnP->nextP )
+    {
+        if( !fnP->defP && fnP->runtimeFileP && ((strcmp(fnP->nameP, "exit") == 0) || (strcmp(fnP->nameP, "abort") == 0)) )
+        {
+            fnP->noReturn = 1;
+        }
+    }
+    // checkStmtCompletes takes a call of a marked function as not
+    // completing.
+    // Rounds go on until nothing more is marked, so a function calling one
+    // marked later is marked too.
+    // Two that call only each other are marked by neither, a function that
+    // may return being the safe answer.
+    do
+    {
+        changed = 0;
+        for( fnP = gProgram.funcsP; fnP; fnP = fnP->nextP )
+        {
+            if( fnP->noReturn || !fnP->defP || !fnP->reachable )
+            {
+                continue;
+            }
+            gNoReturnCallerP = fnP;
+            bodyP = fnP->defP->aP;
+            mark = ( !stmtHasReturn(bodyP) && !checkStmtCompletes(bodyP, noReturnCall) );
+            if( gProgNoReturnAll && !progIsLibraryFile(fnP->fileIndex) && stmtHasNoReturnCall(bodyP) )
+            {
+                mark = 1;
+            }
+            if( mark )
+            {
+                fnP->noReturn = 1;
+                // Under a name no function's label is, which each
+                // generation's counts would overwrite.
+                optCountsAdd("noreturn", OPT_NORETURN_FUNCS, 1);
+                changed = 1;
+            }
+        }
+    } while( changed );
+    gNoReturnCallerP = NULL;
+    for( fnP = gProgram.funcsP; fnP; fnP = fnP->nextP )
+    {
+        if( fnP->noReturn )
+        {
+            gNoReturnLabelsPP = realloc(gNoReturnLabelsPP, (size_t)(gNoReturnLabels + 1) * sizeof(const char *));
+            if( !gNoReturnLabelsPP )
+            {
+                diagFatal("out of memory");
+            }
+            gNoReturnLabelsPP[gNoReturnLabels++] = fnP->labelP;
+        }
+    }
+}
+
+// Nonzero when the function at labelP never returns, so the code after a
+// direct call of it is not reached from the call.
+int progNoReturnLabel(const char *labelP)
+{
+    int i;
+
+    for( i = 0; i < gNoReturnLabels; i++ )
+    {
+        if( strcmp(gNoReturnLabelsPP[i], labelP) == 0 )
+        {
+            return 1;
+        }
+    }
+    return 0;
+}
+
+// Join the files into one program, from main.
+void progLink(void)
+{
+    Unit *uP;
+    FuncInfo *fnP;
+    SrcLoc noLoc;
+
+    for( uP = gUnitsP; uP; uP = uP->nextP )
+    {
+        enterUnit(uP);
+    }
+    gProgram.mainP = findFunc("c_main");
+    if( !gProgram.mainP )
+    {
+        noLoc.fileP = NULL;
+        noLoc.line = 0;
+        diagError(noLoc, "undefined reference to 'main'");
+        return;
+    }
+    // A program that names freopen has its putchar calls write stdout,
+    // before anything is reached; nothing for any other, whose library has
+    // no __c1_sputchar.
+    pfRedirectPutchar();
+    // The printf calls split before anything is reached, so a program none
+    // of whose calls keeps a format never reaches format (pfsplit.c).
+    if( gPfSplit )
+    {
+        pfSplitRewrite();
+    }
+    // A rotate by a count not constant calls lib/rotate.c's routine for its
+    // width, in the library's files too, whose six bodies are such
+    // rotates.
+    for( uP = gUnitsP; uP; uP = uP->nextP )
+    {
+        genRotateCalls(uP->itemsP);
+    }
+    reach(gProgram.mainP);
+    // A main given its command line is called by the library's
+    // __c1_argsmain, which the start-up code calls in its place, so it
+    // stays in the root; driver.c compiles it only for such a program.
+    if( (fnP = findFunc("c___c1_argsmain")) && fnP->defP )
+    {
+        gProgram.argsP = fnP;
+        gProgram.argsP->keepResident = 1;
+        reach(gProgram.argsP);
+    }
+    if( gPfSplit && (fnP = findFunc("c_printf")) )
+    {
+        optCountsAdd("printf", OPT_PRINTF_ENGINE_DROPPED, !formatReached(fnP->fileIndex));
+    }
+    // A program that calls atexit runs the functions registered at main's
+    // return and at exit.
+    // The start-up code calls the library's __c1_atexitrun, which therefore
+    // stays in the root.
+    // Each function is reached already, where its address was taken.
+    if( (fnP = findFunc("c_atexit")) && fnP->reachable && (gProgram.atexitP = findFunc("c___c1_atexitrun")) )
+    {
+        gProgram.atexitP->keepResident = 1;
+        reach(gProgram.atexitP);
+    }
+    // A program that reaches clock has the BBN counter and the Chrono-Log
+    // taken at its start.
+    // The start-up code calls the library's __c1_clockstart before main, so
+    // it stays in the root.
+    if( (fnP = findFunc("c_clock")) && fnP->reachable && (gProgram.clockP = findFunc("c___c1_clockstart")) )
+    {
+        gProgram.clockP->keepResident = 1;
+        reach(gProgram.clockP);
+    }
+    // A program that may open a descriptor closes every one at each of its
+    // ends.
+    // The start-up code and __fault call the library's __c1_closeall, which
+    // therefore stays in the root.
+    if( (fnP = findFunc("c___c1_open")) && fnP->reachable && (gProgram.closeP = findFunc("c___c1_closeall")) )
+    {
+        gProgram.closeP->keepResident = 1;
+        reach(gProgram.closeP);
+    }
+    // The handler last, once everything main reaches is known, so a
+    // function both reach is known to need its break-level copy.
+    if( gHandlerNameP )
+    {
+        linkHandler();
+    }
+    ptrEdges();
+    if( gProgram.handlerP )
+    {
+        checkBreakCycles(gProgram.handlerP);
+    }
+    // The signal handlers once every call edge is known, a pointer's too.
+    if( (fnP = findFunc("c_signal")) && fnP->reachable && usesSignals(fnP) )
+    {
+        linkSignals(fnP);
+    }
+    // A longjmp at break level stops with fault 9 (setjmp.am1).
+    if( gProgram.handlerP && (fnP = findFunc("c_longjmp")) && fnP->reachable )
+    {
+        gProgram.needFault = 1;
+    }
+    findComponents();
+    findNoReturn();
+    for( fnP = gProgram.funcsP; fnP; fnP = fnP->nextP )
+    {
+        if( fnP->recursive && !fnP->atBreak )
+        {
+            gProgram.recursive = 1;
+        }
+    }
+    // A handler's words are pushed on the recursion stack.
+    if( gProgram.needSignal )
+    {
+        gProgram.recursive = 1;
+    }
+    moveFrameAddresses();
+    gProgram.stackWords = (int)gStackWords;
+    gProgram.stackBank = (int)gStackBank;
+    gProgram.stackLoc = gStackLoc;
+    gProgram.stackFirst = -1;
+    gProgram.stackSize = 0;
+    if( gStackWords && !gProgram.recursive )
+    {
+        diagWarning(gStackLoc, "#pragma stack, but no function is recursive: the stack is unused");
+    }
+    if( gProgram.recursive && (gStackBank >= gBankCount) )
+    {
+        diagError(gStackLoc, "#pragma stack(%ld, %ld): the program has banks 0 to %d (-banks)", gStackWords, gStackBank,
+                  (gBankCount - 1));
+    }
+    // Under -stackcheck an overflow stops the program through __fault
+    // (stack.am1, code 2).
+    if( gProgram.recursive && gGenStackCheck )
+    {
+        gProgram.needFault = 1;
+    }
+    heapLink();
+}
+
+// Read #pragma stack(words) or stack(words, bank), its text after "stack",
+// errors reported at loc.
+// It gives the stack's least size, and the bank whose top free words it
+// takes.
+// Whether it fits, and the bank against -banks, is known only once the
+// program is placed.
+static void stackPragma(SrcLoc loc, const char *pP)
+{
+    char *endP;
+    long words;
+    long bank;
+
+    pP = skipSpace(pP);
+    if( *pP != '(' )
+    {
+        diagError(loc, "#pragma stack needs (words) or (words, bank)");
+        return;
+    }
+    pP = skipSpace(pP + 1);
+    if( !((*pP >= '0') && (*pP <= '9')) )
+    {
+        diagError(loc, "#pragma stack needs (words) or (words, bank)");
+        return;
+    }
+    // Written as C writes a number, 0 for octal, 0x for hex.
+    words = strtol(pP, &endP, 0);
+    pP = skipSpace(endP);
+    bank = -1;
+    if( *pP == ',' )
+    {
+        pP = skipSpace(pP + 1);
+        if( !((*pP >= '0') && (*pP <= '9')) )
+        {
+            diagError(loc, "#pragma stack needs (words) or (words, bank): the bank is a number, 0 to 15");
+            return;
+        }
+        bank = strtol(pP, &endP, 0);
+        pP = skipSpace(endP);
+    }
+    if( (*pP != ')') || ((*(pP = skipSpace(pP + 1)) != '\n') && (*pP != '\0')) )
+    {
+        diagError(loc, "#pragma stack needs (words) or (words, bank)");
+        return;
+    }
+    if( (words < 1) || (words > 07777) )
+    {
+        diagError(loc, "#pragma stack(%ld): a stack is 1 to 4095 words", words);
+        return;
+    }
+    if( bank > 15 )
+    {
+        diagError(loc, "#pragma stack(%ld, %ld): banks are 0 to 15", words, bank);
+        return;
+    }
+    if( gStackWords )
+    {
+        diagError(loc, "a second #pragma stack: the program's stack is named at line %d", gStackLoc.line);
+        return;
+    }
+    gStackWords = words;
+    gStackBank = bank;
+    gStackLoc = loc;
+}
+
+// Read #pragma heap(words), heap(all), heap(words, bank) or heap(all,
+// bank), its text after "heap", errors reported at loc.
+// Whether it fits is known only once the program is placed (banks.c).
+static void heapPragma(SrcLoc loc, const char *pP)
+{
+    static const char needText[] = "#pragma heap needs (words), (all), (words, bank) or (all, bank)";
+    char *endP;
+    long words;
+    long bank;
+    int all;
+
+    pP = skipSpace(pP);
+    if( *pP != '(' )
+    {
+        diagError(loc, needText);
+        return;
+    }
+    pP = skipSpace(pP + 1);
+    words = 0;
+    all = 0;
+    if( (strncmp(pP, "all", 3) == 0) && !nameChar(pP[3]) )
+    {
+        all = 1;
+        pP = skipSpace(pP + 3);
+    }
+    else if( (*pP >= '0') && (*pP <= '9') )
+    {
+        // Written as C writes a number, 0 for octal, 0x for hex.
+        words = strtol(pP, &endP, 0);
+        pP = skipSpace(endP);
+    }
+    else
+    {
+        diagError(loc, needText);
+        return;
+    }
+    bank = -1;
+    if( *pP == ',' )
+    {
+        pP = skipSpace(pP + 1);
+        if( !((*pP >= '0') && (*pP <= '9')) )
+        {
+            diagError(loc, "%s: the bank is a number, 0 to 15", needText);
+            return;
+        }
+        bank = strtol(pP, &endP, 0);
+        pP = skipSpace(endP);
+    }
+    if( (*pP != ')') || ((*(pP = skipSpace(pP + 1)) != '\n') && (*pP != '\0')) )
+    {
+        diagError(loc, needText);
+        return;
+    }
+    // A block is a header word and at least one more; 15 banks is the
+    // most any heap can have beside bank 0.
+    if( !all && ((words < 2) || (words > 0170000)) )
+    {
+        diagError(loc, "#pragma heap(%ld): a heap is 2 to 61440 words", words);
+        return;
+    }
+    if( bank > 15 )
+    {
+        if( all )
+        {
+            diagError(loc, "#pragma heap(all, %ld): banks are 0 to 15", bank);
+        }
+        else
+        {
+            diagError(loc, "#pragma heap(%ld, %ld): banks are 0 to 15", words, bank);
+        }
+        return;
+    }
+    if( gHeapNamed )
+    {
+        diagError(loc, "a second #pragma heap: the program's heap is named at line %d", gHeapLoc.line);
+        return;
+    }
+    gHeapNamed = 1;
+    gHeapWords = words;
+    gHeapAll = all;
+    gHeapBank = bank;
+    gHeapLoc = loc;
+}
+
+// Keep the heap's pragma for placement, once the program is linked.
+// It is warned of when the program does not reach the heap, and refused
+// for a bank -banks does not give or one with an overlay window.
+static void heapLink(void)
+{
+    Window *wP;
+    char what[32];
+
+    gProgram.heapWords = (int)gHeapWords;
+    gProgram.heapAll = gHeapAll;
+    gProgram.heapBank = (int)gHeapBank;
+    gProgram.heapLoc = gHeapLoc;
+    if( !gHeapNamed )
+    {
+        return;
+    }
+    if( !gProgram.needHeap )
+    {
+        diagWarning(gHeapLoc, "#pragma heap, but the program does not reach malloc: no heap is set aside");
+        return;
+    }
+    if( gHeapBank < 0 )
+    {
+        return;
+    }
+    if( gHeapAll )
+    {
+        snprintf(what, sizeof(what), "all, %ld", gHeapBank);
+    }
+    else
+    {
+        snprintf(what, sizeof(what), "%ld, %ld", gHeapWords, gHeapBank);
+    }
+    if( gHeapBank >= gBankCount )
+    {
+        diagError(gHeapLoc, "#pragma heap(%s): the program has banks 0 to %d (-banks)", what, (gBankCount - 1));
+        return;
+    }
+    for( wP = ovlWindows(); wP; wP = wP->nextP )
+    {
+        if( wP->bank == gHeapBank )
+        {
+            diagError(gHeapLoc, "#pragma heap(%s): bank %ld holds the overlay window '%s'", what, gHeapBank, wP->nameP);
+            return;
+        }
+    }
+}
+
+// Read #pragma args or args("prompt"), its text after "args", errors
+// reported at loc.
+// The prompt is kept as written, for the library's compile to read
+// (driver.c), so it must be one literal whose escapes the C lexer reads.
+static void argsPragma(SrcLoc loc, const char *pP)
+{
+    static const char needText[] = "#pragma args needs nothing or (\"prompt\")";
+    const char *startP;
+    size_t len;
+
+    pP = skipSpace(pP);
+    startP = NULL;
+    len = 0;
+    if( *pP == '(' )
+    {
+        pP = skipSpace(pP + 1);
+        if( *pP != '"' )
+        {
+            diagError(loc, needText);
+            return;
+        }
+        startP = pP;
+        pP++;
+        while( (*pP != '"') && (*pP != '\0') && (*pP != '\n') )
+        {
+            if( (*pP == '\\') && (pP[1] != '\0') && (pP[1] != '\n') )
+            {
+                pP++;
+            }
+            pP++;
+        }
+        if( *pP != '"' )
+        {
+            diagError(loc, needText);
+            return;
+        }
+        pP++;
+        len = (size_t)(pP - startP);
+        pP = skipSpace(pP);
+        if( *pP != ')' )
+        {
+            diagError(loc, needText);
+            return;
+        }
+        pP = skipSpace(pP + 1);
+    }
+    if( (*pP != '\n') && (*pP != '\0') )
+    {
+        diagError(loc, needText);
+        return;
+    }
+    if( gArgsNamed )
+    {
+        diagError(loc, "a second #pragma args: the program's command line is named at line %d", gArgsLoc.line);
+        return;
+    }
+    gArgsNamed = 1;
+    gArgsLoc = loc;
+    if( startP )
+    {
+        gArgsPromptP = treeAlloc(len + 1);
+        memcpy(gArgsPromptP, startP, len);
+        gArgsPromptP[len] = '\0';
+    }
+}
+
+// Nonzero when the program names #pragma args, with its prompt's literal
+// (NULL for the bare form) in *promptPP and its place in *locP.
+int progArgsPragma(const char **promptPP, SrcLoc *locP)
+{
+    *promptPP = gArgsPromptP;
+    *locP = gArgsLoc;
+    return gArgsNamed;
+}
+
+// Read textP, a #pragma line's text after "pragma", errors reported at loc.
+// Returns nonzero when it is #pragma interrupt(f), stack(...), heap(...)
+// or args; the handler is found when the program is linked (linkHandler).
+int progPragma(SrcLoc loc, const char *textP)
+{
+    const char *pP;
+    const char *startP;
+
+    pP = textP;
+    while( (*pP == ' ') || (*pP == '\t') )
+    {
+        pP++;
+    }
+    if( (strncmp(pP, "args", 4) == 0) && !nameChar(pP[4]) )
+    {
+        argsPragma(loc, (pP + 4));
+        return 1;
+    }
+    if( (strncmp(pP, "stack", 5) == 0) && !nameChar(pP[5]) )
+    {
+        stackPragma(loc, (pP + 5));
+        return 1;
+    }
+    if( (strncmp(pP, "heap", 4) == 0) && !nameChar(pP[4]) )
+    {
+        heapPragma(loc, (pP + 4));
+        return 1;
+    }
+    if( (strncmp(pP, "interrupt", 9) != 0) || nameChar(pP[9]) )
+    {
+        return 0;
+    }
+    pP = skipSpace(pP + 9);
+    if( *pP != '(' )
+    {
+        diagError(loc, "#pragma interrupt needs (function)");
+        return 1;
+    }
+    pP = skipSpace(pP + 1);
+    startP = pP;
+    while( nameChar(*pP) )
+    {
+        pP++;
+    }
+    if( (pP == startP) || ((*startP >= '0') && (*startP <= '9')) )
+    {
+        diagError(loc, "#pragma interrupt needs (function)");
+        return 1;
+    }
+    textP = startP;
+    pP = skipSpace(pP);
+    if( *pP == ',' )
+    {
+        // Left open for SBS16's channels.
+        diagError(loc, "#pragma interrupt: a channel is for the sixteen-channel break system, which c1 does not use");
+        return 1;
+    }
+    if( (*pP != ')') || ((*(pP = skipSpace(pP + 1)) != '\n') && (*pP != '\0')) )
+    {
+        diagError(loc, "#pragma interrupt needs (function)");
+        return 1;
+    }
+    if( gHandlerNameP )
+    {
+        diagError(loc, "a second #pragma interrupt: the program's break handler is '%s', named at line %d",
+                  gHandlerNameP, gHandlerLoc.line);
+        return 1;
+    }
+    gHandlerNameP = symIntern(textP, (int)(strcspn(textP, " \t)")));
+    gHandlerLoc = loc;
+    return 1;
+}
+
+// Nonzero when the program names a break handler.
+int progHasHandler(void)
+{
+    return ( gHandlerNameP != NULL );
+}
+
+// The function a call in callerP's body names directly, as progCallee
+// gives it, but the break-level copy when callerP is at break level.
+FuncInfo *progCalleeAt(Node *callP, FuncInfo *callerP)
+{
+    FuncInfo *fnP;
+
+    fnP = progCallee(callP, callerP->fileIndex);
+    if( fnP && callerP->atBreak && fnP->breakP )
+    {
+        return fnP->breakP;
+    }
+    return fnP;
+}

@@ -1,0 +1,2493 @@
+// driver.c - c1, a C cross compiler for the PDP-1, its command line and
+// build driver.
+//
+// Usage: c1 [-o prog] [-I dir] [-D name[=value]] [-U name] [-S]
+//           [-O0 | -O | -Os] [-restartable] [-console auto|punch|tty|dcs]
+//           [-banks n] [-map] [-stackcheck] [-fpcheck] [-heapcheck]
+//           [-fsyntax-only] file.c ...
+//
+// Built with C1_DEVELOPER (the Makefile's DEVELOPER=1), it also takes the
+// developer options usage() lists, which devOption reads.
+// They are each pass's -fno- switch, -share-steps, -factor-steps,
+// -inline-limit, -opt-counts, -spread, -dump-tree, -dump-ir, -interp,
+// -interp-steps and the -fcontrol- test controls.
+// A release build leaves them out.
+//
+// Each file is run through the host's preprocessor (gcc -E) with only the
+// compiler's header directory on the include path, so a program sees c1's
+// headers, never the host's.
+// The preprocessed text is read through a pipe, parsed and checked.
+// The files are then one program, which c1 writes as prog.am1 and runs am1
+// on, leaving prog.rim beside it.
+// prog is -o's name less any .am1 or .rim, or else the first file's name
+// less .c, in the current directory.
+// -S stops at the .am1, and -fsyntax-only stops after checking.
+//
+// Every .c file of the library directory is compiled with the program, in
+// name order after the program's files, unless -fsyntax-only stops first.
+// Only what the program reaches is emitted, and a program's definition of a
+// library name replaces the library's.
+// The library's files see the program's #pragma device as preprocessor
+// names (devices.c).
+// A program under #pragma args, or whose main takes (int, char **), has its
+// main called by lib/args.c with its command line, argv[0] being -o's base
+// name without its extension, else the first file's base name.
+//
+// -O optimizes for speed, -Os for space and -O0 not at all; the last one
+// given wins.
+// Without any, every rule no worse in time or in words is applied, as -Os
+// does, and -O adds the rules that buy time with words.
+//
+// -stackcheck makes each push of a frame onto the recursion stack compare
+// the stack pointer with the stack's end, stopping in __fault when it would
+// pass it; without it no check is assembled.
+//
+// -heapcheck makes free and realloc check the pointer they are given,
+// stopping in __fault with code 7 at the program's call when it is not a
+// live block of the heap.
+// The library is then compiled with __C1_HEAPCHECK, so a program that does
+// not reach the heap is unchanged.
+//
+// -fpcheck makes a floating error condition (an overflow, a division by
+// zero, a conversion to an integer type out of its range) stop in __fault;
+// without it the result is the type's largest value with the sign.
+// In a constant expression the same condition is then an error, not a
+// warning.
+//
+// -console names the console a program starts on, the paper-tape punch, the
+// typewriter or DCS2 line 0.
+// Without it, or with -console auto, sense switch 6 chooses at start-up,
+// the typewriter while it is on, else DCS2.
+// auto is named so a script that otherwise forces a console can ask for the
+// default.
+//
+// A program is first written in bank 0 alone and assembled, as a trial, in
+// a private directory.
+// When it does not fit there, or #pragma bank or -spread asks for banks, it
+// is generated again over the banks -banks allows, 16 by default, the whole
+// of the emulator's memory (banks.c).
+// -map reports each bank's contents on stdout.
+// Placed over banks, a program with no overlays has bank 0's free room
+// filled with the functions that reach the run-time most, weighted by their
+// loops, and the data they use.
+// The first placement is assembled to measure bank 0's end, and the program
+// is placed again.
+//
+// Above -O0 a call of printf, sprintf or fprintf whose format is a string
+// literal may be written as calls of the library's __pf_ entries
+// (pfsplit.c), always under -O, and at the default and -Os when the
+// program's words do not grow.
+// Two trial builds, each in a child process, count the words.
+//
+// The header directory is C1_INCLUDE_DIR, the library C1_LIBRARY_DIR, the
+// run-time sources C1_RUNTIME_DIR, the assembler C1_AM1 and the root of its
+// includes C1_AM1_INCLUDE, all set by the Makefile.
+// It takes the first three from the source directory, runs am1 from the
+// PATH and takes am1's includes from /opt/pidp1-mods/Am1Includes by default.
+// The environment variables C1_INCLUDE, C1_LIB, C1_RUNTIME, C1_AM1 and
+// C1_AM1INCLUDE override them.
+//
+// Of the developer options, each -fno- option turns one pass or rewrite of
+// the optimizer off, and each -fcontrol- option breaks one rule on purpose,
+// a fault for the tests to catch.
+// -dump-tree writes each file's checked tree to stdout.
+// -dump-ir writes to stdout, once the program is generated, each function's
+// instructions as gen.c wrote them with their dataflow sets, then the
+// frames' slots, the write summaries and the calls inlined.
+// -opt-counts writes each pass rule's count for the build on stderr.
+// -share-steps N stops the search for shared frame slots after N
+// placements in one graph, 200000 by default.
+// -factor-steps N stops the -Os factoring's search after N windows.
+// -inline-limit N keeps inlining from growing a caller past N words, 2048
+// by default.
+// -spread deals the functions out one bank each and puts the data away from
+// its users.
+// -interp runs the program once it is assembled, on the host, its IR at the
+// addresses a second assembly with am1 -d gives (interp.c).
+// What the program punches goes to stdout, and how the run ended to stderr.
+// -interp-steps N stops a run at N instructions, 20000000 by default.
+//
+// The exit status is 0 when every file compiles and assembles with no
+// error, 1 otherwise.
+// Under -interp it is 0 when the program ends (main returns, exit, a fault)
+// and 2 when it stops not modeled, at the step limit or on an internal
+// error of the model.
+//
+
+#include <dirent.h>
+#include <fcntl.h>
+#include <stdio.h>
+#include <stdlib.h>
+#include <string.h>
+#include <sys/types.h>
+#include <sys/wait.h>
+#include <unistd.h>
+
+#include "check.h"
+#include "dataflow.h"
+#include "diag.h"
+#include "emit.h"
+#include "factor.h"
+#include "frames.h"
+#include "gen.h"
+#include "interp.h"
+#include "loops.h"
+#include "opt.h"
+#include "symbols.h"
+#include "tree.h"
+
+#ifndef C1_INCLUDE_DIR
+#define C1_INCLUDE_DIR "include"
+#endif
+#ifndef C1_RUNTIME_DIR
+#define C1_RUNTIME_DIR "runtime"
+#endif
+#ifndef C1_LIBRARY_DIR
+#define C1_LIBRARY_DIR "lib"
+#endif
+#ifndef C1_AM1
+#define C1_AM1 "am1"
+#endif
+#ifndef C1_AM1_INCLUDE
+#define C1_AM1_INCLUDE "/opt/pidp1-mods/Am1Includes"
+#endif
+
+#define CPP_PROGRAM "gcc"
+#define MAX_CPP_ARGS 512
+#define MAX_FILES 256
+#define MAX_LIB_FILES 64
+
+extern Node *gUnitP;
+int yyparse(void);
+void lexStart(FILE *inP, const char *fileP);
+
+static const char *gCppArgs[MAX_CPP_ARGS];
+static int gCppArgCount = 0;
+
+// Set by -heapcheck, which compiles the library with __C1_HEAPCHECK.
+static int gHeapCheck = 0;
+
+// The program's name, argv[0] when main is given its command line.
+static const char *gArgsNameP = NULL;
+
+// Add one argument to the preprocessor's command line.
+static void cppArg(const char *argP)
+{
+    if( gCppArgCount >= (MAX_CPP_ARGS - 8) )
+    {
+        diagFatal("too many preprocessor options");
+    }
+    gCppArgs[gCppArgCount] = argP;
+    gCppArgCount++;
+}
+
+// Write the usage message and exit with status 1.
+static void usage(void)
+{
+    fprintf(stderr,
+        "usage: c1 [-o prog] [-I dir] [-D name[=value]] [-U name] [-S]\n"
+        "          [-O0 | -O | -Os] [-restartable] [-console auto|punch|tty|dcs]\n"
+        "          [-banks n] [-map] [-stackcheck] [-fpcheck] [-heapcheck]\n"
+        "          [-fsyntax-only] file.c ...\n");
+#ifdef C1_DEVELOPER
+    fprintf(stderr,
+        "developer options:\n"
+        "          [-fno-propagate] [-fno-dead-code]\n"
+        "          [-fno-cse] [-fno-range] [-fno-induction] [-fno-invariant]\n"
+        "          [-fno-unroll] [-fno-share] [-share-steps n] [-opt-counts]\n"
+        "          [-fno-push-live] [-fno-io-park] [-fno-coalesce]\n"
+        "          [-fno-summaries] [-fno-jda] [-fno-park-coalesce]\n"
+        "          [-fno-inline] [-inline-limit n] [-fno-printf-split]\n"
+        "          [-fno-str-suffix] [-fno-tail-merge] [-fno-factor]\n"
+        "          [-factor-steps n] [-fno-div-pow2] [-fno-div-const]\n"
+        "          [-fno-div-share] [-fno-add-swap] [-fno-dzm]\n"
+        "          [-fno-const-pair] [-fno-cma-cancel] [-fno-copy-delete]\n"
+        "          [-fno-cla-zero] [-fno-range-keep] [-fno-noreturn] [-fno-loopvar]\n"
+        "          [-fno-loopword] [-fno-skip-combine] [-fno-eq-const]\n"
+        "          [-fno-eq-swap] [-fno-elem-operand] [-fno-mul-two-step]\n"
+        "          [-fno-operand-const] [-fno-lai-load] [-fno-sym-offset]\n"
+        "          [-fno-addr-held] [-fno-loop-entry] [-fno-loop-trade]\n"
+        "          [-fno-negzero-own] [-fno-invload] [-fno-byte-const]\n"
+        "          [-fno-and-pair] [-fno-byte-reuse] [-fno-byte-reload]\n"
+        "          [-fno-byte-reload-temp] [-fno-round-once] [-fno-float-sign]\n"
+        "          [-fno-varshift] [-fno-jmpnext] [-fno-lmod-pow2]\n"
+        "          [-fno-ldiv-share] [-spread] [-fno-bank0-fill] [-fno-fill-groups]\n"
+        "          [-dump-tree] [-dump-ir] [-interp] [-interp-steps n]\n");
+#endif
+    exit(1);
+}
+
+// Set the optimization level from -O0, -O or -Os.
+// -O0 applies no optimizer rule, the default and -Os every rule no worse in
+// time or in words, and -O those and the rules that buy time with words.
+static void optLevel(const char *argP)
+{
+    if( strcmp(argP, "-O0") == 0 )
+    {
+        gGenOpt = OPT_O0;
+        gEmitFacts = 0;
+        gEmitJumps = 0;
+        return;
+    }
+    gGenOpt = ( (strcmp(argP, "-O") == 0)?OPT_SPEED:OPT_SPACE );
+    gEmitFacts = 1;
+    gEmitJumps = 1;
+}
+
+// A setting from the environment, or its compiled-in default when the
+// variable is unset or empty.
+static const char *setting(const char *envP, const char *defaultP)
+{
+    const char *valueP;
+
+    valueP = getenv(envP);
+    return ( valueP && valueP[0] )?valueP:defaultP;
+}
+
+// Preprocess and check one file.
+// Returns nonzero when the preprocessor itself failed.
+static int compileFile(const char *fileP, int dumpTree)
+{
+    int fds[2];
+    pid_t pid;
+    int status;
+    FILE *inP;
+    const char *argv[MAX_CPP_ARGS];
+    int argc;
+    int i;
+
+    argc = 0;
+    argv[argc++] = CPP_PROGRAM;
+    argv[argc++] = "-E";
+    // -undef drops the host's predefined names (__linux__, __x86_64__ and
+    // the rest), which describe the wrong machine.
+    argv[argc++] = "-undef";
+    argv[argc++] = "-nostdinc";
+    argv[argc++] = "-D__PDP1__=1";
+    argv[argc++] = "-D__c1__=1";
+    argv[argc++] = "-D__CHAR_BIT__=9";
+    for( i = 0; i < gCppArgCount; i++ )
+    {
+        argv[argc++] = gCppArgs[i];
+    }
+    argv[argc++] = "-I";
+    argv[argc++] = setting("C1_INCLUDE", C1_INCLUDE_DIR);
+    argv[argc++] = "-x";
+    argv[argc++] = "c";
+    argv[argc++] = fileP;
+    argv[argc] = NULL;
+
+    if( pipe(fds) != 0 )
+    {
+        diagFatal("cannot create a pipe for the preprocessor");
+    }
+    fflush(stdout);
+    fflush(stderr);
+    pid = fork();
+    if( pid < 0 )
+    {
+        diagFatal("cannot start the preprocessor");
+    }
+    if( pid == 0 )
+    {
+        close(fds[0]);
+        dup2(fds[1], 1);
+        close(fds[1]);
+        execvp(CPP_PROGRAM, (char *const *)argv);
+        fprintf(stderr, "c1: cannot run %s\n", CPP_PROGRAM);
+        _exit(127);
+    }
+    close(fds[1]);
+    inP = fdopen(fds[0], "r");
+    if( !inP )
+    {
+        diagFatal("cannot read the preprocessor's output");
+    }
+
+    checkReset();
+    lexStart(inP, symIntern(fileP, (int)strlen(fileP)));
+    gUnitP = NULL;
+    yyparse();
+    fclose(inP);
+    if( waitpid(pid, &status, 0) < 0 )
+    {
+        diagFatal("lost the preprocessor");
+    }
+    if( !WIFEXITED(status) || (WEXITSTATUS(status) != 0) )
+    {
+        return 1;
+    }
+    if( dumpTree )
+    {
+        treeDumpUnit(stdout, gUnitP);
+    }
+    return 0;
+}
+
+// qsort's order for the library's file names.
+static int compareNames(const void *aP, const void *bP)
+{
+    return strcmp(*(char *const *)aP, *(char *const *)bP);
+}
+
+// Compile each .c file of the library directory as a unit numbered on from
+// nextIndex, in name order so the output does not depend on the directory's.
+// Returns nonzero when the preprocessor failed on one of them.
+static int compileLibrary(int nextIndex)
+{
+    const char *dirP;
+    DIR *dP;
+    struct dirent *eP;
+    char *namesP[MAX_LIB_FILES];
+    char *pathP;
+    size_t len;
+    int count;
+    int failed;
+    int i;
+
+    dirP = setting("C1_LIB", C1_LIBRARY_DIR);
+    dP = opendir(dirP);
+    if( !dP )
+    {
+        diagFatal("cannot read the library directory %s", dirP);
+    }
+    count = 0;
+    while( (eP = readdir(dP)) != NULL )
+    {
+        len = strlen(eP->d_name);
+        if( (len < 3) || (strcmp(eP->d_name + len - 2, ".c") != 0) )
+        {
+            continue;
+        }
+        if( count >= MAX_LIB_FILES )
+        {
+            diagFatal("too many files in the library directory %s", dirP);
+        }
+        namesP[count] = treeStrdup(eP->d_name);
+        count++;
+    }
+    closedir(dP);
+    qsort(namesP, count, sizeof(namesP[0]), compareNames);
+
+    failed = 0;
+    for( i = 0; i < count; i++ )
+    {
+        pathP = treeAlloc(strlen(dirP) + strlen(namesP[i]) + 2);
+        sprintf(pathP, "%s/%s", dirP, namesP[i]);
+        if( compileFile(pathP, 0) )
+        {
+            failed = 1;
+        }
+        progAddUnit(gUnitP, (nextIndex + i), 1);
+    }
+    return failed;
+}
+
+// The program's base name, its path less .am1 or .rim, which is -o's when
+// given, else the first file's name less .c, in the current directory.
+static char *baseName(const char *outP, const char *firstFileP)
+{
+    char *baseP;
+    const char *slashP;
+    size_t len;
+
+    if( outP )
+    {
+        baseP = treeStrdup(outP);
+    }
+    else
+    {
+        slashP = strrchr(firstFileP, '/');
+        baseP = treeStrdup(slashP?(slashP + 1):firstFileP);
+    }
+    len = strlen(baseP);
+    if( (len > 4) && ((strcmp(baseP + len - 4, ".am1") == 0) || (strcmp(baseP + len - 4, ".rim") == 0)) )
+    {
+        baseP[len - 4] = '\0';
+    }
+    else if( !outP && (len > 2) && (strcmp(baseP + len - 2, ".c") == 0) )
+    {
+        baseP[len - 2] = '\0';
+    }
+    return baseP;
+}
+
+// The program's name, its argv[0], which is -o's base name without its
+// directory and extension, else the first file's base name less .c.
+static char *argsName(const char *outP, const char *firstFileP)
+{
+    char *nameP;
+    char *dotP;
+    const char *slashP;
+
+    nameP = baseName(outP, firstFileP);
+    slashP = strrchr(nameP, '/');
+    if( slashP )
+    {
+        nameP = treeStrdup(slashP + 1);
+    }
+    dotP = strrchr(nameP, '.');
+    if( outP && dotP && (dotP != nameP) )
+    {
+        *dotP = '\0';
+    }
+    return nameP;
+}
+
+// Under #pragma args, warn at the pragma of a main that takes no
+// parameters, since the line read at start is then dropped.
+static void argsCheck(void)
+{
+    const char *promptP;
+    SrcLoc loc;
+
+    if( progArgsPragma(&promptP, &loc) && (gCheckMainParams == 0) )
+    {
+        diagWarning(loc, "#pragma args, but 'main' takes no parameters: the line read is dropped");
+    }
+}
+
+// Define the library's names for main's command line (lib/args.c) when the
+// program names #pragma args or main takes (int, char **).
+// A program with neither gets none, and args.c compiles to nothing.
+static void argsDefines(void)
+{
+    const char *promptP;
+    const char *pP;
+    char *textP;
+    char *tP;
+    SrcLoc loc;
+    int pragma;
+
+    pragma = progArgsPragma(&promptP, &loc);
+    if( !pragma && (gCheckMainParams != 2) )
+    {
+        return;
+    }
+    cppArg((gCheckMainParams == 2)?"-D__C1_ARGS_MAIN=2":"-D__C1_ARGS_MAIN=0");
+    if( pragma )
+    {
+        cppArg("-D__C1_ARGS_READ=1");
+    }
+    // The name as a C literal, a quote or backslash in it escaped.
+    textP = treeAlloc((2 * strlen(gArgsNameP)) + 32);
+    tP = textP + sprintf(textP, "-D__C1_ARGS_NAME=\"");
+    for( pP = gArgsNameP; *pP; pP++ )
+    {
+        if( (*pP == '"') || (*pP == '\\') )
+        {
+            *tP = '\\';
+            tP++;
+        }
+        *tP = *pP;
+        tP++;
+    }
+    strcpy(tP, "\"");
+    cppArg(textP);
+    if( pragma && promptP )
+    {
+        textP = treeAlloc(strlen(promptP) + 32);
+        sprintf(textP, "-D__C1_ARGS_PROMPT=%s", promptP);
+        cppArg(textP);
+    }
+}
+
+// Run am1 on fileP in dirP, where am1 writes its outputs, with flagP (or
+// NULL) before the file and its stdout and stderr on outFd and errFd (or -1).
+// Returns nonzero on a status other than 0 or no .rim beside the source.
+static int runAm1(const char *dirP, const char *fileP, const char *flagP, int outFd, int errFd)
+{
+    const char *argv[8];
+    char *rimP;
+    pid_t pid;
+    size_t len;
+    int status;
+    int argc;
+
+    len = strlen(dirP) + strlen(fileP) + 8;
+    rimP = treeAlloc(len);
+    snprintf(rimP, len, "%s/%s", dirP, fileP);
+    len = strlen(rimP);
+    if( (len > 4) && (strcmp(rimP + len - 4, ".am1") == 0) )
+    {
+        strcpy(rimP + len - 4, ".ovl");
+        // An old build's overlays beside a new tape would be written to the
+        // drum when the tape is loaded; am1 writes a .ovl only when the
+        // program has overlays.
+        remove(rimP);
+        strcpy(rimP + len - 4, ".rim");
+    }
+    remove(rimP);
+    argc = 0;
+    argv[argc++] = setting("C1_AM1", C1_AM1);
+    argv[argc++] = "-i";
+    argv[argc++] = setting("C1_AM1INCLUDE", C1_AM1_INCLUDE);
+    if( flagP )
+    {
+        argv[argc++] = flagP;
+    }
+    argv[argc++] = fileP;
+    argv[argc] = NULL;
+
+    fflush(stdout);
+    fflush(stderr);
+    pid = fork();
+    if( pid < 0 )
+    {
+        diagFatal("cannot start am1");
+    }
+    if( pid == 0 )
+    {
+        if( (dirP[0] != '\0') && (chdir(dirP) != 0) )
+        {
+            fprintf(stderr, "c1: cannot enter %s\n", dirP);
+            _exit(127);
+        }
+        if( outFd >= 0 )
+        {
+            dup2(outFd, 1);
+        }
+        if( errFd >= 0 )
+        {
+            dup2(errFd, 2);
+        }
+        execvp(argv[0], (char *const *)argv);
+        fprintf(stderr, "c1: cannot run %s\n", argv[0]);
+        _exit(127);
+    }
+    if( waitpid(pid, &status, 0) < 0 )
+    {
+        diagFatal("lost am1");
+    }
+    // am1 leaves status 0 after a syntax error, so a missing .rim is a
+    // failure too.
+    return ( !WIFEXITED(status) || (WEXITSTATUS(status) != 0) || (access(rimP, F_OK) != 0) );
+}
+
+static const char *trialDir(void);
+static void removeTrialDir(void);
+
+// Run am1 -S on a program with overlays under -map, and add to the bank map
+// am1's drum layout, since am1 chooses the overlays' tracks.
+// Returns nonzero when am1 fails.
+static int assembleWithDrumMap(const char *dirP, const char *am1NameP)
+{
+    char outText[4096];
+    char line[512];
+    FILE *fP;
+    int outFd;
+    int failed;
+    int on;
+
+    snprintf(outText, sizeof(outText), "%s/am1-S.out", trialDir());
+    outFd = open(outText, (O_WRONLY | O_CREAT | O_TRUNC), 0644);
+    if( outFd < 0 )
+    {
+        diagFatal("cannot write %s", outText);
+    }
+    failed = runAm1(dirP, am1NameP, "-S", outFd, -1);
+    close(outFd);
+    fP = fopen(outText, "r");
+    on = 0;
+    while( fP && fgets(line, sizeof(line), fP) )
+    {
+        if( strncmp(line, "Overlays on the drum", 20) == 0 )
+        {
+            on = 1;
+        }
+        if( on )
+        {
+            fputs(line, stdout);
+        }
+    }
+    if( fP )
+    {
+        fclose(fP);
+    }
+    removeTrialDir();
+    return failed;
+}
+
+// Run am1 on the program's .am1, in the program's directory.
+// Returns nonzero when am1 fails.
+static int assemble(const char *basePathP)
+{
+    char *dirP;
+    char *slashP;
+    const char *fileP;
+    char *am1NameP;
+
+    dirP = treeStrdup(basePathP);
+    slashP = strrchr(dirP, '/');
+    if( slashP )
+    {
+        *slashP = '\0';
+        fileP = slashP + 1;
+    }
+    else
+    {
+        dirP = treeStrdup(".");
+        fileP = basePathP;
+    }
+    am1NameP = treeAlloc(strlen(fileP) + 8);
+    sprintf(am1NameP, "%s.am1", fileP);
+    if( !(gBankMap && ovlUsed()) )
+    {
+        return runAm1(dirP, am1NameP, NULL, -1, -1);
+    }
+    return assembleWithDrumMap(dirP, am1NameP);
+}
+
+// A private directory for trial assemblies, made on first use; removed
+// with its files by removeTrialDir.
+static char gTrialDir[64] = "";
+
+static const char *trialDir(void)
+{
+    if( gTrialDir[0] == '\0' )
+    {
+        strcpy(gTrialDir, "/tmp/c1.XXXXXX");
+        if( !mkdtemp(gTrialDir) )
+        {
+            diagFatal("cannot make a directory for the trial assembly");
+        }
+    }
+    return gTrialDir;
+}
+
+static void removeTrialDir(void)
+{
+    struct dirent *eP;
+    char pathText[4096];
+    DIR *dirP;
+
+    if( gTrialDir[0] == '\0' )
+    {
+        return;
+    }
+    dirP = opendir(gTrialDir);
+    if( dirP )
+    {
+        while( (eP = readdir(dirP)) )
+        {
+            if( eP->d_name[0] != '.' )
+            {
+                snprintf(pathText, sizeof(pathText), "%s/%s", gTrialDir, eP->d_name);
+                remove(pathText);
+            }
+        }
+        closedir(dirP);
+    }
+    rmdir(gTrialDir);
+    gTrialDir[0] = '\0';
+}
+
+// Copy a file.
+// Returns nonzero when it cannot.
+static int copyFile(const char *fromP, const char *toP)
+{
+    char buffer[8192];
+    FILE *inP;
+    FILE *outP;
+    size_t n;
+    int failed;
+
+    inP = fopen(fromP, "r");
+    if( !inP )
+    {
+        return 1;
+    }
+    outP = fopen(toP, "w");
+    if( !outP )
+    {
+        fclose(inP);
+        return 1;
+    }
+    failed = 0;
+    while( (n = fread(buffer, 1, sizeof(buffer), inP)) > 0 )
+    {
+        if( fwrite(buffer, 1, n, outP) != n )
+        {
+            failed = 1;
+        }
+    }
+    fclose(inP);
+    if( fclose(outP) != 0 )
+    {
+        failed = 1;
+    }
+    return failed;
+}
+
+// Copy a file's text to stderr.
+static void showFile(const char *pathP)
+{
+    char buffer[8192];
+    FILE *inP;
+    size_t n;
+
+    inP = fopen(pathP, "r");
+    if( !inP )
+    {
+        return;
+    }
+    while( (n = fread(buffer, 1, sizeof(buffer), inP)) > 0 )
+    {
+        fwrite(buffer, 1, n, stderr);
+    }
+    fclose(inP);
+}
+
+// Assemble a copy of the program's .am1 as nameP in the trial directory,
+// with am1's switch flagP (or NULL), its messages kept there in am1.err.
+// Returns nonzero when it fails, which in bank 0 means it does not fit.
+static int trialAssemble(const char *basePathP, const char *nameP, const char *flagP)
+{
+    char fromText[4096];
+    char toText[4096];
+    char errText[4096];
+    int errFd;
+    int failed;
+
+    snprintf(fromText, sizeof(fromText), "%s.am1", basePathP);
+    snprintf(toText, sizeof(toText), "%s/%s", trialDir(), nameP);
+    snprintf(errText, sizeof(errText), "%s/am1.err", trialDir());
+    if( copyFile(fromText, toText) )
+    {
+        diagFatal("cannot copy %s for the trial assembly", fromText);
+    }
+    errFd = open(errText, (O_WRONLY | O_CREAT | O_TRUNC), 0644);
+    if( errFd < 0 )
+    {
+        diagFatal("cannot write %s", errText);
+    }
+    failed = runAm1(trialDir(), nameP, flagP, errFd, errFd);
+    close(errFd);
+    return failed;
+}
+
+// -map's run-time section, read from the trial directory's nameP (an
+// .am1) and the listing and origin map am1 -l wrote beside it.
+// Returns NULL when they cannot be read.
+static RtMap *mapRead(const char *nameP)
+{
+    char am1Text[4096];
+    char lstText[4096];
+    char mapText[4096];
+    size_t len;
+
+    snprintf(am1Text, sizeof(am1Text), "%s/%s", trialDir(), nameP);
+    len = strlen(am1Text);
+    if( (len < 4) || (strcmp(am1Text + len - 4, ".am1") != 0) )
+    {
+        return NULL;
+    }
+    snprintf(lstText, sizeof(lstText), "%.*s.lst", (int)(len - 4), am1Text);
+    snprintf(mapText, sizeof(mapText), "%.*s.map", (int)(len - 4), am1Text);
+    return rtmapRead(am1Text, lstText, mapText, setting("C1_RUNTIME", C1_RUNTIME_DIR),
+                     setting("C1_LIB", C1_LIBRARY_DIR));
+}
+
+// Write -map's report for a program over several banks, with bank 0's words
+// and the run-time section measured by a trial assembly with -l.
+// When that trial fails, the banks are reported unmeasured.
+static void writeBankMap(const char *basePathP)
+{
+    RtMap *mP;
+
+    mP = NULL;
+    if( trialAssemble(basePathP, "map.am1", "-l") == 0 )
+    {
+        mP = mapRead("map.am1");
+    }
+    bankMap(mP?rtmapBank0Words(mP):-1);
+    if( mP )
+    {
+        rtmapWrite(stdout, mP);
+    }
+}
+
+// Open the trial directory's baseP.am1 for a measure in bank 1, a program of
+// one word in bank 0 and then bank 1 from 0.
+// The caller writes what is measured and closes it with measureBank1.
+static FILE *measureOpen(const char *baseP, const char *whatP)
+{
+    char pathText[4096];
+    FILE *fP;
+
+    snprintf(pathText, sizeof(pathText), "%s/%s.am1", trialDir(), baseP);
+    fP = fopen(pathText, "w");
+    if( !fP )
+    {
+        diagFatal("cannot write %s", pathText);
+    }
+    fprintf(fP, "c1 measures %s\n100/\n    hlt\nbank 1\n0/\n", whatP);
+    return fP;
+}
+
+// Close fP, which measureOpen opened, and assemble it by am1 -S.
+// Returns the words bank 1 holds, what was written there and its constants,
+// or -1, reported, when it cannot be measured.
+static int measureBank1(FILE *fP, const char *baseP, const char *whatP)
+{
+    char nameText[256];
+    char outText[4096];
+    char line[256];
+    int outFd;
+    int highest;
+
+    fprintf(fP, "bank 0\nstart 100\n");
+    fclose(fP);
+    snprintf(nameText, sizeof(nameText), "%s.am1", baseP);
+    snprintf(outText, sizeof(outText), "%s/%s.out", trialDir(), baseP);
+    outFd = open(outText, (O_WRONLY | O_CREAT | O_TRUNC), 0644);
+    if( outFd < 0 )
+    {
+        diagFatal("cannot write %s", outText);
+    }
+    highest = -1;
+    if( runAm1(trialDir(), nameText, "-S", outFd, outFd) == 0 )
+    {
+        fP = fopen(outText, "r");
+        while( fP && fgets(line, sizeof(line), fP) )
+        {
+            if( strncmp(line, "Bank 1, ", 8) == 0 )
+            {
+                highest = (int)strtol(line + 8, NULL, 8);
+            }
+        }
+        if( fP )
+        {
+            fclose(fP);
+        }
+    }
+    close(outFd);
+    if( highest < 0 )
+    {
+        fprintf(stderr, "c1: cannot measure %s\n", whatP);
+        showFile(outText);
+        return -1;
+    }
+    return ( highest + 1 );
+}
+
+// The words a copy of bytes.am1 takes alone in a bank, its constants
+// included, measured by am1 -S.
+// Returns -1, reported, when it cannot be.
+static int bytesWords(const char *runtimeDirP)
+{
+    FILE *fP;
+
+    fP = measureOpen("bytes", "bytes.am1");
+    genPasteRuntime(fP, runtimeDirP, "bytes.am1");
+    fprintf(fP, "    constants\n");
+    return measureBank1(fP, "bytes", "the run-time's bytes.am1");
+}
+
+// The words the file system's library (devices.c's devFsLibrary) takes
+// alone in a bank, its constants included, measured as bytesWords does.
+// Returns -1, reported, when it cannot be.
+static int fsWords(void)
+{
+    FILE *fP;
+
+    fP = measureOpen("fslib", "the file system's library");
+    devFsLibrary(fP);
+    return measureBank1(fP, "fslib", "the file system's library");
+}
+
+// The words the decimal conversions, fconv.am1, take alone in a bank, their
+// constants included, measured as bytesWords does.
+// Returns -1, reported, when they cannot be.
+static int fcvWords(const char *runtimeDirP)
+{
+    FILE *fP;
+
+    fP = measureOpen("fconv", "fconv.am1");
+    // No C1_JDA_FCV define, each of which leaves a parameter word out, so
+    // the measure is the most they take.
+    fprintf(fP, "#define C1_FCVBANK 1\n");
+    genPasteRuntime(fP, runtimeDirP, "fconv.am1");
+    fprintf(fP, "    constants\n");
+    return measureBank1(fP, "fconv", "the run-time's fconv.am1");
+}
+
+// Open base.am1 for writing, its path left in *pathPP and the program's
+// title in *titlePP.
+static FILE *openProgram(const char *basePathP, char **pathPP, char **titlePP)
+{
+    const char *nameP;
+    FILE *outP;
+
+    *pathPP = treeAlloc(strlen(basePathP) + 8);
+    sprintf(*pathPP, "%s.am1", basePathP);
+    nameP = strrchr(basePathP, '/');
+    nameP = nameP?(nameP + 1):basePathP;
+    *titlePP = treeAlloc(strlen(nameP) + 32);
+    sprintf(*titlePP, "c1 program %s", nameP);
+    outP = fopen(*pathPP, "w");
+    if( !outP )
+    {
+        diagFatal("cannot write %s", *pathPP);
+    }
+    return outP;
+}
+
+// A writer of the generated program, genProgram in bank 0 alone or
+// bankWrite over several banks.
+// Each runs passes that change the code.
+typedef int (*ProgramWriter)(FILE *outP, const char *titleP, const char *runtimeDirP);
+
+static int writeInChild(ProgramWriter writeP, FILE *outP, const char *titleP, const char *runtimeDirP);
+
+// Write the generated program into base.am1 in bank 0 alone, the title left
+// in *titlePP, in a child process when inChild so this one keeps the code.
+// Returns nonzero on failure, the file then removed.
+static int writeProgram(const char *basePathP, int inChild, char **titlePP)
+{
+    const char *runtimeDirP;
+    char *pathP;
+    FILE *outP;
+    int failed;
+
+    runtimeDirP = setting("C1_RUNTIME", C1_RUNTIME_DIR);
+    outP = openProgram(basePathP, &pathP, titlePP);
+    if( inChild )
+    {
+        failed = writeInChild(genProgram, outP, *titlePP, runtimeDirP);
+    }
+    else
+    {
+        failed = genProgram(outP, *titlePP, runtimeDirP);
+    }
+    if( fclose(outP) != 0 )
+    {
+        failed = 1;
+    }
+    if( failed )
+    {
+        remove(pathP);
+    }
+    return failed;
+}
+
+// Bank 0's highest address in base.am1, from am1 -S on a copy in the trial
+// directory; -1 when it does not assemble, which the program's assembly
+// then reports.
+static int zeroHighest(const char *basePathP)
+{
+    char fromText[4096];
+    char toText[4096];
+    char outText[4096];
+    char line[256];
+    FILE *fP;
+    int outFd;
+    int highest;
+
+    snprintf(fromText, sizeof(fromText), "%s.am1", basePathP);
+    snprintf(toText, sizeof(toText), "%s/zero.am1", trialDir());
+    snprintf(outText, sizeof(outText), "%s/zero.out", trialDir());
+    if( copyFile(fromText, toText) )
+    {
+        diagFatal("cannot copy %s for the trial assembly", fromText);
+    }
+    outFd = open(outText, (O_WRONLY | O_CREAT | O_TRUNC), 0644);
+    if( outFd < 0 )
+    {
+        diagFatal("cannot write %s", outText);
+    }
+    highest = -1;
+    if( runAm1(trialDir(), "zero.am1", "-S", outFd, outFd) == 0 )
+    {
+        fP = fopen(outText, "r");
+        while( fP && fgets(line, sizeof(line), fP) )
+        {
+            if( strncmp(line, "Bank 0, ", 8) == 0 )
+            {
+                highest = (int)strtol(line + 8, NULL, 8);
+            }
+        }
+        if( fP )
+        {
+            fclose(fP);
+        }
+    }
+    close(outFd);
+    return highest;
+}
+
+// Write the program into outP in a child process, since the writer's passes
+// change the code and the next placement over banks is made on it as it is.
+// Returns the writer's status, nonzero too when the child cannot run.
+static int writeInChild(ProgramWriter writeP, FILE *outP, const char *titleP, const char *runtimeDirP)
+{
+    pid_t pid;
+    int status;
+    int failed;
+
+    fflush(stdout);
+    fflush(stderr);
+    fflush(outP);
+    pid = fork();
+    if( pid < 0 )
+    {
+        diagFatal("cannot start the program's writing");
+    }
+    if( pid == 0 )
+    {
+        failed = writeP(outP, titleP, runtimeDirP);
+        if( fflush(outP) != 0 )
+        {
+            failed = 1;
+        }
+        fflush(stdout);
+        fflush(stderr);
+        _exit(failed?1:0);
+    }
+    if( waitpid(pid, &status, 0) != pid )
+    {
+        return 1;
+    }
+    return ( !WIFEXITED(status) || (WEXITSTATUS(status) != 0) );
+}
+
+// Run the writer in this process on the code a child wrote, its text and
+// its diagnostics discarded (the child's were shown), so this process's
+// state and counts are the written program's when nothing more is placed.
+static void writeQuiet(ProgramWriter writeP, const char *titleP, const char *runtimeDirP)
+{
+    FILE *nullP;
+    int savedFd;
+    int nullFd;
+
+    fflush(stderr);
+    savedFd = dup(2);
+    nullFd = open("/dev/null", O_WRONLY);
+    nullP = fopen("/dev/null", "w");
+    if( (savedFd < 0) || (nullFd < 0) || !nullP )
+    {
+        diagFatal("cannot open /dev/null");
+    }
+    dup2(nullFd, 2);
+    close(nullFd);
+    writeP(nullP, titleP, runtimeDirP);
+    fclose(nullP);
+    fflush(stderr);
+    dup2(savedFd, 2);
+    close(savedFd);
+}
+
+// Generate the program again over several banks and write it into base.am1.
+// Returns nonzero on failure, reported, the file then removed.
+static int writeBankProgram(const char *basePathP)
+{
+    const char *runtimeDirP;
+    char *pathP;
+    char *titleP;
+    FILE *outP;
+    int failed;
+    int words;
+    int fs;
+    int fcv;
+    int fill;
+    int map;
+    int highest;
+    int kept;
+
+    runtimeDirP = setting("C1_RUNTIME", C1_RUNTIME_DIR);
+    words = bytesWords(runtimeDirP);
+    if( words < 0 )
+    {
+        return 1;
+    }
+    fs = 0;
+    if( gProgram.needDevio & RT_FSIO )
+    {
+        fs = fsWords();
+        if( fs < 0 )
+        {
+            return 1;
+        }
+    }
+    // The decimal conversions go in a bank by themselves, except under
+    // -banks 1.
+    fcv = 0;
+    if( (gProgram.needFloat & FL_CONV) && (gBankCount > 1) )
+    {
+        fcv = fcvWords(runtimeDirP);
+        if( fcv < 0 )
+        {
+            return 1;
+        }
+    }
+    fill = bankFillMay();
+    // -map reports only the final placement, once it is written and
+    // measured.
+    map = gBankMap;
+    gBankMap = 0;
+    outP = openProgram(basePathP, &pathP, &titleP);
+    failed = bankPlace(words, fs, fcv, -1);
+    // The code is kept unwritten only when a fill placement is to be made on
+    // it, which saves generating it again.
+    kept = ( !failed && fill && bankFillWanted() );
+    if( kept )
+    {
+        failed = writeInChild(bankWrite, outP, titleP, runtimeDirP);
+    }
+    else if( !failed )
+    {
+        failed = bankWrite(outP, titleP, runtimeDirP);
+    }
+    if( fclose(outP) != 0 )
+    {
+        failed = 1;
+    }
+    // With the fill, the first placement, written by a child, is assembled to
+    // measure bank 0's end, and the program is placed again on the same code
+    // with the room filled.
+    highest = -1;
+    if( !failed && kept )
+    {
+        highest = zeroHighest(basePathP);
+        if( highest >= 0 )
+        {
+            outP = openProgram(basePathP, &pathP, &titleP);
+            failed = bankPlace(words, fs, fcv, highest);
+            if( !failed )
+            {
+                failed = bankWrite(outP, titleP, runtimeDirP);
+            }
+            if( fclose(outP) != 0 )
+            {
+                failed = 1;
+            }
+        }
+    }
+    if( kept && (highest < 0) )
+    {
+        writeQuiet(bankWrite, titleP, runtimeDirP);
+    }
+    gBankMap = map;
+    // A failed placement was left part way, a layout never built.
+    // Its stderr lines say what has no room, and no map follows.
+    if( map && !failed )
+    {
+        writeBankMap(basePathP);
+    }
+    if( failed )
+    {
+        remove(pathP);
+    }
+    return failed;
+}
+
+// Write and assemble the program, in bank 0 when it fits there and nothing
+// asks for banks, else over several banks.
+// Returns nonzero on failure, reported.
+static int buildProgram(const char *basePathP, int stopAtAsm)
+{
+    char errText[4096];
+    char amText[4096];
+    RtMap *mP;
+    char *titleP;
+    int failed;
+    int fs;
+    int inChild;
+
+    if( (gProgram.needDevio & RT_FSIO) && (gBankCount == 1) )
+    {
+        // The library is called by farjda outside bank 0, which -banks 1
+        // does not have.
+        fs = fsWords();
+        removeTrialDir();
+        if( fs >= 0 )
+        {
+            fprintf(stderr, "c1: #pragma device(fs) needs a bank besides bank 0 for the file system's library (%d words), and -banks 1 has none\n", fs);
+        }
+        return 1;
+    }
+    if( !bankForced() )
+    {
+        // When banks may follow, the trial is written by a child, so this
+        // process keeps the code unwritten for the placement over banks,
+        // which keeps it when it is the same (genAgainForBanks).
+        // When the trial fits, it is written here again, quietly, for -map
+        // and the counts.
+        inChild = ( gBankCount > 1 );
+        if( writeProgram(basePathP, inChild, &titleP) )
+        {
+            return 1;
+        }
+        // Under -map the trial lists, so it measures bank 0 and the
+        // run-time as well.
+        if( trialAssemble(basePathP, "trial.am1", gBankMap?"-l":NULL) == 0 )
+        {
+            if( inChild )
+            {
+                writeQuiet(genProgram, titleP, setting("C1_RUNTIME", C1_RUNTIME_DIR));
+            }
+            if( gBankMap )
+            {
+                mP = mapRead("trial.am1");
+                printf("c1 bank map: the whole program is in bank 0\n");
+                if( mP )
+                {
+                    printf("bank 0: 0%o of 010000 words\n", rtmapBank0Words(mP));
+                }
+                if( gProgram.recursive )
+                {
+                    printf("  the recursion stack: from __stack to 07750, at least 0%o words\n",
+                           (gProgram.stackWords?gProgram.stackWords:0400) + genSigSaveWords());
+                }
+                framesMapLine(stdout, 0);
+                bankHeapMap(stdout);
+                if( mP )
+                {
+                    rtmapWrite(stdout, mP);
+                }
+            }
+            removeTrialDir();
+            return ( stopAtAsm?0:assemble(basePathP) );
+        }
+        if( gBankCount == 1 )
+        {
+            snprintf(errText, sizeof(errText), "%s/am1.err", trialDir());
+            showFile(errText);
+            // am1's line above says why, no room or another error.
+            fprintf(stderr, "c1: the program did not assemble in bank 0, the only bank -banks 1 allows\n");
+            removeTrialDir();
+            // The bank 0 text written for the trial is no program, and a
+            // refused compile leaves no output.
+            snprintf(amText, sizeof(amText), "%s.am1", basePathP);
+            remove(amText);
+            return 1;
+        }
+    }
+    failed = writeBankProgram(basePathP);
+    removeTrialDir();
+    if( failed )
+    {
+        return 1;
+    }
+    return ( stopAtAsm?0:assemble(basePathP) );
+}
+
+// Compile the library for the drivers the program names, with the printf
+// split's entries only when gPfSplit is set, then link and generate the code.
+// Returns nonzero on any error, reported.
+static int backEnd(int fileCount)
+{
+    devLibraryDefines(cppArg);
+    argsDefines();
+    if( gHeapCheck )
+    {
+        cppArg("-D__C1_HEAPCHECK=1");
+    }
+    if( gPfSplit )
+    {
+        cppArg("-D__C1_PF_ENTRIES=1");
+    }
+    // Under -fpcheck the library's feholdexcept answers that the stop cannot
+    // be held off.
+    if( gGenFpCheck )
+    {
+        cppArg("-D__C1_FPCHECK=1");
+    }
+    if( compileLibrary(fileCount + 1) || (gErrorCount > 0) )
+    {
+        return 1;
+    }
+    progLink();
+    if( gErrorCount > 0 )
+    {
+        return 1;
+    }
+    ovlCheck();
+    if( gErrorCount > 0 )
+    {
+        return 1;
+    }
+    nzAnalyze();
+    gGenRuntimeDirP = setting("C1_RUNTIME", C1_RUNTIME_DIR);
+    return genAll();
+}
+
+// qsort's order for the origin map's addresses.
+static int compareTexts(const void *aP, const void *bP)
+{
+    return strcmp(*(char *const *)aP, *(char *const *)bP);
+}
+
+// A program's words, the distinct addresses of the W lines of the origin
+// map am1 -l wrote at mapP; -1 when it cannot be read.
+static long mapWords(const char *mapP)
+{
+    char line[512];
+    char addr[64];
+    char **addrsPP;
+    size_t count;
+    size_t cap;
+    size_t i;
+    long words;
+    FILE *fP;
+
+    fP = fopen(mapP, "r");
+    if( !fP )
+    {
+        return -1;
+    }
+    cap = 1024;
+    count = 0;
+    addrsPP = malloc(cap * sizeof(char *));
+    while( addrsPP && fgets(line, sizeof(line), fP) )
+    {
+        if( (line[0] != 'W') || (line[1] != ' ') || (sscanf(line + 2, "%63s", addr) != 1) )
+        {
+            continue;
+        }
+        if( count == cap )
+        {
+            cap = (cap * 2);
+            addrsPP = realloc(addrsPP, cap * sizeof(char *));
+            if( !addrsPP )
+            {
+                break;
+            }
+        }
+        addrsPP[count] = treeStrdup(addr);
+        count++;
+    }
+    fclose(fP);
+    if( !addrsPP )
+    {
+        return -1;
+    }
+    qsort(addrsPP, count, sizeof(char *), compareTexts);
+    words = 0;
+    for( i = 0; i < count; i++ )
+    {
+        if( (i == 0) || (strcmp(addrsPP[i], addrsPP[i - 1]) != 0) )
+        {
+            words++;
+        }
+    }
+    free(addrsPP);
+    return words;
+}
+
+// In a child process, the words of the program built with its printf calls
+// split or not, its output discarded; -1 when that build fails.
+static long childWords(int fileCount, int split)
+{
+    char dirText[64];
+    char baseText[128];
+    char pathText[160];
+    struct dirent *eP;
+    DIR *dirP;
+    long words;
+    int nullFd;
+
+    nullFd = open("/dev/null", O_WRONLY);
+    if( nullFd >= 0 )
+    {
+        dup2(nullFd, 1);
+        dup2(nullFd, 2);
+    }
+    gPfSplit = split;
+    gIrDump = 0;
+    gOptCounts = 0;
+    gBankMap = 0;
+    if( backEnd(fileCount) )
+    {
+        return -1;
+    }
+    strcpy(dirText, "/tmp/c1w.XXXXXX");
+    if( !mkdtemp(dirText) )
+    {
+        return -1;
+    }
+    snprintf(baseText, sizeof(baseText), "%s/w", dirText);
+    words = -1;
+    if( (buildProgram(baseText, 1) == 0) && (runAm1(dirText, "w.am1", "-l", -1, -1) == 0) )
+    {
+        snprintf(pathText, sizeof(pathText), "%s/w.map", dirText);
+        words = mapWords(pathText);
+    }
+    dirP = opendir(dirText);
+    if( dirP )
+    {
+        while( (eP = readdir(dirP)) )
+        {
+            if( eP->d_name[0] != '.' )
+            {
+                snprintf(pathText, sizeof(pathText), "%s/%s", dirText, eP->d_name);
+                remove(pathText);
+            }
+        }
+        closedir(dirP);
+    }
+    rmdir(dirText);
+    removeTrialDir();
+    return words;
+}
+
+// A printf trial running in a child process, its pid and the pipe its words
+// come back on.
+typedef struct Trial
+{
+    pid_t pid;
+    int fd;
+} Trial;
+
+// Start counting the words of the program built with its printf calls
+// split or not, in a child process, so this one's state stays as the front
+// end left it; trialWords reads the count.
+static void trialStart(Trial *tP, int fileCount, int split)
+{
+    int fds[2];
+    long words;
+
+    fflush(stdout);
+    fflush(stderr);
+    if( pipe(fds) != 0 )
+    {
+        diagFatal("cannot make a pipe for the printf trial");
+    }
+    tP->pid = fork();
+    if( tP->pid < 0 )
+    {
+        diagFatal("cannot start the printf trial");
+    }
+    if( tP->pid == 0 )
+    {
+        close(fds[0]);
+        words = childWords(fileCount, split);
+        if( write(fds[1], &words, sizeof(words)) != (ssize_t)sizeof(words) )
+        {
+            _exit(1);
+        }
+        _exit(0);
+    }
+    close(fds[1]);
+    tP->fd = fds[0];
+}
+
+// The words trialStart's child counted, once it is done; -1 when its build
+// failed.
+static long trialWords(Trial *tP)
+{
+    long words;
+    int status;
+
+    if( read(tP->fd, &words, sizeof(words)) != (ssize_t)sizeof(words) )
+    {
+        words = -1;
+    }
+    close(tP->fd);
+    waitpid(tP->pid, &status, 0);
+    return words;
+}
+
+// Whether to split the program's literal-format printf calls, never at -O0,
+// under -fno-printf-split or with no such call, always under -O, else when
+// the split build's words are no more than the whole one's or only it builds.
+static int pfChoose(int fileCount)
+{
+    Trial splitTrial;
+    Trial wholeTrial;
+    long split;
+    long whole;
+
+    if( !gPfSplitAllowed || (gGenOpt == OPT_O0) || (pfSplitCandidates() == 0) )
+    {
+        return 0;
+    }
+    if( gGenOpt == OPT_SPEED )
+    {
+        return 1;
+    }
+    // The two builds run at once.
+    trialStart(&splitTrial, fileCount, 1);
+    trialStart(&wholeTrial, fileCount, 0);
+    split = trialWords(&splitTrial);
+    whole = trialWords(&wholeTrial);
+    if( split < 0 )
+    {
+        return 0;
+    }
+    return ( (whole < 0) || (split <= whole) );
+}
+
+// Run the assembled program under -interp, placing the IR by the listing and
+// symbol table of a copy assembled again with am1 -d in the trial directory.
+// Returns interpRun's status, or INTERP_STOPPED when that assembly fails.
+static int interpProgram(const char *basePathP)
+{
+    char fromText[4096];
+    char toText[4096];
+    char errText[4096];
+    char lstText[4096];
+    char symText[4096];
+    int errFd;
+    int status;
+
+    snprintf(fromText, sizeof(fromText), "%s.am1", basePathP);
+    snprintf(toText, sizeof(toText), "%s/interp.am1", trialDir());
+    snprintf(errText, sizeof(errText), "%s/am1.err", trialDir());
+    snprintf(lstText, sizeof(lstText), "%s/interp.lst", trialDir());
+    snprintf(symText, sizeof(symText), "%s/interp.sym", trialDir());
+    if( copyFile(fromText, toText) )
+    {
+        diagFatal("cannot copy %s for -interp", fromText);
+    }
+    errFd = open(errText, (O_WRONLY | O_CREAT | O_TRUNC), 0644);
+    if( errFd < 0 )
+    {
+        diagFatal("cannot write %s", errText);
+    }
+    status = runAm1(trialDir(), "interp.am1", "-d", errFd, errFd);
+    close(errFd);
+    if( status )
+    {
+        showFile(errText);
+        fprintf(stderr, "c1: -interp: am1 -d did not assemble the program again\n");
+        removeTrialDir();
+        return INTERP_STOPPED;
+    }
+    status = interpRun(lstText, symText, fromText, setting("C1_RUNTIME", C1_RUNTIME_DIR));
+    removeTrialDir();
+    return status;
+}
+
+#ifdef C1_DEVELOPER
+// Take a developer's option at argv[*iP], a pass's -fno- switch, a test
+// control, a dump or the interpreter, all left out of a release build.
+// Returns 1 when argv[*iP] was one of them, else 0.
+static int devOption(int argc, char **argv, int *iP, int *dumpTreeP, int *interpP)
+{
+    int i;
+
+    i = *iP;
+    if( strcmp(argv[i], "-dump-tree") == 0 )
+    {
+        *dumpTreeP = 1;
+    }
+    else if( strcmp(argv[i], "-dump-ir") == 0 )
+    {
+        gIrDump = 1;
+    }
+    else if( strcmp(argv[i], "-fcontrol-ir-no-recognize") == 0 )
+    {
+        gIrNoRecognize = 1;
+    }
+    else if( strcmp(argv[i], "-fcontrol-call-reads-nothing") == 0 )
+    {
+        gDfCallReadsNothing = 1;
+    }
+    else if( strcmp(argv[i], "-fcontrol-ptr-store-writes-nothing") == 0 )
+    {
+        gDfPtrStoreWritesNothing = 1;
+    }
+    else if( strcmp(argv[i], "-fcontrol-flive-call-reads-none") == 0 )
+    {
+        gDfFliveCallReadsNone = 1;
+    }
+    else if( strcmp(argv[i], "-fcontrol-flive-float-none") == 0 )
+    {
+        gDfFliveFloatNone = 1;
+    }
+    else if( strcmp(argv[i], "-fno-propagate") == 0 )
+    {
+        gOptPropagate = 0;
+    }
+    else if( strcmp(argv[i], "-fno-summaries") == 0 )
+    {
+        gProgSummaries = 0;
+    }
+    else if( strcmp(argv[i], "-fcontrol-summary-own-only") == 0 )
+    {
+        gProgSummaryOwnOnly = 1;
+    }
+    else if( strcmp(argv[i], "-fcontrol-const-param-any") == 0 )
+    {
+        gProgConstParamAny = 1;
+    }
+    else if( strcmp(argv[i], "-fno-jda") == 0 )
+    {
+        gGenJda = 0;
+    }
+    else if( strcmp(argv[i], "-fcontrol-jda-first-early") == 0 )
+    {
+        gGenJdaFirstEarly = 1;
+    }
+    else if( strcmp(argv[i], "-fcontrol-jda-ptr-no-store") == 0 )
+    {
+        gGenJdaPtrNoStore = 1;
+    }
+    else if( strcmp(argv[i], "-fcontrol-no-sigsave") == 0 )
+    {
+        gGenNoSigSave = 1;
+    }
+    else if( strcmp(argv[i], "-fcontrol-no-setjmp-edges") == 0 )
+    {
+        gIrNoSetjmpEdges = 1;
+    }
+    else if( strcmp(argv[i], "-fcontrol-no-tag-pops") == 0 )
+    {
+        gGenNoTagPops = 1;
+    }
+    else if( strcmp(argv[i], "-fcontrol-no-ovactive") == 0 )
+    {
+        gGenNoOvActive = 1;
+    }
+    else if( strcmp(argv[i], "-fcontrol-no-sigact") == 0 )
+    {
+        gGenNoSigAct = 1;
+    }
+    else if( strcmp(argv[i], "-fno-inline") == 0 )
+    {
+        gInline = 0;
+    }
+    else if( strcmp(argv[i], "-fno-printf-split") == 0 )
+    {
+        gPfSplitAllowed = 0;
+    }
+    else if( strcmp(argv[i], "-fno-str-suffix") == 0 )
+    {
+        gGenStrTails = 0;
+    }
+    else if( strcmp(argv[i], "-fcontrol-suffix-off-by-one") == 0 )
+    {
+        gGenStrTailOffByOne = 1;
+    }
+    else if( strcmp(argv[i], "-fno-tail-merge") == 0 )
+    {
+        gFactorTailMerge = 0;
+    }
+    else if( strcmp(argv[i], "-fcontrol-tail-skip-before") == 0 )
+    {
+        gFactorTailSkipBefore = 1;
+    }
+    else if( strcmp(argv[i], "-fno-factor") == 0 )
+    {
+        gFactorAbstract = 0;
+    }
+    else if( strcmp(argv[i], "-fno-div-pow2") == 0 )
+    {
+        gGenDivPow2 = 0;
+    }
+    else if( strcmp(argv[i], "-fcontrol-div-pow2-no-zero") == 0 )
+    {
+        gGenDivPow2NoZero = 1;
+    }
+    else if( strcmp(argv[i], "-fno-div-const") == 0 )
+    {
+        gGenDivConst = 0;
+    }
+    else if( strcmp(argv[i], "-fcontrol-div-const-no-zero") == 0 )
+    {
+        gGenDivConstNoZero = 1;
+    }
+    else if( strcmp(argv[i], "-fcontrol-div-const-m-less") == 0 )
+    {
+        gGenDivConstMLess = 1;
+    }
+    else if( strcmp(argv[i], "-fno-div-share") == 0 )
+    {
+        gGenDivShare = 0;
+    }
+    else if( strcmp(argv[i], "-fcontrol-div-share-store") == 0 )
+    {
+        gGenDivShareStore = 1;
+    }
+    else if( strcmp(argv[i], "-fno-add-swap") == 0 )
+    {
+        gOptAddSwap = 0;
+    }
+    else if( strcmp(argv[i], "-fcontrol-add-swap-live") == 0 )
+    {
+        gOptAddSwapLive = 1;
+    }
+    else if( strcmp(argv[i], "-fno-dzm") == 0 )
+    {
+        gOptDzm = 0;
+    }
+    else if( strcmp(argv[i], "-fcontrol-dzm-live") == 0 )
+    {
+        gOptDzmLive = 1;
+    }
+    else if( strcmp(argv[i], "-fno-const-pair") == 0 )
+    {
+        gOptConstPair = 0;
+    }
+    else if( strcmp(argv[i], "-fno-cma-cancel") == 0 )
+    {
+        gOptCmaCancel = 0;
+    }
+    else if( strcmp(argv[i], "-fno-and-pair") == 0 )
+    {
+        gOptAndPair = 0;
+    }
+    else if( strcmp(argv[i], "-fcontrol-and-pair-ior") == 0 )
+    {
+        gOptAndPairIor = 1;
+    }
+    else if( strcmp(argv[i], "-fno-byte-reuse") == 0 )
+    {
+        gOptByteReuse = 0;
+    }
+    else if( strcmp(argv[i], "-fcontrol-bytereuse-ignore-io") == 0 )
+    {
+        gOptByteReuseNoIo = 1;
+    }
+    else if( strcmp(argv[i], "-fno-byte-reload") == 0 )
+    {
+        gOptByteReload = 0;
+    }
+    else if( strcmp(argv[i], "-fcontrol-byte-reload-stale") == 0 )
+    {
+        gOptByteReloadStale = 1;
+    }
+    else if( strcmp(argv[i], "-fno-byte-reload-temp") == 0 )
+    {
+        gOptByteReloadTemp = 0;
+    }
+    else if( strcmp(argv[i], "-fcontrol-byte-reload-temp-first") == 0 )
+    {
+        gOptByteReloadTempFirst = 1;
+    }
+    else if( strcmp(argv[i], "-fno-copy-delete") == 0 )
+    {
+        gOptCopyDelete = 0;
+    }
+    else if( strcmp(argv[i], "-fno-cla-zero") == 0 )
+    {
+        gLoopsClaZero = 0;
+    }
+    else if( strcmp(argv[i], "-fcontrol-cla-zero-mz") == 0 )
+    {
+        gLoopsClaZeroMz = 1;
+    }
+    else if( strcmp(argv[i], "-fcontrol-factor-ac-dead") == 0 )
+    {
+        gFactorAcDead = 1;
+    }
+    else if( strcmp(argv[i], "-fcontrol-factor-in-loops") == 0 )
+    {
+        gFactorInLoops = 1;
+    }
+    else if( strcmp(argv[i], "-factor-steps") == 0 )
+    {
+        if( (i + 1) >= argc )
+        {
+            usage();
+        }
+        i++;
+        gFactorSteps = atol(argv[i]);
+        if( gFactorSteps < 1 )
+        {
+            fprintf(stderr, "c1: -factor-steps takes a count of 1 or more, not %s\n", argv[i]);
+            usage();
+        }
+    }
+    else if( strcmp(argv[i], "-fcontrol-split-no-width") == 0 )
+    {
+        gPfSplitNoWidth = 1;
+    }
+    else if( strcmp(argv[i], "-inline-limit") == 0 )
+    {
+        if( (i + 1) >= argc )
+        {
+            usage();
+        }
+        i++;
+        gInlineLimit = atol(argv[i]);
+        if( gInlineLimit < 0 )
+        {
+            fprintf(stderr, "c1: -inline-limit takes a count of 0 or more, not %s\n", argv[i]);
+            usage();
+        }
+    }
+    else if( strcmp(argv[i], "-fcontrol-inline-static-copy") == 0 )
+    {
+        gGenInlineStaticCopy = 1;
+    }
+    else if( strcmp(argv[i], "-fno-dead-code") == 0 )
+    {
+        gOptDeadCode = 0;
+    }
+    else if( strcmp(argv[i], "-fcontrol-dead-ignore-escape") == 0 )
+    {
+        gOptDeadIgnoreEscape = 1;
+    }
+    else if( strcmp(argv[i], "-fno-cse") == 0 )
+    {
+        gOptCse = 0;
+    }
+    else if( strcmp(argv[i], "-fcontrol-cse-stale-loads") == 0 )
+    {
+        gOptCseStaleLoads = 1;
+    }
+    else if( strcmp(argv[i], "-fcontrol-cse-no-kill") == 0 )
+    {
+        gDfAvailNoKill = 1;
+    }
+    else if( strcmp(argv[i], "-fcontrol-dom-entry-only") == 0 )
+    {
+        gDfDomEntryOnly = 1;
+    }
+    else if( strcmp(argv[i], "-fno-range") == 0 )
+    {
+        gLoopsRange = 0;
+    }
+    else if( strcmp(argv[i], "-fno-noreturn") == 0 )
+    {
+        gProgNoReturn = 0;
+    }
+    else if( strcmp(argv[i], "-fcontrol-noreturn-all") == 0 )
+    {
+        gProgNoReturnAll = 1;
+    }
+    else if( strcmp(argv[i], "-fno-range-keep") == 0 )
+    {
+        gDfRangeKeep = 0;
+    }
+    else if( strcmp(argv[i], "-fcontrol-range-keep-written") == 0 )
+    {
+        gDfRangeKeepWritten = 1;
+    }
+    else if( strcmp(argv[i], "-fcontrol-range-over-call") == 0 )
+    {
+        gDfRangeOverCall = 1;
+    }
+    else if( strcmp(argv[i], "-fcontrol-range-trust-mul") == 0 )
+    {
+        gDfRangeTrustMul = 1;
+    }
+    else if( strcmp(argv[i], "-fcontrol-range-mul-sign") == 0 )
+    {
+        gDfRangeMulSign = 1;
+    }
+    else if( strcmp(argv[i], "-fcontrol-shift-negzero") == 0 )
+    {
+        gLoopsShiftNegZero = 1;
+    }
+    else if( strcmp(argv[i], "-fcontrol-unsigned-short-wide") == 0 )
+    {
+        gLoopsUnsWide = 1;
+    }
+    else if( strcmp(argv[i], "-fno-induction") == 0 )
+    {
+        gLoopsInduction = 0;
+    }
+    else if( strcmp(argv[i], "-fcontrol-isp-no-guard") == 0 )
+    {
+        gLoopsIspNoGuard = 1;
+    }
+    else if( strcmp(argv[i], "-fcontrol-iv-no-last") == 0 )
+    {
+        gLoopsIvNoLast = 1;
+    }
+    else if( strcmp(argv[i], "-fno-loopvar") == 0 )
+    {
+        gLoopsVarBound = 0;
+    }
+    else if( strcmp(argv[i], "-fcontrol-loopvar-no-guard") == 0 )
+    {
+        gLoopsVarNoGuard = 1;
+    }
+    else if( strcmp(argv[i], "-fcontrol-loopvar-bound-written") == 0 )
+    {
+        gLoopsVarBoundWritten = 1;
+    }
+    else if( strcmp(argv[i], "-fno-loopword") == 0 )
+    {
+        gLoopsWordStep = 0;
+    }
+    else if( strcmp(argv[i], "-fcontrol-loopword-off-by-one") == 0 )
+    {
+        gLoopsWordOffByOne = 1;
+    }
+    else if( strcmp(argv[i], "-fno-skip-combine") == 0 )
+    {
+        gGenSkipCombine = 0;
+    }
+    else if( strcmp(argv[i], "-fcontrol-skip-no-zero") == 0 )
+    {
+        gGenSkipNoZero = 1;
+    }
+    else if( strcmp(argv[i], "-fno-eq-const") == 0 )
+    {
+        gGenEqConst = 0;
+    }
+    else if( strcmp(argv[i], "-fcontrol-eq-drop-zero") == 0 )
+    {
+        gGenEqDropZero = 1;
+    }
+    else if( strcmp(argv[i], "-fno-eq-swap") == 0 )
+    {
+        gGenEqSwap = 0;
+    }
+    else if( strcmp(argv[i], "-fno-elem-operand") == 0 )
+    {
+        gGenElemOperand = 0;
+    }
+    else if( strcmp(argv[i], "-fcontrol-elem-over-call") == 0 )
+    {
+        gGenElemOverCall = 1;
+    }
+    else if( strcmp(argv[i], "-fno-mul-two-step") == 0 )
+    {
+        gLoopsMulTwoStep = 0;
+    }
+    else if( strcmp(argv[i], "-fno-operand-const") == 0 )
+    {
+        gOptOperandConst = 0;
+    }
+    else if( strcmp(argv[i], "-fno-lai-load") == 0 )
+    {
+        gOptLaiLoad = 0;
+    }
+    else if( strcmp(argv[i], "-fno-sym-offset") == 0 )
+    {
+        gOptSymOffset = 0;
+    }
+    else if( strcmp(argv[i], "-fno-addr-held") == 0 )
+    {
+        gOptAddrHeld = 0;
+    }
+    else if( strcmp(argv[i], "-fcontrol-addr-reuse-stale") == 0 )
+    {
+        gOptAddrHeldStale = 1;
+    }
+    else if( strcmp(argv[i], "-fno-loop-entry") == 0 )
+    {
+        gLoopsEnter = 0;
+    }
+    else if( strcmp(argv[i], "-fno-loop-trade") == 0 )
+    {
+        gLoopsTrade = 0;
+    }
+    else if( strcmp(argv[i], "-fno-negzero-own") == 0 )
+    {
+        gNzOwn = 0;
+    }
+    else if( strcmp(argv[i], "-fcontrol-negzero-static-clean") == 0 )
+    {
+        gNzStaticClean = 1;
+    }
+    else if( strcmp(argv[i], "-fcontrol-negzero-array-clean") == 0 )
+    {
+        gNzArrayClean = 1;
+    }
+    else if( strcmp(argv[i], "-fno-invload") == 0 )
+    {
+        gLoopsInvLoad = 0;
+    }
+    else if( strcmp(argv[i], "-fcontrol-invload-over-store") == 0 )
+    {
+        gLoopsInvLoadOverStore = 1;
+    }
+    else if( strcmp(argv[i], "-fcontrol-invload-named-store") == 0 )
+    {
+        gLoopsInvLoadNamedStore = 1;
+    }
+    else if( strcmp(argv[i], "-fcontrol-volatile-ptr-unkept") == 0 )
+    {
+        gGenVolatilePtrUnkept = 1;
+    }
+    else if( strcmp(argv[i], "-fno-byte-const") == 0 )
+    {
+        gGenByteConst = 0;
+    }
+    else if( strcmp(argv[i], "-fcontrol-byteconst-half-swapped") == 0 )
+    {
+        gGenByteConstSwap = 1;
+    }
+    else if( strcmp(argv[i], "-fno-round-once") == 0 )
+    {
+        gGenRoundOnce = 0;
+    }
+    else if( strcmp(argv[i], "-fcontrol-frnd-drop-all") == 0 )
+    {
+        gGenRoundDropAll = 1;
+    }
+    else if( strcmp(argv[i], "-fcontrol-round-pair-any") == 0 )
+    {
+        gGenRoundPairAny = 1;
+    }
+    else if( strcmp(argv[i], "-fno-float-sign") == 0 )
+    {
+        gGenFloatSign = 0;
+    }
+    else if( strcmp(argv[i], "-fcontrol-fsign-wrong-word") == 0 )
+    {
+        gGenFsignWrongWord = 1;
+    }
+    else if( strcmp(argv[i], "-fno-varshift") == 0 )
+    {
+        gGenVarShift = 0;
+    }
+    else if( strcmp(argv[i], "-fcontrol-varshift-off-by-one") == 0 )
+    {
+        gGenVarShiftOffByOne = 1;
+    }
+    else if( strcmp(argv[i], "-fno-lmod-pow2") == 0 )
+    {
+        gGenLmodPow2 = 0;
+    }
+    else if( strcmp(argv[i], "-fcontrol-lmod-pow2-and") == 0 )
+    {
+        gGenLmodPow2And = 1;
+    }
+    else if( strcmp(argv[i], "-fno-ldiv-share") == 0 )
+    {
+        gGenLdivShare = 0;
+    }
+    else if( strcmp(argv[i], "-fcontrol-ldiv-share-stale") == 0 )
+    {
+        gGenLdivShareStale = 1;
+    }
+    else if( strcmp(argv[i], "-fno-jmpnext") == 0 )
+    {
+        gOptJmpNext = 0;
+    }
+    else if( strcmp(argv[i], "-fcontrol-jda-split-merged") == 0 )
+    {
+        gFramesJdaSplitMerged = 1;
+    }
+    else if( strcmp(argv[i], "-fcontrol-jda-move-run") == 0 )
+    {
+        gFramesJdaMoveRun = 1;
+    }
+    else if( strcmp(argv[i], "-fcontrol-iv-ac-after-step") == 0 )
+    {
+        gLoopsIvAcAfterStep = 1;
+    }
+    else if( strcmp(argv[i], "-fno-invariant") == 0 )
+    {
+        gLoopsInvariant = 0;
+    }
+    else if( strcmp(argv[i], "-fcontrol-invariant-no-kill") == 0 )
+    {
+        gLoopsInvariantNoKill = 1;
+    }
+    else if( strcmp(argv[i], "-fno-unroll") == 0 )
+    {
+        gLoopsUnroll = 0;
+    }
+    else if( strcmp(argv[i], "-fcontrol-unroll-no-rest") == 0 )
+    {
+        gLoopsUnrollNoRest = 1;
+    }
+    else if( strcmp(argv[i], "-fno-share") == 0 )
+    {
+        gFramesShare = 0;
+    }
+    else if( strcmp(argv[i], "-share-steps") == 0 )
+    {
+        if( (i + 1) >= argc )
+        {
+            usage();
+        }
+        i++;
+        gFramesSteps = atol(argv[i]);
+        if( gFramesSteps < 1 )
+        {
+            fprintf(stderr, "c1: -share-steps takes a count of 1 or more, not %s\n", argv[i]);
+            usage();
+        }
+    }
+    else if( strcmp(argv[i], "-fcontrol-share-no-escape-range") == 0 )
+    {
+        gFramesNoEscapeRange = 1;
+    }
+    else if( strcmp(argv[i], "-fcontrol-share-byte-shared") == 0 )
+    {
+        gFramesByteShared = 1;
+    }
+    else if( strcmp(argv[i], "-fcontrol-share-no-call-edges") == 0 )
+    {
+        gFramesNoCallEdges = 1;
+    }
+    else if( strcmp(argv[i], "-fcontrol-share-run-split") == 0 )
+    {
+        gFramesRunSplit = 1;
+    }
+    else if( strcmp(argv[i], "-fcontrol-share-cycle-no-edges") == 0 )
+    {
+        gFramesCycleNoEdges = 1;
+    }
+    else if( strcmp(argv[i], "-fcontrol-share-break-main") == 0 )
+    {
+        gFramesBreakMain = 1;
+    }
+    else if( strcmp(argv[i], "-fno-push-live") == 0 )
+    {
+        gGenPushLive = 0;
+    }
+    else if( strcmp(argv[i], "-fcontrol-push-short") == 0 )
+    {
+        gFramesPushShort = 1;
+    }
+    else if( strcmp(argv[i], "-fno-io-park") == 0 )
+    {
+        gOptIoPark = 0;
+        gEmitRegCopyFacts = 0;
+    }
+    else if( strcmp(argv[i], "-fcontrol-park-over-io") == 0 )
+    {
+        gOptParkOverIo = 1;
+    }
+    else if( strcmp(argv[i], "-fno-coalesce") == 0 )
+    {
+        gFramesCoalesce = 0;
+    }
+    else if( strcmp(argv[i], "-fcontrol-coalesce-interfering") == 0 )
+    {
+        gFramesCoalesceInterfering = 1;
+    }
+    else if( strcmp(argv[i], "-fno-park-coalesce") == 0 )
+    {
+        gOptParkCoalesce = 0;
+    }
+    else if( strcmp(argv[i], "-fcontrol-park-late-merged") == 0 )
+    {
+        gOptParkLateMerged = 1;
+    }
+    else if( strcmp(argv[i], "-opt-counts") == 0 )
+    {
+        gOptCounts = 1;
+    }
+    else if( strcmp(argv[i], "-fcontrol-propagate-over-call") == 0 )
+    {
+        gDfCallKeepsFacts = 1;
+    }
+    else if( strcmp(argv[i], "-fcontrol-fold-negzero") == 0 )
+    {
+        gOptFoldNegZero = 1;
+    }
+    else if( strcmp(argv[i], "-interp") == 0 )
+    {
+        *interpP = 1;
+    }
+    else if( strcmp(argv[i], "-interp-steps") == 0 )
+    {
+        if( (i + 1) >= argc )
+        {
+            usage();
+        }
+        i++;
+        gInterpSteps = atol(argv[i]);
+        if( gInterpSteps < 1 )
+        {
+            fprintf(stderr, "c1: -interp-steps takes a count of 1 or more, not %s\n", argv[i]);
+            usage();
+        }
+    }
+    else if( strcmp(argv[i], "-fcontrol-interp-no-carry") == 0 )
+    {
+        gInterpNoCarry = 1;
+    }
+    else if( strcmp(argv[i], "-fcontrol-swap-sub") == 0 )
+    {
+        gGenSwapSub = 1;
+    }
+    else if( strcmp(argv[i], "-fcontrol-no-implicit-warnings") == 0 )
+    {
+        gCheckNoImplicitWarnings = 1;
+    }
+    else if( strcmp(argv[i], "-fcontrol-no-local-warnings") == 0 )
+    {
+        gCheckNoLocalWarnings = 1;
+    }
+    else if( strcmp(argv[i], "-fcontrol-rotate-reversed") == 0 )
+    {
+        gCheckRotateReversed = 1;
+    }
+    else if( strcmp(argv[i], "-fcontrol-share-break") == 0 )
+    {
+        gGenShareBreak = 1;
+    }
+    else if( strcmp(argv[i], "-fcontrol-no-save") == 0 )
+    {
+        gGenNoSave = 1;
+    }
+    else if( strcmp(argv[i], "-fcontrol-shared-activation") == 0 )
+    {
+        gProgSharedActivation = 1;
+    }
+    else if( strcmp(argv[i], "-fcontrol-restore-result") == 0 )
+    {
+        gGenRestoreResult = 1;
+    }
+    else if( strcmp(argv[i], "-fcontrol-asm-clear") == 0 )
+    {
+        gGenAsmClear = 1;
+    }
+    else if( strcmp(argv[i], "-fcontrol-tail-in-cycle") == 0 )
+    {
+        gGenTailInCycle = 1;
+    }
+    else if( strcmp(argv[i], "-fcontrol-no-cycle-temp") == 0 )
+    {
+        gGenNoCycleTemp = 1;
+    }
+    else if( strcmp(argv[i], "-fcontrol-keep-facts") == 0 )
+    {
+        gEmitKeepFacts = 1;
+    }
+    else if( strcmp(argv[i], "-fcontrol-no-normalize") == 0 )
+    {
+        gGenNoNormalize = 1;
+    }
+    else if( strcmp(argv[i], "-fcontrol-unsigned-as-int") == 0 )
+    {
+        gGenUnsAsInt = 1;
+    }
+    else if( strcmp(argv[i], "-fcontrol-no-ovf-clear") == 0 )
+    {
+        gGenNoOvClear = 1;
+    }
+    else if( strcmp(argv[i], "-fcontrol-ulong-as-long") == 0 )
+    {
+        gGenULongAsLong = 1;
+    }
+    else if( strcmp(argv[i], "-fcontrol-long-zero-low") == 0 )
+    {
+        gGenLongZeroLow = 1;
+    }
+    else if( strcmp(argv[i], "-fcontrol-no-invert") == 0 )
+    {
+        gEmitNoInvert = 1;
+    }
+    else if( strcmp(argv[i], "-fcontrol-ignore-keep") == 0 )
+    {
+        gEmitIgnoreKeep = 1;
+    }
+    else if( strcmp(argv[i], "-spread") == 0 )
+    {
+        gBankSpread = 1;
+    }
+    else if( strcmp(argv[i], "-fno-bank0-fill") == 0 )
+    {
+        gBankFill = 0;
+    }
+    else if( strcmp(argv[i], "-fno-fill-groups") == 0 )
+    {
+        gBankFillGroups = 0;
+    }
+    else
+    {
+        return 0;
+    }
+    *iP = i;
+    return 1;
+}
+#endif
+
+// Read the command line, check each file, then link, generate and
+// assemble the program.
+int main(int argc, char **argv)
+{
+    const char *files[MAX_FILES];
+    const char *outP;
+    char *basePathP;
+    int fileCount;
+    int syntaxOnly;
+    int stopAtAsm;
+    int dumpTree;
+    int cppFailed;
+    int interp;
+    int status;
+    int i;
+
+    fileCount = 0;
+    syntaxOnly = 0;
+    stopAtAsm = 0;
+    interp = 0;
+    dumpTree = 0;
+    cppFailed = 0;
+    outP = NULL;
+    for( i = 1; i < argc; i++ )
+    {
+        if( strcmp(argv[i], "-fsyntax-only") == 0 )
+        {
+            syntaxOnly = 1;
+        }
+#ifdef C1_DEVELOPER
+        else if( devOption(argc, argv, &i, &dumpTree, &interp) )
+        {
+            // devOption took it.
+        }
+#endif
+        else if( strcmp(argv[i], "-S") == 0 )
+        {
+            stopAtAsm = 1;
+        }
+        else if( strcmp(argv[i], "-restartable") == 0 )
+        {
+            gGenRestartable = 1;
+        }
+        else if( strcmp(argv[i], "-console") == 0 )
+        {
+            if( (i + 1) >= argc )
+            {
+                usage();
+            }
+            i++;
+            if( strcmp(argv[i], "auto") == 0 )
+            {
+                gGenConsole = CONS_AUTO;
+            }
+            else if( strcmp(argv[i], "punch") == 0 )
+            {
+                gGenConsole = CONS_PUNCH;
+            }
+            else if( strcmp(argv[i], "tty") == 0 )
+            {
+                gGenConsole = CONS_TTY;
+            }
+            else if( strcmp(argv[i], "dcs") == 0 )
+            {
+                gGenConsole = CONS_DCS;
+            }
+            else
+            {
+                fprintf(stderr, "c1: unknown console %s\n", argv[i]);
+                usage();
+            }
+        }
+        else if( (strcmp(argv[i], "-O0") == 0) || (strcmp(argv[i], "-O") == 0) || (strcmp(argv[i], "-Os") == 0) )
+        {
+            // The last level given wins.
+            optLevel(argv[i]);
+        }
+        else if( (argv[i][0] == '-') && (argv[i][1] == 'O') )
+        {
+            fprintf(stderr, "c1: unknown optimization level %s: -O0, -O or -Os\n", argv[i]);
+            usage();
+        }
+        else if( strcmp(argv[i], "-stackcheck") == 0 )
+        {
+            gGenStackCheck = 1;
+        }
+        else if( strcmp(argv[i], "-fpcheck") == 0 )
+        {
+            gGenFpCheck = 1;
+        }
+        else if( strcmp(argv[i], "-heapcheck") == 0 )
+        {
+            gHeapCheck = 1;
+        }
+        else if( strcmp(argv[i], "-banks") == 0 )
+        {
+            if( (i + 1) >= argc )
+            {
+                usage();
+            }
+            i++;
+            gBankCount = atoi(argv[i]);
+            if( (gBankCount < 1) || (gBankCount > 16) )
+            {
+                fprintf(stderr, "c1: -banks takes 1 to 16, not %s\n", argv[i]);
+                usage();
+            }
+        }
+        else if( strcmp(argv[i], "-map") == 0 )
+        {
+            gBankMap = 1;
+        }
+        else if( strcmp(argv[i], "-o") == 0 )
+        {
+            if( (i + 1) >= argc )
+            {
+                usage();
+            }
+            i++;
+            outP = argv[i];
+        }
+        else if( (argv[i][0] == '-') && ((argv[i][1] == 'I') || (argv[i][1] == 'D') || (argv[i][1] == 'U')) )
+        {
+            cppArg(argv[i]);
+            if( (argv[i][2] == '\0') )
+            {
+                if( (i + 1) >= argc )
+                {
+                    usage();
+                }
+                i++;
+                cppArg(argv[i]);
+            }
+        }
+        else if( argv[i][0] == '-' )
+        {
+            fprintf(stderr, "c1: unknown option %s\n", argv[i]);
+            usage();
+        }
+        else
+        {
+            if( fileCount >= MAX_FILES )
+            {
+                diagFatal("too many input files");
+            }
+            files[fileCount] = argv[i];
+            fileCount++;
+        }
+    }
+    if( fileCount == 0 )
+    {
+        usage();
+    }
+    if( interp && (stopAtAsm || syntaxOnly) )
+    {
+        fprintf(stderr, "c1: -interp runs the assembled program, which -S and -fsyntax-only stop short of\n");
+        usage();
+    }
+    for( i = 0; i < fileCount; i++ )
+    {
+        if( compileFile(files[i], dumpTree) )
+        {
+            cppFailed = 1;
+        }
+        progAddUnit(gUnitP, (i + 1), 0);
+    }
+    devCheck();
+    argsCheck();
+    if( (gErrorCount > 0) || cppFailed )
+    {
+        return 1;
+    }
+    if( syntaxOnly )
+    {
+        return 0;
+    }
+    // argv[0] for the library, before any build compiles it.
+    gArgsNameP = argsName(outP, files[0]);
+    // Whether the printf calls are split decides how the library is
+    // compiled, so it comes first.
+    gPfSplit = pfChoose(fileCount);
+    if( backEnd(fileCount) )
+    {
+        return 1;
+    }
+    basePathP = baseName(outP, files[0]);
+    status = buildProgram(basePathP, stopAtAsm);
+    if( gIrDump )
+    {
+        // After the build, which generates again for several banks.
+        irDumpWrite(stdout);
+        framesDumpWrite(stdout);
+        progSummaryDumpWrite(stdout);
+        inlineDumpWrite(stdout);
+    }
+    if( gOptCounts )
+    {
+        optCountsWrite(stderr);
+    }
+    if( (status == 0) && interp )
+    {
+        status = interpProgram(basePathP);
+    }
+    return status;
+}

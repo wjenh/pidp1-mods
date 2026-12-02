@@ -1,0 +1,156 @@
+/* pdp1/type340.h - the Type 340 display.
+   A display list is an array of int, each element one 340 instruction
+   word, built from the macros below (Am1Includes TYPE340/type340cmds.ah's,
+   prefixed T340_ and combined with |), and run by t340_start.
+   The 340 then runs the list by itself, over any bank, until a halt, an
+   edge or (with T340_LPON) a pen hit stops it; a program that wants a
+   steady picture starts its list again for each frame:
+
+       static int box[] =
+       {
+           T340_SCALE(0) | T340_INTENSITY(5) | T340_NEXT(T340_POINT),
+           T340_Y(400) | T340_NEXT(T340_POINT),
+           T340_X(400) | T340_NEXT(T340_VECTOR),
+           T340_DELTAX(100) | T340_RIGHT | T340_VISIBLE,
+           T340_DELTAY(100) | T340_UP | T340_VISIBLE,
+           T340_DELTAX(100) | T340_LEFT | T340_VISIBLE,
+           T340_DELTAY(100) | T340_DOWN | T340_VISIBLE | T340_END,
+           T340_HALT
+       };
+
+       for( ;; ) { t340_start(box); t340_wait(); }
+
+   Every list ends with T340_HALT, since only a halt sets the stopped flag.
+   The screen runs from 0 to 1023 each way, (0, 0) at the lower left.
+   A point mode Y word must carry T340_NEXT(T340_POINT) (or another mode),
+   else its show bit is read as a halt.
+   Subroutine words take an address in banks 0 and 1 only (13 bits).
+   A program that starts the 340 has it stopped at its end, whichever
+   (main returning, exit, a fault).
+   01-Dec-2026 claude - comments cleaned for the release.
+*/
+
+#ifndef _C1_PDP1_TYPE340_H
+#define _C1_PDP1_TYPE340_H
+
+#include <pdp1/lightpen.h>
+
+/* The mode the next word is read in, T340_NEXT(mode). */
+#define T340_NEXT(m) (((m) & 07) << 13)
+#define T340_PARAMETER 0
+#define T340_POINT 01
+#define T340_SLAVE 02
+#define T340_CHARACTER 03
+#define T340_VECTOR 04
+#define T340_VCONTINUE 05
+#define T340_INCREMENT 06
+#define T340_SUBROUTINE 07
+
+/* Parameter mode. */
+#define T340_SCALE(s) ((((s) & 03) << 4) | 0100)        /* 0 to 3: 1, 2, 4, 8 */
+#define T340_INTENSITY(i) (((i) & 07) | 010)            /* 0 to 7 */
+#define T340_LPON 014000                /* the pen on, so a hit stops the 340 */
+#define T340_LPOFF 010000
+#define T340_HALT 02000
+#define T340_INTERRUPT 01000
+#define T340_CHARSETS(n) ((((n) & 02) << 6) | 0400)     /* 1 or 2 sets */
+#define T340_SPECIALINTERRUPT(i) ((((i) & 01) << 16) | (~0377777))
+
+/* Slave mode. */
+#define T340_GROUP(g) (((g) & 03) << 16)
+#define T340_SLAVE1(s) ((s) << 9)
+#define T340_SLAVE2(s) ((s) << 6)
+#define T340_SLAVE3(s) ((s) << 3)
+#define T340_SLAVE4(s) (s)
+#define T340_ENABLED 01
+#define T340_LPENABLED 06
+
+/* Point mode, an X word and a Y word; T340_SHOW on either draws the point. */
+#define T340_X(a) ((a) & 01777)
+#define T340_Y(a) (((a) & 01777) | 0200000)
+#define T340_SHOW 02000
+
+/* Vector, vcontinue and increment modes. */
+#define T340_VISIBLE 0200000
+#define T340_END (~0377777)             /* back to parameter mode */
+
+/* Vector and vcontinue modes, magnitudes 0 to 127 and a direction each.
+   T340_DX and T340_DY take a signed delta, -127 to 127. */
+#define T340_DELTAY(d) (((d) & 0177) << 8)
+#define T340_DELTAX(d) ((d) & 0177)
+#define T340_UP 0
+#define T340_DOWN 0100000
+#define T340_LEFT 0200
+#define T340_RIGHT 0
+#define T340_DX(d) (((d) < 0)?(T340_LEFT | T340_DELTAX(-(d))):T340_DELTAX(d))
+#define T340_DY(d) (((d) < 0)?(T340_DOWN | T340_DELTAY(-(d))):T340_DELTAY(d))
+
+/* Increment mode, four steps a word. */
+#define T340_SET1(s) ((s) << 12)
+#define T340_SET2(s) ((s) << 8)
+#define T340_SET3(s) ((s) << 4)
+#define T340_SET4(s) (s)
+#define T340_INCUP 02
+#define T340_INCDOWN 03
+#define T340_INCLEFT 014
+#define T340_INCRIGHT 010
+
+/* Subroutine mode, with an address in banks 0 and 1. */
+#define T340_JUMP (~0377777)
+#define T340_SAVE (~0177777)
+#define T340_DEPOSIT 0200000
+
+/* The pen's tracking target, as Am1Includes TYPE340/trackingTarget.ac
+   draws it, T340_TARGET_WORDS words for an initializer, entered in
+   parameter mode with the beam at the target's center.
+   arm is 1 to 63, scale 0 to 3, level 0 to 7.
+   It turns the pen on and leaves the 340 in parameter mode at that scale
+   and level, the beam at the target's upper left corner. */
+#define T340_TARGET_WORDS 11
+#define T340_TARGET(arm, scale, level) \
+    T340_SCALE(scale) | T340_INTENSITY(level) | T340_LPON | T340_NEXT(T340_VECTOR), \
+    T340_DELTAX(arm) | T340_RIGHT | T340_VISIBLE, \
+    T340_DELTAX((arm) * 2) | T340_LEFT, \
+    T340_DELTAX(arm) | T340_RIGHT | T340_VISIBLE, \
+    T340_DELTAY(arm) | T340_UP | T340_VISIBLE, \
+    T340_DELTAY((arm) * 2) | T340_DOWN, \
+    T340_DELTAY(arm) | T340_UP | T340_VISIBLE, \
+    T340_DELTAX(arm) | T340_DELTAY(arm) | T340_LEFT | T340_DOWN, \
+    T340_DELTAX((arm) * 2) | T340_DELTAY((arm) * 2) | T340_RIGHT | T340_UP | T340_VISIBLE, \
+    T340_DELTAY((arm) * 2) | T340_DOWN, \
+    T340_DELTAX((arm) * 2) | T340_DELTAY((arm) * 2) | T340_LEFT | T340_UP | T340_VISIBLE | T340_END
+
+/* The flags t340_flags and t340_wait return. */
+#define T340_PENHIT 01
+#define T340_STOPPED 02
+#define T340_VEDGE 04
+#define T340_HEDGE 010
+
+void t340_start(int *list);     /* run list, from its first word */
+void t340_stop(void);           /* stop whatever list is running */
+void t340_resume(void);         /* go on after a pen hit */
+void t340_clear(void);          /* clear the flags; the 340 runs on */
+int t340_flags(void);           /* the flags now */
+int t340_wait(void);            /* wait for any flag; the flags */
+int *t340_where(void);          /* the word the 340 is at, one past a
+                                   halt it has done */
+
+/* The pen's last hit, 0 to 1022 each way (the 340 keeps 9 bits), with
+   the emulator's motion prediction; *x and *y are not written for a NULL
+   pointer.
+   Returns 1 while the pen flag is set, 0 otherwise. */
+int t340_pen(int *x, int *y);
+
+/* Character mode words for the ASCII string s, at list, with an explicit
+   shift first, each character's set chosen as am1's type340 directive
+   chooses it, '\n' and '\r' a carriage return (with a line feed), '\b'
+   a backspace, an unknown character dropped, and the end code last,
+   which returns the 340 to parameter mode.
+   The word before them sets T340_NEXT(T340_CHARACTER); lower case needs
+   T340_CHARSETS(2).
+   list needs T340_TEXT_WORDS(strlen(s)) words at most.
+   Returns the words written. */
+#define T340_TEXT_WORDS(n) ((2 * (n) + 3) / 3)
+int t340_text(int *list, const char *s);
+
+#endif

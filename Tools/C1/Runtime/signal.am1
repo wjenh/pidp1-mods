@@ -1,0 +1,109 @@
+// signal.am1 - c1's signal dispatch, in bank 0, linked when the program
+// reaches signal.
+// Every signal is synchronous.
+// __sigfpe is entered by fault.am1's __fdiv (an integer or long division by
+// zero) and by float.am1's __fret after a floating condition, __sigabt by
+// abort, and __c1_sigraise by lib/signal.c's raise.
+//
+// A handler runs on the program's ordinary code.
+// Around its call the words it may change are pushed on the recursion
+// stack and popped back after.
+// c1's __sgpush and __sgpop push and pop this file's two words, the frame
+// of every function a handler can reach, and the floating and long
+// packages' words.
+// A longjmp out of the handler pops them by the stack's tags instead.
+//
+// The disposition is lib/signal.c's __c1_sigdisp[sig], whose first word's
+// full address is C1_SIGDISP.
+// It is 0 for SIG_DFL, 1 for SIG_IGN, else the handler's pointer entry.
+// A handler's disposition is set back to SIG_DFL before it is called.
+// While one runs (__sigact), every signal takes its default action, so
+// neither the handler nor this file is entered twice.
+//
+// A program that calls raise but never reaches signal is linked without
+// C1_SIGNAL.
+// Every disposition is then SIG_DFL, and __c1_sigraise returns 0.
+
+#ifdef C1_SIGNAL
+// __sigfpe -- raise SIGFPE, from __fdiv and __fret.
+// Exit:  AC = 0 for the default action, which the caller takes (a fault, or
+//        the operation's value), 1 when a handler ran or the signal is
+//        ignored.
+// AC is the result, IO is preserved; the overflow flag is left clear.
+// Called via jsp.
+__sigfpe,
+    dac __sgret
+    law 0d8
+    jmp __sg1
+
+// __sigabt -- raise SIGABRT, from abort.
+// Exit, registers and call as __sigfpe.
+__sigabt,
+    dac __sgret
+    law 0d6
+    jmp __sg1
+
+// int __c1_sigraise(int sig) -- raise sig.
+// Entry: sig in ____c1_sigraise_p1, one of the six (raise checks it).
+// Exit, registers and flag as __sigfpe.
+// Called by the C convention, with the return address in AC.
+c___c1_sigraise,
+    dac __sgret
+    lac ____c1_sigraise_p1
+__sg1,
+    dio __sgio
+    dac __sgnum
+    lac __sigact
+    sza                     // skip unless a handler is running
+    jmp __sgdfl
+    lac __sgnum
+    add [C1_SIGDISP]
+    dac __sgp               // the disposition's full address
+    lac i __sgp
+    sza i                   // skip unless SIG_DFL
+    jmp __sgdfl
+    sad [1]                 // skip unless SIG_IGN
+    jmp __sgign
+    dac __sgh
+    dzm i __sgp             // SIG_DFL again, before the call
+    idx __sigact
+    jsp __sgpush            // the words the handler may change
+    lac __sgnum
+    dac __args              // the handler's one argument
+    jsp i __sgh             // through its pointer entry
+    jsp __sgpop
+    dzm __sigact
+__sgign,
+    law 1
+    jmp __sgx
+__sgdfl,
+    cla
+__sgx,
+    szo                     // clears the flag; skips the nop when clear
+    nop
+    lio __sgio
+    jmp i __sgret
+
+// Pushed and popped first and last by __sgpush and __sgpop, in this
+// order, so a signal taking its default inside the handler, which enters
+// here again, cannot lose them.
+__sgret, 0                  // the entry's return address
+__sgio, 0                   // IO at the entry
+__sgend,
+
+__sgnum, 0                  // the signal's number
+__sgp, 0                    // its disposition's full address
+__sgh, 0                    // its handler
+__sigact, 0                 // nonzero while a handler runs
+____c1_sigraise_p1, 0
+#else
+// int __c1_sigraise(int sig) -- 0, the default action, for every signal.
+// AC is the result, IO is preserved.
+// Called by the C convention.
+c___c1_sigraise,
+    dac __sgret
+    cla
+    jmp i __sgret
+__sgret, 0
+____c1_sigraise_p1, 0
+#endif

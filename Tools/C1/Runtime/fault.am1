@@ -1,0 +1,224 @@
+// fault.am1 - c1's run-time error stop.
+// A run-time error prints "fault N at AAAAAA" on a line by itself, N the
+// error's code and AAAAAA the octal address of the failing instruction.
+// It then closes every descriptor the program may have open (the library's
+// __c1_closeall, under C1_CLOSEALL) and a DCS2 line it opened (dcs.am1's
+// __dcsend, under C1_DCS), stops the Type 340 (display.am1's __t340end,
+// under C1_T340END), and halts; Continue halts again.
+// The message goes through putchar when the console is linked
+// (C1_CONSOLE), straight to the punch otherwise.
+// Bank 0, extend mode on.
+//
+// Under C1_BREAK (a program with a break handler) breaks are turned off
+// first.
+//
+// Codes, each with the address it names:
+//   1  division by zero, at the div.
+//   2  the recursion stack overflows, under -stackcheck (stack.am1), at
+//      the jsp that called __push.
+//   6  C's abort, under C1_ABORT, at the jsp that called it (or, for a
+//      tail call's jmp, at the jsp that called the function making it).
+//   7  under -heapcheck (C1_HEAPFAULT), a free or realloc of a pointer that
+//      is not a live block, at the program's call of it (lib/malloc.c).
+//   8  under C1_SIGDIE, raise's default action for any signal but
+//      SIGABRT's 6, at the program's call of raise.
+//   9  a longjmp at break level, at its call (setjmp.am1).
+
+#ifdef C1_HEAPFAULT
+// void __c1_heapfault(unsigned at) -- fault 7.
+// Entry: at in ____c1_heapfault_p1, the return address of the program's
+//        call of free or realloc, read by c1's built-in __c1_caller().
+// Exit:  never returns.
+// Called by the C convention; the return address in AC, the library's, is
+// never used.
+// One is added so __fault, which steps back two words, names the program's
+// call.
+c___c1_heapfault,
+    lac ____c1_heapfault_p1
+    dac __fltpc
+    idx __fltpc
+    law 7
+    jmp __fault
+#endif
+
+#ifdef C1_SIGDIE
+// void __c1_sigdie(int code, unsigned at) -- raise's default action for a
+// signal.
+// Entry: code, 6 or 8, in ____c1_sigdie_p1; at in ____c1_sigdie_p2, the
+//        return address of the program's call of raise.
+// Exit:  never returns.
+// Called by the C convention.
+// One is added so __fault, which steps back two words, names that call.
+c___c1_sigdie,
+    lac ____c1_sigdie_p2
+    dac __fltpc
+    idx __fltpc
+    lac ____c1_sigdie_p1
+    jmp __fault
+#endif
+
+#ifdef C1_ABORT
+// void abort(void) -- fault 6.
+// Exit:  never returns.
+// Called by the C convention, with the return address in AC.
+// One is added so __fault, which steps back two words, names the call's
+// jsp.
+// Under C1_SIGNAL, SIGABRT's handler runs first; abort stops whatever it
+// does, unless it leaves by longjmp.
+c_abort,
+    dac __fltpc
+    idx __fltpc
+#ifdef C1_SIGNAL
+    jsp __sigabt
+#endif
+    law 6
+    jmp __fault
+#endif
+
+// __fdiv -- division by zero, fault 1.
+// Entry: by jsp from the word after a div that did not skip, which is
+//        division by zero for the compiled code's dividends; the div is
+//        two words before the return address.
+// Exit:  never returns, except under C1_SIGNAL, where SIGFPE's handler runs
+//        first, and when it returns, or the signal is ignored, the division
+//        gives 0 with the overflow flag clear.
+// On that return AC = 0, the quotient, and IO = 0, the remainder, a long's
+// pair the same; neither is preserved.
+__fdiv,
+    dac __fltpc
+#ifdef C1_SIGNAL
+    jsp __sigfpe
+    sza i                   // skip unless the default
+    jmp __fdivs
+    lac __fltpc             // the return without the flag the div may have
+    and [0377777]           // set, which the jsp kept in bit 0
+    dac __fltpc
+    cla
+    cli
+    jmp i __fltpc
+__fdivs,
+#endif
+    law 1
+
+// __fault -- print the fault's line, close what is open, and halt.
+// Entry: AC = the code; __fltpc = the return address of a jsp just after
+//        the failing instruction's word.
+// Exit:  never returns.
+// Entered by jmp.
+__fault,
+#ifdef C1_BREAK
+    lsm                         // no break while the program ends
+#endif
+    dac __fltcode
+    law __fltmsg
+    dac __fltsp
+    jsp __fltstr
+    lac __fltcode
+    add ['0']
+    dac __fltc
+    jsp __fltch
+    law __fltat
+    dac __fltsp
+    jsp __fltstr
+
+    // Six octal digits, the highest first.
+    lac __fltpc
+    and [0177777]
+    sub [2]
+    dac __fltv
+    law i 6
+    dac __fltn
+__fltdig,
+    lac __fltv
+    ral 3s
+    dac __fltv
+    and [07]
+    add ['0']
+    dac __fltc
+    jsp __fltch
+    isp __fltn
+    jmp __fltdig
+    law 012
+    dac __fltc
+    jsp __fltch
+#ifdef C1_CLOSEALL
+#ifdef C1_FARCLOSE
+    jsp i [C1_CLOSEALL]         // close every descriptor
+#else
+    jsp C1_CLOSEALL             // close every descriptor
+#endif
+#endif
+#ifdef C1_DCS
+    jsp __dcsend                // close the DCS2 line, as at main's end
+#endif
+#ifdef C1_T340END
+    jsp __t340end               // stop the Type 340, as at main's end
+#endif
+__fltstop,
+    hlt
+    jmp __fltstop
+
+// __fltstr -- print the string of one character a word, zero-ended, at the
+// bank-0 address in __fltsp.
+// AC and IO are clobbered.
+// Called via jsp.
+__fltstr,
+    dac __fltsr
+__fltsl,
+    lac i __fltsp
+    sza i                       // skip if not the end
+    jmp i __fltsr
+    dac __fltc
+    jsp __fltch
+    idx __fltsp
+    jmp __fltsl
+
+// __fltch -- print the character in __fltc.
+// AC and IO are clobbered.
+// Called via jsp.
+__fltch,
+    dac __fltcr
+#ifdef C1_CONSOLE
+    lac __fltc
+#ifdef C1_JDA_PUTCHAR
+    jda c_putchar
+#else
+    dac __putchar_p1
+    jsp c_putchar
+#endif
+#else
+    lio __fltc
+    ppa
+#endif
+    jmp i __fltcr
+
+__fltpc, 0
+#ifdef C1_HEAPFAULT
+____c1_heapfault_p1, 0
+#endif
+#ifdef C1_SIGDIE
+____c1_sigdie_p1, 0
+____c1_sigdie_p2, 0
+#endif
+__fltcode, 0
+__fltv, 0
+__fltn, 0
+__fltc, 0
+__fltcr, 0
+__fltsr, 0
+__fltsp, 0
+__fltmsg,
+    012
+    'f'
+    'a'
+    'u'
+    'l'
+    't'
+    ' '
+    0
+__fltat,
+    ' '
+    'a'
+    't'
+    ' '
+    0

@@ -1,0 +1,196 @@
+// display.am1 - c1's run-time for the displays (<pdp1/lightpen.h>,
+// <pdp1/type340.h>).
+// The pen's aperture is under C1_PENAP, linked when a program calls
+// pen_aperture, and the Type 340's functions under C1_T340, linked when it
+// calls any of them.
+// The Type 30's points are c1's inline __dpy and __dpyi, no call.
+// Each function follows the C convention, with its parameters in
+// __<name>_p<k>, the return address in AC at entry and the value in AC;
+// IO is not preserved.
+// Bank 0, extend mode on, so dac i takes a pointer's 16 bits.
+//
+// The 340's IOTs are written as numbers, since the parallel drum's names
+// share two of them.
+//   dla 015 (start at IO's full address), drs 0115, dcf 0215, dra 016,
+//   drc 0116 (into IO alone), dsp 0117, dss 0217, dsv 0417, dsh 01017,
+//   and 01617, the three of dss, dsv and dsh at once.
+//
+// Under C1_T340END (a program that reaches t340_start), the start-up code
+// and __fault call __t340end at every end, which starts the 340 on a halt
+// word and so stops any list still running.
+
+#ifdef C1_PENAP
+// void pen_aperture(int diameter) -- the Type 30's aperture IOT, with the
+// size in IO, which the emulator's pen uses for both displays.
+// AC and IO are clobbered.
+c_pen_aperture,
+#ifdef C1_JDA_PEN_APERTURE
+__pen_aperture_p1,
+    0
+#endif
+    dac __partn
+    lio __pen_aperture_p1
+    dpy-i 03400
+    jmp i __partn
+
+__partn, 0
+#ifndef C1_JDA_PEN_APERTURE
+__pen_aperture_p1, 0
+#endif
+#endif
+
+#ifdef C1_T340
+// void t340_start(int *list) -- dla at the list's full address.
+// AC and IO are clobbered.
+c_t340_start,
+#ifdef C1_JDA_T340_START
+__t340_start_p1,
+    0
+#endif
+    dac __t3rtn
+    lio __t340_start_p1
+    iot 015
+    jmp i __t3rtn
+
+// void t340_stop(void), and __t340end, called via jsp at each end -- dla at
+// a halt word, which stops whatever list was running.
+// AC and IO are clobbered.
+c_t340_stop,
+__t340end,
+    dac __t3rtn
+    lio [__t3halt]
+    iot 015
+    jmp i __t3rtn
+
+// void t340_resume(void) -- drs, on after a pen hit.
+// AC is clobbered; IO is not loaded here.
+c_t340_resume,
+    dac __t3rtn
+    iot 0115
+    jmp i __t3rtn
+
+// void t340_clear(void) -- dcf, the flags cleared; the 340 neither starts
+// nor stops.
+// AC is clobbered; IO is not loaded here.
+c_t340_clear,
+    dac __t3rtn
+    iot 0215
+    jmp i __t3rtn
+
+// int t340_flags(void) -- the flags, as __t3flg gives them.
+// AC is the result; IO is not loaded here.
+c_t340_flags,
+    dac __t3rtn
+    jsp __t3flg
+    jmp i __t3rtn
+
+// int t340_wait(void) -- wait for a pen hit, a halt or an edge, and return
+// the flags.
+// AC is the result; IO is not loaded here.
+c_t340_wait,
+    dac __t3rtn
+__t3wl,
+    iot 0117                    // dsp, skip on a pen hit
+    jmp __t3w2
+    jmp __t3wd
+__t3w2,
+    iot 01617                   // dss, dsv and dsh, skip on any
+    jmp __t3wl
+__t3wd,
+    jsp __t3flg
+    jmp i __t3rtn
+
+// int *t340_where(void) -- dra, the full address of the word the 340 is
+// at.
+// AC is the result, IO is clobbered.
+c_t340_where,
+    dac __t3rtn
+    cli
+    iot 016
+    lai
+    and [0177777]
+    jmp i __t3rtn
+
+// int t340_pen(int *x, int *y) -- drc, with x/2 in IO's top 9 bits and y/2
+// in its low 9, each doubled into *x and *y unless the pointer is NULL.
+// The value is 1 while the pen flag is set, else 0.
+// AC is the result, IO is clobbered.
+c_t340_pen,
+#ifdef C1_JDA_T340_PEN
+__t340_pen_p1,
+    0
+#endif
+    dac __t3rtn
+    cli
+    iot 0116
+    dio __t3pw
+    lac __t340_pen_p1
+    sza i                       // skip unless NULL
+    jmp __t3py
+    lac __t3pw
+    rar 9s
+    and [0777]
+    sal 1s
+    dac i __t340_pen_p1
+__t3py,
+    lac __t340_pen_p2
+    sza i                       // skip unless NULL
+    jmp __t3pf
+    lac __t3pw
+    and [0777]
+    sal 1s
+    dac i __t340_pen_p2
+__t3pf,
+    cla
+    iot 0117                    // dsp, skip on a pen hit
+    jmp i __t3rtn
+    law 1
+    jmp i __t3rtn
+
+// __t3flg -- the flags, gathered in __t3f.
+// Exit:  AC = T340_PENHIT 1, T340_STOPPED 2, T340_VEDGE 4 and T340_HEDGE
+//        010, ored.
+// AC is the result; IO is not loaded here.
+// Called via jsp.
+__t3flg,
+    dac __t3fr
+    dzm __t3f
+    iot 0117                    // dsp
+    jmp __t3f1
+    law 1
+    dac __t3f
+__t3f1,
+    iot 0217                    // dss
+    jmp __t3f2
+    lac __t3f
+    ior [2]
+    dac __t3f
+__t3f2,
+    iot 0417                    // dsv
+    jmp __t3f3
+    lac __t3f
+    ior [4]
+    dac __t3f
+__t3f3,
+    iot 01017                   // dsh
+    jmp __t3f4
+    lac __t3f
+    ior [010]
+    dac __t3f
+__t3f4,
+    lac __t3f
+    jmp i __t3fr
+
+__t3halt, 02000                 // a halt parameter word
+__t3rtn, 0
+__t3fr, 0
+__t3f, 0
+__t3pw, 0
+#ifndef C1_JDA_T340_START
+__t340_start_p1, 0
+#endif
+#ifndef C1_JDA_T340_PEN
+__t340_pen_p1, 0
+#endif
+__t340_pen_p2, 0
+#endif

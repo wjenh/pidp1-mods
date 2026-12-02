@@ -1,0 +1,764 @@
+// devio.am1 - c1's run-time halves of the device drivers, the IOTs the
+// library's descriptor layer (lib/fd.c) cannot write in C.
+// Each is a function by the C convention, with its parameters in
+// __<name>_p<k>, the return address in AC at entry and its result in AC.
+// c1 copies this file into bank 0 when the program reaches any of them,
+// and assembles each section only when one of its functions is reached.
+//   C1_TTYIO   the typewriter
+//   C1_PTPIO   the punch
+//   C1_PTRIO   the reader
+//   C1_DCSIO   the DCS2 channels by number
+//   C1_DRUMIO  the raw drum and the overlays' tracks
+//   C1_MTIO    the raw microtape
+//   C1_FSIO    the calls into the file system's library, which is outside
+//              bank 0
+// Bank 0, extend mode on; uses the PDP-1D's lai.
+
+#include <DCS/dcs2defs.ah>
+
+#ifdef C1_TTYIO
+// int __c1_ttyput(int c) -- c on the typewriter, whatever the console, by
+// console.am1's putchar with the console made the typewriter for the one
+// character, so the case shift is shared with it.
+// Exit:  AC = c.
+// AC is the result, IO is clobbered.
+c___c1_ttyput,
+#ifdef C1_JDA_TTYPUT
+____c1_ttyput_p1,
+    0
+#endif
+    dac __dvrtn
+    lac __cons
+    dac __dvcons
+    law 1
+    dac __cons
+    lac ____c1_ttyput_p1
+#ifdef C1_JDA_PUTCHAR
+    jda c_putchar
+#else
+    dac __putchar_p1
+    jsp c_putchar
+#endif
+    lac __dvcons
+    dac __cons
+    lac ____c1_ttyput_p1
+    jmp i __dvrtn
+
+// int __c1_ttyget(void) -- the next key typed on the typewriter, waiting
+// for it, unedited, whatever the console (console.am1's __c1_getc).
+// Exit:  AC = the ASCII character, RETURN as '\n', or 003 when sense
+//        switch 3 fires, as __c1_getc gives them.
+// AC is the result, IO is clobbered.
+c___c1_ttyget,
+    dac __dvrtn
+    lac __cons
+    dac __dvcons
+    law 1
+    dac __cons
+    jsp c___c1_getc
+    dac __dvch
+    lac __dvcons
+    dac __cons
+    lac __dvch
+    jmp i __dvrtn
+
+// int __c1_ttyrdy(void) -- 1 when a key has been struck and not yet read
+// (program flag 1), else 0.
+// AC is the result, IO is preserved.
+c___c1_ttyrdy,
+    dac __dvrtn
+    cla
+    szf 1                       // skip unless a key is struck
+    law 1
+    jmp i __dvrtn
+
+// int __c1_ttyopen(void) -- forget any key struck before the open.
+// Program flag 1 may be left set from before the program, and tyi would
+// then read the typewriter's buffer, the last code printed.
+// Exit:  AC = 0.
+// AC is the result, IO is preserved.
+c___c1_ttyopen,
+    dac __dvrtn
+    clf 1
+    cla
+    jmp i __dvrtn
+
+#ifndef C1_JDA_TTYPUT
+____c1_ttyput_p1, 0
+#endif
+__dvcons, 0
+__dvch, 0
+#endif
+
+#ifdef C1_PTPIO
+// int __c1_ptpput(int c) -- c's low 8 bits punched as one frame.
+// Exit:  AC = c.
+// AC is the result, IO is clobbered.
+c___c1_ptpput,
+#ifdef C1_JDA_PTPPUT
+____c1_ptpput_p1,
+    0
+#endif
+    dac __dvrtn
+    lio ____c1_ptpput_p1
+    ppa
+    lac ____c1_ptpput_p1
+    jmp i __dvrtn
+
+#ifndef C1_JDA_PTPPUT
+____c1_ptpput_p1, 0
+#endif
+#endif
+
+#ifdef C1_PTRIO
+// int __c1_ptrget(int ms) -- the next frame from the reader, every frame a
+// byte (rpa without its wait, then cks's reader flag, then rrb), waiting
+// about ms milliseconds for it, or for ever when ms is 0.
+// The real reader and the emulator's give no signal when a tape runs out,
+// so the caller treats a frame that does not come as the end.
+// A request still pending from a wait that ended is not made again;
+// __prpend notes it, and the start-up code clears it.
+// Exit:  AC = the frame, 0 to 0377, or -1 when none came in time.
+// AC is the result, IO is clobbered.
+
+// About 32 polls of the loop below take a millisecond on the emulator.
+// The end of a tape is a guess, not a signal, so this need not be exact.
+#define PR_PASSES 040
+
+c___c1_ptrget,
+#ifdef C1_JDA_PTRGET
+____c1_ptrget_p1,
+    0
+#endif
+    dac __dvrtn
+    lac __prpend
+    sza                         // skip unless a request is pending
+    jmp __prwt
+    rpa-i
+    law 1
+    dac __prpend
+__prwt,
+    lac ____c1_ptrget_p1
+    sza i                       // skip if the wait is limited
+    jmp __prev
+    cma
+    dac __prms                  // -ms, counted up to 0
+__prm,
+    law i PR_PASSES             // the polls in about a millisecond
+    dac __prn
+__prpl,
+    cks
+    ril 1s
+    spi                         // skip while the reader's flag is clear
+    jmp __prgot
+    isp __prn
+    jmp __prpl
+    isp __prms
+    jmp __prm
+    law i 1
+    jmp i __dvrtn
+__prev,
+    cks
+    ril 1s
+    spi                         // skip while the reader's flag is clear
+    jmp __prgot
+    jmp __prev
+__prgot,
+    dzm __prpend
+    cli
+    rrb
+    lai
+    and [0377]
+    jmp i __dvrtn
+
+#ifndef C1_JDA_PTRGET
+____c1_ptrget_p1, 0
+#endif
+__prpend, 0
+__prms, 0
+__prn, 0
+#endif
+
+#ifdef C1_DCSIO
+// int __c1_dcsrst(void) -- reset DCS2, closing every channel any program
+// left open, unless this program has done so already (__dcsrsd, which the
+// start-up code clears).
+// Exit:  AC = 0.
+// AC is the result, IO is clobbered.
+// Also called via jsp from dcs.am1.
+c___c1_dcsrst,
+    dac __dvrtn
+    lac __dcsrsd
+    sza                         // skip unless done already
+    jmp __dvz
+    lio [scbrst]
+    scb
+    law 1
+    dac __dcsrsd
+__dvz,
+    cla
+    jmp i __dvrtn
+
+// int __c1_dcsset(int chan, int port, int mode) -- open channel chan as a
+// server on port, mode's bits 1 telnet, 2 DCS2's echo, 4 FIODEC.
+// Exit:  AC = 0, or -1 when DCS2 refused it.
+// AC is the result, IO is clobbered.
+c___c1_dcsset,
+#ifdef C1_JDA_DCSSET
+____c1_dcsset_p1,
+    0
+#endif
+    dac __dvrtn
+    lac ____c1_dcsset_p1
+    and [dcmcha]
+    ior [dcfsrv]
+    dac __dvblk
+    lac ____c1_dcsset_p3
+    and [1]
+    sza i                       // skip for telnet
+    jmp __dvs2
+    lac __dvblk
+    ior [dcftel]
+    dac __dvblk
+__dvs2,
+    lac ____c1_dcsset_p3
+    and [2]
+    sza i                       // skip for echo
+    jmp __dvs4
+    lac __dvblk
+    ior [dcfecho]
+    dac __dvblk
+__dvs4,
+    lac ____c1_dcsset_p3
+    and [4]
+    sza i                       // skip for FIODEC
+    jmp __dvs8
+    lac __dvblk
+    ior [dcfflex]
+    dac __dvblk
+__dvs8,
+    lac ____c1_dcsset_p2
+    dac __dvblk+1
+    lio [scbset __dvblk]
+    scb
+    jmp __dvres
+
+// int __c1_dcsmod(int chan, int mode) -- DCS2's echo for channel chan on
+// when mode has bit 2, else off, by a general modify request.
+// Exit:  AC = 0, or -1 when DCS2 refused it.
+// AC is the result, IO is clobbered.
+c___c1_dcsmod,
+#ifdef C1_JDA_DCSMOD
+____c1_dcsmod_p1,
+    0
+#endif
+    dac __dvrtn
+    lac ____c1_dcsmod_p1
+    and [dcmcha]
+    dac __dvblk
+    lac ____c1_dcsmod_p2
+    and [2]
+    sza i                       // skip for echo
+    jmp __dvm
+    lac __dvblk
+    ior [dcfecho]
+    dac __dvblk
+__dvm,
+    lio [scbmod __dvblk]
+    scb
+    jmp __dvres
+
+// int __c1_dcsscb(int word) -- scb with IO the word, a channel's number to
+// clear it, or scbbnd and the number to hang its caller up and listen
+// again.
+// Exit:  AC = 0, or -1 when DCS2 refused it.
+// AC is the result, IO is clobbered.
+c___c1_dcsscb,
+#ifdef C1_JDA_DCSSCB
+____c1_dcsscb_p1,
+    0
+#endif
+    dac __dvrtn
+    lio ____c1_dcsscb_p1
+    scb
+
+    // IO 0 is success.
+__dvres,
+    lai
+    sza i                       // skip on an error
+    jmp i __dvrtn
+    law i 1
+    jmp i __dvrtn
+
+// int __c1_dcsstat(int chan) -- channel chan's status from rcs, its low 12
+// bits (dsfopn to dsfcur).
+// AC is the result, IO is clobbered.
+c___c1_dcsstat,
+#ifdef C1_JDA_DCSSTAT
+____c1_dcsstat_p1,
+    0
+#endif
+    dac __dvrtn
+    lio ____c1_dcsstat_p1
+    rcs
+    lai
+    and [07777]
+    jmp i __dvrtn
+
+// int __c1_dcsrd(int chan) -- one character from channel chan, read by roc,
+// which makes it the current channel whatever the scanner holds, then rch
+// and rsc.
+// rsc changes IO, so the character is kept first.
+// Exit:  AC = the character, 0 to 0377; -1 when none was waiting; -2 on
+//        any other error (the caller lost among them).
+// AC is the result, IO is clobbered.
+c___c1_dcsrd,
+#ifdef C1_JDA_DCSRD
+____c1_dcsrd_p1,
+    0
+#endif
+    dac __dvrtn
+    lio ____c1_dcsrd_p1
+    roc
+    rch rchclr
+    dio __dvch2
+    rsc
+    lac __dvch2
+    spa                         // skip if a character came
+    jmp __dvre
+    and [0377]
+    jmp i __dvrtn
+__dvre,
+    and [dseflc]
+    sza i                       // skip if only none was ready
+    jmp __dvr2
+    law i 1
+    jmp i __dvrtn
+__dvr2,
+    law i 2
+    jmp i __dvrtn
+
+// int __c1_dcswr(int chan, int c) -- c sent on channel chan, made the send
+// channel first (ssb).
+// Exit:  AC = 0 when sent; 1 when the send buffer is full and c was not
+//        sent; -1 on any other error (the caller lost among them).
+// AC is the result, IO is clobbered.
+c___c1_dcswr,
+#ifdef C1_JDA_DCSWR
+____c1_dcswr_p1,
+    0
+#endif
+    dac __dvrtn
+    lio ____c1_dcswr_p1
+    ssb
+    lio ____c1_dcswr_p2
+    tcb
+    dio __dvch2
+    lac __dvch2
+    sma                         // skip on an error
+    jmp __dvw0
+    and [dseflf]
+    sza i                       // skip if only the buffer is full
+    jmp __dvr1
+    law 1
+    jmp i __dvrtn
+__dvw0,
+    cla
+    jmp i __dvrtn
+__dvr1,
+    law i 1
+    jmp i __dvrtn
+
+#ifndef C1_JDA_DCSSET
+____c1_dcsset_p1, 0
+#endif
+____c1_dcsset_p2, 0
+____c1_dcsset_p3, 0
+#ifndef C1_JDA_DCSMOD
+____c1_dcsmod_p1, 0
+#endif
+____c1_dcsmod_p2, 0
+#ifndef C1_JDA_DCSSCB
+____c1_dcsscb_p1, 0
+#endif
+#ifndef C1_JDA_DCSSTAT
+____c1_dcsstat_p1, 0
+#endif
+#ifndef C1_JDA_DCSRD
+____c1_dcsrd_p1, 0
+#endif
+#ifndef C1_JDA_DCSWR
+____c1_dcswr_p1, 0
+#endif
+____c1_dcswr_p2, 0
+__dcsrsd, 0
+__dvch2, 0
+
+// A channel request block for __c1_dcsset, a modify block for
+// __c1_dcsmod.
+__dvblk,
+    0
+    0
+#endif
+
+#ifdef C1_DRUMIO
+#include <DRUM/drum.ah>
+
+// int __c1_drio(int write, int track, int addr, int count, int core) --
+// one transfer by the drum's IOTs (type23alt.ah's t23 names, which keep
+// clear of the Type 340's dra and dss).
+// It moves count words, 1 to 010000, between drum track track, from word
+// addr, and core from the 16-bit address core, read when write is 0, else
+// written.
+// The caller keeps the run within the track and within core's bank, since
+// a transfer wraps within each (DRUM/drblock.ac does the same).
+// Sequence breaks are off during it and on again after only if they were
+// on, clearing the end break it requests (FS_SBS_OFF, FS_SBS_RESTORE).
+// Exit:  AC = 0, or -1 when dra reports an error (a halt cut it short, or
+//        the host could not write the drum file).
+// AC is the result, IO is clobbered.
+c___c1_drio,
+#ifdef C1_JDA_DRIO
+____c1_drio_p1,
+    0
+#endif
+    dac __dvrtn
+    FS_SBS_OFF(__drsbm)
+
+    // The track's field, bits 1-5 of dia's and dwc's words.
+    lac ____c1_drio_p2
+    and [037]
+    sal 6s
+    sal 6s
+    dac __drf
+
+    // dia's word is the field and the address, with the read enable for a
+    // read.
+    // dwc's is the field and the count, a whole track's being 0, with the
+    // write enable for a write.
+    lac ____c1_drio_p3
+    and [07777]
+    ior __drf
+    dac __drv
+    lac ____c1_drio_p4
+    and [07777]
+    ior __drf
+    dac __drv2
+    lac ____c1_drio_p1
+    sza                         // skip for a read
+    jmp __drw
+    lac __drv
+    ior [drmrd]
+    dac __drv
+    jmp __drgo
+__drw,
+    lac __drv2
+    ior [drmwrt]
+    dac __drv2
+__drgo,
+    lio __drv
+    t23dia
+    lio __drv2
+    t23dwc
+    lio ____c1_drio_p5
+    t23dcl                      // the transfer starts
+__drwt,
+    cks
+    rir 1s                      // busy, bit 17, to the sign
+    spi                         // skip once the drum is done
+    jmp __drwt
+    t23dra
+    dio __drv
+    FS_SBS_RESTORE(__drsbm)
+    lac __drv
+    and [DR_DRAERR]
+    sza i                       // skip on an error
+    jmp i __dvrtn
+    law i 1
+    jmp i __dvrtn
+
+// int __c1_ovcount(void) -- the overlays in the program's table (am1's
+// ovTable), whose tracks the drum driver refuses; 0 without overlays.
+// AC is the result, IO is preserved.
+c___c1_ovcount,
+    dac __dvrtn
+#ifdef C1_OVTABLE
+    law C1_OVCOUNT
+#else
+    cla
+#endif
+    jmp i __dvrtn
+
+// int __c1_ovtrack(int k) -- overlay k's drum track, k from 0 to
+// __c1_ovcount() - 1, read at run time from its dia word in the table,
+// since am1 chooses the tracks; -1 without overlays.
+// AC is the result, IO is preserved.
+c___c1_ovtrack,
+#ifdef C1_JDA_OVTRACK
+____c1_ovtrack_p1,
+    0
+#endif
+    dac __dvrtn
+#ifdef C1_OVTABLE
+    lac ____c1_ovtrack_p1
+    sal 2s                      // OV_ENT_WORDS a table entry
+    add [C1_OVTABLE+C1_OVFIRST]
+    dac __drv
+    lac i __drv                 // OV_ENT_DIA
+    and [0370000]               // OV_DIA_TRACK
+    sar 6s
+    sar 6s
+#else
+    law i 1
+#endif
+    jmp i __dvrtn
+
+#ifndef C1_JDA_DRIO
+____c1_drio_p1, 0
+#endif
+____c1_drio_p2, 0
+____c1_drio_p3, 0
+____c1_drio_p4, 0
+____c1_drio_p5, 0
+#ifndef C1_JDA_OVTRACK
+____c1_ovtrack_p1, 0
+#endif
+__drsbm, 0
+__drf, 0
+__drv, 0
+__drv2, 0
+#endif
+
+#ifdef C1_MTIO
+#include <MICROTAPE/mtblock.ac>
+
+// int __c1_mtio(int write, int drive, int block, int count, int core) --
+// count whole blocks of 0400 words, from block on drive 1 to 8, read into
+// or written from core, a 16-bit address, by mtblock.ac's mtbRead or
+// mtbWrite (a read when write is 0).
+// The tape moves with breaks off, up to about 30 s for a search.
+// The block layer's checksum adds may leave the overflow flag set, which
+// c1's code keeps clear since its comparisons read the flag, so it is
+// cleared after the call.
+// Exit:  AC = the block layer's status, 0 (FS_OK) or an FS_E code.
+// AC is the result, IO is clobbered.
+c___c1_mtio,
+#ifdef C1_JDA_MTIO
+____c1_mtio_p1,
+    0
+#endif
+    dac __dvrtn
+    lac ____c1_mtio_p2
+    dac __mtpb                  // MTB_PDRIVE
+    lac ____c1_mtio_p3
+    dac __mtpb+1                // MTB_PBLOCK
+    lac ____c1_mtio_p4
+    dac __mtpb+2                // MTB_PCOUNT
+    lac ____c1_mtio_p5
+    dac __mtpb+3                // MTB_PBUF
+    lac ____c1_mtio_p1
+    sza i                       // skip for a write
+    jmp __mtrd
+    lac [__mtpb]
+    jda mtbWrite
+    jmp __mtend
+__mtrd,
+    lac [__mtpb]
+    jda mtbRead
+__mtend,
+    szo                         // clears the flag; skips if it was clear
+    nop
+    jmp i __dvrtn
+
+// int __c1_mtmount(int drive, int name) -- mount the tape image named by
+// the packed string at the 16-bit word address name on drive 1 to 8 by
+// mmt, or unmount the drive when name is 0.
+// The name must end in the bank it starts in.
+// Exit:  AC = 0 (mtmok) mounted, 1 (mtmlck) mounted write-locked, -1
+//        (mtmerr) refused.
+// AC is the result, IO is clobbered.
+c___c1_mtmount,
+#ifdef C1_JDA_MTMOUNT
+____c1_mtmount_p1,
+    0
+#endif
+    dac __dvrtn
+    lac ____c1_mtmount_p1
+    sal 6s
+    sal 6s                      // the drive in IO bits 2-5, as mtu1 to mtu8
+    dac __mtpb
+    lio __mtpb
+    lac ____c1_mtmount_p2
+    mmt
+    lai
+    jmp i __dvrtn
+
+#ifndef C1_JDA_MTIO
+____c1_mtio_p1, 0
+#endif
+____c1_mtio_p2, 0
+____c1_mtio_p3, 0
+____c1_mtio_p4, 0
+____c1_mtio_p5, 0
+#ifndef C1_JDA_MTMOUNT
+____c1_mtmount_p1, 0
+#endif
+____c1_mtmount_p2, 0
+
+// mtbRead's and mtbWrite's parameter block (MTB_PDRIVE to MTB_PBUF).
+__mtpb,
+    0
+    0
+    0
+    0
+#endif
+
+#ifdef C1_FSIO
+#include <FILESYSTEM/fs.ah>
+
+// int __c1_fscall(int fn, int *pb) -- one call into the file system's
+// library (Am1Includes' FILESYSTEM, with the device layers C1_FSDRUM and
+// C1_FSMT name), which c1 places outside bank 0 and which is reached by
+// farjda.
+// pb is the call's parameter block, a word address in any bank, eight
+// words, the call's parameters from word 0, and word 7 set to IO as the
+// call left it, its result.
+// fn is the call, one of these.
+//   1 fsOpenName   2 fsCreate   3 fsClose (AC pb[0])   4 fsRead
+//   5 fsWrite      6 fsSeek     7 fsTrim   8 fsRename  9 fsDelete (AC pb[0])
+//  10 fsFree      11 drMount   12 drFormat 13 mtMount 14 mtFormat
+// Breaks are off while blocks move, as the library requires.
+// The block layers' checksum adds may leave the overflow flag set, which
+// c1's code keeps clear, so it is cleared after the call.
+// Exit:  AC = the call's status, 0 (FS_OK) or an FS_E code; -1 for an fn
+//        this program's library does not have.
+// AC is the result, IO is clobbered.
+c___c1_fscall,
+#ifdef C1_JDA_FSCALL
+____c1_fscall_p1,
+    0
+#endif
+    dac __dvrtn
+    lac ____c1_fscall_p2
+    dac __fspb
+    lac ____c1_fscall_p1
+    sad [1]
+    jmp __fs1
+    sad [2]
+    jmp __fs2
+    sad [3]
+    jmp __fs3
+    sad [4]
+    jmp __fs4
+    sad [5]
+    jmp __fs5
+    sad [6]
+    jmp __fs6
+    sad [7]
+    jmp __fs7
+    sad [010]
+    jmp __fs8
+    sad [011]
+    jmp __fs9
+    sad [012]
+    jmp __fs10
+#ifdef C1_FSDRUM
+    sad [013]
+    jmp __fs11
+    sad [014]
+    jmp __fs12
+#endif
+#ifdef C1_FSMT
+    sad [015]
+    jmp __fs13
+    sad [016]
+    jmp __fs14
+#endif
+    law i 1
+    jmp i __dvrtn
+
+__fs1,
+    lac __fspb
+    farjda(fsOpenName:*)
+    jmp __fsend
+__fs2,
+    lac __fspb
+    farjda(fsCreate:*)
+    jmp __fsend
+__fs3,
+    lac i __fspb
+    farjda(fsClose:*)
+    jmp __fsend
+__fs4,
+    lac __fspb
+    farjda(fsRead:*)
+    jmp __fsend
+__fs5,
+    lac __fspb
+    farjda(fsWrite:*)
+    jmp __fsend
+__fs6,
+    lac __fspb
+    farjda(fsSeek:*)
+    jmp __fsend
+__fs7,
+    lac __fspb
+    farjda(fsTrim:*)
+    jmp __fsend
+__fs8,
+    lac __fspb
+    farjda(fsRename:*)
+    jmp __fsend
+__fs9,
+    lac i __fspb
+    farjda(fsDelete:*)
+    jmp __fsend
+__fs10,
+    lac __fspb
+    farjda(fsFree:*)
+    jmp __fsend
+#ifdef C1_FSDRUM
+__fs11,
+    lac __fspb
+    farjda(drMount:*)
+    jmp __fsend
+__fs12,
+    lac __fspb
+    farjda(drFormat:*)
+    jmp __fsend
+#endif
+#ifdef C1_FSMT
+__fs13,
+    lac __fspb
+    farjda(mtMount:*)
+    jmp __fsend
+__fs14,
+    lac __fspb
+    farjda(mtFormat:*)
+#endif
+
+    // AC is the status, IO the result, which goes to pb's word 7.
+__fsend,
+    dac __fsst
+    dio __fsv
+    szo                         // clears the flag; skips if it was clear
+    nop
+    lac __fspb
+    add [7]
+    dac __fsq
+    lio __fsv
+    dio i __fsq
+    lac __fsst
+    jmp i __dvrtn
+
+#ifndef C1_JDA_FSCALL
+____c1_fscall_p1, 0
+#endif
+____c1_fscall_p2, 0
+__fspb, 0
+__fsst, 0
+__fsv, 0
+__fsq, 0
+#endif
+
+__dvrtn, 0

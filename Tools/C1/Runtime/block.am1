@@ -1,0 +1,45 @@
+// block.am1 - c1's run-time block moves, the copy of a struct's words for
+// assignment, arguments and results, and the zeroing of the words an
+// automatic aggregate's initializer leaves out.
+// c1 copies this into a program that needs either.
+// Bank 0, extend mode on, so lac i, dac i and dzm i take the word
+// addresses' 16 bits.
+//
+// A count is passed negated, so isp, which skips once the count reaches
+// +0, ends the loop after that many words, at least one.
+
+// __mcpy -- copy a block of words.
+// Entry: __mcs = the source's word address, __mcd = the destination's,
+//        __mcn = minus the count.
+// Exit:  __mcs and __mcd are left past the blocks, __mcn is +0.
+// AC is clobbered, IO is preserved.
+// Called via jsp; lives in bank 0.
+__mcpy,
+    dac __mcr
+__mcpl,
+    lac i __mcs
+    dac i __mcd
+    idx __mcs
+    idx __mcd
+    isp __mcn
+    jmp __mcpl
+    jmp i __mcr
+
+// __mclr -- zero a block of words.
+// Entry: __mcd = the block's word address, __mcn = minus the count.
+// Exit:  __mcd is left past the block, __mcn is +0.
+// AC is clobbered, IO is preserved.
+// Called via jsp; lives in bank 0.
+__mclr,
+    dac __mcr
+__mczl,
+    dzm i __mcd
+    idx __mcd
+    isp __mcn
+    jmp __mczl
+    jmp i __mcr
+
+__mcr, 0
+__mcs, 0
+__mcd, 0
+__mcn, 0

@@ -1,0 +1,64 @@
+// bytes.am1 - c1's run-time access to a char through its byte address,
+// which is twice the word address, plus 1 for the low half.
+// The first char of a word is its high half, as am1's ascii directive packs
+// them.
+// c1 copies this into a program that reads or writes a char through a
+// pointer.
+// Bank 0, extend mode on, so lac i and dac i take the word address's 16
+// bits.
+//
+// The shift rcr 1s, with IO cleared first, splits a byte address in AC into
+// the word address in AC and the half in IO's sign, plus for the high half
+// and minus for the low.
+
+// __ldb -- read the char at a byte address.
+// Entry: AC = the byte address.
+// Exit:  AC = the char, 0 to 0777.
+// AC is the result, IO is clobbered.
+// Called via jda, which stores AC in the entry word and leaves the return
+// address in AC; the entry word then holds the word address.
+// Lives in bank 0.
+__ldb, 0
+    dac __ldbr
+    lac __ldb
+    cli
+    rcr 1s
+    dac __ldb
+    lac i __ldb
+    spi i                       // skip for the low half
+    rar 9s
+    and [0777]
+    jmp i __ldbr
+
+__ldbr, 0
+
+// __stb -- write a char at a byte address, leaving the word's other half
+// alone.
+// Entry: AC = the char, 0 to 0777; IO = the byte address.
+// Exit:  AC = the char stored.
+// AC is the char, IO is clobbered.
+// Called via jda, which stores AC in the entry word and leaves the return
+// address in AC.
+// Lives in bank 0.
+// For the high half rar 9s swaps the word's halves, so the half written is
+// always the low nine bits, with one mask and no branch, and a second
+// rar 9s swaps them back.
+__stb, 0
+    dac __stbr
+    lai
+    cli
+    rcr 1s
+    dac __stbw
+    lac i __stbw
+    spi i                       // skip for the low half
+    rar 9s
+    and [0777000]
+    ior __stb
+    spi i                       // skip for the low half
+    rar 9s
+    dac i __stbw
+    lac __stb
+    jmp i __stbr
+
+__stbr, 0
+__stbw, 0

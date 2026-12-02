@@ -1,0 +1,930 @@
+// fconv.am1 - c1's decimal conversions, pasted after float.am1 when the
+// program reaches them.
+// They name nothing outside this file.
+// FA and __fcpa are separate from float.am1's, as are the copies of
+// float.am1's __fuda, __fpda, __fzA and __fbig, so the file places as one
+// unit in any bank.
+// The two addresses used as values, __fcL's and __fc5t's, carry the unit's
+// bank, C1_FCVBANK, which c1 defines; every other operand is within the
+// unit or a full address.
+//
+// This is FOCAL's exact decimal conversion (FunStuff/Focal/fpconv.ac) in
+// its FOCAL-1C form, every number through the multiword integer, without
+// the two-limb fast paths, with the same results.
+// The character reading and FOCAL's output format are left to the C
+// library (lib/stdlib.c's strtod, lib/printf.c).
+// It calls the six functions below by the C convention, each with its
+// parameters in ____c1_fcv<name>_p<k>, the return address in AC at entry
+// and its result in AC.
+// A number read is its digits' integer D times 10^E, as D 5^E 2^E, rounded
+// once to 35 bits, half away from zero.
+// A number written is M 2^(e-35) 10^k, the 5^k and 2^k apart, rounded once
+// at its last digit, half away from zero.
+//
+// The multiword integer bn is __fcN 17-bit limbs at __fcL, the low limb
+// first, the top one not zero, none for zero.
+// It holds 128 limbs.
+// D stops growing at 20 (2^323, about 97 digits), a digit then dropped,
+// one before the point counting as a power of ten, and the C side keeps a
+// number written within 900 decimal places (printf.c).
+
+// int __c1_fcvbeg(void) -- a number starts, with D = 0, no digit read after
+// the point and none dropped before it.
+// Exit:  AC = 0; the overflow flag is clear.
+// AC is the result, IO is preserved.
+c___c1_fcvbeg,
+    dac __fcrt
+    dzm __fcN
+    dzm __fcFd
+    dzm __fcDr
+    cla
+    jmp __fcret
+
+// int __c1_fcvdig(int v, int frac) -- the digit v, read after the point
+// when frac is not zero.
+// D = 10 D + v while D is below 20 limbs; else the digit is dropped, and
+// counts as a power of ten when it is before the point.
+// Exit:  AC = 0; the overflow flag is clear.
+// AC is the result, IO is clobbered.
+c___c1_fcvdig,
+#ifdef C1_JDA_FCVDIG
+____c1_fcvdig_p1,
+    0
+#endif
+    dac __fcrt
+    lac __fcN
+    sub [0d20]
+    spa                     // skip if 20 limbs or more
+    jmp __fcdg1
+    lac ____c1_fcvdig_p2
+    sza i                   // skip if after the point
+    idx __fcDr
+    cla
+    jmp __fcret
+__fcdg1,
+    law 0d10
+    dac __fcM
+    jsp __fcmul
+    lac ____c1_fcvdig_p1
+    dac __fcV
+    jsp __fcadd
+    lac ____c1_fcvdig_p2
+    sza                     // skip if before the point
+    idx __fcFd
+    cla
+    jmp __fcret
+
+// int __c1_fcvend(int x, double *p) -- *p = D 10^E, rounded once, E being
+// x, plus the digits dropped before the point, less those read after it.
+// From 10^617 up D 10^E is past 2^2047, and from 10^-720 down, D below
+// 2^340, under 2^-2049.
+// Exit:  AC = 0; 1 above the range, *p then the largest double; -1 when a
+//        D not zero is below the range, *p then 0.
+//        The overflow flag is clear.
+// AC is the result, IO is clobbered.
+c___c1_fcvend,
+#ifdef C1_JDA_FCVEND
+____c1_fcvend_p1,
+    0
+#endif
+    dac __fcrt
+    lac ____c1_fcvend_p2
+    dac __fcpa
+    lac ____c1_fcvend_p1
+    add __fcDr
+    sub __fcFd
+    dac __fcX
+    dzm __fcst
+    jsp __fczA
+    lac __fcN
+    sza i                   // skip unless D is zero
+    jmp __fcst0
+    lac __fcX
+    spa                     // skip if E >= 0
+    jmp __fcng
+    sub [0d617]
+    sma                     // skip if E is below 617
+    jmp __fcbg
+    lac __fcX
+    dac __fcP
+    jsp __fcpw5
+    jsp __fcto35
+    lac __fcB
+    add __fcX
+    jmp __fcrg
+__fcng,
+    // D 10^-q as D 2^t / 5^q, then 2^(-t-q); t brings the quotient to at
+    // least 37 bits, enough to round.
+    cma
+    dac __fcq
+    sub [0d720]
+    sma                     // skip if q is below 720
+    jmp __fcuf
+    cla                     // t = 39 + 2q + floor(q/3) - D's bits, at least 0
+    lio __fcq
+    ril 1s
+    div [3]
+    hlt                     // overflow cannot happen
+    dac __fcT
+    lac __fcq
+    ral 1s
+    add __fcT
+    add [0d39]
+    dac __fcT
+    jsp __fcbit
+    cma
+    add __fcT
+    spa                     // skip if t >= 0
+    cla
+    dac __fcT
+    dac __fcS
+    jsp __fcshl
+    lac __fcq
+    dac __fcP
+    jsp __fcdv5
+    jsp __fcto35
+    lac __fcB
+    sub __fcT
+    sub __fcq
+__fcrg,
+    dac __fcaE
+    sub [0d2047]
+    sma sza                 // skip if e <= 2047
+    jmp __fcbg
+    lac __fcaE
+    add [0d2048]
+    spa                     // skip if e >= -2048
+    jmp __fcuf
+    jmp __fcst0
+__fcuf,
+    law i 1
+    dac __fcst
+    jsp __fczA
+    jmp __fcst0
+__fcbg,
+    law 1
+    dac __fcst
+    dzm __fcaS
+    jsp __fcbig
+__fcst0,
+    jsp __fcpda
+    lac __fcst
+    jmp __fcret
+
+// int __c1_fcvexp(double *p) -- X, 10^X <= |*p| < 10^(X+1), *p not zero.
+// It starts from a guess off the binary exponent, then steps up or down
+// until T = floor(|*p| 10^(6-g)) has six digits, g being X + 1.
+// Exit:  AC = X; the overflow flag is clear.
+// AC is the result, IO is clobbered.
+c___c1_fcvexp,
+#ifdef C1_JDA_FCVEXP
+____c1_fcvexp_p1,
+    0
+#endif
+    dac __fcrt
+    lac ____c1_fcvexp_p1
+    dac __fcpa
+    jsp __fcuda
+    // g = floor((e - 1) log10 2) + 1, log10 2 as 39457 / 2^17, within one
+    // either way.
+    lac __fcaE
+    sub [1]
+    spa                     // skip if e - 1 >= 0
+    jmp __fce1
+    mul [0d39457]
+    jmp __fce2
+__fce1,
+    cma
+    mul [0d39457]
+    cma
+__fce2,
+    add [1]
+    dac __fcE
+__fce3,
+    // T = floor(|FA| 10^(6-g)), Q2 / 2; g is right when 10^5 <= T < 10^6.
+    law 6
+    sub __fcE
+    dac __fcK
+    jsp __fcq2
+    law 1
+    dac __fcS
+    jsp __fcshr
+    lac __fcN
+    sub [3]
+    sma                     // skip if fewer than three limbs
+    jmp __fce6              // 2^34 or more
+    lac __fcN
+    sub [2]
+    spa                     // skip if two limbs
+    jmp __fce4
+    // Two limbs, where 10^6 is 7 2^17 + 82496.
+    lac __fcL+1
+    sub [7]
+    spa                     // skip if 7 2^17 or more
+    jmp __fce7              // from 2^17 to 7 2^17, six digits
+    sza                     // skip if exactly 7 2^17 and more
+    jmp __fce6
+    lac __fcL
+    sub [0d82496]
+    sma                     // skip if below 10^6
+    jmp __fce6
+    jmp __fce7
+__fce4,
+    lac __fcN
+    sza i                   // skip unless T is zero
+    jmp __fce5
+    lac __fcL
+    sub [0d100000]
+    sma                     // skip if below 10^5
+    jmp __fce7
+__fce5,
+    lac __fcE
+    sub [1]
+    dac __fcE
+    jmp __fce3
+__fce6,
+    idx __fcE
+    jmp __fce3
+__fce7,
+    lac __fcE
+    sub [1]
+    jmp __fcret
+
+// int __c1_fcvrnd(double *p, int k) -- R = |*p| 10^k rounded half away
+// from zero, (Q2 + 1) / 2, kept in bn for __c1_fcvchk; none for 0.
+// The C side keeps R within bn's 128 limbs.
+// Exit:  AC = 0; the overflow flag is clear.
+// AC is the result, IO is clobbered.
+c___c1_fcvrnd,
+#ifdef C1_JDA_FCVRND
+____c1_fcvrnd_p1,
+    0
+#endif
+    dac __fcrt
+    lac ____c1_fcvrnd_p1
+    dac __fcpa
+    jsp __fcuda
+    lac ____c1_fcvrnd_p2
+    dac __fcK
+    dzm __fcN
+    lac __fca2
+    sza i                   // skip unless zero
+    jmp __fcrz
+    jsp __fcq2
+    law 1
+    dac __fcV
+    jsp __fcadd
+    law 1
+    dac __fcS
+    jsp __fcshr
+__fcrz,
+    cla
+    jmp __fcret
+
+// int __c1_fcvchk(void) -- R's next five decimal digits, the lowest first,
+// as a number below 100000, R divided by 100000.
+// Exit:  AC = the five digits, or -1 once R is zero; the overflow flag is
+//        clear.
+// AC is the result, IO is clobbered.
+c___c1_fcvchk,
+    dac __fcrt
+    lac __fcN
+    sza                     // skip if R is zero
+    jmp __fcck1
+    law i 1
+    jmp __fcret
+__fcck1,
+    lac [0d100000]
+    dac __fcM
+    jsp __fcdiv
+    jmp __fcret
+
+// __fcret -- every function's return, reached by jmp; AC stands.
+// The limb arithmetic carries through 2^17, which sets the overflow flag,
+// and c1's code reads the flag, so it is cleared here.
+__fcret,
+    szo                     // clears the flag; skips the nop when clear
+    nop
+    jmp i __fcrt
+
+// __fcuda -- FA = the double at the full address in __fcpa, which moves
+// on.
+// A copy of float.am1's __fuda, on this unit's FA.
+// AC and IO are clobbered.
+// Called via jsp.
+__fcuda, dap __fcudax
+    lac i __fcpa            // e
+    dac __fcaE
+    idx __fcpa
+    lac i __fcpa            // h
+    dac __fcw0
+    idx __fcpa
+    lio i __fcpa            // l
+    lac __fcw0
+    // AC:IO is the sign, the top limb's bit, then M's 34 bits below it.
+    // One place left, AC is the top limb's bit and the middle limb, and IO
+    // the low limb and the sign.
+    rcl 1s
+    and [0377777]
+    dac __fca1
+    cla
+    rcr 1s                  // AC = the sign in bit 0, IO = the low limb
+    dio __fca0
+    ral 1s
+    dac __fcaS
+    lac __fcw0              // the top limb is 1, or 0 for zero
+    sza
+    law 1
+    dac __fca2
+__fcudax, jmp .
+
+// __fcpda -- the double at the full address in __fcpa = FA.
+// A copy of float.am1's __fpda, on this unit's FA.
+// AC and IO are clobbered.
+// Called via jsp.
+__fcpda, dap __fcpdax
+    lac __fca2
+    sza i                   // skip unless zero
+    jmp __fcpdaz
+    lac __fcaE
+    dac i __fcpa
+    idx __fcpa
+    // AC:IO = fa1, then fa0 one place left with the sign below it.
+    // One place right, AC is the sign, 0 and fa1's top 16 bits, and IO is
+    // l.
+    lac __fca0
+    ral 1s                  // fa0's bit 0 is 0, so bit 17 is 0
+    ior __fcaS
+    dac __fcw0
+    lio __fcw0
+    lac __fca1
+    rcr 1s
+    ior [0200000]           // the top limb's 1
+    dac i __fcpa
+    idx __fcpa
+    dio i __fcpa
+    jmp __fcpdax
+__fcpdaz,
+    dzm i __fcpa
+    idx __fcpa
+    dzm i __fcpa
+    idx __fcpa
+    dzm i __fcpa
+__fcpdax, jmp .
+
+// __fczA -- FA = 0.
+// A copy of float.am1's __fzA.
+// AC is clobbered, IO is preserved.
+// Called via jsp.
+__fczA, dap __fczAx
+    dzm __fcaS
+    dzm __fcaE
+    dzm __fca2
+    dzm __fca1
+    dzm __fca0
+__fczAx, jmp .
+
+// __fcbig -- FA's magnitude = the largest double's, its sign kept.
+// A copy of float.am1's __fbig.
+// AC is clobbered, IO is preserved.
+// Called via jsp.
+__fcbig, dap __fcbigx
+    law 0d2047
+    dac __fcaE
+    law 1
+    dac __fca2
+    lac [0377777]
+    dac __fca1
+    dac __fca0
+__fcbigx, jmp .
+
+// __fcldm -- bn = FA's magnitude M.
+// AC is clobbered, IO is preserved.
+// Called via jsp.
+__fcldm, dap __fcldmx
+    lac __fca0
+    dac __fcL
+    lac __fca1
+    dac __fcL+1
+    lac __fca2
+    dac __fcL+2
+    law 3
+    dac __fcN
+__fcldmx, jmp .
+
+// __fcmul -- bn = bn times __fcM, below 2^17.
+// AC and IO are clobbered.
+// Called via jsp.
+__fcmul, dap __fcmulx
+    lac __fcN
+    sza i                   // skip unless zero
+    jmp __fcmulx
+    cma
+    dac __fcw1
+    dzm __fcw2
+    lac [__fcL:C1_FCVBANK]
+    dac __fcw3
+__fcmu1,
+    // The limb times __fcM plus the carry in, below 2^34, with __fcw5 the
+    // new limb and __fcw4 the carry.
+    // The product is positive, so IO's last bit is 0 and rir 1s leaves its
+    // low limb in IO.
+    lac i __fcw3
+    mul __fcM
+    dac __fcw4
+    rir 1s
+    lai
+    add __fcw2
+    dac __fcw5
+    sma                     // skip if it reached 2^17
+    jmp __fcmu2
+    and [0377777]
+    dac __fcw5
+    idx __fcw4
+__fcmu2,
+    lac __fcw5
+    dac i __fcw3
+    lac __fcw4
+    dac __fcw2
+    idx __fcw3
+    isp __fcw1
+    jmp __fcmu1
+    lac __fcw2
+    sza i                   // skip if a carry is left
+    jmp __fcmulx
+    dac i __fcw3            // a new top limb
+    idx __fcN
+__fcmulx, jmp .
+
+// __fcadd -- bn = bn plus __fcV, below 2^17.
+// AC is clobbered, IO is preserved.
+// Called via jsp.
+__fcadd, dap __fcaddx
+    lac __fcV
+    dac __fcw1
+    lac [__fcL:C1_FCVBANK]
+    dac __fcw2
+    lac __fcN
+    sza i                   // skip unless zero
+    jmp __fcad3
+    cma
+    dac __fcw3
+__fcad1,
+    lac __fcw1
+    sza i                   // skip if a carry is left
+    jmp __fcaddx
+    add i __fcw2
+    dzm __fcw1
+    sma                     // skip if it reached 2^17
+    jmp __fcad2
+    and [0377777]
+    dac i __fcw2
+    law 1
+    dac __fcw1
+    jmp __fcadn
+__fcad2,
+    dac i __fcw2
+__fcadn,
+    idx __fcw2
+    isp __fcw3
+    jmp __fcad1
+__fcad3,
+    lac __fcw1
+    sza i                   // skip if a carry is left
+    jmp __fcaddx
+    dac i __fcw2            // a new top limb
+    idx __fcN
+__fcaddx, jmp .
+
+// __fcdiv -- bn = bn divided by __fcM, 1 to 2^17 - 1.
+// Exit:  AC = the remainder.
+// AC is the result, IO is clobbered.
+// Called via jsp.
+__fcdiv, dap __fcdivx
+    dzm __fcw1
+    lac __fcN
+    sza i                   // skip unless zero
+    jmp __fcdv3
+    cma
+    dac __fcw2
+    lac __fcN
+    add [__fcL:C1_FCVBANK]
+    sub [1]
+    dac __fcw3
+__fcdv1,
+    // (r 2^17 + limb) / __fcM, the remainder carried down to the next limb.
+    lac __fcw1
+    lio i __fcw3
+    ril 1s
+    div __fcM
+    hlt                     // overflow cannot happen, r < __fcM
+    dac i __fcw3
+    dio __fcw1
+    lac __fcw3
+    sub [1]
+    dac __fcw3
+    isp __fcw2
+    jmp __fcdv1
+    // The quotient is at most one limb shorter.
+    lac __fcN
+    add [__fcL:C1_FCVBANK]
+    sub [1]
+    dac __fcw3
+    lac i __fcw3
+    sza                     // skip if the top limb is now zero
+    jmp __fcdv3
+    lac __fcN
+    sub [1]
+    dac __fcN
+__fcdv3,
+    lac __fcw1
+__fcdivx, jmp .
+
+// __fcqr -- __fcw4 = __fcS div 17, __fcw5 = __fcS mod 17 (Q and R below).
+// AC and IO are clobbered.
+// Called via jsp.
+__fcqr, dap __fcqrx
+    cla
+    lio __fcS
+    ril 1s
+    div [0d17]
+    hlt                     // overflow cannot happen, __fcS is below 2^17
+    dac __fcw4
+    dio __fcw5
+__fcqrx, jmp .
+
+// __fcp2 -- __fcM = 2^__fcw5, __fcw5 1 to 16.
+// AC and IO are clobbered.
+// Called via jsp.
+__fcp2, dap __fcp2x
+    lac __fcw5
+    cma
+    dac __fcw4              // the count, -__fcw5
+    lio [1]
+__fcp21,
+    ril 1s
+    isp __fcw4
+    jmp __fcp21
+    dio __fcM
+__fcp2x, jmp .
+
+// __fcshl -- bn = bn times 2^__fcS.
+// AC and IO are clobbered.
+// Called via jsp.
+__fcshl, dap __fcshlx
+    lac __fcN
+    sza i                   // skip unless zero
+    jmp __fcshlx
+    jsp __fcqr
+    lac __fcw4
+    sza i                   // skip unless no whole limbs
+    jmp __fcsh3
+    // Whole limbs up, the top first, then zeros below them.
+    lac __fcN
+    add [__fcL:C1_FCVBANK]
+    sub [1]
+    dac __fcw1
+    add __fcw4
+    dac __fcw2
+    lac __fcN
+    cma
+    dac __fcw3
+__fcsh1,
+    lac i __fcw1
+    dac i __fcw2
+    lac __fcw1
+    sub [1]
+    dac __fcw1
+    lac __fcw2
+    sub [1]
+    dac __fcw2
+    isp __fcw3
+    jmp __fcsh1
+    lac [__fcL:C1_FCVBANK]
+    dac __fcw2
+    lac __fcw4
+    cma
+    dac __fcw3
+__fcsh2,
+    dzm i __fcw2
+    idx __fcw2
+    isp __fcw3
+    jmp __fcsh2
+    lac __fcN
+    add __fcw4
+    dac __fcN
+__fcsh3,
+    // The bits, bn times 2^R, R 1 to 16, so below __fcmul's 2^17.
+    lac __fcw5
+    sza i                   // skip unless no bits
+    jmp __fcshlx
+    jsp __fcp2
+    jsp __fcmul
+__fcshlx, jmp .
+
+// __fcshr -- bn = bn divided by 2^__fcS, rounded down.
+// AC and IO are clobbered.
+// Called via jsp.
+__fcshr, dap __fcshrx
+    lac __fcN
+    sza i                   // skip unless zero
+    jmp __fcshrx
+    jsp __fcqr
+    lac __fcw4
+    sza i                   // skip unless no whole limbs
+    jmp __fcsr3
+    // Whole limbs down, the bottom first; all of them is zero.
+    lac __fcN
+    sub __fcw4
+    sma sza                 // skip if none is left
+    jmp __fcsr1
+    jmp __fcsr7
+__fcsr1,
+    dac __fcN
+    cma
+    dac __fcw3
+    lac [__fcL:C1_FCVBANK]
+    dac __fcw2
+    add __fcw4
+    dac __fcw1
+__fcsr2,
+    lac i __fcw1
+    dac i __fcw2
+    idx __fcw1
+    idx __fcw2
+    isp __fcw3
+    jmp __fcsr2
+__fcsr3,
+    // The bits, bn divided by 2^R, rounded down, R 1 to 16.
+    lac __fcw5
+    sza i                   // skip unless no bits
+    jmp __fcshrx
+    jsp __fcp2
+    jsp __fcdiv
+    jmp __fcshrx
+__fcsr7,
+    dzm __fcN
+__fcshrx, jmp .
+
+// __fcpw5, __fcdv5 -- bn = bn times 5^__fcP (__fcpw5), or divided by it,
+// rounded down (__fcdv5).
+// They share one body, __fcpo being the jsp it executes.
+// AC and IO are clobbered.
+// Called via jsp.
+__fcpw5, dap __fcpw5x
+    lac __fcpm
+    jmp __fcpw0
+__fcdv5, dap __fcpw5x
+    lac __fcpd
+__fcpw0,
+    dac __fcpo
+__fcpw1,
+    lac __fcP
+    sub [7]
+    spa                     // skip if 7 or more
+    jmp __fcpw2
+    dac __fcP
+    lac [0d78125]
+    dac __fcM
+    xct __fcpo
+    jmp __fcpw1
+__fcpw2,
+    lac __fcP
+    sza i                   // skip unless zero
+    jmp __fcpw5x
+    add [__fc5t:C1_FCVBANK]
+    dac __fcw1
+    lac i __fcw1
+    dac __fcM
+    xct __fcpo
+__fcpw5x, jmp .
+
+// __fcbit -- bn's bit count, 0 for zero.
+// Exit:  AC = the count.
+// AC is the result, IO is clobbered.
+// Called via jsp.
+__fcbit, dap __fcbitx
+    lac __fcN
+    sza i                   // skip unless zero
+    jmp __fcbitx
+    // 17 per limb below the top one, then the top one's bits.
+    sub [1]
+    mul [0d17]              // below 2^17 and positive, so its low limb by rir
+    rir 1s
+    dio __fcw1
+    lac __fcN
+    add [__fcL:C1_FCVBANK]
+    sub [1]
+    dac __fcw2
+    lac i __fcw2
+__fcbi1,
+    sza i                   // skip unless zero
+    jmp __fcbi2
+    sar 1s
+    dac __fcw2
+    idx __fcw1
+    lac __fcw2
+    jmp __fcbi1
+__fcbi2,
+    lac __fcw1
+__fcbitx, jmp .
+
+// __fcto35 -- FA's magnitude = bn, not zero, rounded once to 35 bits, half
+// away from zero, and __fcB = bn's bit count, one more when the rounding
+// carries to 2^35.
+// bn is then FA 2^(__fcB-35).
+// __fcaS and __fcaE stand; bn is clobbered.
+// AC and IO are clobbered.
+// Called via jsp.
+__fcto35, dap __fcto3x
+    jsp __fcbit
+    dac __fcB
+    // bn to exactly 36 bits, the 35 kept and the round bit.
+    sub [0d36]
+    sza i                   // skip unless exactly 36
+    jmp __fcto1
+    sma                     // skip if fewer
+    jmp __fcto2
+    cma
+    dac __fcS
+    jsp __fcshl
+    jmp __fcto1
+__fcto2,
+    dac __fcS
+    jsp __fcshr
+__fcto1,
+    // __fcL+2 is 2 or 3, so __fca2 is 1.
+    // __fca1 is its low bit, then __fcL+1's top 16 bits; __fca0 is
+    // __fcL+1's low bit, then __fcL's top 16; __fcL's low bit rounds.
+    law 1
+    dac __fca2
+    lac __fcL+2
+    rar 1s
+    and [0400000]
+    rar 1s
+    dac __fcw1              // __fcL+2's low bit as 2^16
+    lac __fcL+1
+    rar 1s
+    dac __fcw2              // its low bit in bit 0, the rest one place down
+    and [0177777]
+    ior __fcw1
+    dac __fca1
+    lac __fcw2
+    and [0400000]
+    rar 1s
+    dac __fcw1              // __fcL+1's low bit as 2^16
+    lac __fcL
+    rar 1s
+    dac __fcw2              // the round bit in bit 0
+    and [0177777]
+    ior __fcw1
+    dac __fca0
+    lac __fcw2
+    sma                     // skip if the round bit is set
+    jmp __fcto3x
+    // Up one, carrying through __fca1 to 2^35, which is 2^34 one place up.
+    idx __fca0
+    sma                     // skip if it reached 2^17
+    jmp __fcto3x
+    dzm __fca0
+    idx __fca1
+    sma                     // skip if it reached 2^17
+    jmp __fcto3x
+    dzm __fca1
+    idx __fcB
+__fcto3x, jmp .
+
+// __fcq2 -- bn = floor(2 |FA| 10^__fcK), __fcK of either sign, as
+// M 2^(e-34+k) 5^k.
+// FA stands.
+// AC and IO are clobbered.
+// Called via jsp.
+__fcq2, dap __fcq2x
+    jsp __fcldm
+    lac __fcK
+    spa                     // skip if k >= 0
+    jmp __fcq23
+    // For k >= 0, times 2^(e-34+k) and 5^k, the 2s after the 5s when they
+    // divide.
+    lac __fcaE
+    sub [0d34]
+    add __fcK
+    dac __fcqt
+    spa                     // skip if the 2s multiply
+    jmp __fcq21
+    dac __fcS
+    jsp __fcshl
+    lac __fcK
+    dac __fcP
+    jsp __fcpw5
+    jmp __fcq2x
+__fcq21,
+    lac __fcK
+    dac __fcP
+    jsp __fcpw5
+    lac __fcqt
+    cma
+    dac __fcS
+    jsp __fcshr
+    jmp __fcq2x
+__fcq23,
+    // For k = -q < 0, times 2^(e-34-q), over 5^q.
+    cma
+    dac __fcqq
+    lac __fcaE
+    sub [0d34]
+    sub __fcqq
+    dac __fcqt
+    spa                     // skip if the 2s multiply
+    jmp __fcq24
+    dac __fcS
+    jsp __fcshl
+    jmp __fcq25
+__fcq24,
+    cma
+    dac __fcS
+    jsp __fcshr
+__fcq25,
+    lac __fcqq
+    dac __fcP
+    jsp __fcdv5
+__fcq2x, jmp .
+
+// The parameters, and the conversions' words.
+#ifndef C1_JDA_FCVDIG
+____c1_fcvdig_p1, 0
+#endif
+____c1_fcvdig_p2, 0
+#ifndef C1_JDA_FCVEND
+____c1_fcvend_p1, 0
+#endif
+____c1_fcvend_p2, 0
+#ifndef C1_JDA_FCVEXP
+____c1_fcvexp_p1, 0
+#endif
+#ifndef C1_JDA_FCVRND
+____c1_fcvrnd_p1, 0
+#endif
+____c1_fcvrnd_p2, 0
+// FA, this unit's, laid out as float.am1's, the sign, the exponent, and
+// M's three 17-bit limbs, the top one 1, or all five 0 for zero.
+// It is only the conversions' scratch; each loads its double from *p and
+// stores its result there.
+__fcaS, 0
+__fcaE, 0
+__fca2, 0
+__fca1, 0
+__fca0, 0
+__fcpa, 0                   // the full address of the double, as __fp
+__fcw0, 0                   // __fcuda's and __fcpda's word, as __fw0
+__fcrt, 0                   // a function's return address
+__fcst, 0                   // __c1_fcvend's result
+__fcFd, 0                   // digits read after the point
+__fcDr, 0                   // digits dropped before it
+__fcX, 0                    // the power of ten E
+__fcq, 0                    // q, for E = -q
+__fcT, 0                    // t, D's shift for E < 0
+__fcE, 0                    // g, X + 1
+__fcK, 0                    // the power of ten k of __fcq2
+__fcqt, 0
+__fcqq, 0
+__fcB, 0                    // __fcto35's bit count
+__fcM, 0                    // __fcmul's multiplier, __fcdiv's divisor
+__fcV, 0                    // __fcadd's addend
+__fcS, 0                    // __fcshl's and __fcshr's count
+__fcP, 0                    // __fcpw5's and __fcdv5's power
+__fcpo, 0                   // the jsp __fcpw5's body executes
+__fcpm, jsp __fcmul
+__fcpd, jsp __fcdiv
+// The leaf routines' scratch words, shared, since none is live across a
+// call to another routine that uses them.
+// __fcqr's quotient and remainder are __fcw4 and __fcw5, past __fcshl's
+// and __fcshr's three; __fcp2 reads __fcw5 before their __fcmul or __fcdiv
+// writes it; __fcto35 uses __fcw1 and __fcw2 only after its calls return.
+//              __fcw1  __fcw2  __fcw3  __fcw4  __fcw5
+// __fcmul      count   carry   limb    high    low
+// __fcadd      carry   limb    count
+// __fcdiv      rem     count   limb
+// __fcshl/shr  from    to      count   (__fcqr's Q and R)
+// __fcbit      count   limb
+// __fcto35     high    low
+// __fcpw5      table
+// __fcp2                               count   (R, read)
+__fcw1, 0
+__fcw2, 0
+__fcw3, 0
+__fcw4, 0
+__fcw5, 0
+// 5^0 to 5^7; 5^7 = 78125 is the largest power below 2^17.
+__fc5t, 1
+    5
+    0d25
+    0d125
+    0d625
+    0d3125
+    0d15625
+    0d78125
+// bn, __fcN limbs, the low one first.
+__fcN, 0
+__fcL,
+    table 0d128

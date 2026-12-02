@@ -1,0 +1,912 @@
+// long.am1 - c1's run-time for long and unsigned long.
+// A long is two words, the high word first, ones' complement over all 36
+// bits; an unsigned long is the two words as a 36-bit number, every pattern
+// a value.
+// c1 copies this into a program that uses a two-word operation it does not
+// write inline, the unsigned routines under C1_ULONG, __lrem under C1_LREM.
+// Bank 0, extend mode on; uses the PDP-1D's lia and lai.
+//
+// Every entry is called by jsp, from any bank, with its operands in the
+// words below, a in __la and __la1 (high, low), b in __lb and __lb1 (a
+// shift's count, an int, in __lb).
+// A long result comes back in AC (high) and IO (low), so neither register
+// is preserved.
+// The operands' words are clobbered.
+// The signed arithmetic routines never return -0; the overflow flag is
+// left clear.
+//
+// The machine's add folds a carry out of a word back into the same word,
+// and turns an all-ones sum into +0, so the two words are added here as
+// unsigned 18-bit numbers in pieces of 17 bits and 1 bit, and the carry
+// out of the pair goes back into the low word (the 36-bit end-around
+// carry).
+// mul and div take a sign and 17 magnitude bits a word, so the product is
+// put together from 17-bit pieces and a 36-bit number is divided by a word
+// divisor 17 bits at a time.
+// A divisor of more than 17 bits gives a quotient of at most 19 bits,
+// found bit by bit.
+// The multiply and the divide are each one core over unsigned numbers,
+// which the signed routines call on the magnitudes.
+
+// __ladd -- a + b, from __la and __lb.
+// Exit:  AC = high word, IO = low word; neither is preserved.
+// Called via jsp, from any bank.
+__ladd,
+    dac __lr
+    jsp __lad
+    jmp __lrnz
+
+// __lsub -- a - b, as a + ~b.
+// Exit:  AC = high word, IO = low word; neither is preserved.
+// Called via jsp, from any bank.
+__lsub,
+    dac __lr
+    lac __lb
+    cma
+    dac __lb
+    lac __lb1
+    cma
+    dac __lb1
+    jsp __lad
+    jmp __lrnz
+
+// __lneg -- -a.
+// Exit:  AC = high word, IO = low word; neither is preserved.
+// Called via jsp, from any bank.
+__lneg,
+    dac __lr
+    lac __la
+    cma
+    dac __ls
+    lac __la1
+    cma
+    dac __ls1
+    jmp __lrnz
+
+// __lnz -- a with a -0 made +0, where a value, not its bits, is used.
+// Exit:  AC = high word, IO = low word; neither is preserved.
+// Called via jsp, from any bank.
+__lnz,
+    dac __lr
+    lac __la
+    dac __ls
+    lac __la1
+    dac __ls1
+    jmp __lrnz
+
+#ifdef C1_ULONG
+// Unsigned long, every pattern a value, arithmetic modulo 2^36.
+
+// __luadd -- a + b.
+// Exit:  AC = high word, IO = low word; neither is preserved.
+// Called via jsp, from any bank.
+__luadd,
+    dac __lr
+    dzm __wc
+    jsp __luad
+    jmp __lret
+
+// __lusub -- a - b, as a + ~b + 1.
+// Exit:  AC = high word, IO = low word; neither is preserved.
+// Called via jsp, from any bank.
+__lusub,
+    dac __lr
+__lusb,
+    lac __lb
+    cma
+    dac __lb
+    lac __lb1
+    cma
+    dac __lb1
+    law 1
+    dac __wc
+    jsp __luad
+    jmp __lret
+
+// __luneg -- -a, as 0 - a.
+// Exit:  AC = high word, IO = low word; neither is preserved.
+// Called via jsp, from any bank.
+__luneg,
+    dac __lr
+    lac __la
+    dac __lb
+    lac __la1
+    dac __lb1
+    dzm __la
+    dzm __la1
+    jmp __lusb
+
+// __lu -- the long a as an unsigned long.
+// A negative pattern gets 1 added, its ones' complement made two's, so -k
+// becomes 2^36 - k and -0 becomes 0; any other is unchanged.
+// Exit:  AC = high word, IO = low word; neither is preserved.
+// Called via jsp, from any bank.
+__lu,
+    dac __lr
+    lac __la
+    sma                     // skip if negative
+    jmp __lu1
+    dzm __lb
+    dzm __lb1
+    law 1
+    dac __wc
+    jsp __luad
+    jmp __lret
+__lu1,
+    lio __la1
+    jmp i __lr
+
+// __lucmp -- compare a with b as unsigned longs.
+// The first words that differ decide, as unsigned 18-bit words (__lcmb).
+// Exit:  AC = -1, 0 or 1 as a is less than, equal to or greater than b.
+// AC is the result, IO is preserved.
+// Called via jsp, from any bank.
+__lucmp,
+    dac __lr
+    lac __la
+    xor __lb
+    sza i                   // skip if the high words differ
+    jmp __lcml
+    lac __lb
+    jmp __lcmb
+
+// __lushl, __lushr -- a << n and a >> n, n = __lb, logical.
+// This is __lshl's loop with each step's vacated bit made 0, AC's top bit
+// cleared before a left rotate and after a right one.
+// Exit:  AC = high word, IO = low word; neither is preserved.
+// Called via jsp, from any bank.
+__lushl,
+    dac __lr
+    jsp __lsct
+    jmp __lshx
+__lushll,
+    and [0377777]
+    rcl 1s
+    dac __ls
+    isp __lsn
+    jmp __lushln
+    lac __ls
+    jmp i __lr
+__lushln,
+    lac __ls
+    jmp __lushll
+__lushr,
+    dac __lr
+    jsp __lsct
+    jmp __lshx
+__lushrl,
+    rcr 1s
+    and [0377777]
+    dac __ls
+    isp __lsn
+    jmp __lushrn
+    lac __ls
+    jmp i __lr
+__lushrn,
+    lac __ls
+    jmp __lushrl
+
+// __lumul -- a * b modulo 2^36.
+// Exit:  AC = high word, IO = low word; neither is preserved.
+// Called via jsp, from any bank.
+__lumul,
+    dac __lr
+    jsp __lmu
+    jmp __lret
+
+// __ludiv, __lumod -- a / b and a % b, unsigned.
+// Exit:  AC = high word, IO = low word of the quotient or the remainder;
+//        neither is preserved.
+// Skip:  each returns past the word after its jsp, as div skips; a divisor
+//        of 0 returns to that word, which is the caller's jsp __fdiv.
+// Both leave the quotient in __ls and __ls1 and the remainder in __lb and
+// __lb1, which c1 loads for the other of the two operators of the same
+// operands.
+// Called via jsp, from any bank.
+__ludiv,
+    dac __lr
+    dzm __ldm
+    jmp __luv
+__lumod,
+    dac __lr
+    law 1
+    dac __ldm
+__luv,
+    jsp __ldu
+    jmp i __lr              // a divisor of 0
+    idx __lr
+    lac __ldm
+    sza i                   // skip for the remainder
+    jmp __lret
+    lac __lb
+    lio __lb1
+    jmp i __lr
+#endif
+
+// __lcmp -- compare a with b as values.
+// Exit:  AC = -1, 0 or 1 as a is less than, equal to or greater than b.
+// AC is the result, IO is preserved.
+// Called via jsp, from any bank.
+__lcmp,
+    dac __lr
+    lac __la
+    xor __lb
+    spa                     // skip if the signs agree
+    jmp __lcmpd
+    // Of one sign, the patterns order as the values do, -0 above -1, so the
+    // first words that differ decide.
+    // The high words decide by their difference, which cannot overflow and
+    // is not -0, the low words as unsigned.
+    sza i                   // skip if the high words differ
+    jmp __lcml
+    lac __la
+    sub __lb
+    jmp __lcmps
+    // Of different signs the negative one is the less, unless it is -0 and
+    // the other +0.
+__lcmpd,
+    lac __la
+    sma                     // skip if a is negative
+    jmp __lcmpb
+    and __la1
+    sas [0777777]           // skip if a is -0
+    jmp __lcmpm
+    lac __lb
+    ior __lb1
+    sza                     // skip if b is +0
+    jmp __lcmpm
+    jmp i __lr              // AC 0, equal
+__lcmpb,
+    lac __lb
+    and __lb1
+    sas [0777777]           // skip if b is -0
+    jmp __lcmpp
+    lac __la
+    ior __la1
+    sza                     // skip if a is +0
+    jmp __lcmpp
+    jmp i __lr              // AC 0, equal
+
+// The low words compared, the high words being equal; __lcmb compares the
+// word in __la with the one in AC.
+// Each is taken as an unsigned 18-bit word, with its top bit flipped; the
+// sign of their difference decides, corrected when it overflows.
+__lcml,
+    lac __la1
+    xor __lb1
+    sza i                   // skip if the low words differ
+    jmp i __lr              // AC 0, equal
+    lac __la1
+    dac __la
+    lac __lb1
+__lcmb,
+    xor [0400000]
+    dac __lb
+    lac __la
+    xor [0400000]
+    sub __lb
+    szo                     // skip if no overflow, clearing the flag
+    cma
+__lcmps,
+    spa                     // skip if a is the greater
+    jmp __lcmpm
+__lcmpp,
+    law 1
+    jmp i __lr
+__lcmpm,
+    law i 1
+    jmp i __lr
+
+// __lshl, __lshr -- a << n and a >> n, n = __lb, by the machine's combined
+// shifts, which keep the sign and fill with it.
+// They are ones' complement's multiply and divide by 2, and on an unsigned
+// long, whose top bit is 0, the logical shifts.
+// A count not above 0 shifts nothing.
+// isp leaves the count in AC, so the high word waits in __ls while it
+// counts.
+// Exit:  AC = high word, IO = low word; neither is preserved.
+// Called via jsp, from any bank.
+__lshl,
+    dac __lr
+    jsp __lsct
+    jmp __lshx
+__lshll,
+    scl 1s
+    dac __ls
+    isp __lsn
+    jmp __lshln
+    lac __ls
+    jmp i __lr
+__lshln,
+    lac __ls
+    jmp __lshll
+__lshr,
+    dac __lr
+    jsp __lsct
+    jmp __lshx
+__lshrl,
+    scr 1s
+    dac __ls
+    isp __lsn
+    jmp __lshrn
+    lac __ls
+    jmp i __lr
+__lshrn,
+    lac __ls
+    jmp __lshrl
+__lshx,
+    lac __la
+    lio __la1
+    jmp i __lr
+
+// __lsct -- the shifts' count.
+// Exit:  returns to the word after its jsp when there is nothing to shift
+//        (a count not above 0, -0 included), with AC clobbered and IO
+//        preserved.
+// Skip:  else returns past that word, with __lsn = minus the count, for
+//        isp, and a in AC (high) and IO (low).
+// Called via jsp.
+__lsct,
+    dac __lsr
+    lac __lb
+    spa
+    jmp i __lsr
+    sza i
+    jmp i __lsr
+    cma
+    dac __lsn
+    idx __lsr
+    lac __la
+    lio __la1
+    jmp i __lsr
+
+// __lmul -- a * b, the magnitudes' product modulo 2^35 (__lmu's, its top
+// bit dropped), the sign the xor of the operands'.
+// A product that fits is exact; C leaves the rest undefined.
+// Exit:  AC = high word, IO = low word; neither is preserved.
+// Called via jsp, from any bank.
+__lmul,
+    dac __lr
+    lac __la
+    xor __lb
+    dac __lsg
+    jsp __labs
+    jsp __lmu
+    lac __ls
+    and [0377777]
+    dac __ls
+    lac __lsg
+    jmp __lrsg
+
+// __ldiv, __lmod -- a / b and a % b, by __ldu on the magnitudes, then the
+// signs.
+// The quotient truncates toward zero and the remainder takes the
+// dividend's sign, as div's do.
+// Exit:  AC = high word, IO = low word of the quotient or the remainder;
+//        neither is preserved.
+// Skip:  each returns past the word after its jsp, as div skips; a divisor
+//        of 0 or -0 returns to that word, which is the caller's jsp __fdiv.
+// Called via jsp, from any bank.
+__ldiv,
+    dac __lr
+    dzm __ldm
+    jmp __ldv
+__lmod,
+    dac __lr
+    law 1
+    dac __ldm
+__ldv,
+    lac __la
+    dac __ldsa
+    xor __lb
+    dac __lsg
+    jsp __labs
+    jsp __ldu
+    jmp i __lr              // a divisor of 0
+    idx __lr
+    // The quotient is in __ls, the remainder in __lb; each takes its sign.
+    lac __ldm
+    sza                     // skip for the quotient
+    jmp __ldvr
+    lac __lsg
+    jmp __lrsg
+__ldvr,
+    lac __lb
+    dac __ls
+    lac __lb1
+    dac __ls1
+    lac __ldsa
+    jmp __lrsg
+
+#ifdef C1_LREM
+// __lrem -- the remainder of the division __ldiv last made, as __lmod
+// returns it, from the magnitude __ldu left in __lb and the dividend's
+// sign in __ldsa.
+// c1 uses it for a % after a / of the same operands, with no call and no
+// long.am1 routine between the two.
+// Exit:  AC = high word, IO = low word; neither is preserved.
+// Called via jsp, from any bank.
+__lrem,
+    dac __lr
+    jmp __ldvr
+#endif
+
+// Internal routines, called by jsp from the routines above.
+
+// __labs -- the magnitudes of a and b in place.
+// A negative pair is complemented, so -0 becomes +0.
+// AC is clobbered, IO is preserved.
+__labs,
+    dac __lar
+    lac __la
+    sma
+    jmp __labs1
+    cma
+    dac __la
+    lac __la1
+    cma
+    dac __la1
+__labs1,
+    lac __lb
+    sma
+    jmp i __lar
+    cma
+    dac __lb
+    lac __lb1
+    cma
+    dac __lb1
+    jmp i __lar
+
+// __lrsg, __lrnz, __lret -- the entries' common returns, each reached by
+// jmp with the result in __ls and __ls1, returning it in AC and IO to
+// __lr.
+// __lrsg first gives the magnitude in __ls the sign of AC, complementing
+// it when AC is negative; a magnitude's top bit is 0, so only its
+// complement can be -0.
+// __lrnz first makes a -0 +0.
+// __lret returns it as it is.
+__lrsg,
+    sma                     // skip if the sign is negative
+    jmp __lret
+    lac __ls
+    cma
+    dac __ls
+    lac __ls1
+    cma
+    dac __ls1
+__lrnz,
+    lac __ls
+    sas [0777777]           // skip if the high word is all ones
+    jmp __lret1
+    lac __ls1
+    sas [0777777]           // skip if the low word is all ones
+    jmp __lret
+    dzm __ls
+    dzm __ls1
+__lret,
+    lac __ls
+__lret1,
+    lio __ls1
+    jmp i __lr
+
+// __lad -- __ls = __la + __lb over 36 bits, ones' complement.
+// The low words are added, then the high words with the low words' carry,
+// then the high words' carry, if any, back into the low words.
+// A second carry cannot happen.
+// AC is clobbered, IO is preserved.
+__lad,
+    dac __ladr
+    lac __la1
+    dac __wx
+    lac __lb1
+    dac __wy
+    dzm __wc
+    jsp __lwad
+    lac __ws
+    dac __ls1
+    lac __la
+    dac __wx
+    lac __lb
+    dac __wy
+    jsp __lwad
+    lac __ws
+    dac __ls
+    lac __wc
+    sza i
+    jmp i __ladr
+    lac __ls1
+    dac __wx
+    dzm __wy
+    jsp __lwad
+    lac __ws
+    dac __ls1
+    lac __ls
+    dac __wx
+    dzm __wy
+    jsp __lwad
+    lac __ws
+    dac __ls
+    jmp i __ladr
+
+// __luad -- __ls = __la + __lb + __wc modulo 2^36, unsigned.
+// The low words are added with the carry in, then the high words with
+// theirs, the carry out left in __wc.
+// AC is clobbered, IO is preserved.
+__luad,
+    dac __ladr
+    lac __la1
+    dac __wx
+    lac __lb1
+    dac __wy
+    jsp __lwad
+    lac __ws
+    dac __ls1
+    lac __la
+    dac __wx
+    lac __lb
+    dac __wy
+    jsp __lwad
+    lac __ws
+    dac __ls
+    jmp i __ladr
+
+// __lmu -- __ls = __la * __lb modulo 2^36, unsigned, from 17-bit pieces
+// x = x2 2^34 + x1 2^17 + x0, x2 two bits.
+// The sum is a0 b0 whole, then the low 19 bits of a0 b1 + a1 b0 shifted 17
+// places, then the low 2 bits of a0 b2 + a1 b1 + a2 b0 shifted 34.
+// mul leaves twice the product of the magnitudes, which scr 1s halves, its
+// low 18 bits then in IO and bit 18 in AC's low bit.
+// AC, IO, __la and __lb are clobbered.
+__lmu,
+    dac __lmr
+    // a's pieces.
+    // Bits 34 and 35 are the high word's top two, rotated to the bottom;
+    // rotating the pair left one brings bits 17 to 33 into AC's low 17.
+    lac __la1
+    and [0377777]
+    dac __lma0
+    lac __la
+    ral 2s
+    and [3]
+    dac __lma2
+    lac __la
+    lio __la1
+    rcl 1s
+    and [0377777]
+    dac __lma1
+    // b's, the same way.
+    lac __lb1
+    and [0377777]
+    dac __lmb0
+    lac __lb
+    ral 2s
+    and [3]
+    dac __lmb2
+    lac __lb
+    lio __lb1
+    rcl 1s
+    and [0377777]
+    dac __lmb1
+    // The low 2 bits of a0 b2 + a1 b1 + a2 b0, each term masked first so
+    // the adds stay small.
+    lac __lma0
+    mul __lmb2
+    scr 1s
+    lai
+    and [3]
+    dac __lmt
+    lac __lma1
+    mul __lmb1
+    scr 1s
+    lai
+    and [3]
+    add __lmt
+    dac __lmt
+    lac __lma2
+    mul __lmb0
+    scr 1s
+    lai
+    and [3]
+    add __lmt
+    and [3]
+    dac __lmt
+    // The low 19 bits of T = a0 b1 + a1 b0, the low words' sum and carry,
+    // and bit 18 from the two products' bit 18 and that carry.
+    lac __lma0
+    mul __lmb1
+    scr 1s
+    dio __wx
+    and [1]
+    dac __lmt1
+    lac __lma1
+    mul __lmb0
+    scr 1s
+    dio __wy
+    and [1]
+    add __lmt1
+    dac __lmt1
+    dzm __wc
+    jsp __lwad
+    lac __wc
+    add __lmt1
+    and [1]
+    lio __ws
+    // T shifted 17 places.
+    // Rotated right one, IO is the high word and AC, T's bit 0 at its top,
+    // the low.
+    rcr 1s
+    dio __lb
+    dac __lb1
+    lac __lma0
+    mul __lmb0
+    scr 1s
+    dac __la
+    dio __la1
+    dzm __wc
+    jsp __luad
+    // The 2^34 term's two bits at the high word's top.
+    lac __ls
+    dac __la
+    lac __ls1
+    dac __la1
+    lac __lmt
+    rar 2s
+    dac __lb
+    dzm __lb1
+    dzm __wc
+    jsp __luad
+    jmp i __lmr
+
+// __ldu -- the unsigned division of __la by __lb, each a 36-bit number.
+// Exit:  the quotient in __ls, the remainder in __lb; __la is clobbered.
+// Skip:  returns to the word after its jsp when the divisor is 0, else
+//        past it.
+// AC and IO are clobbered.
+__ldu,
+    dac __ldur
+    lac __lb
+    ior __lb1
+    sza i                   // skip unless the divisor is 0
+    jmp i __ldur
+    idx __ldur
+    // A divisor of 17 bits takes three steps of div.
+    lac __lb
+    sza
+    jmp __ldvb
+    lac __lb1
+    spa
+    jmp __ldvb
+    dac __ldw
+    // a's 17-bit pieces d1 and d0, as __lmu takes them; d2 (bits 34 and
+    // 35) is taken doubled in the first step.
+    lac __la1
+    and [0377777]
+    dac __ld0
+    lac __la
+    lio __la1
+    rcl 1s
+    and [0377777]
+    dac __ld1
+    // Each step divides r * 2^17 + d by w, r the last remainder, d the next
+    // piece.
+    // In div's form AC = r and IO = 2d, and the quotient fits, since r < w.
+    // div skips, the divisor being nonzero.
+    lac __la
+    ral 3s
+    and [6]
+    lia
+    cla
+    div __ldw
+    nop
+    dac __ld2
+    dio __ldr
+    lac __ld1
+    ral 1s
+    lia
+    lac __ldr
+    div __ldw
+    nop
+    dac __ld1
+    dio __ldr
+    lac __ld0
+    ral 1s
+    lia
+    lac __ldr
+    div __ldw
+    nop
+    dac __ld0
+    dio __ldr
+    // The quotient is q2 * 2^34 + q1 * 2^17 + q0, q2 two bits.
+    cla
+    lio __ld1
+    scl 9s
+    scl 8s
+    dac __ls
+    dio __ls1
+    lac __ls1
+    ior __ld0
+    dac __ls1
+    lac __ld2
+    rar 2s
+    ior __ls
+    dac __ls
+    dzm __lb
+    lac __ldr
+    dac __lb1
+    jmp i __ldur
+
+    // A divisor of more than 17 bits gives a quotient below 2^19.
+    // The remainder r starts as a's high word and takes a's low word's bits
+    // one at a time.
+    // At each of the 19 steps r >= b is tried by r + ~b + 1, whose carry
+    // out says it, as does r's bit 35 before its shift (r is then past
+    // 2^36, so past any b); when it holds, r = r - b and the quotient's bit
+    // is 1.
+    // r stays below b, so 2r + 1 below 2b.
+__ldvb,
+    lac __lb
+    cma
+    dac __ldnb
+    lac __lb1
+    cma
+    dac __ldnb1
+    dzm __ldr
+    lac __la
+    dac __ldr1
+    lac __la1
+    dac __ldx
+    dzm __ldq
+    dzm __ldq1
+    dzm __ldt
+    law i 23
+    dac __ldn
+__ldvt,
+    lac __ldr
+    dac __la
+    lac __ldr1
+    dac __la1
+    lac __ldnb
+    dac __lb
+    lac __ldnb1
+    dac __lb1
+    law 1
+    dac __wc
+    jsp __luad
+    lac __ldq
+    lio __ldq1
+    rcl 1s
+    dac __ldq
+    dio __ldq1
+    lac __wc
+    ior __ldt
+    sza i                   // skip if r >= b
+    jmp __ldvn
+    lac __ls
+    dac __ldr
+    lac __ls1
+    dac __ldr1
+    lac __ldq1
+    ior [1]
+    dac __ldq1
+__ldvn,
+    isp __ldn
+    jmp __ldvs
+    lac __ldq
+    dac __ls
+    lac __ldq1
+    dac __ls1
+    lac __ldr
+    dac __lb
+    lac __ldr1
+    dac __lb1
+    jmp i __ldur
+    // r = 2r + x's next bit, r's bit 35 kept in __ldt.
+__ldvs,
+    lac __ldr
+    and [0400000]
+    dac __ldt
+    lac __ldx
+    ral 1s
+    dac __ldx
+    and [1]
+    dac __ldbt
+    lac __ldr
+    lio __ldr1
+    rcl 1s
+    dac __ldr
+    dio __ldr1
+    lac __ldr1
+    and [0777776]
+    ior __ldbt
+    dac __ldr1
+    jmp __ldvt
+
+// __lwad -- __ws = __wx + __wy + __wc as unsigned 18-bit numbers, __wc =
+// the carry out.
+// The low 17 bits are added first, exactly, as r, since their sum is below
+// 2^18 - 1, and the carry in after r's low 17 bits, as l.
+// The carry into bit 17 is r's bit 17 or l's, never both.
+// So the sum's top bit is the xor of x's, y's, r's and l's, and the carry
+// out is x's top bit when x's and y's agree, else the carry into bit 17.
+// The adds can set the overflow flag; it is cleared on the way out.
+// AC is clobbered, IO is preserved.
+__lwad,
+    dac __lwr
+    lac __wx
+    and [0377777]
+    dac __wt
+    lac __wy
+    and [0377777]
+    add __wt
+    dac __wr
+    and [0377777]
+    add __wc
+    dac __wl
+    lac __wx
+    xor __wy
+    dac __wt
+    spa                     // skip if x's and y's top bits agree
+    jmp __lwd
+    lac __wx
+    jmp __lwe
+__lwd,
+    lac __wr
+    ior __wl
+__lwe,
+    ral 1s
+    and [1]
+    dac __wc
+    lac __wt
+    xor __wr
+    and [0400000]
+    xor __wl
+    dac __ws
+    szo i spa sma           // never skips; clears the overflow flag
+    jmp i __lwr
+
+__la, 0
+__la1, 0
+__lb, 0
+__lb1, 0
+__ls, 0
+__ls1, 0
+__lr, 0
+__lar, 0
+__ladr, 0
+__lsr, 0
+__lsn, 0
+__lsg, 0
+__lmt, 0
+__lma0, 0
+__lma1, 0
+__lmb0, 0
+__lmb1, 0
+__ldm, 0
+__ldsa, 0
+__ldw, 0
+__ld0, 0
+__ld1, 0
+__ld2, 0
+__ldr, 0
+__ldr1, 0
+__ldx, 0
+__ldq, 0
+__ldt, 0
+__ldn, 0
+__ldnb, 0
+__ldnb1, 0
+__ldur, 0
+__ldq1, 0
+__ldbt, 0
+__lmr, 0
+__lma2, 0
+__lmb2, 0
+__lmt1, 0
+__wx, 0
+__wy, 0
+__wc, 0
+__ws, 0
+__wt, 0
+__wr, 0
+__wl, 0
+__lwr, 0

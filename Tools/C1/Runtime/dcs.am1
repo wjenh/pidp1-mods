@@ -1,0 +1,330 @@
+// dcs.am1 - c1's run-time DCS2 console, line 0 in ASCII with telnet on and
+// DCS2's echo off, as a server on port 2030, as FOCAL runs it.
+// Linked (C1_DCS) when the program may choose DCS2, when the start-up
+// console is sense switch 6's choice or DCS2, or when it calls console_dcs
+// or console_auto.
+// Bank 0, extend mode on; uses the PDP-1D's lai.
+//
+// The line's state, __dcsst, is one of these.
+//   0  closed, as the start-up code leaves it
+//   1  listening for a caller
+//   2  a caller connected
+//   3  the caller lost
+// The first console operation on a closed line resets DCS2 (another program
+// may have left channel 0 open in another mode) and opens the channel; any
+// operation on a listening line waits for a caller.
+// A lost caller is dropped and the channel listens again, but the line
+// stays lost, getchar reading EOF and output dropped, until the program
+// calls console_dcs or console_auto.
+// When main returns or exit is called, the start-up code calls __dcsend,
+// which clears the channel, and so does fault.am1 before its halt, so a
+// program that stops leaves no caller connected and nothing listening.
+//
+// A program that opens other DCS2 channels as streams (C1_DCSIO,
+// devio.am1) shares DCS2 with this line.
+// DCS2 is then reset once a program, by devio.am1's __c1_dcsrst, whichever
+// opens first.
+// Line 0 is made the send channel before each character, and is read by
+// roc, which makes it the current channel, since the scanner may hold
+// another's character.
+// Under C1_DCS0IO the library's descriptor layer opens this line as a
+// stream "dcs" and keeps its state here, through __c1_dcs0open,
+// __c1_dcs0st and __c1_dcs0set.
+
+#include <DCS/dcs2defs.ah>
+
+// __dcsrdy -- make the line ready for an operation, waiting for a caller
+// when none has come yet.
+// Exit:  AC = 0 when a caller is connected, not 0 when the caller is lost.
+// AC is the result, IO is clobbered.
+// Called via jsp.
+__dcsrdy,
+    dac __dsrtn
+    lac __dcsst
+    sad [3]                     // skip unless lost
+    jmp i __dsrtn
+    sad [2]                     // skip unless connected
+    jmp __dscon
+    sza                         // skip if closed
+    jmp __dswait
+#ifdef C1_DCSIO
+    jsp c___c1_dcsrst           // reset DCS2, once a program
+#else
+    lio [scbrst]
+    scb
+#endif
+    lio [scbset __dsctl]
+    scb
+    law 1
+    dac __dcsst
+
+    // Listening, so wait for a caller, then make line 0 the send channel.
+__dswait,
+    cli
+    rcs
+    lai
+    and [dsfcon]
+    sza i                       // skip once connected
+    jmp __dswait
+    cli
+    ssb
+    law 2
+    dac __dcsst
+    cla
+    jmp i __dsrtn
+
+    // Connected, so check that the caller is still there.
+__dscon,
+    cli
+    rcs
+    lai
+    and [dsfser dsfcls]
+    sza                         // skip if no error and not closed
+    jmp __dcsdrop+1
+    lai
+    and [dsfcon]
+    sza i                       // skip if still connected
+    jmp __dcsdrop+1
+    cla
+    jmp i __dsrtn
+
+// __dcsdrop -- the caller is lost, so drop it, listen again, and mark the
+// line lost.
+// Exit:  AC = 3, not 0.
+// AC is the result, IO is clobbered.
+// Called via jsp; entered at __dcsdrop+1 from __dcsrdy, returning to its
+// caller.
+__dcsdrop,
+    dac __dsrtn
+    lio [scbbnd]
+    scb
+    law 3
+    dac __dcsst
+    jmp i __dsrtn
+
+// __dcsput -- send the ASCII character in __dsch to the caller, waiting
+// while the send buffer is full; it is dropped when the caller is lost.
+// AC and IO are clobbered.
+// Called via jsp.
+__dcsput,
+    dac __dsprtn
+    jsp __dcsrdy
+    sza                         // skip if connected
+    jmp i __dsprtn
+__dsps,
+#ifdef C1_DCSIO
+    cli                         // a stream may have chosen another channel
+    ssb
+#endif
+    lio __dsch
+    tcb
+    spi i                       // skip if not sent, IO negative
+    jmp i __dsprtn
+    lai
+    and [dseflf]
+    sza i                       // skip if the buffer is only full
+    jmp __dspl
+    jsp __dcsrdy
+    sza                         // skip if still connected
+    jmp i __dsprtn
+    jmp __dsps
+__dspl,
+    jsp __dcsdrop
+    jmp i __dsprtn
+
+// __dcsget -- the next character the caller sends, waiting for it.
+// Exit:  AC = the character, 0 to 0377, or -1 when the caller is lost, or
+//        003 when sense switch 3 is turned on while it waits (console.am1's
+//        __gcsw3).
+// AC is the result, IO is clobbered.
+// Called via jsp.
+__dcsget,
+    dac __dsgrtn
+    lac __dcsst
+    sad [2]                     // skip unless connected
+    jmp __dsgw                  // the loop makes __dcsrdy's checks itself
+    jsp __dcsrdy
+    sza                         // skip if connected
+    jmp __dsgeof
+
+    // Wait for line 0's character, testing sense switch 3 while none has
+    // come, so not by getach itself.
+    // A waiting character is taken before the error and closed bits are
+    // acted on, so what the caller sent just before hanging up is read, and
+    // the line is dropped only when nothing is waiting.
+    // Under C1_DCSIO it is read by roc, which makes line 0 the current
+    // channel, since the scanner may hold another channel's.
+    // rsc changes IO, so the character is kept first.
+__dsgw,
+    cli
+    rcs
+    lai
+    and [dsfrdy]
+    sza                         // skip unless a character is waiting
+    jmp __dsgr
+    lai
+    and [dsfser dsfcls]
+    sza                         // skip if no error and not closed
+    jmp __dsgl
+    lai
+    and [dsfcon]
+    sza i                       // skip if still connected
+    jmp __dsgl
+#ifdef C1_GETC
+    jmp __dsgsw                 // none yet, so test sense switch 3
+#else
+    jmp __dsgw
+#endif
+__dsgr,
+    cli
+#ifdef C1_DCSIO
+    roc
+    rch rchclr
+    dio __dsgc
+    rsc
+    lio __dsgc
+#else
+    rch rchclr
+#endif
+    spi                         // skip if a character came
+    jmp __dsgl
+    lai
+    and [0377]
+    jmp i __dsgrtn
+#ifdef C1_GETC
+__dsgsw,
+    jsp __gcsw3                 // console.am1's
+    sza i                       // skip if it fired
+    jmp __dsgw
+    jmp i __dsgrtn              // AC 003, the library's ^C
+#endif
+__dsgl,
+    jsp __dcsdrop
+__dsgeof,
+    law i 1
+    jmp i __dsgrtn
+
+// __dcsend -- close the line at the program's end, when main returns, exit
+// is called or a run-time error stops it.
+// A connected caller's output is drained first.
+// The status shows only a full send buffer, so the wait lasts while it is
+// full and the caller is still there.
+// Then channel 0 is cleared, which hangs up any caller and stops the
+// listening, and the line is marked closed.
+// A line never opened is left alone.
+// AC and IO are clobbered.
+// Called via jsp.
+__dcsend,
+    dac __dsrtn
+    lac __dcsst
+    sza i                       // skip if the line was opened
+    jmp i __dsrtn
+    sas [2]                     // skip if connected
+    jmp __dsecl
+__dsedr,
+    cli
+    rcs
+    lai
+    and [dsfser dsfcls]
+    sza                         // skip if no error and not closed
+    jmp __dsecl
+    lai
+    and [dsfcon]
+    sza i                       // skip if still connected
+    jmp __dsecl
+    lai
+    and [dsfful]
+    sza                         // skip once the send buffer is not full
+    jmp __dsedr
+__dsecl,
+    cli                         // a clear request for channel 0
+    scb
+    dzm __dcsst
+    jmp i __dsrtn
+
+// void console_dcs(void) -- the console is DCS2 line 0 from here on; a
+// lost line waits for a new caller at its next operation.
+// AC is clobbered, IO is preserved.
+// Called by the C convention.
+c_console_dcs,
+    dac __dsrtn
+    law 2
+    dac __cons
+    lac __dcsst
+    sad [3]                     // skip unless lost
+    law 1
+    dac __dcsst
+    jmp i __dsrtn
+
+// void console_auto(void) -- the console sense switch 6 chooses, as at
+// start-up, the typewriter while it is on, else DCS2 line 0.
+// AC is clobbered, IO is preserved, as by console_tty and console_dcs.
+// Called by the C convention.
+c_console_auto,
+    szs 60                      // skip if switch 6 is off
+    jmp c_console_tty
+    jmp c_console_dcs
+
+#ifdef C1_DCS0IO
+// int __c1_dcs0open(void) -- open line 0 if it is closed, resetting DCS2 if
+// nothing has this program, so it listens; no caller is waited for.
+// Exit:  AC = 0.
+// AC is the result, IO is clobbered.
+// Called by the C convention.
+c___c1_dcs0open,
+    dac __d0rtn
+    lac __dcsst
+    sza                         // skip if closed
+    jmp __d0z
+    jsp c___c1_dcsrst
+    lio [scbset __dsctl]
+    scb
+    law 1
+    dac __dcsst
+__d0z,
+    cla
+    jmp i __d0rtn
+
+// int __c1_dcs0st(void) -- the line's state, 0 closed, 1 listening, 2
+// connected, 3 lost.
+// AC is the result, IO is preserved.
+// Called by the C convention.
+c___c1_dcs0st,
+    dac __d0rtn
+    lac __dcsst
+    jmp i __d0rtn
+
+// void __c1_dcs0set(int state) -- set the line's state.
+// AC is clobbered, IO is preserved.
+// Called by the C convention.
+c___c1_dcs0set,
+#ifdef C1_JDA_DCS0SET
+____c1_dcs0set_p1,
+    0
+#endif
+    dac __d0rtn
+    lac ____c1_dcs0set_p1
+    dac __dcsst
+    jmp i __d0rtn
+
+#ifndef C1_JDA_DCS0SET
+____c1_dcs0set_p1, 0
+#endif
+__d0rtn, 0
+#endif
+
+#ifdef C1_DCSIO
+__dsgc, 0
+#endif
+
+__dsrtn, 0
+__dsprtn, 0
+__dsgrtn, 0
+__dsch, 0
+__dcsst, 0
+
+// Line 0's channel request, ASCII, telnet, server and no echo, on port
+// 2030.
+__dsctl,
+    dcftel dcfsrv
+    0d2030

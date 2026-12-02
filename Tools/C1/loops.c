@@ -1,0 +1,5473 @@
+// loops.c - c1's loop passes on the intermediate form, run in optFunction's
+// rounds above -O0, once the other passes have nothing left to do.
+//
+// The range facts' rewrites are each no worse in time or in words, so every
+// level above -O0 takes them, but the shifts, which are ranked per level:
+// - an add [0] whose AC cannot be -0 is deleted, after a signed product
+//   that fits a word, or cannot be negative, and anywhere else the facts
+//   show no -0 to make +0;
+// - a multiply by a constant becomes shifts and at most one add or
+//   subtract (or cma) when the product, and every step towards it, fits
+//   and the operand cannot be -0, which mul would make +0 and sal keep;
+// - a skip the intervals decide is deleted, or deleted with what it skips
+//   (a comparison's szo when the subtract cannot overflow takes its cma
+//   with it, an unsigned add's szo its and, and an unsigned subtract's sma
+//   leaves its adds unreached);
+// - an 18-bit unsigned's wide sequence, a group gen.c records (emit.h),
+//   becomes a short form where the operands are below 2^17, and its flag
+//   clear goes where the flag is clear already.
+// A KEEP instruction, an __asm line and an instruction a skip may pass
+// over are never touched.
+//
+// The induction variables are taken one loop's counter at a time, the
+// innermost loop first.
+// Each run computing an address or a product from the counter becomes a
+// word stepped beside it, and the end test becomes sas on such a word or an
+// isp count (for a counter stepped by an invariant word, the stepped
+// address against the address of the counter's end, where the facts show
+// neither wraps).
+// The counter's step goes, its last value stored where the loop ends if it
+// is read there.
+// Each rewrite is tried, applied, tidied by the rounds, measured over the
+// function, and kept only when the level's rule takes it; otherwise the
+// list is put back as it was.
+//
+// The invariant code runs once the induction variables have nothing left.
+// A run of gen.c's that reads nothing the loop may write, and no register
+// or temporary it did not write itself, is computed once in the preheader
+// of the outermost loop it may leave, into a temporary, and each run of its
+// expression there made a load of it, tried and kept as the induction
+// variables' rewrites are.
+// A run hoisted holds no call, and its skips and jumps stay within it (a
+// conversion's sma / jmp), so nothing hoisted can fault on a turn the loop
+// never makes; a division, whose run ends in its jsp __fdiv, stays in the
+// loop.
+//
+// Unrolling runs under -O alone, once neither pass above has anything left.
+// An innermost loop whose turns are known, at least 2, its body at most 16
+// words with no call, has its body copied after itself, by 4 or 2, so its
+// end test runs once a group of turns.
+// The turns left over run first, the loop entered at the copy that leaves
+// just them.
+
+#include <stdio.h>
+#include <stdlib.h>
+#include <string.h>
+
+#include "diag.h"
+#include "emit.h"
+#include "gen.h"
+#include "loops.h"
+#include "opt.h"
+#include "tree.h"
+#include "types.h"
+
+int gLoopsRange = 1;
+int gLoopsShiftNegZero = 0;
+int gLoopsUnsWide = 0;
+int gLoopsInduction = 1;
+int gLoopsIspNoGuard = 0;
+int gLoopsIvNoLast = 0;
+int gLoopsIvAcAfterStep = 0;
+int gLoopsVarBound = 1;
+int gLoopsVarNoGuard = 0;
+int gLoopsVarBoundWritten = 0;
+int gLoopsWordStep = 1;
+int gLoopsWordOffByOne = 0;
+int gLoopsClaZero = 1;
+int gLoopsClaZeroMz = 0;
+int gLoopsMulTwoStep = 1;
+int gLoopsEnter = 1;
+int gLoopsTrade = 1;
+
+#define WORD_MASK 0777777UL
+// An instruction's weight for bank 0's room (loopsWeigh) is this to the
+// power of its innermost loop's depth, the depth taken as at most
+// WEIGH_DEPTH.
+#define WEIGH_BASE 8
+#define WEIGH_DEPTH 4
+
+// The next entry not deleted or a comment.
+static Insn *nextEntry(Insn *iP)
+{
+    for( iP = iP->nextP; iP && (iP->deleted || iP->commentP); iP = iP->nextP )
+    {
+    }
+    return iP;
+}
+
+// Nonzero for an instruction no rewrite may touch.
+static int untouchable(const Insn *iP)
+{
+    return ( iP->deleted || iP->raw || !iP->infoP || (iP->flags & (INSN_KEEP | INSN_TAIL)) );
+}
+
+// Nonzero for "op ARG" with a shift count of count.
+static int isShift(const Insn *iP, const char *opP, int count)
+{
+    return ( !untouchable(iP) && (strcmp(iP->infoP->nameP, opP) == 0) && iP->operandP && (iP->operandP->kind == OPND_SHIFT) && ((int)iP->operandP->bits == count) );
+}
+
+// Nonzero for add [0].
+static int isAddZero(const Insn *iP)
+{
+    const Operand *oP;
+
+    oP = iP->operandP;
+    return ( !untouchable(iP) && (strcmp(iP->infoP->nameP, "add") == 0) && oP && !oP->indirect && (oP->kind == OPND_CONST) && ((oP->bits & WORD_MASK) == 0) );
+}
+
+// A skip the ranges decide.
+
+// Nonzero when the skip at site is decided by the state before it, with
+// *skipsP set to whether it skips.
+static int skipDecided(DfFunc *dP, const DfRangeState *stP, int site, int *skipsP)
+{
+    const char *opP;
+    const DfRange *rP;
+    DfRange m;
+    int cond;
+
+    opP = dP->sitesP[site].insnP->infoP->nameP;
+    if( strncmp(opP, "szo", 3) == 0 )
+    {
+        rP = &stP->rP[DFL_OV];
+        if( rP->lo != rP->hi )
+        {
+            return 0;
+        }
+        cond = ( rP->lo == 0 );
+    }
+    else if( strncmp(opP, "sza sma", 7) == 0 )
+    {
+        // AC 0 or below, -0 with it.
+        rP = &stP->rP[DFL_AC];
+        if( rP->hi <= 0 )
+        {
+            cond = 1;
+        }
+        else if( (rP->lo > 0) && !rP->mz )
+        {
+            cond = 0;
+        }
+        else
+        {
+            return 0;
+        }
+    }
+    else if( (strncmp(opP, "spa", 3) == 0) || (strncmp(opP, "sma", 3) == 0) || (strncmp(opP, "spi", 3) == 0) )
+    {
+        rP = &stP->rP[( (opP[2] == 'i')?DFL_IO:DFL_AC )];
+        if( (rP->lo >= 0) && !rP->mz )
+        {
+            cond = 1;
+        }
+        else if( rP->hi < 0 )
+        {
+            cond = 0;
+        }
+        else
+        {
+            return 0;
+        }
+        // cond is the sign's being clear; sma's is its being set.
+        if( opP[1] == 'm' )
+        {
+            cond = !cond;
+        }
+    }
+    else if( strncmp(opP, "sza", 3) == 0 )
+    {
+        rP = &stP->rP[DFL_AC];
+        if( rP->nz )
+        {
+            // Its bits are not +0, the one word sza skips on.
+            cond = 0;
+        }
+        else if( (rP->lo == 0) && (rP->hi == 0) && !rP->mz )
+        {
+            cond = 1;
+        }
+        else if( (rP->lo > 0) || (rP->hi < 0) )
+        {
+            cond = 0;
+        }
+        else
+        {
+            return 0;
+        }
+    }
+    else if( (strcmp(opP, "sas") == 0) || (strcmp(opP, "sad") == 0) )
+    {
+        // Values apart have different bits; the same one value, other than
+        // a 0 that may be -0, the same bits.
+        rP = &stP->rP[DFL_AC];
+        dfRangeOperand(dP, stP, site, &m);
+        if( (rP->hi < m.lo) || (m.hi < rP->lo) )
+        {
+            cond = 0;
+        }
+        else if( (rP->lo == rP->hi) && (m.lo == m.hi) && (rP->lo == m.lo) && ((rP->lo != 0) || (!rP->mz && !m.mz)) )
+        {
+            cond = 1;
+        }
+        else
+        {
+            return 0;
+        }
+        // cond is the bits' being the same; sad skips when they differ.
+        if( opP[2] == 'd' )
+        {
+            cond = !cond;
+        }
+        *skipsP = cond;
+        return 1;
+    }
+    else
+    {
+        return 0;
+    }
+    *skipsP = ( (strstr(opP, " i") != NULL)?!cond:cond );
+    return 1;
+}
+
+// Nonzero when the instruction a skip at iP would pass over may be deleted
+// with it, a one-word instruction with no label before it, no data words
+// after it (a call's) and no KEEP.
+static int skippedDeletable(Insn *iP)
+{
+    Insn *jP;
+    Insn *kP;
+
+    jP = nextEntry(iP);
+    if( !jP || !jP->opP || jP->raw || (jP->opP[0] == '\0') || (jP->flags & (INSN_KEEP | INSN_TAIL)) || (jP->infoP->words != 1) )
+    {
+        return 0;
+    }
+    kP = nextEntry(jP);
+    return ( !kP || !kP->opP || kP->raw || (kP->opP[0] != '\0') );
+}
+
+// The rule a decided skip counts under, a comparison's szo before its cma,
+// an unsigned add's szo before its and, an unsigned subtract's sma before
+// its jmp and add [0377777], or any other.
+static OptRule skipRule(Insn *iP)
+{
+    Insn *jP;
+    Insn *kP;
+    const char *opP;
+
+    opP = iP->infoP->nameP;
+    jP = nextEntry(iP);
+    if( !jP || !jP->opP || !jP->infoP )
+    {
+        return OPT_RANGE_SKIP;
+    }
+    if( strcmp(opP, "szo") == 0 )
+    {
+        if( strcmp(jP->infoP->nameP, "cma") == 0 )
+        {
+            return OPT_RANGE_COMPARE;
+        }
+        if( (strcmp(jP->infoP->nameP, "and") == 0) && jP->operandP && (jP->operandP->kind == OPND_CONST) && ((jP->operandP->bits & WORD_MASK) == 0377777UL) )
+        {
+            return OPT_RANGE_UNSIGNED_WRAP;
+        }
+    }
+    if( (strcmp(opP, "sma") == 0) && (strcmp(jP->infoP->nameP, "jmp") == 0) )
+    {
+        kP = nextEntry(jP);
+        if( kP && kP->opP && kP->infoP && (strcmp(kP->infoP->nameP, "add") == 0) && kP->operandP && (kP->operandP->kind == OPND_CONST) && ((kP->operandP->bits & WORD_MASK) == 0377777UL) )
+        {
+            return OPT_RANGE_UNSIGNED_WRAP;
+        }
+    }
+    return OPT_RANGE_SKIP;
+}
+
+// A multiply by a constant as shifts.
+
+#define SEQ_MAX 6
+
+// A candidate sequence, its mnemonics and operands, its time and words.
+typedef struct Seq
+{
+    int count;
+    const char *opsPP[SEQ_MAX];
+    const char *argsPP[SEQ_MAX];
+    int time;
+    int words;
+    int twoStep;                // shifted on both sides of x
+} Seq;
+
+static void seqAdd(Seq *qP, const char *opP, const char *argP)
+{
+    const OpInfo *infoP;
+
+    qP->opsPP[qP->count] = opP;
+    qP->argsPP[qP->count] = argP;
+    qP->count++;
+    infoP = irOpInfo(opP);
+    qP->time += ( (infoP && (infoP->time > 0))?infoP->time:10 );
+    qP->words++;
+}
+
+// sal by n places, in steps of at most 9 as gen.c shifts.
+static void seqShift(Seq *qP, int n)
+{
+    char text[8];
+    int step;
+
+    while( n > 0 )
+    {
+        step = ( (n > 9)?9:n );
+        snprintf(text, sizeof(text), "%ds", step);
+        seqAdd(qP, "sal", treeStrdup(text));
+        n -= step;
+    }
+}
+
+// Nonzero when b is better than a at the level, a NULL a none at all;
+// both are no worse than the code they replace.
+static int seqBetter(const Seq *aP, const Seq *bP)
+{
+    if( !aP )
+    {
+        return 1;
+    }
+    if( gGenOpt == OPT_SPACE )
+    {
+        return ( (bP->words < aP->words) || ((bP->words == aP->words) && (bP->time < aP->time)) );
+    }
+    return ( (bP->time < aP->time) || ((bP->time == aP->time) && (bP->words < aP->words)) );
+}
+
+// Nonzero when the candidate may replace code of the time and words given,
+// at the default no worse in either, under -O faster, under -Os smaller,
+// each no worse in the other at the default's terms or better overall.
+static int seqTaken(const Seq *qP, int time, int words)
+{
+    if( (qP->time <= time) && (qP->words <= words) && ((qP->time < time) || (qP->words < words)) )
+    {
+        return 1;
+    }
+    if( gGenOpt == OPT_SPEED )
+    {
+        return ( qP->time < time );
+    }
+    if( gGenOpt == OPT_SPACE )
+    {
+        return ( qP->words < words );
+    }
+    return 0;
+}
+
+// Whether k is 2^m (p + 1) with n at least 1, or 2^m (p - 1) with n at
+// least 2, p being 2^n and m at least 1, with *mP getting m and *signP the
+// sign of p's partner; a k one step's forms take (p, p + 1, p - 1) is none.
+static int twoStepOf(long k, long long p, int n, int *mP, int *signP)
+{
+    long long j;
+    int m;
+
+    if( k <= 0 )
+    {
+        return 0;
+    }
+    j = k;
+    for( m = 0; (j % 2) == 0; m++ )
+    {
+        j /= 2;
+    }
+    if( m == 0 )
+    {
+        return 0;
+    }
+    if( (j == p + 1) && (n >= 1) )
+    {
+        *signP = 1;
+    }
+    else if( (j == p - 1) && (n >= 2) )
+    {
+        *signP = -1;
+    }
+    else
+    {
+        return 0;
+    }
+    *mP = m;
+    return 1;
+}
+
+// The best sequence computing x * k from x in AC into *bestP, x's word named
+// xP (NULL when AC's value is no word's) and x within ac.
+// Returns nonzero when one is taken against the code's time and words.
+static int bestShifts(long k, const char *xP, const DfRange *acP, int time, int words, Seq *bestP)
+{
+    const Seq *chosenP;
+    Seq q;
+    long long p;
+    long long lo;
+    long long hi;
+    int nonZero;
+    int sign;
+    int n;
+    int m;
+
+    chosenP = NULL;
+    nonZero = ( (acP->lo > 0) || (acP->hi < 0) );
+    // Each form's steps must fit the word as the product does.
+    for( n = 0; n <= 17; n++ )
+    {
+        p = ( 1LL << n );
+        lo = (long long)acP->lo * p;
+        hi = (long long)acP->hi * p;
+        if( (lo < -DF_RANGE_MAX) || (hi > DF_RANGE_MAX) )
+        {
+            // 2^n x does not fit, nor do the larger n's.
+            break;
+        }
+        memset(&q, 0, sizeof(q));
+        if( (k == p) && (n >= 1) )
+        {
+            seqShift(&q, n);
+        }
+        else if( (k == p + 1) && (n >= 1) && xP )
+        {
+            seqShift(&q, n);
+            seqAdd(&q, "add", xP);
+        }
+        else if( (k == p - 1) && (n >= 2) && xP )
+        {
+            seqShift(&q, n);
+            seqAdd(&q, "sub", xP);
+        }
+        else if( k == -p )
+        {
+            // The cma of +0 is -0, made +0 unless x cannot be 0.
+            seqShift(&q, n);
+            seqAdd(&q, "cma", NULL);
+            if( !nonZero )
+            {
+                seqAdd(&q, "add", "[0]");
+            }
+        }
+        else if( (k == -(p - 1)) && (n >= 1) && xP )
+        {
+            // x - 2^n x, where a -0 from the cma of +0 plus +0 is +0.
+            seqShift(&q, n);
+            seqAdd(&q, "cma", NULL);
+            seqAdd(&q, "add", xP);
+        }
+        else if( gLoopsMulTwoStep && xP && twoStepOf(k, p, n, &m, &sign) )
+        {
+            // (2^n x + x) 2^m or (2^n x - x) 2^m, each step's value no
+            // larger than the product, which fits.
+            seqShift(&q, n);
+            seqAdd(&q, ( (sign > 0)?"add":"sub" ), xP);
+            seqShift(&q, m);
+            q.twoStep = 1;
+        }
+        else
+        {
+            continue;
+        }
+        if( seqTaken(&q, time, words) && seqBetter(chosenP, &q) )
+        {
+            *bestP = q;
+            chosenP = bestP;
+        }
+    }
+    return ( chosenP != NULL );
+}
+
+// Make mul [k] at site, with its scl 9s, scl 8s and any add [0], shifts
+// when the state before it allows.
+// Returns the sites the group holds, which the caller steps, or 0 for none.
+static int mulShifted(DfFunc *dP, DfRangeState *stP, int site, long *countsP)
+{
+    Insn *groupPP[4];
+    Insn *iP;
+    Insn *lastP;
+    const DfLoc *xlP;
+    const DfRange *acP;
+    const char *xP;
+    Seq best;
+    long long lo;
+    long long hi;
+    long k;
+    int mz;
+    int count;
+    int words;
+    int time;
+    int end;
+    int i;
+
+    iP = dP->sitesP[site].insnP;
+    if( untouchable(iP) || (strcmp(iP->infoP->nameP, "mul") != 0) || !iP->operandP || iP->operandP->indirect || (iP->operandP->kind != OPND_CONST) )
+    {
+        return 0;
+    }
+    end = dP->blockSiteP[dP->sitesP[site].blockP->id + 1];
+    if( (site + 2 >= end) || !isShift(dP->sitesP[site + 1].insnP, "scl", 9) || !isShift(dP->sitesP[site + 2].insnP, "scl", 8) )
+    {
+        return 0;
+    }
+    groupPP[0] = iP;
+    groupPP[1] = dP->sitesP[site + 1].insnP;
+    groupPP[2] = dP->sitesP[site + 2].insnP;
+    count = 3;
+    if( (site + 3 < end) && isAddZero(dP->sitesP[site + 3].insnP) )
+    {
+        groupPP[3] = dP->sitesP[site + 3].insnP;
+        count = 4;
+    }
+    else
+    {
+        // A signed product's add [0] was deleted, or this is an unsigned
+        // product, whose and [0377777] needs the product's bits as mul
+        // leaves them, so only a signed one is taken.
+        if( (site + 3 < end) && !untouchable(dP->sitesP[site + 3].insnP) && (strcmp(dP->sitesP[site + 3].insnP->infoP->nameP, "and") == 0) )
+        {
+            return 0;
+        }
+    }
+    acP = &stP->rP[DFL_AC];
+    if( acP->mz && !gLoopsShiftNegZero )
+    {
+        // mul makes a -0 operand's product +0; sal would keep the -0.
+        return 0;
+    }
+    k = dfRangeValue(iP->operandP->bits, &mz);
+    if( mz || (k == 0) || (k == 1) )
+    {
+        return 0;
+    }
+    lo = (long long)acP->lo * k;
+    hi = (long long)acP->hi * k;
+    if( (lo < -DF_RANGE_MAX) || (lo > DF_RANGE_MAX) || (hi < -DF_RANGE_MAX) || (hi > DF_RANGE_MAX) )
+    {
+        return 0;
+    }
+    // x's word, when AC holds its value and its bits are not -0.
+    xP = NULL;
+    if( (stP->rel == DFR_COPY) && (stP->relA >= DFL_WORDS) )
+    {
+        xlP = &dP->locsP[stP->relA];
+        if( ((xlP->cls == DFC_OWN) || (xlP->cls == DFC_STATIC)) && (xlP->offset == 0) && !xlP->noFact && !stP->rP[stP->relA].mz )
+        {
+            xP = xlP->nameP;
+        }
+    }
+    time = 0;
+    words = 0;
+    for( i = 0; i < count; i++ )
+    {
+        time += emitTime(groupPP[i]);
+        words += groupPP[i]->infoP->words;
+    }
+    if( !bestShifts(k, xP, acP, time, words, &best) )
+    {
+        return 0;
+    }
+    // Into the group's words, one at a time, the rest deleted or added
+    // after the last, each with the multiply's tree node.
+    lastP = groupPP[count - 1];
+    for( i = 0; i < best.count; i++ )
+    {
+        if( i < count )
+        {
+            emitSetInsn(groupPP[i], best.opsPP[i], best.argsPP[i]);
+            groupPP[i]->isSkip = 0;
+        }
+        else
+        {
+            lastP = emitInsertAfter(lastP, best.opsPP[i], best.argsPP[i]);
+            lastP->nodeP = iP->nodeP;
+        }
+    }
+    for( i = best.count; i < count; i++ )
+    {
+        groupPP[i]->deleted = 1;
+    }
+    countsP[OPT_RANGE_MUL_SHIFTED]++;
+    if( best.twoStep )
+    {
+        countsP[OPT_RANGE_MUL_TWO_STEP]++;
+    }
+    return count;
+}
+
+// The 18-bit unsigned's short forms.
+
+// A pool literal's text for a constant.
+static const char *constText(long value);
+// The entry before iP in the list.
+static Insn *prevEntry(Insn *codeP, Insn *iP);
+
+// Nonzero when the interval holds only values below 2^17, never -0, an
+// unsigned whose top bit is clear (the control takes any).
+static int unsSmallRange(const DfRange *rP)
+{
+    return ( gLoopsUnsWide || ((rP->lo >= 0) && !rP->mz) );
+}
+
+// The site of the instruction iP, at site from or after; -1 when it is no
+// site.
+static int siteOfInsn(const DfFunc *dP, const Insn *iP, int from)
+{
+    int s;
+
+    for( s = from; s < dP->siteCount; s++ )
+    {
+        if( dP->sitesP[s].insnP == iP )
+        {
+            return s;
+        }
+    }
+    return -1;
+}
+
+// The text a short form names a word by, from the group's instruction that
+// names it as it stands, a direct memory operand as written, or NULL for
+// anything else.
+static const char *unsOperandText(const Insn *iP)
+{
+    const Operand *oP;
+
+    oP = iP->operandP;
+    if( iP->deleted || untouchable(iP) || !oP || oP->indirect || (oP->kind == OPND_IMM) )
+    {
+        return NULL;
+    }
+    // Every group's B instruction is an operation on AC and B (gen.c's
+    // unsEnd, an add, sub, xor, and, mul or div), so a law there is the
+    // propagation's fold of that operation, A op B, not B, and is refused,
+    // since taken for B it would make 5 + 1 into 5 + 6.
+    if( (iP->infoP->role == ROLE_MEM) && (oP->kind != OPND_NONE) )
+    {
+        return iP->argP;
+    }
+    return NULL;
+}
+
+// The group's first instruction still in the list, where A is in AC, or
+// NULL for none.
+static Insn *unsAnchor(const UnsGroup *gP)
+{
+    Insn *iP;
+
+    for( iP = gP->firstP; iP; iP = iP->nextP )
+    {
+        if( iP->opP && !iP->commentP )
+        {
+            if( !iP->deleted )
+            {
+                return iP;
+            }
+            // One before it that a rule deleted must have left AC alone
+            // (its first dac t, when the propagation found t's value
+            // elsewhere).
+            if( !iP->infoP || (iP->infoP->writes & LOC_AC) )
+            {
+                return NULL;
+            }
+        }
+        if( iP == gP->lastP )
+        {
+            break;
+        }
+    }
+    return NULL;
+}
+
+// Nonzero when the group may be replaced whole, every entry from its first
+// to its last still in the list, its anchor (above) one no skip may pass
+// over, and none KEEP, raw or a tail call.
+static int unsIntact(const UnsGroup *gP, const Insn *anchorP)
+{
+    const Insn *iP;
+
+    if( anchorP->afterSkip )
+    {
+        return 0;
+    }
+    // Other rules may have deleted or changed some of its instructions;
+    // each keeps what the group computes from A and B.
+    for( iP = gP->firstP; iP; iP = iP->nextP )
+    {
+        if( !iP->deleted && (iP->raw || (iP->flags & (INSN_KEEP | INSN_TAIL))) )
+        {
+            return 0;
+        }
+        if( iP == gP->lastP )
+        {
+            return 1;
+        }
+    }
+    return 0;
+}
+
+// Put an instruction after afterP, with the group's tree node; returns it.
+static Insn *unsPut(Insn *afterP, const char *opP, const char *argP, int isSkip, Node *nodeP)
+{
+    Insn *iP;
+
+    iP = emitInsertAfter(afterP, opP, argP);
+    iP->isSkip = isSkip;
+    iP->nodeP = nodeP;
+    return iP;
+}
+
+// The subtract of two values below 2^17, modulo 2^18, after afterP, a
+// negative difference -k made ~(k - 1) (gen.c's unsSubSmall).
+// Returns the last entry put.
+static Insn *unsPutSubSmall(Insn *afterP, const char *bP, Node *nodeP)
+{
+    const char *doneP;
+
+    doneP = genNewLabel();
+    afterP = unsPut(afterP, gGenSwapSub?"add":"sub", bP, 0, nodeP);
+    afterP = unsPut(afterP, "sma", NULL, 1, nodeP);
+    afterP = unsPut(afterP, "jmp", doneP, 0, nodeP);
+    afterP = unsPut(afterP, "cma", NULL, 0, nodeP);
+    afterP = unsPut(afterP, "sub", "[01]", 0, nodeP);
+    afterP = unsPut(afterP, "cma", NULL, 0, nodeP);
+    emitLabelAfter(afterP, doneP);
+    return afterP->nextP;
+}
+
+// The B-small form of + or - after afterP, B below 2^17 and A not, A's top
+// bit kept in u, its low bits added or subtracted, the bit put back
+// (gen.c's genUnsAddSub); returns the last entry put.
+static Insn *unsPutBSmall(Insn *afterP, const UnsGroup *gP, const char *bP, Node *nodeP)
+{
+    UnsGroup *newP;
+    Insn *firstP;
+
+    // Recorded as a separate group, so later facts showing A small make it
+    // the both-small form.
+    newP = treeAlloc(sizeof(UnsGroup));
+    *newP = *gP;
+    newP->bSmall = 1;
+    firstP = unsPut(afterP, "dac", gP->tP, 0, nodeP);
+    afterP = unsPut(firstP, "and", "[0400000]", 0, nodeP);
+    afterP = unsPut(afterP, "dac", gP->uP, 0, nodeP);
+    afterP = unsPut(afterP, "xor", gP->tP, 0, nodeP);
+    if( gP->kind == UNS_SUB )
+    {
+        afterP = unsPutSubSmall(afterP, bP, nodeP);
+        newP->bInsnP = firstP->nextP->nextP->nextP->nextP;
+        afterP = unsPut(afterP, "xor", gP->uP, 0, nodeP);
+    }
+    else
+    {
+        afterP = unsPut(afterP, "add", bP, 0, nodeP);
+        newP->bInsnP = afterP;
+        afterP = unsPut(afterP, "xor", gP->uP, 0, nodeP);
+        afterP = unsPut(afterP, "szo i spa sma", NULL, 0, nodeP);
+    }
+    newP->firstP = firstP;
+    newP->lastP = afterP;
+    firstP->unsP = newP;
+    return afterP;
+}
+
+// Nonzero when an instruction of the group still in the list writes the
+// word named textP, so B's word holds another value after it (copy
+// propagation may have named B by a temporary of the group's).
+static int unsWrites(const UnsGroup *gP, const char *textP)
+{
+    const Insn *iP;
+
+    for( iP = gP->firstP; iP; iP = iP->nextP )
+    {
+        if( iP->opP && !iP->deleted && iP->infoP && iP->argP && (iP->infoP->writes & LOC_MEM) && (strcmp(iP->argP, textP) == 0) )
+        {
+            return 1;
+        }
+        if( iP == gP->lastP )
+        {
+            break;
+        }
+    }
+    return 0;
+}
+
+// Delete the group's instructions still in the list, its labels left
+// unreferenced.
+static void unsDelete(const UnsGroup *gP)
+{
+    Insn *iP;
+
+    for( iP = gP->firstP; iP; iP = iP->nextP )
+    {
+        if( iP->opP && !iP->commentP )
+        {
+            iP->deleted = 1;
+        }
+        if( iP == gP->lastP )
+        {
+            break;
+        }
+    }
+}
+
+// Put sar's places as gen.c's shiftBy writes them, a word each nine.
+static Insn *unsPutSar(Insn *afterP, int count, Node *nodeP)
+{
+    char text[8];
+    int step;
+
+    while( count > 0 )
+    {
+        step = ( (count > 9)?9:count );
+        snprintf(text, sizeof(text), "%ds", step);
+        afterP = unsPut(afterP, "sar", treeStrdup(text), 0, nodeP);
+        count -= step;
+    }
+    return afterP;
+}
+
+// Make the / by a constant at site (UNS_DIVCONST, its anchor there) a
+// multiply where the state before it gives the dividend a range one serves
+// at the level's cost (gen.c's genDivConstForm); nonzero when it did.
+static int divConstShort(DfFunc *dP, const DfRangeState *stP, int site, const UnsGroup *gP, long *countsP)
+{
+    DivConstForm f;
+    const Insn *iP;
+    Insn *atP;
+    const char *aP;
+    DfRange a;
+    Node *nodeP;
+    char text[16];
+    int skipped;
+    int words;
+    int time;
+    int s;
+
+    if( gP->shared )
+    {
+        // A later % reads its div's remainder (gen.c's divShared).
+        return 0;
+    }
+    nodeP = dP->sitesP[site].insnP->nodeP;
+    a = stP->rP[DFL_AC];
+    aP = NULL;
+    if( gP->aInsnP )
+    {
+        if( !(aP = unsOperandText(gP->aInsnP)) || unsWrites(gP, aP) || ((s = siteOfInsn(dP, gP->aInsnP, site)) < 0) )
+        {
+            return 0;
+        }
+        dfRangeOperand(dP, stP, s, &a);
+    }
+    // An unsigned dividend must be below 2^17; one not in AC (aInsnP) is
+    // loaded first.
+    if( gP->isUnsigned && !unsSmallRange(&a) )
+    {
+        return 0;
+    }
+    // Measured against the group's code as it stands, the instruction after
+    // its div never run.
+    words = 0;
+    time = 0;
+    skipped = 0;
+    for( iP = gP->firstP; iP; iP = iP->nextP )
+    {
+        if( iP->opP && !iP->commentP && !iP->deleted )
+        {
+            if( !iP->infoP || (emitTime(iP) < 0) )
+            {
+                return 0;
+            }
+            words += iP->infoP->words + ( (iP->operandP && (iP->operandP->kind == OPND_CONST))?1:0 );
+            time += ( skipped?0:emitTime(iP) );
+            skipped = ( strcmp(iP->infoP->nameP, "div") == 0 );
+        }
+        if( iP == gP->lastP )
+        {
+            break;
+        }
+    }
+    if( aP )
+    {
+        // The form's load.
+        words--;
+        time -= 10;
+    }
+    if( !genDivConstForm(gP->divisor, a.lo, a.hi, words, time, &f) || !(atP = prevEntry(dP->flowP->codeP, gP->firstP)) )
+    {
+        return 0;
+    }
+    if( aP )
+    {
+        atP = unsPut(atP, "lac", aP, 0, nodeP);
+    }
+    atP = unsPutSar(atP, f.pre, nodeP);
+    if( f.down )
+    {
+        atP = unsPut(atP, "add", "[01]", 0, nodeP);
+    }
+    snprintf(text, sizeof(text), "[%07lo]", (unsigned long)f.m);
+    atP = unsPut(atP, "mul", treeStrdup(text), 0, nodeP);
+    atP = unsPutSar(atP, f.s, nodeP);
+    if( f.addZero )
+    {
+        unsPut(atP, "add", "[0]", 0, nodeP);
+    }
+    unsDelete(gP);
+    countsP[OPT_RANGE_DIV_CONST]++;
+    return 1;
+}
+
+// Make the unsigned group whose anchor (unsAnchor) is at site a short form
+// where the state before it shows its operands below 2^17, or an int's % by
+// 2^k an and where it shows the dividend 0 or more; nonzero when it did.
+static int unsShort(DfFunc *dP, const DfRangeState *stP, int site, long *countsP)
+{
+    const UnsGroup *gP;
+    Insn *anchorP;
+    Insn *atP;
+    Node *nodeP;
+    const char *bP;
+    DfRange a;
+    DfRange b;
+    OptRule rule;
+    int bSmall;
+    int s;
+
+    rule = OPT_RANGE_UNSIGNED_SHORT;
+    anchorP = dP->sitesP[site].insnP;
+    gP = anchorP->unsP;
+    if( !gP || (gP->kind == UNS_LESS) || (unsAnchor(gP) != anchorP) || !unsIntact(gP, anchorP) )
+    {
+        return 0;
+    }
+    // The form is put before the group's first entry and the group's
+    // instructions are deleted, its labels left unreferenced, so the state
+    // stepped over the old code still holds after the new.
+    a = stP->rP[DFL_AC];
+    b = a;
+    bP = NULL;
+    if( gP->bInsnP )
+    {
+        // B's word, which the group does not write before naming it.
+        if( !(bP = unsOperandText(gP->bInsnP)) || unsWrites(gP, bP) || ((s = siteOfInsn(dP, gP->bInsnP, site)) < 0) )
+        {
+            return 0;
+        }
+        dfRangeOperand(dP, stP, s, &b);
+    }
+    else if( (gP->kind != UNS_INC) && (gP->kind != UNS_DEC) && (gP->kind != UNS_MODPOW2) && (gP->kind != UNS_DIVCONST) )
+    {
+        return 0;
+    }
+    if( gP->kind == UNS_DIVCONST )
+    {
+        return divConstShort(dP, stP, site, gP, countsP);
+    }
+    bSmall = ( gP->bSmall || unsSmallRange(&b) );
+    atP = prevEntry(dP->flowP->codeP, gP->firstP);
+    if( !atP )
+    {
+        return 0;
+    }
+    nodeP = anchorP->nodeP;
+    switch( gP->kind )
+    {
+    case UNS_ADD:
+    case UNS_SUB:
+        if( !bSmall || (gP->bSmall && !unsSmallRange(&a)) )
+        {
+            return 0;
+        }
+        if( !unsSmallRange(&a) )
+        {
+            unsPutBSmall(atP, gP, bP, nodeP);
+        }
+        else if( gP->kind == UNS_ADD )
+        {
+            atP = unsPut(atP, "add", bP, 0, nodeP);
+            unsPut(atP, "szo i spa sma", NULL, 0, nodeP);
+        }
+        else if( (a.lo >= b.hi) && !b.mz && !gLoopsUnsWide )
+        {
+            // No borrow, so the difference is A - B itself, and no subtract
+            // of two values 0 or more overflows.
+            unsPut(atP, gGenSwapSub?"add":"sub", bP, 0, nodeP);
+        }
+        else
+        {
+            unsPutSubSmall(atP, bP, nodeP);
+        }
+        break;
+    case UNS_INC:
+        if( gLoopsUnsWide || ((a.lo >= 0) && !a.mz && (a.hi < DF_RANGE_MAX)) )
+        {
+            // At most 0377777, so no overflow.
+            unsPut(atP, "add", "[01]", 0, nodeP);
+        }
+        else if( (a.lo >= 0) && !a.mz )
+        {
+            atP = unsPut(atP, "add", "[01]", 0, nodeP);
+            unsPut(atP, "szo i spa sma", NULL, 0, nodeP);
+        }
+        else if( !a.mz )
+        {
+            // Not 0777777, the one value that wraps, so ~(~A - 1).
+            atP = unsPut(atP, "cma", NULL, 0, nodeP);
+            atP = unsPut(atP, "sub", "[01]", 0, nodeP);
+            atP = unsPut(atP, "szo i spa sma", NULL, 0, nodeP);
+            unsPut(atP, "cma", NULL, 0, nodeP);
+        }
+        else
+        {
+            return 0;
+        }
+        break;
+    case UNS_DEC:
+        if( gLoopsUnsWide || (a.lo >= 1) )
+        {
+            // 1 to 0377777, so no overflow.
+            unsPut(atP, "sub", "[01]", 0, nodeP);
+        }
+        else if( a.nz || (a.hi < 0) )
+        {
+            // Not 0, the one value that wraps; 0400000 overflows.
+            atP = unsPut(atP, "sub", "[01]", 0, nodeP);
+            unsPut(atP, "szo i spa sma", NULL, 0, nodeP);
+        }
+        else
+        {
+            return 0;
+        }
+        break;
+    case UNS_MUL:
+        if( !unsSmallRange(&a) || !bSmall )
+        {
+            return 0;
+        }
+        atP = unsPut(atP, "mul", bP, 0, nodeP);
+        atP = unsPut(atP, "rcl", "9s", 0, nodeP);
+        unsPut(atP, "rcl", "8s", 0, nodeP);
+        break;
+    case UNS_MODPOW2:
+        // An int's % by 2^k, where a dividend 0 or more keeps its low k
+        // bits.
+        // A -0 would keep them all, where div gives +0, and a negative
+        // dividend's remainder is negative.
+        if( (a.lo < 0) || a.mz )
+        {
+            return 0;
+        }
+        unsPut(atP, "and", gP->maskP, 0, nodeP);
+        rule = OPT_RANGE_MOD_POW2;
+        break;
+    default:
+        // A quotient below 2^17 needs a small dividend, or a divisor from 2.
+        // A divisor of 0 takes div's no-skip return into __fdiv, as the
+        // group's code does.
+        if( !bSmall || (!unsSmallRange(&a) && !gLoopsUnsWide && (b.lo < 2)) )
+        {
+            return 0;
+        }
+        atP = unsPut(atP, "lia", NULL, 0, nodeP);
+        atP = unsPut(atP, "cla", NULL, 0, nodeP);
+        atP = unsPut(atP, "scl", "1s", 0, nodeP);
+        atP = unsPut(atP, "div", bP, 1, nodeP);
+        unsPut(atP, "jsp", "__fdiv", 0, nodeP);
+        break;
+    }
+    unsDelete(gP);
+    countsP[rule]++;
+    return 1;
+}
+
+// Nonzero when the compare's six parts still stand as gen.c wrote them,
+// none after a skip but the cma, which goes with its szo.
+static int unsLessStands(const UnsGroup *gP)
+{
+    static const char *const namesPP[6] = { "xor", "dac", "xor", "sub", "szo", "cma" };
+    int i;
+
+    for( i = 0; i < 6; i++ )
+    {
+        if( !gP->partsPP[i] || untouchable(gP->partsPP[i]) || (strcmp(gP->partsPP[i]->infoP->nameP, namesPP[i]) != 0) || ((i > 0) && (i < 5) && gP->partsPP[i]->afterSkip) )
+        {
+            return 0;
+        }
+    }
+    return ( (strcmp(gP->partsPP[0]->argP, "[0400000]") == 0) && (strcmp(gP->partsPP[2]->argP, "[0400000]") == 0) && (strcmp(gP->partsPP[1]->argP, gP->partsPP[3]->argP) == 0) );
+}
+
+// The unsigned x < y at site, a xor of the compare (UNS_LESS), made a plain
+// subtract where x and y are both below 2^17 and the flag is clear.
+// Returns nonzero when it did.
+static int unsLess(const DfRangeState *stP, const Insn *iP, const UnsGroup **lessPP, long *countsP)
+{
+    const UnsGroup *gP;
+    int i;
+
+    gP = iP->unsP;
+    if( (gP->kind != UNS_LESS) || !unsLessStands(gP) )
+    {
+        *lessPP = NULL;
+        return 0;
+    }
+    // At the first xor, y in AC, *lessPP is set to the group when y is below
+    // 2^17 and the overflow flag clear, else cleared.
+    // At the second, x in AC, the xors, szo and cma are deleted when x is
+    // below 2^17 too, leaving y's load, dac t, x's load, sub t, with no
+    // overflow, the flag left clear as szo left it, and AC's value the same.
+    if( iP == gP->partsPP[0] )
+    {
+        *lessPP = ( (unsSmallRange(&stP->rP[DFL_AC]) && (stP->rP[DFL_OV].hi == 0))?gP:NULL );
+        return 0;
+    }
+    if( (iP != gP->partsPP[2]) || (*lessPP != gP) || !unsSmallRange(&stP->rP[DFL_AC]) )
+    {
+        *lessPP = NULL;
+        return 0;
+    }
+    *lessPP = NULL;
+    for( i = 0; i < 6; i++ )
+    {
+        if( (i != 1) && (i != 3) )
+        {
+            gP->partsPP[i]->deleted = 1;
+        }
+    }
+    countsP[OPT_RANGE_UNSIGNED_SHORT]++;
+    return 1;
+}
+
+// Before the walk, a group whose first instruction a rule deleted is
+// recorded on its anchor (unsAnchor) too, where the walk finds it.
+static void unsAnchors(Insn *codeP)
+{
+    Insn *iP;
+    Insn *anchorP;
+
+    for( iP = codeP; iP; iP = iP->nextP )
+    {
+        if( iP->unsP && (iP->unsP->firstP == iP) && (iP->unsP->kind != UNS_LESS) && iP->deleted && (anchorP = unsAnchor(iP->unsP)) && !anchorP->unsP )
+        {
+            anchorP->unsP = iP->unsP;
+        }
+    }
+}
+
+// The pass.
+
+// Nonzero when the range facts give AC +0, its interval 0 alone, not -0, as
+// on the way a sza skips; the control (gLoopsClaZeroMz) takes a -0 for +0.
+static int acPlusZero(const DfRange *rP)
+{
+    return ( (rP->lo == 0) && (rP->hi == 0) && !rP->nz && (!rP->mz || gLoopsClaZeroMz) );
+}
+
+// One round of the range facts' rewrites over the function's reached
+// blocks; returns the instructions changed.
+int loopsRanges(DfFunc *dP, long *countsP, int clears)
+{
+    const Flow *flowP;
+    const Block *bP;
+    DfRangeState *stP;
+    Insn *iP;
+    OptRule rule;
+    const UnsGroup *lessP;
+    int changed;
+    int skips;
+    int group;
+    int b;
+    int s;
+    int i;
+
+    dfRanges(dP);
+    if( !dP->rangesP )
+    {
+        return 0;
+    }
+    flowP = dP->flowP;
+    changed = 0;
+    unsAnchors(flowP->codeP);
+    for( b = 0; b < flowP->count; b++ )
+    {
+        bP = flowP->blocksPP[b];
+        if( bP->isAsm || !(stP = dfRangesEnter(dP, bP)) )
+        {
+            continue;
+        }
+        lessP = NULL;
+        for( s = dP->blockSiteP[b]; s < dP->blockSiteP[b + 1]; s++ )
+        {
+            iP = dP->sitesP[s].insnP;
+            if( untouchable(iP) )
+            {
+                dfRangesStep(dP, stP, s);
+                continue;
+            }
+            if( iP->unsP && (iP->unsP->kind == UNS_LESS) )
+            {
+                if( unsLess(stP, iP, &lessP, countsP) )
+                {
+                    changed++;
+                }
+                dfRangesStep(dP, stP, s);
+                continue;
+            }
+            if( iP->unsP && unsShort(dP, stP, s, countsP) )
+            {
+                // The group's sites, deleted, are stepped as they were,
+                // which the short form computes the same.
+                dfRangesStep(dP, stP, s);
+                changed++;
+                continue;
+            }
+            if( (strcmp(iP->infoP->nameP, "szo i spa sma") == 0) && !iP->afterSkip && (stP->rP[DFL_OV].hi == 0) )
+            {
+                // The flag clear, where the flag is clear already.
+                dfRangesStep(dP, stP, s);
+                iP->deleted = 1;
+                countsP[OPT_RANGE_UNSIGNED_WRAP]++;
+                changed++;
+                continue;
+            }
+            // A multiply's group, the state following the code as it was,
+            // which the shifts compute the same.
+            group = mulShifted(dP, stP, s, countsP);
+            if( group > 0 )
+            {
+                for( i = 0; i < group; i++ )
+                {
+                    dfRangesStep(dP, stP, s + i);
+                }
+                s += group - 1;
+                changed++;
+                continue;
+            }
+            if( isAddZero(iP) && !iP->afterSkip && !stP->rP[DFL_AC].mz )
+            {
+                rule = ( stP->fromProduct?OPT_RANGE_MUL_NORMALIZE:OPT_RANGE_NORMALIZE );
+                dfRangesStep(dP, stP, s);
+                iP->deleted = 1;
+                countsP[rule]++;
+                changed++;
+                continue;
+            }
+            // A cla where AC is +0 already goes only under clears (the last
+            // rounds), since the loop passes read a counter's start from
+            // its cla.
+            if( clears && gLoopsClaZero && (strcmp(iP->infoP->nameP, "cla") == 0) && !iP->argP && !iP->afterSkip && acPlusZero(&stP->rP[DFL_AC]) )
+            {
+                dfRangesStep(dP, stP, s);
+                iP->deleted = 1;
+                countsP[OPT_RANGE_CLA_ZERO]++;
+                changed++;
+                continue;
+            }
+            if( (iP->infoP->flags & OPF_SKIP) && iP->isSkip && !iP->afterSkip && skipDecided(dP, stP, s, &skips) )
+            {
+                if( !skips )
+                {
+                    rule = skipRule(iP);
+                    dfRangesStep(dP, stP, s);
+                    iP->deleted = 1;
+                    countsP[rule]++;
+                    changed++;
+                    continue;
+                }
+                if( skippedDeletable(iP) )
+                {
+                    rule = skipRule(iP);
+                    dfRangesStep(dP, stP, s);
+                    iP->deleted = 1;
+                    nextEntry(iP)->deleted = 1;
+                    countsP[rule]++;
+                    changed++;
+                    continue;
+                }
+            }
+            dfRangesStep(dP, stP, s);
+        }
+        dfRangesLeave(stP);
+    }
+    return changed;
+}
+
+// The indirection through a copy.
+
+// Nonzero when bit is in the set.
+static int setHas(const DfWord *setP, int bit)
+{
+    return (int)( (setP[bit / DF_WORD_BITS] >> (bit % DF_WORD_BITS)) & 1 );
+}
+
+// Nonzero for a word of the function's frame a fact may name.
+static int ownWord(const DfFunc *dP, int l)
+{
+    return ( (l >= DFL_WORDS) && (dP->locsP[l].cls == DFC_OWN) && !dP->locsP[l].noFact );
+}
+
+// Name a word q for a copy t of it, "i t" made "i q" and a read of t a read
+// of q, further on in the block while the value facts give the two one
+// value; returns the instructions changed.
+int loopsIndirectCopy(DfFunc *dP, long *countsP)
+{
+    const Flow *flowP;
+    const Operand *oP;
+    DfState *stP;
+    Insn *iP;
+    char text[128];
+    int changed;
+    int vn;
+    int t;
+    int q;
+    int b;
+    int s;
+    int l;
+    int *copyP;
+
+    flowP = dP->flowP;
+    changed = 0;
+    dfFacts(dP);
+    copyP = malloc((size_t)dP->locCount * sizeof(int));
+    if( !copyP )
+    {
+        diagFatal("out of memory");
+    }
+    // t is stored from AC while AC holds q's value, both words of the
+    // function's frame, so an indirection through either stays in its bank.
+    // The dead code takes the store to t when nothing else reads it.
+    for( b = 0; b < flowP->count; b++ )
+    {
+        if( flowP->blocksPP[b]->isAsm || !(stP = dfFactsEnter(dP, flowP->blocksPP[b])) )
+        {
+            continue;
+        }
+        for( l = 0; l < dP->locCount; l++ )
+        {
+            copyP[l] = -1;
+        }
+        for( s = dP->blockSiteP[b]; s < dP->blockSiteP[b + 1]; s++ )
+        {
+            iP = dP->sitesP[s].insnP;
+            oP = iP->operandP;
+            t = dP->sitesP[s].memLoc;
+            if( !untouchable(iP) && oP && (iP->infoP->role == ROLE_MEM) && !(iP->infoP->flags & OPF_INDIRECT) && (oP->indirect || ((iP->infoP->reads & LOC_MEM) && !(iP->infoP->writes & LOC_MEM))) && ownWord(dP, t) && ((q = copyP[t]) >= 0) && (dfFactsLoc(stP, t) != 0) && (dfFactsLoc(stP, t) == dfFactsLoc(stP, q)) )
+            {
+                snprintf(text, sizeof(text), ( oP->indirect?"i %s":"%s" ), dP->locsP[q].nameP);
+                emitSetInsn(iP, iP->opP, treeStrdup(text));
+                countsP[OPT_LOOP_INDIRECT_COPY]++;
+                changed++;
+            }
+            // A store to t from a copy of q.
+            q = -1;
+            if( !untouchable(iP) && (strcmp(iP->infoP->nameP, "dac") == 0) && oP && !oP->indirect && ownWord(dP, t) )
+            {
+                vn = dfFactsLoc(stP, DFL_AC);
+                for( l = DFL_WORDS; (vn != 0) && (l < dP->locCount); l++ )
+                {
+                    if( (l != t) && ownWord(dP, l) && (copyP[l] < 0) && (dfFactsLoc(stP, l) == vn) )
+                    {
+                        q = l;
+                        break;
+                    }
+                }
+            }
+            dfFactsStep(dP, stP, s);
+            for( l = DFL_WORDS; l < dP->locCount; l++ )
+            {
+                if( setHas(dP->sitesP[s].mayP, l) )
+                {
+                    copyP[l] = -1;
+                }
+            }
+            if( q >= 0 )
+            {
+                copyP[t] = q;
+            }
+        }
+        dfFactsLeave(stP);
+    }
+    free(copyP);
+    return changed;
+}
+
+// The induction variables.
+
+#define IV_RUNS 16
+#define IV_REJECTS 512
+#define IV_WEIGHT 2
+#define IV_DEPTH_MAX 8
+// At the default a rewrite costing at most IV_TRADE_WORDS words more is
+// taken where it cuts the time by at least IV_TRADE_PERCENT percent, each
+// loop of a known count weighted by its turns.
+#define IV_TRADE_WORDS 2
+#define IV_TRADE_PERCENT 10
+#define IV_TRIPS 64
+#define TRADE_WEIGHT_MAX 0x1000000000L
+
+// The end tests a rewrite may write.
+enum
+{
+    END_KEEP,                   // the test as it is
+    END_ISP,                    // an isp count
+    END_SAS,                    // sas on a stepped word's last value
+    END_GUARD,                  // an isp count of a variable bound's turns,
+                                // a guard in the preheader for none
+    END_PTR                     // a stepped address against the address of
+                                // the counter's end (a step by a word)
+};
+
+// A run computing coef * w + r from the counter w, r invariant in the loop,
+// with its sites, first to last, in one block every turn runs.
+typedef struct IvRun
+{
+    int first;
+    int last;
+    long coef;
+    int sym;                    // r is known, symCoef * symP + konst
+    const char *symP;
+    int symCoef;                // 0 a number, 1 a word address, 2 a byte's
+    long konst;
+    int same;                   // an earlier run of the same text, -1 none
+    const char *qP;             // its stepped word, once applied
+} IvRun;
+
+// A loop's counter, and what a rewrite of it would change.
+typedef struct Iv
+{
+    DfFunc *dP;
+    const DfLoop *lP;
+    int loop;                   // its index in the function's loops
+    int w;                      // the counter's location
+    const char *wP;             // and its name
+    int stepFirst;              // its step's sites
+    int stepLast;
+    long c;                     // the step, a constant
+    int stepLoc;                // or the word it steps by, -1 a constant
+    const char *stepWordP;      // and that word's name
+    int stepClear;              // its step ends in a flag clear
+    long dLo;                   // the word's interval on the way in
+    long dHi;
+    int dMz;
+    int startKnown;             // its value on the way in is known
+    long w0;
+    long w0Lo;                  // its interval on the way in
+    long w0Hi;
+    int w0Mz;
+    Insn *preAfterP;            // the preheader's new code goes after this
+    int acRestore;              // AC live at the preheader's end, the word
+                                // it copies, -1 not live, -2 not known
+    int ioLive;                 // IO live at the preheader's end
+    int runCount;
+    IvRun runs[IV_RUNS];
+    int testOk;                 // the end test is the counter's, its turns
+                                // known
+    int testFirst;              // the test's sites, the first to its skip
+    int testSkip;
+    long trips;                 // the turns the loop makes
+    long wLast;                 // the counter's value at the test's exit
+    Insn *exitAfterP;           // the last value goes after this entry
+    int lastNeeded;             // the counter is live at the test's exit
+    int removable;              // the counter's step may go with the test
+    int bound;                  // a variable bound's word, -1 a constant
+    long guardK;                // the count is guardK - bound
+    int guardPre;               // the bound's sign tested first, since
+                                // guardK - bound may overflow
+    int lastOne;                // the last value is bound + 1, not bound
+    int boundMz;                // the bound may be -0
+    const char *bodyLabelP;     // the body's top, the test's jmp's target
+    Insn *preJmpP;              // the preheader's jmp to the head, or NULL
+    int keepStep;               // a guarded count leaves the step in place
+    int ptrOk;                  // a step by a word, the test being the
+                                // counter's below its end N, which may be
+                                // made a stepped address's
+    int ptrBound;               // N's word, -1 none
+    long ptrNk;                 // N is that word plus ptrNk
+} Iv;
+
+// The counters a trial did not take, by the head's label and the counter,
+// so the pass does not try them again in the same function.
+static char *gRejectsPP[IV_REJECTS];
+static int gRejects = 0;
+
+// The loops whose end test the induction variables made sas or isp, by the
+// test's skip, with the turns each makes.
+// Their counter is gone, so only the rewrite knows the turns, which
+// unrolling needs.
+typedef struct Counted
+{
+    Insn *skipP;
+    long trips;
+} Counted;
+static Counted gCounted[IV_REJECTS];
+static int gCountedN = 0;
+
+// A new function, with no counter rejected yet and no loop counted.
+void loopsBegin(void)
+{
+    int i;
+
+    for( i = 0; i < gRejects; i++ )
+    {
+        free(gRejectsPP[i]);
+    }
+    gRejects = 0;
+    gCountedN = 0;
+}
+
+// Nonzero when the key was rejected; with add, it is recorded as rejected.
+static int rejected(const char *keyP, int add)
+{
+    int i;
+
+    for( i = 0; i < gRejects; i++ )
+    {
+        if( strcmp(gRejectsPP[i], keyP) == 0 )
+        {
+            return 1;
+        }
+    }
+    if( add && (gRejects < IV_REJECTS) )
+    {
+        gRejectsPP[gRejects] = malloc(strlen(keyP) + 1);
+        if( !gRejectsPP[gRejects] )
+        {
+            diagFatal("out of memory");
+        }
+        strcpy(gRejectsPP[gRejects], keyP);
+        gRejects++;
+    }
+    return 0;
+}
+
+// The entry before iP in the list, deleted or not; NULL for the first.
+static Insn *prevEntry(Insn *codeP, Insn *iP)
+{
+    Insn *pP;
+
+    for( pP = codeP; pP && (pP->nextP != iP); pP = pP->nextP )
+    {
+    }
+    return pP;
+}
+
+// The block's first label, or NULL.
+static const char *blockLabel(const Block *bP)
+{
+    Insn *iP;
+
+    for( iP = bP->firstP; iP; iP = iP->nextP )
+    {
+        if( iP->labelP )
+        {
+            return iP->labelP;
+        }
+        if( iP->opP && !iP->deleted )
+        {
+            break;
+        }
+        if( iP == bP->lastP )
+        {
+            break;
+        }
+    }
+    return NULL;
+}
+
+// Nonzero when block b is one of the loop's.
+static int inLoop(const DfLoop *lP, int b)
+{
+    return setHas(lP->inP, b);
+}
+
+// The value of a constant operand, a pool literal or an immediate number,
+// into *vP; zero when it is none, or a -0.
+static int constOperand(const Insn *iP, long *vP)
+{
+    const Operand *oP;
+    int mz;
+
+    oP = iP->operandP;
+    if( !oP || oP->indirect || ((oP->kind != OPND_CONST) && (oP->kind != OPND_IMM)) )
+    {
+        return 0;
+    }
+    *vP = dfRangeValue(oP->bits, &mz);
+    return !mz;
+}
+
+// Nonzero when the instruction names the word l directly.
+static int namesWord(const DfFunc *dP, int site, int l)
+{
+    const Operand *oP;
+
+    oP = dP->sitesP[site].insnP->operandP;
+    return ( oP && !oP->indirect && (dP->sitesP[site].memLoc == l) );
+}
+
+// Nonzero when no site of the loop may write the word l.
+static int loopInvariant(const DfFunc *dP, const DfLoop *lP, int l)
+{
+    int i;
+    int s;
+
+    if( (l < DFL_WORDS) || dP->locsP[l].noFact )
+    {
+        return 0;
+    }
+    for( i = 0; i < lP->blockCount; i++ )
+    {
+        for( s = dP->blockSiteP[lP->blocksP[i]]; s < dP->blockSiteP[lP->blocksP[i] + 1]; s++ )
+        {
+            if( setHas(dP->sitesP[s].mayP, l) )
+            {
+                return 0;
+            }
+        }
+    }
+    return 1;
+}
+
+// Nonzero when the loop holds an __asm statement or an IOT, which no loop
+// rewrite touches.
+static int loopUntouchable(const DfFunc *dP, const DfLoop *lP)
+{
+    const Insn *iP;
+    int i;
+    int s;
+
+    for( i = 0; i < lP->blockCount; i++ )
+    {
+        if( dP->flowP->blocksPP[lP->blocksP[i]]->isAsm )
+        {
+            return 1;
+        }
+        for( s = dP->blockSiteP[lP->blocksP[i]]; s < dP->blockSiteP[lP->blocksP[i] + 1]; s++ )
+        {
+            iP = dP->sitesP[s].insnP;
+            if( iP->raw || !iP->infoP || (iP->infoP->flags & OPF_IOT) )
+            {
+                return 1;
+            }
+        }
+    }
+    return 0;
+}
+
+// Nonzero when block b runs on every turn of the loop, dominating every
+// block whose edge goes back to the head.
+static int everyTurn(const DfFunc *dP, const DfLoop *lP, int b)
+{
+    const Block *hP;
+    int i;
+
+    hP = dP->flowP->blocksPP[lP->head];
+    for( i = 0; i < hP->predCount; i++ )
+    {
+        if( inLoop(lP, hP->predPP[i]->id) && !dfDominates(dP->domP, b, hP->predPP[i]->id) )
+        {
+            return 0;
+        }
+    }
+    return 1;
+}
+
+// The range state after the last site of block b; NULL when unreached.
+static DfRangeState *rangesAtEnd(DfFunc *dP, int b)
+{
+    DfRangeState *stP;
+    int s;
+
+    stP = dfRangesEnter(dP, dP->flowP->blocksPP[b]);
+    if( !stP )
+    {
+        return NULL;
+    }
+    for( s = dP->blockSiteP[b]; s < dP->blockSiteP[b + 1]; s++ )
+    {
+        dfRangesStep(dP, stP, s);
+    }
+    return stP;
+}
+
+// The entry new code in the loop's preheader goes after (before its jmp to
+// the head, or at its end when it falls into the head), or NULL when the
+// loop has no preheader that may take code.
+static Insn *preheaderPlace(const DfFunc *dP, const DfLoop *lP, Insn *codeP)
+{
+    const Block *pP;
+    Insn *lastP;
+    int last;
+
+    if( lP->pre < 0 )
+    {
+        return NULL;
+    }
+    pP = dP->flowP->blocksPP[lP->pre];
+    if( pP->isAsm )
+    {
+        return NULL;
+    }
+    last = dP->blockSiteP[lP->pre + 1] - 1;
+    if( last < dP->blockSiteP[lP->pre] )
+    {
+        return pP->lastP;
+    }
+    lastP = dP->sitesP[last].insnP;
+    if( lastP->afterSkip || (lastP->flags & (INSN_KEEP | INSN_TAIL)) || lastP->raw || !lastP->infoP )
+    {
+        return NULL;
+    }
+    if( strcmp(lastP->infoP->nameP, "jmp") == 0 )
+    {
+        if( !lastP->operandP || (lastP->operandP->kind != OPND_LABEL) )
+        {
+            return NULL;
+        }
+        return prevEntry(codeP, lastP);
+    }
+    if( lastP->infoP->flags & (OPF_JUMP | OPF_SKIP) )
+    {
+        return NULL;
+    }
+    return pP->lastP;
+}
+
+// What AC must be given back after new code at block b's end, stP the
+// range state there.
+// Returns -1 for nothing (AC dead), the word AC copies (reloaded), or -2
+// for a value no load gives back.
+static int acRestoreAt(const DfFunc *dP, const DfRangeState *stP, int b)
+{
+    if( !setHas(dP->liveP->outPP[b], DFL_AC) )
+    {
+        return -1;
+    }
+    return ( ((stP->rel == DFR_COPY) && (stP->relA >= DFL_WORDS) && !dP->locsP[stP->relA].noFact)?stP->relA:-2 );
+}
+
+static int fits(long long v)
+{
+    return ( (v >= -DF_RANGE_MAX) && (v <= DF_RANGE_MAX) );
+}
+
+// Nonzero when the counter w has a step, the loop's only write of w, on
+// every turn and in no inner loop: idx w, lac w / add K / dac w (sub K), K
+// a constant, or lac w / add d / dac w, d a word the loop never writes.
+static int ivStep(Iv *vP)
+{
+    DfFunc *dP;
+    const DfLoop *lP;
+    const Insn *iP;
+    int writer;
+    int add;
+    int clear;
+    int l;
+    int i;
+    int s;
+    int b;
+    long k;
+
+    dP = vP->dP;
+    lP = vP->lP;
+    writer = -1;
+    for( i = 0; i < lP->blockCount; i++ )
+    {
+        for( s = dP->blockSiteP[lP->blocksP[i]]; s < dP->blockSiteP[lP->blocksP[i] + 1]; s++ )
+        {
+            if( setHas(dP->sitesP[s].mayP, vP->w) )
+            {
+                if( writer >= 0 )
+                {
+                    return 0;
+                }
+                writer = s;
+            }
+        }
+    }
+    if( writer < 0 )
+    {
+        return 0;
+    }
+    iP = dP->sitesP[writer].insnP;
+    b = dP->sitesP[writer].blockP->id;
+    if( untouchable(iP) || !namesWord(dP, writer, vP->w) )
+    {
+        return 0;
+    }
+    if( strcmp(iP->infoP->nameP, "idx") == 0 )
+    {
+        vP->c = 1;
+        vP->stepFirst = writer;
+        vP->stepLast = writer;
+    }
+    else if( strcmp(iP->infoP->nameP, "dac") == 0 )
+    {
+        add = writer - 1;
+        // The add may carry the flag clear gen.c writes after a signed add
+        // before its store.
+        clear = 0;
+        if( (add >= dP->blockSiteP[b]) && !untouchable(dP->sitesP[add].insnP) && (strcmp(dP->sitesP[add].insnP->infoP->nameP, "szo i spa sma") == 0) )
+        {
+            clear = 1;
+            add--;
+        }
+        if( (add - 1) < dP->blockSiteP[b] )
+        {
+            return 0;
+        }
+        if( untouchable(dP->sitesP[add].insnP) || untouchable(dP->sitesP[add - 1].insnP) )
+        {
+            return 0;
+        }
+        if( (strcmp(dP->sitesP[add - 1].insnP->infoP->nameP, "lac") != 0) || !namesWord(dP, add - 1, vP->w) )
+        {
+            return 0;
+        }
+        iP = dP->sitesP[add].insnP;
+        l = dP->sitesP[add].memLoc;
+        if( constOperand(iP, &k) )
+        {
+            // A constant step is taken in its plain form only, with no flag
+            // clear.
+            if( clear || (k == 0) )
+            {
+                return 0;
+            }
+            if( strcmp(iP->infoP->nameP, "add") == 0 )
+            {
+                vP->c = k;
+            }
+            else if( strcmp(iP->infoP->nameP, "sub") == 0 )
+            {
+                vP->c = -k;
+            }
+            else
+            {
+                return 0;
+            }
+        }
+        else if( gLoopsWordStep && (strcmp(iP->infoP->nameP, "add") == 0) && namesWord(dP, add, l) && (l != vP->w) && loopInvariant(dP, lP, l) )
+        {
+            vP->c = 0;
+            vP->stepLoc = l;
+            vP->stepWordP = dP->locsP[l].nameP;
+            vP->stepClear = clear;
+        }
+        else
+        {
+            return 0;
+        }
+        vP->stepFirst = add - 1;
+        vP->stepLast = writer;
+    }
+    else
+    {
+        return 0;
+    }
+    for( s = vP->stepFirst; s <= vP->stepLast; s++ )
+    {
+        if( dP->sitesP[s].insnP->afterSkip )
+        {
+            return 0;
+        }
+    }
+    return ( (dP->loopsP->innermostP[b] == vP->loop) && everyTurn(dP, lP, b) );
+}
+
+// Nonzero when site s is the counter's step or its end test.
+static int ivOwnSite(const Iv *vP, int s)
+{
+    return ( ((s >= vP->stepFirst) && (s <= vP->stepLast)) || (vP->testOk && (s >= vP->testFirst) && (s <= vP->testSkip)) );
+}
+
+// A run being read, coef * w + r so far, from its first site.
+typedef struct Lin
+{
+    int on;
+    int first;
+    long coef;
+    int sym;
+    const char *symP;
+    int symCoef;
+    long konst;
+    int mayOverflow;            // a step may overflow, by the range facts
+    int writesIo;               // it holds a mul and its scl
+} Lin;
+
+// Start a run at site s when it loads a value the run may build on.
+static void linStart(const Iv *vP, Lin *nP, int s)
+{
+    DfFunc *dP;
+    const Insn *iP;
+    const Operand *oP;
+    const char *opP;
+    long v;
+
+    dP = vP->dP;
+    iP = dP->sitesP[s].insnP;
+    oP = iP->operandP;
+    opP = iP->infoP->nameP;
+    memset(nP, 0, sizeof(Lin));
+    nP->first = s;
+    nP->sym = 1;
+    if( strcmp(opP, "cla") == 0 )
+    {
+        nP->on = 1;
+    }
+    else if( (strcmp(opP, "lac") != 0) && (strcmp(opP, "law") != 0) )
+    {
+        return;
+    }
+    else if( !oP || oP->indirect )
+    {
+        return;
+    }
+    else if( namesWord(dP, s, vP->w) )
+    {
+        nP->coef = 1;
+        nP->on = 1;
+    }
+    else if( constOperand(iP, &v) )
+    {
+        nP->konst = v;
+        nP->on = 1;
+    }
+    else if( (oP->kind == OPND_ADDR) && oP->baseP )
+    {
+        nP->symP = oP->baseP;
+        nP->symCoef = ( oP->byte?2:1 );
+        nP->konst = oP->offset;
+        nP->on = 1;
+    }
+    else if( (strcmp(opP, "lac") == 0) && (dP->sitesP[s].memLoc >= 0) && loopInvariant(dP, vP->lP, dP->sitesP[s].memLoc) )
+    {
+        nP->sym = 0;
+        nP->on = 1;
+    }
+}
+
+// Take site s into the run when it goes on computing a linear value of the
+// counter, stP the state before it.
+// Returns the sites taken, 0 for none, 3 for a product's mul and its two scl.
+static int linStep(const Iv *vP, Lin *nP, const DfRangeState *stP, int s, int end)
+{
+    DfFunc *dP;
+    const Insn *iP;
+    const Operand *oP;
+    const char *opP;
+    const DfRange *acP;
+    DfRange m;
+    long long lo;
+    long long hi;
+    long v;
+    int sign;
+    int n;
+
+    dP = vP->dP;
+    iP = dP->sitesP[s].insnP;
+    oP = iP->operandP;
+    opP = iP->infoP->nameP;
+    acP = &stP->rP[DFL_AC];
+    if( (strcmp(opP, "add") == 0) || (strcmp(opP, "sub") == 0) )
+    {
+        if( !oP || oP->indirect )
+        {
+            return 0;
+        }
+        sign = ( (opP[0] == 'a')?1:-1 );
+        if( namesWord(dP, s, vP->w) )
+        {
+            nP->coef += sign;
+        }
+        else if( constOperand(iP, &v) )
+        {
+            nP->konst += sign * v;
+        }
+        else if( (oP->kind == OPND_ADDR) && oP->baseP && (oP->role == ROLE_MEM) )
+        {
+            if( (sign > 0) && (nP->symCoef == 0) )
+            {
+                nP->symP = oP->baseP;
+                nP->symCoef = ( oP->byte?2:1 );
+                nP->konst += oP->offset;
+            }
+            else
+            {
+                nP->sym = 0;
+            }
+        }
+        else if( (dP->sitesP[s].memLoc >= 0) && loopInvariant(dP, vP->lP, dP->sitesP[s].memLoc) )
+        {
+            nP->sym = 0;
+        }
+        else
+        {
+            return 0;
+        }
+        dfRangeOperand(dP, stP, s, &m);
+        lo = ( (sign > 0)?((long long)acP->lo + m.lo):((long long)acP->lo - m.hi) );
+        hi = ( (sign > 0)?((long long)acP->hi + m.hi):((long long)acP->hi - m.lo) );
+        if( !fits(lo) || !fits(hi) )
+        {
+            nP->mayOverflow = 1;
+        }
+        return 1;
+    }
+    if( (strcmp(opP, "sal") == 0) && oP && (oP->kind == OPND_SHIFT) )
+    {
+        n = (int)oP->bits;
+        nP->coef <<= n;
+        nP->konst <<= n;
+        nP->symCoef <<= n;
+        if( nP->symCoef > 2 )
+        {
+            nP->sym = 0;
+        }
+        if( !fits((long long)acP->lo << n) || !fits((long long)acP->hi << n) )
+        {
+            nP->mayOverflow = 1;
+        }
+        return 1;
+    }
+    if( (strcmp(opP, "mul") == 0) && constOperand(iP, &v) && ((s + 2) < end) && isShift(dP->sitesP[s + 1].insnP, "scl", 9) && isShift(dP->sitesP[s + 2].insnP, "scl", 8) && !dP->sitesP[s + 1].insnP->afterSkip && !dP->sitesP[s + 2].insnP->afterSkip && !ivOwnSite(vP, s + 1) && !ivOwnSite(vP, s + 2) )
+    {
+        nP->coef *= v;
+        nP->konst *= v;
+        if( nP->symCoef != 0 )
+        {
+            nP->sym = 0;
+            nP->symCoef = 0;
+        }
+        if( !fits((long long)acP->lo * v) || !fits((long long)acP->hi * v) )
+        {
+            nP->mayOverflow = 1;
+        }
+        nP->writesIo = 1;
+        return 3;
+    }
+    return 0;
+}
+
+// Nonzero when the two runs are the same instructions.
+static int sameText(const DfFunc *dP, const IvRun *aP, const IvRun *bP)
+{
+    const Insn *iP;
+    const Insn *jP;
+    int i;
+
+    if( (aP->last - aP->first) != (bP->last - bP->first) )
+    {
+        return 0;
+    }
+    for( i = 0; i <= (aP->last - aP->first); i++ )
+    {
+        iP = dP->sitesP[aP->first + i].insnP;
+        jP = dP->sitesP[bP->first + i].insnP;
+        if( (strcmp(iP->opP, jP->opP) != 0) || ((iP->argP == NULL) != (jP->argP == NULL)) || (iP->argP && (strcmp(iP->argP, jP->argP) != 0)) )
+        {
+            return 0;
+        }
+    }
+    return 1;
+}
+
+// End the run being read at site last, stP the state after it, and keep it
+// when its word may be stepped, the counter in it, two sites at least,
+// never -0, and its values with the step's within the word, or an address.
+static void linClose(Iv *vP, Lin *nP, const DfRangeState *stP, int last, DfWord *liveP)
+{
+    DfFunc *dP;
+    const Insn *iP;
+    const DfRange *acP;
+    IvRun *rP;
+    long long d;
+    int address;
+    int i;
+
+    if( !nP->on )
+    {
+        return;
+    }
+    nP->on = 0;
+    dP = vP->dP;
+    if( (nP->coef == 0) || (last <= nP->first) || (vP->runCount >= IV_RUNS) )
+    {
+        return;
+    }
+    acP = &stP->rP[DFL_AC];
+    if( acP->mz )
+    {
+        return;
+    }
+    d = (long long)nP->coef * vP->c;
+    if( !fits(d) || !fits(nP->coef) )
+    {
+        return;
+    }
+    iP = dP->sitesP[last].insnP;
+    address = ( iP->nodeP && ((iP->nodeP->typeP && typeIsPointer(iP->nodeP->typeP)) || iP->nodeP->isLvalue) );
+    // A step by a word steps a run by that word itself, an address with the
+    // counter once in it, so that its step is pointer arithmetic.
+    if( (vP->stepLoc >= 0) && (!address || (nP->coef != 1)) )
+    {
+        return;
+    }
+    // An address is not held to the word, since C leaves an address outside
+    // its object undefined, so an address computation that overflows is no
+    // program's.
+    if( !address && (nP->mayOverflow || !fits((long long)acP->lo + ((d < 0)?d:0)) || !fits((long long)acP->hi + ((d > 0)?d:0))) )
+    {
+        return;
+    }
+    if( nP->writesIo )
+    {
+        if( vP->ioLive )
+        {
+            return;
+        }
+        dfLiveAfter(dP, last, liveP);
+        if( setHas(liveP, DFL_IO) )
+        {
+            return;
+        }
+    }
+    rP = &vP->runs[vP->runCount];
+    memset(rP, 0, sizeof(IvRun));
+    rP->first = nP->first;
+    rP->last = last;
+    rP->coef = nP->coef;
+    rP->sym = nP->sym;
+    rP->symP = nP->symP;
+    rP->symCoef = nP->symCoef;
+    rP->konst = nP->konst;
+    rP->same = -1;
+    for( i = 0; i < vP->runCount; i++ )
+    {
+        if( (vP->runs[i].same < 0) && sameText(dP, &vP->runs[i], rP) )
+        {
+            rP->same = i;
+            break;
+        }
+    }
+    vP->runCount++;
+}
+
+// The runs of the loop computing a linear value of the counter, in the
+// blocks every turn runs.
+static void ivRuns(Iv *vP)
+{
+    DfFunc *dP;
+    const DfLoop *lP;
+    DfRangeState *stP;
+    DfWord *liveP;
+    const Insn *iP;
+    Lin lin;
+    int taken;
+    int end;
+    int b;
+    int i;
+    int s;
+    int k;
+
+    dP = vP->dP;
+    lP = vP->lP;
+    liveP = calloc((size_t)dP->words, sizeof(DfWord));
+    if( !liveP )
+    {
+        diagFatal("out of memory");
+    }
+    for( i = 0; i < lP->blockCount; i++ )
+    {
+        b = lP->blocksP[i];
+        if( !everyTurn(dP, lP, b) || !(stP = dfRangesEnter(dP, dP->flowP->blocksPP[b])) )
+        {
+            continue;
+        }
+        memset(&lin, 0, sizeof(lin));
+        end = dP->blockSiteP[b + 1];
+        for( s = dP->blockSiteP[b]; s < end; s++ )
+        {
+            iP = dP->sitesP[s].insnP;
+            if( ivOwnSite(vP, s) || untouchable(iP) || iP->afterSkip )
+            {
+                linClose(vP, &lin, stP, s - 1, liveP);
+                dfRangesStep(dP, stP, s);
+                continue;
+            }
+            taken = ( lin.on?linStep(vP, &lin, stP, s, end):0 );
+            if( taken > 0 )
+            {
+                for( k = 0; k < taken; k++ )
+                {
+                    dfRangesStep(dP, stP, s + k);
+                }
+                s += taken - 1;
+                continue;
+            }
+            linClose(vP, &lin, stP, s - 1, liveP);
+            linStart(vP, &lin, s);
+            dfRangesStep(dP, stP, s);
+        }
+        linClose(vP, &lin, stP, end - 1, liveP);
+        dfRangesLeave(stP);
+    }
+    free(liveP);
+}
+
+// Nonzero when block bP may hold part of the end test that starts at the
+// head, the head itself or a block the test's earlier blocks alone reach
+// (the szo's cma, the skip after it), blocks being in the list's order.
+static int regionBlock(const Block *bP, int head)
+{
+    int i;
+
+    if( bP->id == head )
+    {
+        return 1;
+    }
+    for( i = 0; i < bP->predCount; i++ )
+    {
+        if( (bP->predPP[i]->id < head) || (bP->predPP[i]->id >= bP->id) )
+        {
+            return 0;
+        }
+    }
+    return ( bP->predCount > 0 );
+}
+
+// The turns a test makes as the counter steps, v = a * w + r continuing
+// while cont holds (0 v < 0, 1 v >= 0, 2 v != 0).
+// Returns nonzero with *tripsP when the count is exact.
+static int tripCount(long a, long r, long w0, long c, int cont, long *tripsP)
+{
+    long long v0;
+    long long d;
+    long long t;
+
+    v0 = (long long)a * w0 + r;
+    d = (long long)a * c;
+    if( cont == 0 )
+    {
+        if( d <= 0 )
+        {
+            return 0;
+        }
+        t = ( (v0 >= 0)?0:((-v0 + d - 1) / d) );
+    }
+    else if( cont == 1 )
+    {
+        if( d >= 0 )
+        {
+            return 0;
+        }
+        t = ( (v0 < 0)?0:((v0 / -d) + 1) );
+    }
+    else
+    {
+        if( ((v0 % d) != 0) || ((-v0 / d) < 0) )
+        {
+            return 0;
+        }
+        t = ( -v0 / d );
+    }
+    if( !fits(v0) || !fits(v0 + (t * d)) || !fits((long long)w0 + (t * c)) || (t >= DF_RANGE_MAX) )
+    {
+        return 0;
+    }
+    *tripsP = (long)t;
+    return 1;
+}
+
+// Nonzero when site s names directly a word that may be a loop's variable
+// bound, not the counter, a word facts may name, and one no site of the
+// loop may write (the guard's control takes a written one too).
+static int ivBoundWord(const Iv *vP, int s)
+{
+    const DfFunc *dP;
+    const Operand *oP;
+    int l;
+
+    dP = vP->dP;
+    oP = dP->sitesP[s].insnP->operandP;
+    l = dP->sitesP[s].memLoc;
+    // A counter stepped by a word asks it for its end test, -fno-loopvar or
+    // not.
+    if( !(gLoopsVarBound || (vP->stepLoc >= 0)) || !oP || oP->indirect || (l < DFL_WORDS) || (l == vP->w) || dP->locsP[l].noFact )
+    {
+        return 0;
+    }
+    return ( ((vP->stepLoc < 0) && gLoopsVarBoundWritten) || loopInvariant(dP, vP->lP, l) );
+}
+
+// The guarded count of a test against a variable bound B, v = a * w - a * B
+// continuing while cont holds (tripCount's), the counter stepping by 1 from
+// w0; nonzero when the test may be so rewritten, the guard's facts in vP.
+static int ivGuard(Iv *vP, long a, long r, int cont, int bound)
+{
+    DfFunc *dP;
+    const DfLoop *lP;
+    DfRangeState *stP;
+    long lo;
+    long hi;
+    long k;
+    int mz;
+
+    dP = vP->dP;
+    lP = vP->lP;
+    if( (r != 0) || (vP->c != 1) || (lP->exitCount != 1) )
+    {
+        return 0;
+    }
+    if( !(((cont == 0) && (a == 1)) || ((cont == 1) && (a == -1)) || (cont == 2)) )
+    {
+        return 0;
+    }
+    stP = rangesAtEnd(dP, lP->pre);
+    if( !stP )
+    {
+        return 0;
+    }
+    lo = stP->rP[bound].lo;
+    hi = stP->rP[bound].hi;
+    mz = stP->rP[bound].mz;
+    dfRangesLeave(stP);
+    // The tests are i < B (a = 1, cont 0), i <= B (a = -1, cont 1) and
+    // i != B (cont 2).
+    // The turns are B - w0, B - w0 + 1 and B - w0, none where that is not
+    // above 0, so the count -(turns) is K - B, K = w0 or w0 - 1, and the
+    // guard leaves the loop where it is not below 0.
+    // B's interval at the preheader's end must show the count within the
+    // word, B + 1 within it for <=, and B at least w0 for !=, which would
+    // otherwise wrap.
+    k = vP->w0 - ( (cont == 1)?1:0 );
+    // A sas tells -0 from +0, so a -0 bound may never end a != loop.
+    if( (cont == 2) && (mz || (lo < vP->w0)) )
+    {
+        return 0;
+    }
+    if( (cont == 1) && (hi >= DF_RANGE_MAX) )
+    {
+        return 0;
+    }
+    if( !fits((long long)k - hi) )
+    {
+        return 0;
+    }
+    // Where K > 0 and B's low end does not show K - B within the word, B is
+    // tested for its sign first, a B of 0 or less then making no turn.
+    vP->guardPre = !fits((long long)k - lo);
+    vP->bound = bound;
+    vP->guardK = k;
+    vP->lastOne = ( cont == 1 );
+    vP->boundMz = mz;
+    return 1;
+}
+
+// The end test of a counter stepped by a word, read as tripCount's
+// v = a * w + r - a * B continuing while cont holds, B a bound word or none.
+// Nonzero when it is w < N, N kept in vP for ivPtrFits.
+static int ivPtrTest(Iv *vP, long a, long r, int cont, int bound, int ovLive)
+{
+    // w < N for a = 1 and cont 0 (N = B - r), or for a = -1 and cont 1
+    // (N = B + r + 1), in a loop with one way out, as the guard asks.
+    // ovLive is set when the flag the test's szo cleared may be set on a
+    // way in and is read after, which a test with no szo would leave set.
+    if( ovLive || (vP->lP->exitCount != 1) || !(((cont == 0) && (a == 1)) || ((cont == 1) && (a == -1))) )
+    {
+        return 0;
+    }
+    vP->ptrBound = bound;
+    vP->ptrNk = ( (cont == 0)?-r:(r + 1) );
+    vP->ptrOk = 1;
+    return 1;
+}
+
+// Nonzero when run rP, an address S + konst + w (S a symbol's address),
+// may stand for the counter w in its end test, w < N becoming S + konst +
+// w < S + konst + N, no value of either side nor their difference wrapping.
+static int ivPtrFits(const Iv *vP, const IvRun *rP)
+{
+    DfRangeState *stP;
+    long long sHi;
+    long long nLo;
+    long long nHi;
+    long long wLo;
+    long long wHi;
+    long long k;
+
+    if( !vP->ptrOk || !rP->sym || (rP->symCoef == 0) || (rP->coef != 1) || (rP->same >= 0) )
+    {
+        return 0;
+    }
+    // d must be at least 1; a step that may be 0 or less never makes the
+    // test end a loop the address could not.
+    if( (vP->dLo < 1) || vP->dMz || vP->w0Mz )
+    {
+        return 0;
+    }
+    nLo = vP->ptrNk;
+    nHi = vP->ptrNk;
+    if( vP->ptrBound >= 0 )
+    {
+        stP = rangesAtEnd(vP->dP, vP->lP->pre);
+        if( !stP )
+        {
+            return 0;
+        }
+        nLo += stP->rP[vP->ptrBound].lo;
+        nHi += stP->rP[vP->ptrBound].hi;
+        if( stP->rP[vP->ptrBound].mz )
+        {
+            dfRangesLeave(stP);
+            return 0;
+        }
+        dfRangesLeave(stP);
+    }
+    // By the facts on the way in (w's start, the step d and N's bound, none
+    // of which the loop writes), every value the test sees is w's start or
+    // a value below N stepped by d once.
+    // So w stays within [start's low end, the larger of its high end and
+    // N - 1 + d's], and S within a word address's 16 bits or a byte's 17
+    // (dataflow.c's addresses).
+    sHi = ( (rP->symCoef == 1)?0177777L:DF_RANGE_MAX );
+    k = rP->konst;
+    wLo = vP->w0Lo;
+    wHi = nHi - 1 + vP->dHi;
+    if( wHi < vP->w0Hi )
+    {
+        wHi = vP->w0Hi;
+    }
+    return ( fits(k + wLo) && fits(k + wHi + sHi) && fits(k + nLo) && fits(k + nHi + sHi) && fits(wLo - nHi) && fits(wHi - nLo) );
+}
+
+// Read the end test at the loop's head, the counter against a constant and
+// a skip passing over a jmp back into the loop, and with the counter's
+// start known the turns and the counter's last value.
+static void ivTest(Iv *vP)
+{
+    DfFunc *dP;
+    const DfLoop *lP;
+    const Block *hP;
+    const Block *skipBlockP;
+    const Block *exitP;
+    const Block *bodyP;
+    DfRangeState *stP;
+    const Insn *iP;
+    const char *opP;
+    Insn *eP;
+    long a;
+    long r;
+    long v;
+    long k;
+    int known;
+    int ops;
+    int mz;
+    int cont;
+    int bound;
+    int flagCleared;
+    int flagClear;
+    int ovLive;
+    int end;
+    int s;
+    int i;
+
+    dP = vP->dP;
+    lP = vP->lP;
+    vP->testOk = 0;
+    vP->bound = -1;
+    vP->ptrOk = 0;
+    vP->ptrBound = -1;
+    bound = -1;
+    flagCleared = 0;
+    // A step by a word needs no start, since its test is made a stepped
+    // address's, whose first value the preheader computes.
+    if( !vP->startKnown && (vP->stepLoc < 0) )
+    {
+        return;
+    }
+    // The counter, loaded or already in AC, is compared against a constant
+    // with at most one add or sub (a comparison's szo / cma), and the skip
+    // (spa, sma, sza, sas K) passes over a jmp back into the loop, to an
+    // exit block the test's skip alone reaches.
+    hP = dP->flowP->blocksPP[lP->head];
+    stP = dfRangesEnter(dP, hP);
+    if( !stP )
+    {
+        return;
+    }
+    known = ( (stP->rel == DFR_COPY) && (stP->relA == vP->w) );
+    flagClear = ( stP->rP[DFL_OV].hi == 0 );
+    a = ( known?1:0 );
+    r = 0;
+    ops = 0;
+    mz = -1;
+    cont = -1;
+    k = 0;
+    end = dP->siteCount;
+    s = dP->blockSiteP[lP->head];
+    for( ; s < end; s++ )
+    {
+        iP = dP->sitesP[s].insnP;
+        if( untouchable(iP) || !inLoop(lP, dP->sitesP[s].blockP->id) || !regionBlock(dP->sitesP[s].blockP, lP->head) )
+        {
+            break;
+        }
+        opP = iP->infoP->nameP;
+        if( (iP->afterSkip) && (strcmp(opP, "cma") != 0) )
+        {
+            break;
+        }
+        if( (strcmp(opP, "lac") == 0) || (strcmp(opP, "law") == 0) || (strcmp(opP, "cla") == 0) )
+        {
+            // A load after the arithmetic is no comparison of one value.
+            if( ops > 0 )
+            {
+                break;
+            }
+            bound = -1;
+            if( strcmp(opP, "cla") == 0 )
+            {
+                a = 0;
+                r = 0;
+            }
+            else if( namesWord(dP, s, vP->w) )
+            {
+                a = 1;
+                r = 0;
+            }
+            else if( constOperand(iP, &v) )
+            {
+                a = 0;
+                r = v;
+            }
+            else if( (strcmp(opP, "lac") == 0) && ivBoundWord(vP, s) )
+            {
+                // A variable bound, the counter subtracted from it next.
+                a = 0;
+                r = 0;
+                bound = dP->sitesP[s].memLoc;
+            }
+            else
+            {
+                break;
+            }
+            known = 1;
+        }
+        else if( ((strcmp(opP, "add") == 0) || (strcmp(opP, "sub") == 0)) && known && (ops == 0) )
+        {
+            if( namesWord(dP, s, vP->w) && (a == 0) )
+            {
+                a = ( (opP[0] == 'a')?1:-1 );
+                // The bound in AC and the counter added, which is no
+                // comparison.
+                if( (bound >= 0) && (a > 0) )
+                {
+                    break;
+                }
+            }
+            else if( constOperand(iP, &v) && (a != 0) && (bound < 0) )
+            {
+                r += ( (opP[0] == 'a')?v:-v );
+            }
+            else if( (strcmp(opP, "sub") == 0) && (a == 1) && (bound < 0) && ivBoundWord(vP, s) )
+            {
+                // The counter less a variable bound.
+                bound = dP->sitesP[s].memLoc;
+            }
+            else
+            {
+                break;
+            }
+            ops++;
+        }
+        else if( (strcmp(opP, "szo") == 0) && known && (mz < 0) && ((s + 1) < end) && (strcmp(dP->sitesP[s + 1].insnP->infoP->nameP, "cma") == 0) )
+        {
+            // The cma runs only on an overflow, whose result is never 0, so
+            // the difference's -0 is judged before it.
+            mz = stP->rP[DFL_AC].mz;
+            flagCleared = 1;
+            dfRangesStep(dP, stP, s);
+            s++;
+        }
+        else if( known && (a != 0) && ((strcmp(opP, "spa") == 0) || (strcmp(opP, "sma") == 0) || (strcmp(opP, "sza") == 0) || ((strcmp(opP, "sas") == 0) && (bound < 0) && (constOperand(iP, &k) || ((a == 1) && (r == 0) && ivBoundWord(vP, s))))) )
+        {
+            if( (mz < 0)?stP->rP[DFL_AC].mz:mz )
+            {
+                break;
+            }
+            cont = ( (opP[1] == 'p')?0:((opP[1] == 'm')?1:2) );
+            if( (opP[1] == 'a') && constOperand(iP, &k) )
+            {
+                // sas K, on while v - K != 0.
+                r -= k;
+            }
+            else if( opP[1] == 'a' )
+            {
+                // sas B, on while the counter is not the bound.
+                bound = dP->sitesP[s].memLoc;
+            }
+            vP->testFirst = dP->blockSiteP[lP->head];
+            vP->testSkip = s;
+            break;
+        }
+        else if( known && (a != 0) && (strncmp(opP, "sza sma", 7) == 0) )
+        {
+            // A combined skip, where sza sma goes on while v > 0, which is
+            // -v < 0, and sza sma i while v <= 0, -v >= 0.
+            // A -0 v is 0 or below, and its -v, +0, not below 0, so -0 needs
+            // no test.
+            // v negated is a * w + r - a * B with a and r negated.
+            a = -a;
+            r = -r;
+            cont = ( (opP[7] == '\0')?0:1 );
+            vP->testFirst = dP->blockSiteP[lP->head];
+            vP->testSkip = s;
+            break;
+        }
+        else
+        {
+            break;
+        }
+        dfRangesStep(dP, stP, s);
+    }
+    dfRangesLeave(stP);
+    if( (cont < 0) || ((vP->testSkip + 1) >= end) )
+    {
+        return;
+    }
+    // The skip passes over a jmp into the loop; the skip's other way out is
+    // the exit, which nothing else reaches.
+    iP = dP->sitesP[vP->testSkip + 1].insnP;
+    if( untouchable(iP) || (strcmp(iP->infoP->nameP, "jmp") != 0) || !iP->operandP || (iP->operandP->kind != OPND_LABEL) )
+    {
+        return;
+    }
+    bodyP = dP->sitesP[vP->testSkip + 1].blockP;
+    skipBlockP = dP->sitesP[vP->testSkip].blockP;
+    if( (bodyP->succCount != 1) || !inLoop(lP, bodyP->succPP[0]->id) )
+    {
+        return;
+    }
+    exitP = NULL;
+    for( i = 0; i < skipBlockP->succCount; i++ )
+    {
+        if( skipBlockP->succPP[i] != bodyP )
+        {
+            exitP = skipBlockP->succPP[i];
+        }
+    }
+    // The last value, or the guard's way out, goes at the exit, which the
+    // test alone must reach then; a stepped address's test needs neither.
+    if( !exitP || inLoop(lP, exitP->id) || ((exitP->predCount != 1) && (vP->stepLoc < 0)) )
+    {
+        return;
+    }
+    if( setHas(dP->liveP->inPP[exitP->id], DFL_AC) || setHas(dP->liveP->inPP[bodyP->succPP[0]->id], DFL_AC) )
+    {
+        return;
+    }
+    if( vP->stepLoc >= 0 )
+    {
+        vP->lastNeeded = setHas(dP->liveP->inPP[exitP->id], vP->w);
+        ovLive = ( flagCleared && !flagClear && (setHas(dP->liveP->inPP[exitP->id], DFL_OV) || setHas(dP->liveP->inPP[bodyP->succPP[0]->id], DFL_OV)) );
+        if( !vP->lastNeeded && ivPtrTest(vP, a, r, cont, bound, ovLive) )
+        {
+            vP->exitAfterP = (Insn *)iP;
+            vP->testOk = 1;
+        }
+        return;
+    }
+    if( bound >= 0 )
+    {
+        // The test's szo clears the flag on every way into the body and
+        // out of the loop; a guarded count clears nothing, and its guard
+        // cannot overflow, so the flag must be clear on every way into the
+        // head where it is read after.
+        if( flagCleared && !flagClear && (setHas(dP->liveP->inPP[exitP->id], DFL_OV) || setHas(dP->liveP->inPP[bodyP->succPP[0]->id], DFL_OV)) )
+        {
+            return;
+        }
+        if( !ivGuard(vP, a, r, cont, bound) )
+        {
+            return;
+        }
+    }
+    else if( !tripCount(a, r, vP->w0, vP->c, cont, &vP->trips) || (vP->trips < 1) )
+    {
+        return;
+    }
+    else
+    {
+        vP->wLast = vP->w0 + (vP->trips * vP->c);
+    }
+    // A count of at least one turn, guarded or known, may enter the body
+    // at its top; the test's jmp names it, and the preheader's jmp to the
+    // head, if it ends in one, is the way in.
+    vP->bodyLabelP = iP->argP;
+    vP->preJmpP = NULL;
+    s = dP->blockSiteP[lP->pre + 1] - 1;
+    if( (s >= dP->blockSiteP[lP->pre]) && (strcmp(dP->sitesP[s].insnP->infoP->nameP, "jmp") == 0) )
+    {
+        vP->preJmpP = dP->sitesP[s].insnP;
+    }
+    vP->lastNeeded = setHas(dP->liveP->inPP[exitP->id], vP->w);
+    // The last value goes after the exit's labels, or after the jmp when it
+    // has none.
+    vP->exitAfterP = (Insn *)iP;
+    for( eP = exitP->firstP; eP; eP = eP->nextP )
+    {
+        if( eP->labelP && !eP->opP )
+        {
+            vP->exitAfterP = eP;
+        }
+        else if( !eP->commentP && !eP->deleted )
+        {
+            break;
+        }
+        if( eP == exitP->lastP )
+        {
+            break;
+        }
+    }
+    vP->testOk = 1;
+}
+
+// What becomes of AC from site s to the end of block b, 1 when a site reads
+// it before any writes it, 0 when the end test's first site comes first
+// (the test a rewrite replaces) or a site surely writes it, -1 neither.
+static int ivAcFate(const Iv *vP, int b, int s)
+{
+    const DfFunc *dP;
+    int end;
+
+    dP = vP->dP;
+    end = dP->blockSiteP[b + 1];
+    for( ; s < end; s++ )
+    {
+        if( vP->testOk && (s == vP->testFirst) )
+        {
+            return 0;
+        }
+        if( setHas(dP->sitesP[s].readsP, DFL_AC) )
+        {
+            return 1;
+        }
+        if( setHas(dP->sitesP[s].mustP, DFL_AC) )
+        {
+            return 0;
+        }
+    }
+    return -1;
+}
+
+// Nonzero when code after the counter's step reads the new value the step
+// (an idx, or lac / add / dac) leaves in AC, which propagation lets stand
+// for the word (i++; if( i == 2 ) reads idx's AC).
+static int ivAcReadAfterStep(const Iv *vP)
+{
+    const DfFunc *dP;
+    const Block *bP;
+    int fate;
+    int i;
+
+    dP = vP->dP;
+    bP = dP->sitesP[vP->stepLast].blockP;
+    // The step's block is read on, or past its end a successor's first
+    // sites, the end test's reading alone allowed, since a rewrite replaces
+    // it.
+    // A successor that reaches its end with AC unread and live counts as a
+    // read.
+    fate = ivAcFate(vP, bP->id, vP->stepLast + 1);
+    if( fate >= 0 )
+    {
+        return fate;
+    }
+    if( !setHas(dP->liveP->outPP[bP->id], DFL_AC) )
+    {
+        return 0;
+    }
+    for( i = 0; i < bP->succCount; i++ )
+    {
+        if( ivAcFate(vP, bP->succPP[i]->id, dP->blockSiteP[bP->succPP[i]->id]) != 0 )
+        {
+            return 1;
+        }
+    }
+    return 0;
+}
+
+// Nonzero when the counter's step may go with a rewritten test, nothing
+// else in the loop reading it, no other exit finding it live, and no code
+// but the test reading the new value it leaves in AC (ivAcReadAfterStep).
+static int ivRemovable(const Iv *vP)
+{
+    DfFunc *dP;
+    const DfLoop *lP;
+    int inRun;
+    int i;
+    int s;
+    int r;
+
+    dP = vP->dP;
+    lP = vP->lP;
+    if( !gLoopsIvAcAfterStep && ivAcReadAfterStep(vP) )
+    {
+        return 0;
+    }
+    for( i = 0; i < lP->exitCount; i++ )
+    {
+        if( (dP->sitesP[vP->testSkip].blockP->id != lP->exitFromP[i]) && setHas(dP->liveP->inPP[lP->exitToP[i]], vP->w) )
+        {
+            return 0;
+        }
+    }
+    for( i = 0; i < lP->blockCount; i++ )
+    {
+        for( s = dP->blockSiteP[lP->blocksP[i]]; s < dP->blockSiteP[lP->blocksP[i] + 1]; s++ )
+        {
+            if( ivOwnSite(vP, s) || !setHas(dP->sitesP[s].readsP, vP->w) )
+            {
+                continue;
+            }
+            inRun = 0;
+            for( r = 0; r < vP->runCount; r++ )
+            {
+                if( (s >= vP->runs[r].first) && (s <= vP->runs[r].last) )
+                {
+                    inRun = 1;
+                }
+            }
+            if( !inRun )
+            {
+                return 0;
+            }
+        }
+    }
+    return 1;
+}
+
+// The load of a constant's bits, cla, law n, law i n, or a pool literal.
+static Insn *insertConst(Insn *afterP, long value)
+{
+    char text[32];
+    unsigned long bits;
+
+    bits = ( (value < 0)?((~(unsigned long)(-value)) & WORD_MASK):(unsigned long)value );
+    if( bits == 0 )
+    {
+        return emitInsertAfter(afterP, "cla", NULL);
+    }
+    if( bits <= 07777 )
+    {
+        snprintf(text, sizeof(text), "0%lo", bits);
+        return emitInsertAfter(afterP, "law", text);
+    }
+    if( ((~bits) & WORD_MASK) <= 07777 )
+    {
+        snprintf(text, sizeof(text), "i 0%lo", (~bits) & WORD_MASK);
+        return emitInsertAfter(afterP, "law", text);
+    }
+    snprintf(text, sizeof(text), "[%07lo]", bits);
+    return emitInsertAfter(afterP, "lac", text);
+}
+
+// A pool literal's text for a constant.
+static const char *constText(long value)
+{
+    char text[32];
+    unsigned long bits;
+
+    bits = ( (value < 0)?((~(unsigned long)(-value)) & WORD_MASK):(unsigned long)value );
+    snprintf(text, sizeof(text), "[%07lo]", bits);
+    return treeStrdup(text);
+}
+
+// A pool literal's text for symCoef * symP + konst.
+static const char *addressText(const char *symP, int symCoef, long konst)
+{
+    char text[256];
+    const char *signP;
+    unsigned long mag;
+
+    if( symCoef == 0 )
+    {
+        return constText(konst);
+    }
+    signP = ( (konst < 0)?"-":"+" );
+    mag = (unsigned long)( (konst < 0)?-konst:konst );
+    snprintf(text, sizeof(text), "[%s%s%s0%lo]", symP, ( (symCoef == 2)?"*2":"" ), signP, mag);
+    return treeStrdup(text);
+}
+
+// Nonzero when run rP computes an address, a word or byte address known, or
+// an add or subtract of pointer arithmetic in it (INSN_ADDR).
+static int runIsAddress(const DfFunc *dP, const IvRun *rP)
+{
+    int s;
+
+    if( rP->sym && (rP->symCoef != 0) )
+    {
+        return 1;
+    }
+    for( s = rP->first; s <= rP->last; s++ )
+    {
+        if( dP->sitesP[s].insnP->flags & INSN_ADDR )
+        {
+            return 1;
+        }
+    }
+    return 0;
+}
+
+// Nonzero when the next instruction after iP carries the label labelP.
+static int labelFollows(const Insn *iP, const char *labelP)
+{
+    for( iP = iP->nextP; iP; iP = iP->nextP )
+    {
+        if( iP->labelP && (strcmp(iP->labelP, labelP) == 0) )
+        {
+            return 1;
+        }
+        if( iP->opP && !iP->deleted && !iP->commentP )
+        {
+            return 0;
+        }
+    }
+    return 0;
+}
+
+// Make the test a guarded count of a variable bound B, after preP in the
+// preheader, the count K - B into its word and the loop left where it is
+// not below 0; the body is entered at its top, so the count is -(turns).
+static void ivGuardApply(Iv *vP, Insn *preP, Insn *skipP, long *countsP)
+{
+    DfFunc *dP;
+    Node *nodeP;
+    Insn *atP;
+    const char *cntP;
+    const char *doneP;
+    const char *boundP;
+    int s;
+
+    dP = vP->dP;
+    nodeP = skipP->nodeP;
+    boundP = dP->locsP[vP->bound].nameP;
+    cntP = genNewTemp();
+    optNoteTemp(cntP);
+    doneP = genNewLabel();
+    // B's sign is tested first where K - B may overflow.
+    if( vP->guardPre && !gLoopsVarNoGuard )
+    {
+        preP = emitInsertAfter(preP, "lac", boundP);
+        preP->nodeP = nodeP;
+        preP = emitInsertAfter(preP, "spa", NULL);
+        preP->isSkip = 1;
+        preP->nodeP = nodeP;
+        preP = emitInsertAfter(preP, "jmp", doneP);
+        preP->nodeP = nodeP;
+    }
+    preP = insertConst(preP, vP->guardK);
+    preP->nodeP = nodeP;
+    preP = emitInsertAfter(preP, gGenSwapSub?"add":"sub", boundP);
+    preP->nodeP = nodeP;
+    if( !gLoopsVarNoGuard )
+    {
+        preP = emitInsertAfter(preP, "sma", NULL);
+        preP->isSkip = 1;
+        preP->nodeP = nodeP;
+        preP = emitInsertAfter(preP, "jmp", doneP);
+        preP->nodeP = nodeP;
+    }
+    preP = emitInsertAfter(preP, "dac", cntP);
+    preP->nodeP = nodeP;
+    // The way in goes to the body's top, past the isp.
+    if( vP->preJmpP )
+    {
+        emitSetInsn(vP->preJmpP, "jmp", vP->bodyLabelP);
+        if( labelFollows(vP->preJmpP, vP->bodyLabelP) )
+        {
+            vP->preJmpP->deleted = 1;
+        }
+    }
+    else
+    {
+        preP = emitInsertAfter(preP, "jmp", vP->bodyLabelP);
+        preP->nodeP = nodeP;
+    }
+    emitSetInsn(skipP, "isp", cntP);
+    skipP->isSkip = 1;
+    countsP[OPT_LOOP_END_GUARD]++;
+    // The counter's step goes unless keepStep, its last value, B or B + 1,
+    // then stored on the loop's way out where it is read, the guard's way
+    // out finding the start the preheader stored.
+    atP = vP->exitAfterP;
+    if( !vP->keepStep )
+    {
+        for( s = vP->stepFirst; s <= vP->stepLast; s++ )
+        {
+            dP->sitesP[s].insnP->deleted = 1;
+        }
+        if( vP->lastNeeded && !gLoopsIvNoLast )
+        {
+            atP = emitInsertAfter(atP, "lac", boundP);
+            atP->nodeP = nodeP;
+            // add never leaves -0, so a -0 bound is stored as +0, as the
+            // counter's idx would have left it.
+            if( vP->lastOne || vP->boundMz )
+            {
+                atP = emitInsertAfter(atP, "add", constText(vP->lastOne?1:0));
+                atP->nodeP = nodeP;
+            }
+            atP = emitInsertAfter(atP, "dac", vP->wP);
+            atP->nodeP = nodeP;
+        }
+    }
+    emitLabelAfter(atP, doneP);
+}
+
+// Make the end test of a counter stepped by a word run rP's (ivPtrFits),
+// its address q against E = S + konst + N, the run's address at the
+// counter's end, a constant or computed after preP where N has a word.
+static void ivPtrApply(Iv *vP, Insn *codeP, Insn *preP, Insn *skipP, const IvRun *rP, long *countsP)
+{
+    DfFunc *dP;
+    Node *nodeP;
+    Insn *iP;
+    const char *endP;
+    const char *eP;
+    long nk;
+    int s;
+
+    dP = vP->dP;
+    nodeP = skipP->nodeP;
+    // The control puts the end one word low, so a turn on N - 1 is lost.
+    nk = vP->ptrNk - ( gLoopsWordOffByOne?1:0 );
+    endP = addressText(rP->symP, rP->symCoef, rP->konst + nk);
+    // preP is the preheader's place before the runs' first values, so that
+    // AC holds q on both ways into the test, as on the back edge after q's
+    // step, and its lac q may go.
+    if( vP->ptrBound >= 0 )
+    {
+        eP = genNewTemp();
+        optNoteTemp(eP);
+        preP = emitInsertAfter(preP, "lac", endP);
+        preP->nodeP = nodeP;
+        preP = emitInsertAfter(preP, "add", dP->locsP[vP->ptrBound].nameP);
+        preP->nodeP = nodeP;
+        preP->flags |= INSN_ADDR;
+        preP = emitInsertAfter(preP, "dac", eP);
+        preP->nodeP = nodeP;
+        endP = eP;
+    }
+    // The test is lac q / sub E / spa, which cannot wrap, so it needs no
+    // szo.
+    iP = emitInsertAfter(prevEntry(codeP, skipP), "lac", rP->qP);
+    iP->nodeP = nodeP;
+    iP = emitInsertAfter(iP, gGenSwapSub?"add":"sub", endP);
+    iP->nodeP = nodeP;
+    emitSetInsn(skipP, "spa", NULL);
+    skipP->isSkip = 1;
+    // The counter's step goes, since nothing else reads it and it is dead on
+    // the way out (ivTest).
+    for( s = vP->stepFirst; s <= vP->stepLast; s++ )
+    {
+        dP->sitesP[s].insnP->deleted = 1;
+    }
+    countsP[OPT_LOOP_END_PTR]++;
+}
+
+// Apply a rewrite, every run made its stepped word (useRuns) and the end
+// test made endKind, sas on run sasRun's word or, for END_PTR, its address.
+static void ivApply(Iv *vP, Insn *codeP, int useRuns, int endKind, int sasRun, long *countsP)
+{
+    DfFunc *dP;
+    IvRun *rP;
+    Insn *preP;
+    Insn *stepAtP;
+    Insn *iP;
+    Insn *skipP;
+    const char *cntP;
+    long d;
+    int enter;
+    int r;
+    int s;
+
+    dP = vP->dP;
+    preP = vP->preAfterP;
+    stepAtP = prevEntry(codeP, dP->sitesP[vP->stepFirst].insnP);
+    for( r = 0; useRuns && (r < vP->runCount); r++ )
+    {
+        rP = &vP->runs[r];
+        if( rP->same >= 0 )
+        {
+            rP->qP = vP->runs[rP->same].qP;
+        }
+        else
+        {
+            rP->qP = genNewTemp();
+            optNoteTemp(rP->qP);
+            // Its first value on the way in, a constant when the run is one
+            // of the counter's known start, else the run itself.
+            if( rP->sym && vP->startKnown )
+            {
+                if( rP->symCoef == 0 )
+                {
+                    preP = insertConst(preP, rP->konst + (rP->coef * vP->w0));
+                }
+                else
+                {
+                    preP = emitInsertAfter(preP, "lac", addressText(rP->symP, rP->symCoef, rP->konst + (rP->coef * vP->w0)));
+                }
+                preP->nodeP = dP->sitesP[rP->last].insnP->nodeP;
+            }
+            else
+            {
+                for( s = rP->first; s <= rP->last; s++ )
+                {
+                    iP = dP->sitesP[s].insnP;
+                    preP = emitInsertAfter(preP, iP->opP, iP->argP);
+                    preP->nodeP = iP->nodeP;
+                }
+            }
+            preP = emitInsertAfter(preP, "dac", rP->qP);
+            preP->nodeP = dP->sitesP[rP->last].insnP->nodeP;
+            // Its step, just before the counter's, by the counter's word, an
+            // address's step (linClose), or by a constant.
+            d = rP->coef * vP->c;
+            if( vP->stepLoc >= 0 )
+            {
+                iP = emitInsertAfter(stepAtP, "lac", rP->qP);
+                iP->nodeP = dP->sitesP[rP->last].insnP->nodeP;
+                iP = emitInsertAfter(iP, "add", vP->stepWordP);
+                iP->nodeP = dP->sitesP[rP->last].insnP->nodeP;
+                // Its step past the last turn, an address the program never
+                // forms, may wrap where no turn's did, so it takes the
+                // clear, as a product's step does.
+                // It does not where the facts showed it never wraps
+                // (ivPtrFits, where the end test is the address's), or where
+                // the counter's step, kept, clears the flag after it.
+                // The add is then left a plain one, which the facts take as
+                // able to set the flag, so that the counter's clear stays.
+                if( (endKind == END_PTR) && ivPtrFits(vP, rP) )
+                {
+                    iP->flags |= INSN_ADDR;
+                }
+                else if( !((endKind == END_KEEP) && vP->stepClear) )
+                {
+                    iP = emitInsertAfter(iP, "szo i spa sma", NULL);
+                    iP->nodeP = dP->sitesP[rP->last].insnP->nodeP;
+                }
+                iP = emitInsertAfter(iP, "dac", rP->qP);
+                countsP[OPT_LOOP_WORD_STEPPED]++;
+            }
+            else if( d == 1 )
+            {
+                iP = emitInsertAfter(stepAtP, "idx", rP->qP);
+            }
+            else
+            {
+                iP = emitInsertAfter(stepAtP, "lac", rP->qP);
+                iP->nodeP = dP->sitesP[rP->last].insnP->nodeP;
+                iP = emitInsertAfter(iP, "add", constText(d));
+                iP->nodeP = dP->sitesP[rP->last].insnP->nodeP;
+                // An address's step is pointer arithmetic, which leaves the
+                // flag.
+                // A product's step past the last turn may overflow where no
+                // turn's product did, so it takes the clear, which the range
+                // facts drop where it cannot.
+                if( runIsAddress(dP, rP) )
+                {
+                    iP->flags |= INSN_ADDR;
+                }
+                else
+                {
+                    iP = emitInsertAfter(iP, "szo i spa sma", NULL);
+                    iP->nodeP = dP->sitesP[rP->last].insnP->nodeP;
+                }
+                iP = emitInsertAfter(iP, "dac", rP->qP);
+            }
+            iP->nodeP = dP->sitesP[rP->last].insnP->nodeP;
+            countsP[OPT_LOOP_STEPPED]++;
+        }
+        iP = dP->sitesP[rP->first].insnP;
+        emitSetInsn(iP, "lac", rP->qP);
+        for( s = rP->first + 1; s <= rP->last; s++ )
+        {
+            dP->sitesP[s].insnP->deleted = 1;
+        }
+    }
+    if( endKind == END_KEEP )
+    {
+        if( vP->acRestore >= 0 )
+        {
+            emitInsertAfter(preP, "lac", dP->locsP[vP->acRestore].nameP);
+        }
+        return;
+    }
+    // The test, its skip rewritten, the rest of it deleted.
+    for( s = vP->testFirst; s < vP->testSkip; s++ )
+    {
+        dP->sitesP[s].insnP->deleted = 1;
+    }
+    skipP = dP->sitesP[vP->testSkip].insnP;
+    if( endKind == END_GUARD )
+    {
+        ivGuardApply(vP, preP, skipP, countsP);
+        return;
+    }
+    if( endKind == END_PTR )
+    {
+        ivPtrApply(vP, codeP, vP->preAfterP, skipP, &vP->runs[sasRun], countsP);
+        return;
+    }
+    // A known count of at least one turn needs no test on the way in.
+    // Where the preheader ends in a jmp to the head, it enters the body at
+    // its top, a word and a test less, but not where -O may unroll the
+    // loop, whose copies are entered by that jmp to the head.
+    enter = ( gLoopsEnter && vP->preJmpP && !((gGenOpt == OPT_SPEED) && gLoopsUnroll) );
+    if( endKind == END_ISP )
+    {
+        cntP = genNewTemp();
+        optNoteTemp(cntP);
+        // The count is -(turns), or a turn early where the way in passes
+        // the isp; the control drops a turn.
+        preP = insertConst(preP, -(vP->trips + ( enter?0:1 ) - ( gLoopsIspNoGuard?1:0 )));
+        preP = emitInsertAfter(preP, "dac", cntP);
+        emitSetInsn(skipP, "isp", cntP);
+        countsP[OPT_LOOP_END_ISP]++;
+    }
+    else
+    {
+        rP = &vP->runs[sasRun];
+        emitSetInsn(skipP, "sas", addressText(rP->symP, rP->symCoef, rP->konst + (rP->coef * vP->wLast)));
+        iP = emitInsertAfter(prevEntry(codeP, skipP), "lac", rP->qP);
+        iP->nodeP = skipP->nodeP;
+        countsP[OPT_LOOP_END_SAS]++;
+    }
+    skipP->isSkip = 1;
+    if( enter )
+    {
+        emitSetInsn(vP->preJmpP, "jmp", vP->bodyLabelP);
+        if( labelFollows(vP->preJmpP, vP->bodyLabelP) )
+        {
+            vP->preJmpP->deleted = 1;
+        }
+        countsP[OPT_LOOP_ENTERED]++;
+    }
+    for( s = vP->stepFirst; s <= vP->stepLast; s++ )
+    {
+        dP->sitesP[s].insnP->deleted = 1;
+    }
+    if( vP->lastNeeded && !gLoopsIvNoLast )
+    {
+        iP = insertConst(vP->exitAfterP, vP->wLast);
+        emitInsertAfter(iP, "dac", vP->wP);
+    }
+}
+
+// The loops of a known count in the function the induction variables are
+// rewriting, for the default's trade, each by the labels its head may carry
+// (the test's as the loop stands and the body's top, where the way in
+// enters once ivApply makes the count one) and its turns.
+// gTripsN is -1 until ivTripsFill has run for the function.
+typedef struct IvTrip
+{
+    const char *headP;
+    const char *bodyP;
+    long trips;
+} IvTrip;
+
+static IvTrip gTrips[IV_TRIPS];
+static int gTripsN = -1;
+
+static int unrollTrips(DfFunc *dP, int k, Insn *codeP, long *tripsP, int *skipP);
+static const char *bareArg(const char *argP);
+
+// Nonzero when block bP carries the label among the labels before its
+// first instruction.
+static int blockHasLabel(const Block *bP, const char *labelP)
+{
+    Insn *iP;
+
+    for( iP = bP->firstP; iP; iP = iP->nextP )
+    {
+        if( iP->labelP && (strcmp(iP->labelP, labelP) == 0) )
+        {
+            return 1;
+        }
+        if( (iP->opP && !iP->deleted) || (iP == bP->lastP) )
+        {
+            break;
+        }
+    }
+    return 0;
+}
+
+// Fill gTrips with the function's loops whose turns are known, as unrolling
+// finds them, a counter's test or one the induction variables already made
+// an isp count or a sas.
+static void ivTripsFill(DfFunc *dP, Insn *codeP)
+{
+    const DfLoop *lP;
+    const Insn *jP;
+    long trips;
+    int skip;
+    int k;
+
+    gTripsN = 0;
+    for( k = 0; (k < dP->loopsP->count) && (gTripsN < IV_TRIPS); k++ )
+    {
+        lP = &dP->loopsP->loopsP[k];
+        if( loopUntouchable(dP, lP) || !unrollTrips(dP, k, codeP, &trips, &skip) || (trips < 1) || ((skip + 1) >= dP->siteCount) )
+        {
+            continue;
+        }
+        jP = dP->sitesP[skip + 1].insnP;
+        gTrips[gTripsN].headP = blockLabel(dP->flowP->blocksPP[lP->head]);
+        gTrips[gTripsN].bodyP = ( (jP->opP && (strcmp(jP->opP, "jmp") == 0) && jP->argP)?bareArg(jP->argP):NULL );
+        gTrips[gTripsN].trips = trips;
+        gTripsN++;
+    }
+}
+
+// A loop's weight in the trade's time, its turns where gTrips has them,
+// else IV_WEIGHT.
+static long ivTripWeight(const Block *headP)
+{
+    int i;
+
+    for( i = 0; i < gTripsN; i++ )
+    {
+        if( (gTrips[i].headP && blockHasLabel(headP, gTrips[i].headP)) || (gTrips[i].bodyP && blockHasLabel(headP, gTrips[i].bodyP)) )
+        {
+            return gTrips[i].trips;
+        }
+    }
+    return IV_WEIGHT;
+}
+
+// The function's words and its time, each instruction's weighted by
+// IV_WEIGHT for each loop holding it, counting every word of code and data
+// and each pool literal and temporary once; with tradeP, the trade's time.
+static void ivMeasure(const char *nameP, int fn, Insn *codeP, long *wordsP, long *timeP, long *tradeP)
+{
+    const Flow *flowP;
+    DfFunc *dP;
+    const char **namesPP;
+    const char *argP;
+    char prefix[32];
+    size_t prefixLen;
+    Insn *iP;
+    long words;
+    long time;
+    long weight;
+    long trade;
+    long tradeWeight;
+    int names;
+    int cap;
+    int depth;
+    int inner;
+    int t;
+    int b;
+    int s;
+    int i;
+    int k;
+
+    flowP = irBuildFlow(nameP, fn, codeP);
+    dP = dfBuild(flowP);
+    dfLoopsTake(dP);
+    time = 0;
+    trade = 0;
+    for( b = 0; b < flowP->count; b++ )
+    {
+        inner = ( dP->loopsP?dP->loopsP->innermostP[b]:-1 );
+        depth = ( (inner >= 0)?dP->loopsP->loopsP[inner].depth:0 );
+        weight = 1;
+        for( i = 0; (i < depth) && (i < IV_DEPTH_MAX); i++ )
+        {
+            weight *= IV_WEIGHT;
+        }
+        // The trade's time weighs each loop by its turns where they are
+        // known (ivTripWeight).
+        // The product held to TRADE_WEIGHT_MAX, so the sum stays inside a
+        // long.
+        tradeWeight = 1;
+        for( i = 0, k = inner; tradeP && (k >= 0) && (i < IV_DEPTH_MAX); i++, k = dP->loopsP->loopsP[k].parent )
+        {
+            tradeWeight *= ivTripWeight(flowP->blocksPP[dP->loopsP->loopsP[k].head]);
+            if( tradeWeight > TRADE_WEIGHT_MAX )
+            {
+                tradeWeight = TRADE_WEIGHT_MAX;
+            }
+        }
+        for( s = dP->blockSiteP[b]; s < dP->blockSiteP[b + 1]; s++ )
+        {
+            t = emitTime(dP->sitesP[s].insnP);
+            time += ( (t < 0)?10:t ) * weight;
+            trade += ( (t < 0)?10:t ) * tradeWeight;
+        }
+    }
+    dfFree(dP);
+    if( tradeP )
+    {
+        *tradeP = trade;
+    }
+    snprintf(prefix, sizeof(prefix), "F%dt", fn);
+    prefixLen = strlen(prefix);
+    cap = 64;
+    names = 0;
+    namesPP = malloc((size_t)cap * sizeof(const char *));
+    if( !namesPP )
+    {
+        diagFatal("out of memory");
+    }
+    words = 0;
+    for( iP = codeP; iP; iP = iP->nextP )
+    {
+        if( iP->deleted || iP->commentP || !iP->opP )
+        {
+            continue;
+        }
+        if( iP->raw )
+        {
+            words += ( (iP->raw == 1)?1:0 );
+            continue;
+        }
+        words += ( (iP->infoP && (iP->opP[0] != '\0'))?iP->infoP->words:1 );
+        argP = iP->argP;
+        if( !argP )
+        {
+            continue;
+        }
+        if( (argP[0] == 'i') && (argP[1] == ' ') )
+        {
+            argP += 2;
+        }
+        if( (argP[0] != '[') && !((strncmp(argP, prefix, prefixLen) == 0) && (argP[prefixLen] >= '0') && (argP[prefixLen] <= '9')) )
+        {
+            continue;
+        }
+        for( i = 0; i < names; i++ )
+        {
+            if( strcmp(namesPP[i], argP) == 0 )
+            {
+                break;
+            }
+        }
+        if( i < names )
+        {
+            continue;
+        }
+        if( names >= cap )
+        {
+            cap *= 2;
+            namesPP = realloc(namesPP, (size_t)cap * sizeof(const char *));
+            if( !namesPP )
+            {
+                diagFatal("out of memory");
+            }
+        }
+        namesPP[names++] = argP;
+    }
+    free(namesPP);
+    *wordsP = words + names;
+    *timeP = time;
+}
+
+// Nonzero when a rewrite measuring words and time may replace code that
+// measured baseWords and baseTime, at the default no worse in either, under
+// -O faster, under -Os smaller.
+static int ivTaken(long words, long time, long baseWords, long baseTime)
+{
+    if( (words <= baseWords) && (time <= baseTime) && ((words < baseWords) || (time < baseTime)) )
+    {
+        return 1;
+    }
+    if( gGenOpt == OPT_SPEED )
+    {
+        return ( (time < baseTime) || ((time == baseTime) && (words < baseWords)) );
+    }
+    if( gGenOpt == OPT_SPACE )
+    {
+        return ( (words < baseWords) || ((words == baseWords) && (time < baseTime)) );
+    }
+    return 0;
+}
+
+// Nonzero when the default's trade takes a rewrite ivTaken does not, at
+// most IV_TRADE_WORDS words more than baseWords and the trade's time
+// (ivMeasure's tradeP) cut by at least IV_TRADE_PERCENT percent.
+static int ivTrade(long words, long trade, long baseWords, long baseTrade)
+{
+    if( (gGenOpt != OPT_DEFAULT) || !gLoopsTrade || (gTripsN < 0) )
+    {
+        return 0;
+    }
+    return ( (words <= (baseWords + IV_TRADE_WORDS)) && (((long long)trade * 100) <= ((long long)baseTrade * (100 - IV_TRADE_PERCENT))) );
+}
+
+// Nonzero when the first measure is better than the second at the level.
+static int ivBetter(long words, long time, long otherWords, long otherTime)
+{
+    if( gGenOpt == OPT_SPACE )
+    {
+        return ( (words < otherWords) || ((words == otherWords) && (time < otherTime)) );
+    }
+    return ( (time < otherTime) || ((time == otherTime) && (words < otherWords)) );
+}
+
+// Find the counter w of loop k, its step, its start, the preheader's place
+// for new code, the runs and the end test.
+// Returns zero when w is no counter.
+static int ivFind(Iv *vP, DfFunc *dP, int k, int w, Insn *codeP)
+{
+    const DfLoop *lP;
+    const DfLoc *wlP;
+    DfRangeState *stP;
+
+    memset(vP, 0, sizeof(Iv));
+    vP->dP = dP;
+    lP = &dP->loopsP->loopsP[k];
+    vP->lP = lP;
+    vP->loop = k;
+    vP->w = w;
+    wlP = &dP->locsP[w];
+    if( !ownWord(dP, w) || wlP->escaped || wlP->isVolatile || wlP->shared || (lP->pre < 0) )
+    {
+        return 0;
+    }
+    vP->wP = wlP->nameP;
+    vP->stepLoc = -1;
+    vP->ptrBound = -1;
+    if( !ivStep(vP) )
+    {
+        return 0;
+    }
+    vP->preAfterP = preheaderPlace(dP, lP, codeP);
+    if( !vP->preAfterP )
+    {
+        return 0;
+    }
+    stP = rangesAtEnd(dP, lP->pre);
+    if( !stP )
+    {
+        return 0;
+    }
+    if( (stP->rP[w].lo == stP->rP[w].hi) && !stP->rP[w].mz )
+    {
+        vP->startKnown = 1;
+        vP->w0 = stP->rP[w].lo;
+    }
+    vP->w0Lo = stP->rP[w].lo;
+    vP->w0Hi = stP->rP[w].hi;
+    vP->w0Mz = stP->rP[w].mz;
+    if( vP->stepLoc >= 0 )
+    {
+        vP->dLo = stP->rP[vP->stepLoc].lo;
+        vP->dHi = stP->rP[vP->stepLoc].hi;
+        vP->dMz = stP->rP[vP->stepLoc].mz;
+    }
+    vP->acRestore = acRestoreAt(dP, stP, lP->pre);
+    vP->ioLive = setHas(dP->liveP->outPP[lP->pre], DFL_IO);
+    dfRangesLeave(stP);
+    ivTest(vP);
+    ivRuns(vP);
+    vP->removable = ( vP->testOk && ivRemovable(vP) );
+    return 1;
+}
+
+// Nonzero when the function being compiled returns nothing.
+static int returnsVoid(void)
+{
+    FuncInfo *fnP;
+    Type *typeP;
+
+    fnP = genCurrent();
+    if( !fnP || !fnP->defP || !(typeP = fnP->defP->typeP) || !typeP->baseP )
+    {
+        return 0;
+    }
+    return typeIsVoid(typeP->baseP);
+}
+
+// One trial, the rewrite applied and tidied, measured, and taken back.
+static void ivTrial(Iv *vP, const char *nameP, int fn, Insn *codeP, int useRuns, int endKind, int sasRun, long *countsP, long *wordsP, long *timeP, long *tradeP)
+{
+    OptSnap *snapP;
+
+    snapP = optSnapTake(codeP);
+    ivApply(vP, codeP, useRuns, endKind, sasRun, countsP);
+    optRounds(nameP, fn, codeP);
+    ivMeasure(nameP, fn, codeP, wordsP, timeP, tradeP);
+    optSnapRestore(snapP);
+    optSnapFree(snapP);
+}
+
+// The induction variables' pass, the first loop counter, innermost loops
+// first, whose rewrite the level takes rewritten and tidied.
+// Returns nonzero when one was.
+int loopsInduction(const char *nameP, int fn, Insn *codeP, long *countsP)
+{
+    const Flow *flowP;
+    DfFunc *dP;
+    const DfLoop *lP;
+    const char *labelP;
+    Iv iv;
+    char key[256];
+    int *orderP;
+    long baseWords;
+    long baseTime;
+    long baseTrade;
+    long words;
+    long time;
+    long trade;
+    long bestWords;
+    long bestTime;
+    long bestTrade;
+    long *tradeP;
+    int bestKind;
+    int bestRuns;
+    int bestSas;
+    int bestKeep;
+    int bestTraded;
+    int useRuns;
+    int kind;
+    int taken;
+    int traded;
+    int count;
+    int done;
+    int i;
+    int j;
+    int k;
+    int w;
+    int r;
+    int o;
+
+    gTripsN = -1;
+    flowP = irBuildFlow(nameP, fn, codeP);
+    dP = dfBuild(flowP);
+    // No caller reads IO after a function whose result is in AC alone, nor
+    // AC after one that returns nothing, so what a rewrite leaves there at
+    // the exit is no result.
+    if( genResultInAc() )
+    {
+        dP->exitLiveP[DFL_IO / DF_WORD_BITS] &= ~( (DfWord)1 << (DFL_IO % DF_WORD_BITS) );
+    }
+    if( returnsVoid() )
+    {
+        dP->exitLiveP[DFL_AC / DF_WORD_BITS] &= ~( (DfWord)1 << (DFL_AC % DF_WORD_BITS) );
+    }
+    dfLiveness(dP);
+    dfLoopsTake(dP);
+    dfRanges(dP);
+    if( !dP->rangesP || !dP->loopsP || (dP->loopsP->count == 0) )
+    {
+        dfFree(dP);
+        return 0;
+    }
+    count = dP->loopsP->count;
+    orderP = malloc((size_t)count * sizeof(int));
+    if( !orderP )
+    {
+        diagFatal("out of memory");
+    }
+    // The deepest loops first, each depth in the code's order.
+    for( i = 0; i < count; i++ )
+    {
+        orderP[i] = i;
+    }
+    for( i = 1; i < count; i++ )
+    {
+        k = orderP[i];
+        for( j = i; (j > 0) && (dP->loopsP->loopsP[orderP[j - 1]].depth < dP->loopsP->loopsP[k].depth); j-- )
+        {
+            orderP[j] = orderP[j - 1];
+        }
+        orderP[j] = k;
+    }
+    ivMeasure(nameP, fn, codeP, &baseWords, &baseTime, NULL);
+    // The trade's time is measured from the first trial the trade might
+    // take on, the known counts found then, once a call.
+    tradeP = NULL;
+    baseTrade = 0;
+    done = 0;
+    for( i = 0; (i < count) && !done; i++ )
+    {
+        k = orderP[i];
+        lP = &dP->loopsP->loopsP[k];
+        if( loopUntouchable(dP, lP) )
+        {
+            continue;
+        }
+        labelP = blockLabel(flowP->blocksPP[lP->head]);
+        for( w = DFL_WORDS; (w < dP->locCount) && !done; w++ )
+        {
+            snprintf(key, sizeof(key), "%s:%d:%s", ( labelP?labelP:"-" ), lP->head, dP->locsP[w].nameP);
+            if( rejected(key, 0) || !ivFind(&iv, dP, k, w, codeP) )
+            {
+                continue;
+            }
+            bestKind = -1;
+            bestRuns = 0;
+            bestSas = -1;
+            bestKeep = 0;
+            bestTraded = 0;
+            bestWords = 0;
+            bestTime = 0;
+            bestTrade = 0;
+            for( o = 0; o < (3 + iv.runCount); o++ )
+            {
+                // o is 0 for the runs alone, 1 for an isp count, or a
+                // variable bound's guarded count, 2 + runCount for a guarded
+                // count with no run stepped, and otherwise sas on run o - 2,
+                // or for a step by a word the end test on run o - 2's
+                // address.
+                useRuns = 1;
+                r = o - 2;
+                iv.keepStep = 0;
+                if( o == 0 )
+                {
+                    if( (iv.runCount == 0) || (iv.acRestore == -2) )
+                    {
+                        continue;
+                    }
+                    kind = END_KEEP;
+                }
+                else if( iv.stepLoc >= 0 )
+                {
+                    // A step by a word, its end test on run r's address.
+                    if( (o < 2) || (r >= iv.runCount) || !iv.removable || !ivPtrFits(&iv, &iv.runs[r]) )
+                    {
+                        continue;
+                    }
+                    kind = END_PTR;
+                }
+                else if( iv.bound >= 0 )
+                {
+                    // A counter read elsewhere stays, stepped, and only its
+                    // test goes.
+                    if( !iv.testOk || ((o >= 2) && ((o != (2 + iv.runCount)) || (iv.runCount == 0))) )
+                    {
+                        continue;
+                    }
+                    kind = END_GUARD;
+                    useRuns = ( o == 1 );
+                    iv.keepStep = ( !iv.removable || !useRuns );
+                }
+                else if( !iv.removable || (o == (2 + iv.runCount)) )
+                {
+                    continue;
+                }
+                else if( o == 1 )
+                {
+                    kind = END_ISP;
+                }
+                else if( (iv.runs[r].same >= 0) || !iv.runs[r].sym )
+                {
+                    continue;
+                }
+                else
+                {
+                    kind = END_SAS;
+                }
+                ivTrial(&iv, nameP, fn, codeP, useRuns, kind, r, countsP, &words, &time, tradeP);
+                taken = ivTaken(words, time, baseWords, baseTime);
+                // The first trial the trade might take finds the known
+                // counts and the trade's times, and is tried again.
+                if( !taken && !tradeP && (gGenOpt == OPT_DEFAULT) && gLoopsTrade && (words <= (baseWords + IV_TRADE_WORDS)) )
+                {
+                    ivTripsFill(dP, codeP);
+                    ivMeasure(nameP, fn, codeP, &baseWords, &baseTime, &baseTrade);
+                    tradeP = &trade;
+                    ivTrial(&iv, nameP, fn, codeP, useRuns, kind, r, countsP, &words, &time, tradeP);
+                }
+                traded = ( !taken && tradeP && ivTrade(words, trade, baseWords, baseTrade) );
+                // A rewrite no worse in either goes before any trade; trades
+                // are ranked by the trade's time.
+                if( !(taken || traded) )
+                {
+                    continue;
+                }
+                if( (bestKind < 0) || (taken && bestTraded) || (taken && ivBetter(words, time, bestWords, bestTime)) || (traded && bestTraded && ivBetter(words, trade, bestWords, bestTrade)) )
+                {
+                    bestKind = kind;
+                    bestRuns = useRuns;
+                    bestSas = r;
+                    bestKeep = iv.keepStep;
+                    bestTraded = traded;
+                    bestWords = words;
+                    bestTime = time;
+                    bestTrade = ( tradeP?trade:0 );
+                }
+            }
+            if( bestKind < 0 )
+            {
+                rejected(key, 1);
+                continue;
+            }
+            iv.keepStep = bestKeep;
+            ivApply(&iv, codeP, bestRuns, bestKind, bestSas, countsP);
+            if( bestTraded )
+            {
+                countsP[OPT_LOOP_TRADE]++;
+            }
+            if( ((bestKind == END_ISP) || (bestKind == END_SAS)) && (gCountedN < IV_REJECTS) )
+            {
+                gCounted[gCountedN].skipP = dP->sitesP[iv.testSkip].insnP;
+                gCounted[gCountedN].trips = iv.trips;
+                gCountedN++;
+            }
+            optRounds(nameP, fn, codeP);
+            done = 1;
+        }
+    }
+    free(orderP);
+    dfFree(dP);
+    return done;
+}
+
+// Invariant code.
+
+#define INV_GROUPS 16
+#define INV_CHAIN 32
+#define INV_LABELS 16
+
+int gLoopsInvariant = 1;
+int gLoopsInvariantNoKill = 0;
+int gLoopsInvLoad = 1;
+int gLoopsInvLoadOverStore = 0;
+int gLoopsInvLoadNamedStore = 0;
+
+// One hoist, runs of one expression in a loop computed once in its
+// preheader into a temporary, each run made a load of it.
+typedef struct Inv
+{
+    int loop;                   // the loop the runs leave
+    Insn *preAfterP;            // the preheader's new code goes after this
+    int acRestore;              // AC's word, reloaded after; -1 not live,
+                                // -3 the constant acValue
+    long acValue;
+    int clearOv;                // the run may set the overflow flag, which
+                                // is read after the preheader, so szo / nop
+                                // after it clears the flag
+    int viaPointer;             // the run loads through a pointer
+    int runCount;
+    int runsP[IV_RUNS];         // the runs, by index; the first is copied
+    int loadLoc;                // a load through this word, not a run, is
+                                // hoisted; -1 a run's hoist
+    int siteCount;
+    int sitesP[IV_RUNS];        // the load's sites, each made to read the
+                                // temporary
+} Inv;
+
+// Nonzero when location l is one of the function's temporaries.
+static int ownTempLoc(const DfFunc *dP, int l)
+{
+    return ( (l >= DFL_WORDS) && (dP->locsP[l].cls == DFC_OWN) && (dP->locsP[l].part == 't') );
+}
+
+// Nonzero for a register or a temporary, what a run writes for itself.
+static int scratchLoc(const DfFunc *dP, int l)
+{
+    return ( (l == DFL_AC) || (l == DFL_IO) || (l == DFL_OV) || ownTempLoc(dP, l) );
+}
+
+// The operand's word or label as written, "i " left off.
+static const char *bareArg(const char *argP)
+{
+    if( argP && (argP[0] == 'i') && (argP[1] == ' ') )
+    {
+        return argP + 2;
+    }
+    return argP;
+}
+
+// Nonzero when the run's code may be copied whole, one block, as the common
+// subexpressions take it, or several (a conversion's sma / jmp), with
+// nothing in it a run may not hold.
+static int invCopyable(const DfFunc *dP, const OptRun *rP, const Insn *codeP, int *readsOwnP)
+{
+    const char *labelsPP[INV_LABELS];
+    const Insn *iP;
+    const Insn *endP;
+    const DfSite *sP;
+    const char *argP;
+    DfWord *writtenP;
+    int labels;
+    int prefix;
+    int inside;
+    int ok;
+    int s;
+    int l;
+    int i;
+
+    *readsOwnP = rP->readsOwn;
+    if( rP->first < 0 )
+    {
+        return 0;
+    }
+    if( rP->ok )
+    {
+        return 1;
+    }
+    writtenP = calloc((size_t)dP->words, sizeof(DfWord));
+    if( !writtenP )
+    {
+        diagFatal("out of memory");
+    }
+    // The run's labels must be its own (each named by its jumps alone, each
+    // of its jumps a jmp to one of them), no skip its last word and its
+    // first passed over by no skip.
+    // *readsOwnP is set when it reads AC, IO or a temporary before writing
+    // it, a write after its first skip, jump or label taken as made on one
+    // way only.
+    *readsOwnP = 0;
+    endP = rP->genP->lastP;
+    labels = 0;
+    prefix = 1;
+    ok = 1;
+    s = rP->first;
+    for( iP = rP->genP->beforeP->nextP; iP && ok; iP = iP->nextP )
+    {
+        if( !iP->deleted && !iP->commentP && !iP->opP )
+        {
+            if( labels >= INV_LABELS )
+            {
+                ok = 0;
+            }
+            else
+            {
+                labelsPP[labels++] = iP->labelP;
+            }
+            prefix = 0;
+        }
+        else if( !iP->deleted && !iP->commentP )
+        {
+            sP = &dP->sitesP[s];
+            if( (s > rP->last) || (sP->insnP != iP) || iP->raw || !iP->infoP || (iP->opP[0] == '\0') || (iP->flags & (INSN_KEEP | INSN_TAIL)) || (iP->infoP->flags & (OPF_CALL | OPF_IOT)) || ((iP->infoP->reads | iP->infoP->writes) & LOC_ALL) || (iP->infoP->words != 1) || (emitTime(iP) < 0) || (iP->operandP && (iP->operandP->kind == OPND_OPAQUE)) || ((s == rP->first) && iP->afterSkip) )
+            {
+                ok = 0;
+                break;
+            }
+            for( l = 0; l < dP->locCount; l++ )
+            {
+                if( (l != DFL_OV) && scratchLoc(dP, l) && setHas(sP->readsP, l) && !setHas(writtenP, l) )
+                {
+                    *readsOwnP = 1;
+                }
+                if( setHas(sP->mayP, l) && !scratchLoc(dP, l) )
+                {
+                    ok = 0;
+                }
+            }
+            if( prefix )
+            {
+                for( l = 0; l < dP->words; l++ )
+                {
+                    writtenP[l] |= sP->mustP[l];
+                }
+            }
+            if( iP->infoP->flags & OPF_JUMP )
+            {
+                if( (strcmp(iP->infoP->nameP, "jmp") != 0) || !iP->operandP || (iP->operandP->kind != OPND_LABEL) || iP->operandP->indirect )
+                {
+                    ok = 0;
+                }
+                prefix = 0;
+            }
+            if( iP->isSkip || (iP->infoP->flags & OPF_SKIP) )
+            {
+                if( iP == endP )
+                {
+                    ok = 0;
+                }
+                prefix = 0;
+            }
+            s++;
+        }
+        if( iP == endP )
+        {
+            break;
+        }
+    }
+    free(writtenP);
+    if( !ok || (s != (rP->last + 1)) || ((rP->last - rP->first) < 1) )
+    {
+        return 0;
+    }
+    // Each jump inside to a label inside, and each label inside named from
+    // inside alone.
+    inside = 0;
+    for( iP = codeP; iP; iP = iP->nextP )
+    {
+        if( iP == rP->genP->beforeP->nextP )
+        {
+            inside = 1;
+        }
+        if( !iP->deleted && iP->opP && iP->argP )
+        {
+            argP = bareArg(iP->argP);
+            for( i = 0; (i < labels) && (strcmp(argP, labelsPP[i]) != 0); i++ )
+            {
+            }
+            // A jump inside to a label outside, or a word outside naming a
+            // label inside.
+            if( inside && (i == labels) && iP->operandP && (iP->operandP->kind == OPND_LABEL) )
+            {
+                return 0;
+            }
+            if( !inside && (i < labels) )
+            {
+                return 0;
+            }
+        }
+        if( !iP->deleted && iP->targetCount && !inside )
+        {
+            for( l = 0; l < iP->targetCount; l++ )
+            {
+                for( i = 0; i < labels; i++ )
+                {
+                    if( strcmp(iP->targetsPP[l], labelsPP[i]) == 0 )
+                    {
+                        return 0;
+                    }
+                }
+            }
+        }
+        if( iP == endP )
+        {
+            inside = 0;
+        }
+    }
+    return 1;
+}
+
+// Nonzero when every block the run's sites are in is one of the loop's.
+static int runInLoop(const DfFunc *dP, const DfLoop *lP, const OptRun *rP)
+{
+    int s;
+
+    for( s = rP->first; s <= rP->last; s++ )
+    {
+        if( !inLoop(lP, dP->sitesP[s].blockP->id) )
+        {
+            return 0;
+        }
+    }
+    return 1;
+}
+
+// Nonzero for an instruction that reads or writes memory through its
+// operand's word, not the word itself (jmp i W reads W).
+static int throughPointer(const Insn *iP)
+{
+    return ( !iP->raw && iP->infoP && iP->operandP && iP->operandP->indirect && !(iP->infoP->flags & OPF_INDIRECT) && (iP->infoP->reads & LOC_MEM) );
+}
+
+// Nonzero when site s may write location l, the controls aside.
+static int invKills(const DfFunc *dP, int s, int l, int viaPointer)
+{
+    const Insn *iP;
+    int plain;
+
+    if( !setHas(dP->sitesP[s].mayP, l) )
+    {
+        return 0;
+    }
+    iP = dP->sitesP[s].insnP;
+    plain = ( !iP->raw && iP->infoP && (iP->infoP->writes & LOC_MEM) && iP->operandP && !(iP->infoP->flags & OPF_CALL) );
+    // Under the control a plain store kills nothing; for a word the run
+    // reads only through a pointer (viaPointer), under its controls a store
+    // through a pointer, or a plain store, kills nothing.
+    if( gLoopsInvariantNoKill && iP->infoP && (strcmp(iP->infoP->nameP, "dac") == 0) && iP->operandP && !iP->operandP->indirect )
+    {
+        return 0;
+    }
+    if( viaPointer && plain && iP->operandP->indirect && gLoopsInvLoadOverStore )
+    {
+        return 0;
+    }
+    if( viaPointer && plain && !iP->operandP->indirect && gLoopsInvLoadNamedStore )
+    {
+        return 0;
+    }
+    return 1;
+}
+
+// Nonzero when location l is one a pointer may reach (dataflow.c's alias
+// set), a word the function does not name, a static, a word at a number,
+// another function's frame word, or an escaped word of this function.
+static int aliasLoc(const DfFunc *dP, int l)
+{
+    const DfLoc *locP;
+
+    if( l == DFL_OTHER )
+    {
+        return 1;
+    }
+    if( l < DFL_WORDS )
+    {
+        return 0;
+    }
+    locP = &dP->locsP[l];
+    return ( (locP->cls == DFC_STATIC) || (locP->cls == DFC_ABS) || (locP->cls == DFC_FRAME) || ((locP->cls == DFC_OWN) && locP->escaped) );
+}
+
+// Nonzero when the load through a pointer at site s may be taken as
+// invariant code's, its tree node known and reading nothing volatile.
+static int loadNotVolatile(const DfFunc *dP, int s)
+{
+    const Insn *iP;
+
+    // gen.c's genHasVolatile takes a read through a pointer to volatile
+    // though check.c gives the value read its type unqualified.
+    // Such a load is KEEP as well, which the checks refuse first; this test
+    // is the second guard, and -fcontrol-volatile-ptr-unkept drops both.
+    iP = dP->sitesP[s].insnP;
+    return ( iP->nodeP && !genHasVolatile(iP->nodeP) );
+}
+
+// Nonzero when the run loads through a pointer and such a load may be taken
+// as invariant, the pass's switch on, no load through a pointer to volatile
+// (genHasVolatile), and no break or signal handler in the program.
+static int invLoadsThrough(const DfFunc *dP, const OptRun *rP)
+{
+    int found;
+    int s;
+
+    // A break or signal handler may change any word a pointer reaches.
+    if( !gLoopsInvLoad || gEmitSharedP || (rP->first < 0) )
+    {
+        return 0;
+    }
+    found = 0;
+    for( s = rP->first; s <= rP->last; s++ )
+    {
+        if( !dP->sitesP[s].insnP->deleted && throughPointer(dP->sitesP[s].insnP) )
+        {
+            if( !loadNotVolatile(dP, s) )
+            {
+                return 0;
+            }
+            found = 1;
+        }
+    }
+    return found;
+}
+
+// Nonzero when the run names location l itself, not only through a
+// pointer, as an operand's word (a pointer word included).
+static int runNames(const DfFunc *dP, const OptRun *rP, int l)
+{
+    int s;
+
+    for( s = rP->first; s <= rP->last; s++ )
+    {
+        if( !dP->sitesP[s].insnP->deleted && (dP->sitesP[s].memLoc == l) )
+        {
+            return 1;
+        }
+    }
+    return 0;
+}
+
+// Nonzero when nothing the run reads may change in the loop, no site of the
+// loop writing it and it being no word a fact may not name, nor, in a
+// program with a break handler, a word whose address is taken.
+static int invReadsFixed(const DfFunc *dP, const DfLoop *lP, const OptRun *rP)
+{
+    const DfLoc *locP;
+    int through;
+    int via;
+    int i;
+    int s;
+    int l;
+
+    through = invLoadsThrough(dP, rP);
+    for( l = DFL_OTHER; l < dP->locCount; l++ )
+    {
+        if( !setHas(rP->readsP, l) )
+        {
+            continue;
+        }
+        locP = &dP->locsP[l];
+        // A word the run reads only through a pointer, where invLoadsThrough
+        // allows it, need only be one no site of the loop may write.
+        // Nothing stores to it behind the loop's back, so its value at the
+        // preheader is its value on every turn.
+        via = ( through && aliasLoc(dP, l) && !runNames(dP, rP, l) );
+        if( via )
+        {
+            if( locP->isVolatile || locP->shared || locP->keepNamed )
+            {
+                return 0;
+            }
+        }
+        else if( (l == DFL_OTHER) || locP->noFact || locP->isVolatile || locP->shared || (gEmitSharedP && locP->escaped) )
+        {
+            return 0;
+        }
+        for( i = 0; i < lP->blockCount; i++ )
+        {
+            for( s = dP->blockSiteP[lP->blocksP[i]]; s < dP->blockSiteP[lP->blocksP[i] + 1]; s++ )
+            {
+                if( invKills(dP, s, l, via) )
+                {
+                    return 0;
+                }
+            }
+        }
+    }
+    return 1;
+}
+
+// Nonzero when the run, made a load of its value, changes nothing read
+// later, what it writes but AC and the overflow flag being dead after it.
+static int invLeavesNothing(const DfFunc *dP, const OptRun *rP, DfWord *liveP)
+{
+    int l;
+
+    dfLiveAfter(dP, rP->last, liveP);
+    for( l = 0; l < dP->locCount; l++ )
+    {
+        if( (l != DFL_AC) && (l != DFL_OV) && setHas(rP->writesP, l) && setHas(liveP, l) )
+        {
+            return 0;
+        }
+    }
+    return 1;
+}
+
+// Nonzero when the overflow flag is known clear after the run's last site,
+// so the run never sets it (no instruction of a run clears it), on any turn
+// and in the preheader alike, its operands' values being the same.
+static int invFlagClear(DfFunc *dP, const OptRun *rP)
+{
+    DfRangeState *stP;
+    int b;
+    int s;
+    int clear;
+
+    b = dP->sitesP[rP->last].blockP->id;
+    stP = dfRangesEnter(dP, dP->flowP->blocksPP[b]);
+    if( !stP )
+    {
+        return 0;
+    }
+    for( s = dP->blockSiteP[b]; s <= rP->last; s++ )
+    {
+        dfRangesStep(dP, stP, s);
+    }
+    clear = ( stP->rP[DFL_OV].hi == 0 );
+    dfRangesLeave(stP);
+    return clear;
+}
+
+// Nonzero when loop lP's preheader may take the run, a place for code, AC
+// given back if it is live there (a word it copies reloaded, or a constant
+// it holds, not a -0, loaded), and nothing else the run writes live there.
+static int invPreheaderOk(DfFunc *dP, const DfLoop *lP, const OptRun *rP, Insn *codeP, Insn **afterPP, int *acRestoreP, long *acValueP, int *clearOvP)
+{
+    DfRangeState *stP;
+    const DfWord *outP;
+    int l;
+
+    *clearOvP = 0;
+    *afterPP = preheaderPlace(dP, lP, codeP);
+    if( !*afterPP )
+    {
+        return 0;
+    }
+    stP = rangesAtEnd(dP, lP->pre);
+    if( !stP )
+    {
+        return 0;
+    }
+    *acRestoreP = acRestoreAt(dP, stP, lP->pre);
+    if( (*acRestoreP == -2) && (stP->rP[DFL_AC].lo == stP->rP[DFL_AC].hi) && !stP->rP[DFL_AC].mz )
+    {
+        *acRestoreP = -3;
+        *acValueP = stP->rP[DFL_AC].lo;
+    }
+    dfRangesLeave(stP);
+    if( *acRestoreP == -2 )
+    {
+        return 0;
+    }
+    outP = dP->liveP->outPP[lP->pre];
+    for( l = 0; l < dP->locCount; l++ )
+    {
+        if( (l == DFL_AC) || !setHas(rP->writesP, l) || !setHas(outP, l) )
+        {
+            continue;
+        }
+        // The overflow flag, live there and perhaps set by the run (a
+        // conversion's add of -0), is cleared after it (*clearOvP), since
+        // the loop's first test would otherwise read what the run left,
+        // where the code as written runs the test first.
+        if( l == DFL_OV )
+        {
+            *clearOvP = !invFlagClear(dP, rP);
+            continue;
+        }
+        return 0;
+    }
+    return 1;
+}
+
+// Nonzero for a site that only reads through its operand's word (lac i w,
+// add i w, sad i w and the like), a load a hoist may make a read of its
+// temporary, and is no volatile access (KEEP or to volatile), call or IOT.
+static int loadSite(const DfFunc *dP, int s)
+{
+    const Insn *iP;
+
+    iP = dP->sitesP[s].insnP;
+    return ( !iP->deleted && throughPointer(iP) && (iP->opP[0] != '\0') && (iP->infoP->role == ROLE_MEM) && !(iP->infoP->writes & LOC_MEM) && !(iP->infoP->flags & (OPF_CALL | OPF_IOT | OPF_JUMP)) && !(iP->flags & (INSN_KEEP | INSN_TAIL)) && (iP->infoP->words == 1) && (dP->sitesP[s].memLoc >= DFL_WORDS) && loadNotVolatile(dP, s) );
+}
+
+// Nonzero when some site of the loop may write a word a pointer may reach
+// (aliasP, the alias set), the controls' stores aside.
+static int aliasWritten(const DfFunc *dP, const DfLoop *lP, const DfWord *aliasP)
+{
+    const Insn *iP;
+    int plain;
+    int i;
+    int s;
+    int w;
+
+    for( i = 0; i < lP->blockCount; i++ )
+    {
+        for( s = dP->blockSiteP[lP->blocksP[i]]; s < dP->blockSiteP[lP->blocksP[i] + 1]; s++ )
+        {
+            iP = dP->sitesP[s].insnP;
+            plain = ( !iP->raw && iP->infoP && (iP->infoP->writes & LOC_MEM) && iP->operandP && !(iP->infoP->flags & OPF_CALL) );
+            if( plain && ((iP->operandP->indirect && gLoopsInvLoadOverStore) || (!iP->operandP->indirect && gLoopsInvLoadNamedStore)) )
+            {
+                continue;
+            }
+            for( w = 0; w < dP->words; w++ )
+            {
+                if( dP->sitesP[s].mayP[w] & aliasP[w] )
+                {
+                    return 1;
+                }
+            }
+        }
+    }
+    return 0;
+}
+
+// The alias set of dataflow.c, into aliasP; zero when it holds a word a
+// load through a pointer may not be taken to read as a fact (a volatile,
+// a word a break handler writes, a KEEP's), so no such load is hoisted.
+static int aliasSet(const DfFunc *dP, DfWord *aliasP)
+{
+    const DfLoc *locP;
+    int l;
+
+    memset(aliasP, 0, (size_t)dP->words * sizeof(DfWord));
+    for( l = DFL_OTHER; l < dP->locCount; l++ )
+    {
+        if( !aliasLoc(dP, l) )
+        {
+            continue;
+        }
+        locP = &dP->locsP[l];
+        if( locP->isVolatile || locP->shared || locP->keepNamed )
+        {
+            return 0;
+        }
+        aliasP[l / DF_WORD_BITS] |= ( (DfWord)1 << (l % DF_WORD_BITS) );
+    }
+    return 1;
+}
+
+// The hoist of the load at site s into *hP, or zero when it has none.
+// It is in the outermost loop holding the load in which no site may write
+// its pointer word or any word a pointer may reach.
+static int invLoadFind(DfFunc *dP, int s, Insn *codeP, const DfWord *aliasP, Inv *hP)
+{
+    const DfLoop *lP;
+    OptRun load;
+    DfWord *writesP;
+    Insn *afterP;
+    int chain[INV_CHAIN];
+    int acRestore;
+    long acValue;
+    int clearOv;
+    int depth;
+    int w;
+    int k;
+    int i;
+    int t;
+
+    w = dP->sitesP[s].memLoc;
+    if( dP->locsP[w].noFact || dP->locsP[w].isVolatile || dP->locsP[w].shared || dP->locsP[w].keepNamed )
+    {
+        return 0;
+    }
+    depth = 0;
+    for( k = dP->loopsP->innermostP[dP->sitesP[s].blockP->id]; (k >= 0) && (depth < INV_CHAIN); k = dP->loopsP->loopsP[k].parent )
+    {
+        lP = &dP->loopsP->loopsP[k];
+        if( loopUntouchable(dP, lP) || !loopInvariant(dP, lP, w) || aliasWritten(dP, lP, aliasP) )
+        {
+            break;
+        }
+        chain[depth++] = k;
+    }
+    // That loop's preheader takes lac i w / dac t (AC given back if live
+    // there), and every site of the loop loading through the same word
+    // reads t.
+    // The hoisted code writes AC alone.
+    writesP = calloc((size_t)dP->words, sizeof(DfWord));
+    if( !writesP )
+    {
+        diagFatal("out of memory");
+    }
+    writesP[DFL_AC / DF_WORD_BITS] |= ( (DfWord)1 << (DFL_AC % DF_WORD_BITS) );
+    memset(&load, 0, sizeof(load));
+    load.first = s;
+    load.last = s;
+    load.writesP = writesP;
+    afterP = NULL;
+    acRestore = -1;
+    acValue = 0;
+    clearOv = 0;
+    for( i = depth - 1; i >= 0; i-- )
+    {
+        if( invPreheaderOk(dP, &dP->loopsP->loopsP[chain[i]], &load, codeP, &afterP, &acRestore, &acValue, &clearOv) )
+        {
+            break;
+        }
+    }
+    free(writesP);
+    if( i < 0 )
+    {
+        return 0;
+    }
+    memset(hP, 0, sizeof(Inv));
+    hP->loop = chain[i];
+    hP->preAfterP = afterP;
+    hP->acRestore = acRestore;
+    hP->acValue = acValue;
+    hP->viaPointer = 1;
+    hP->loadLoc = w;
+    lP = &dP->loopsP->loopsP[hP->loop];
+    for( i = 0; (i < lP->blockCount) && (hP->siteCount < IV_RUNS); i++ )
+    {
+        for( t = dP->blockSiteP[lP->blocksP[i]]; (t < dP->blockSiteP[lP->blocksP[i] + 1]) && (hP->siteCount < IV_RUNS); t++ )
+        {
+            if( loadSite(dP, t) && (dP->sitesP[t].memLoc == w) )
+            {
+                hP->sitesP[hP->siteCount++] = t;
+            }
+        }
+    }
+    return ( hP->siteCount > 0 );
+}
+
+// Apply a load's hoist, lac i w / dac t in the preheader, AC reloaded if it
+// was live there, and each of the load's sites made to read t.
+static void invLoadApply(DfFunc *dP, const Inv *hP, long *countsP)
+{
+    const Insn *firstP;
+    const char *tP;
+    Insn *preP;
+    Insn *iP;
+    int i;
+
+    tP = genNewTemp();
+    optNoteTemp(tP);
+    firstP = dP->sitesP[hP->sitesP[0]].insnP;
+    preP = emitInsertAfter(hP->preAfterP, "lac", firstP->argP);
+    preP->nodeP = firstP->nodeP;
+    preP = emitInsertAfter(preP, "dac", tP);
+    preP->nodeP = firstP->nodeP;
+    if( hP->acRestore >= 0 )
+    {
+        emitInsertAfter(preP, "lac", dP->locsP[hP->acRestore].nameP);
+    }
+    else if( hP->acRestore == -3 )
+    {
+        insertConst(preP, hP->acValue);
+    }
+    for( i = 0; i < hP->siteCount; i++ )
+    {
+        iP = dP->sitesP[hP->sitesP[i]].insnP;
+        emitSetInsn(iP, iP->opP, tP);
+    }
+    countsP[OPT_LOOP_INVARIANT]++;
+    countsP[OPT_LOOP_INV_LOAD]++;
+}
+
+// Apply a hoist, the first run's code copied to the preheader with its
+// labels renamed and a store of a new temporary after, AC reloaded if live
+// there, and each run made a load of it, its other words and labels deleted.
+static void invApply(DfFunc *dP, const OptRun *runsP, const Inv *hP, long *countsP)
+{
+    const char *oldPP[INV_LABELS];
+    const char *newPP[INV_LABELS];
+    const OptRun *rP;
+    const char *tP;
+    const char *argP;
+    char text[64];
+    Insn *preP;
+    Insn *iP;
+    int labels;
+    int i;
+    int r;
+    int s;
+
+    if( hP->loadLoc >= 0 )
+    {
+        invLoadApply(dP, hP, countsP);
+        return;
+    }
+    tP = genNewTemp();
+    optNoteTemp(tP);
+    preP = hP->preAfterP;
+    rP = &runsP[hP->runsP[0]];
+    labels = 0;
+    for( iP = rP->genP->beforeP->nextP; iP; iP = iP->nextP )
+    {
+        if( !iP->deleted && !iP->commentP && !iP->opP && (labels < INV_LABELS) )
+        {
+            oldPP[labels] = iP->labelP;
+            newPP[labels] = genNewLabel();
+            labels++;
+        }
+        if( iP == rP->genP->lastP )
+        {
+            break;
+        }
+    }
+    for( iP = rP->genP->beforeP->nextP; iP; iP = iP->nextP )
+    {
+        if( !iP->deleted && !iP->commentP )
+        {
+            argP = iP->argP;
+            for( i = 0; i < labels; i++ )
+            {
+                if( !iP->opP && (strcmp(iP->labelP, oldPP[i]) == 0) )
+                {
+                    emitLabelAfter(preP, newPP[i]);
+                    preP = preP->nextP;
+                }
+                if( iP->opP && argP && (strcmp(bareArg(argP), oldPP[i]) == 0) )
+                {
+                    snprintf(text, sizeof(text), "%s%s", ( (argP != bareArg(argP))?"i ":"" ), newPP[i]);
+                    argP = treeStrdup(text);
+                }
+            }
+            if( iP->opP )
+            {
+                preP = emitInsertAfter(preP, iP->opP, argP);
+                preP->nodeP = iP->nodeP;
+                preP->isSkip = iP->isSkip;
+            }
+        }
+        if( iP == rP->genP->lastP )
+        {
+            break;
+        }
+    }
+    preP = emitInsertAfter(preP, "dac", tP);
+    preP->nodeP = dP->sitesP[rP->last].insnP->nodeP;
+    if( hP->clearOv )
+    {
+        preP = emitInsertAfter(preP, "szo", NULL);
+        preP->isSkip = 1;
+        preP = emitInsertAfter(preP, "nop", NULL);
+    }
+    if( hP->acRestore >= 0 )
+    {
+        emitInsertAfter(preP, "lac", dP->locsP[hP->acRestore].nameP);
+    }
+    else if( hP->acRestore == -3 )
+    {
+        insertConst(preP, hP->acValue);
+    }
+    for( r = 0; r < hP->runCount; r++ )
+    {
+        rP = &runsP[hP->runsP[r]];
+        emitSetInsn(dP->sitesP[rP->first].insnP, "lac", tP);
+        dP->sitesP[rP->first].insnP->isSkip = 0;
+        for( s = rP->first + 1; s <= rP->last; s++ )
+        {
+            dP->sitesP[s].insnP->deleted = 1;
+        }
+        for( iP = rP->genP->beforeP->nextP; iP; iP = iP->nextP )
+        {
+            if( !iP->commentP && !iP->opP )
+            {
+                iP->deleted = 1;
+            }
+            if( iP == rP->genP->lastP )
+            {
+                break;
+            }
+        }
+    }
+    countsP[OPT_LOOP_INVARIANT]++;
+    if( hP->viaPointer )
+    {
+        countsP[OPT_LOOP_INV_LOAD]++;
+    }
+}
+
+// The run's hoist into *hP, the outermost loop holding it that it may
+// leave, every loop between included, and the runs of the same expression
+// in that loop that may leave it too; zero when it has none.
+static int invFind(DfFunc *dP, const OptRun *runsP, const int *usableP, int count, int r, Insn *codeP, DfWord *liveP, Inv *hP)
+{
+    const DfLoop *lP;
+    const OptRun *rP;
+    const OptRun *oP;
+    Insn *afterP;
+    int chain[INV_CHAIN];
+    int acRestore;
+    long acValue;
+    int clearOv;
+    int depth;
+    int k;
+    int b;
+    int i;
+    int o;
+
+    rP = &runsP[r];
+    if( !usableP[r] || !invLeavesNothing(dP, rP, liveP) )
+    {
+        return 0;
+    }
+    b = dP->sitesP[rP->first].blockP->id;
+    depth = 0;
+    for( k = dP->loopsP->innermostP[b]; (k >= 0) && (depth < INV_CHAIN); k = dP->loopsP->loopsP[k].parent )
+    {
+        lP = &dP->loopsP->loopsP[k];
+        if( loopUntouchable(dP, lP) || !runInLoop(dP, lP, rP) || !invReadsFixed(dP, lP, rP) )
+        {
+            break;
+        }
+        chain[depth++] = k;
+    }
+    // The outermost loop whose preheader takes it.
+    afterP = NULL;
+    acRestore = -1;
+    acValue = 0;
+    clearOv = 0;
+    for( i = depth - 1; i >= 0; i-- )
+    {
+        if( invPreheaderOk(dP, &dP->loopsP->loopsP[chain[i]], rP, codeP, &afterP, &acRestore, &acValue, &clearOv) )
+        {
+            break;
+        }
+    }
+    if( i < 0 )
+    {
+        return 0;
+    }
+    memset(hP, 0, sizeof(Inv));
+    hP->loadLoc = -1;
+    hP->loop = chain[i];
+    hP->preAfterP = afterP;
+    hP->acRestore = acRestore;
+    hP->acValue = acValue;
+    hP->clearOv = clearOv;
+    hP->viaPointer = invLoadsThrough(dP, rP);
+    lP = &dP->loopsP->loopsP[hP->loop];
+    hP->runsP[hP->runCount++] = r;
+    for( o = 0; (o < count) && (hP->runCount < IV_RUNS); o++ )
+    {
+        oP = &runsP[o];
+        if( (o == r) || !usableP[o] || !runInLoop(dP, lP, oP) )
+        {
+            continue;
+        }
+        if( !optSameRun(rP->genP, oP->genP) || !invReadsFixed(dP, lP, oP) || !invLeavesNothing(dP, oP, liveP) )
+        {
+            continue;
+        }
+        // Not a run overlapping another of the hoist's.
+        for( i = 0; i < hP->runCount; i++ )
+        {
+            if( (oP->first <= runsP[hP->runsP[i]].last) && (oP->last >= runsP[hP->runsP[i]].first) )
+            {
+                break;
+            }
+        }
+        if( i == hP->runCount )
+        {
+            hP->runsP[hP->runCount++] = o;
+        }
+    }
+    return 1;
+}
+
+// The invariant code's pass, each hoist of the runs in loops that no turn
+// changes, largest first, tried as the induction variables' rewrites are,
+// and the best the level takes applied and tidied; nonzero when one was.
+int loopsInvariant(const char *nameP, int fn, Insn *codeP, long *countsP)
+{
+    const Flow *flowP;
+    DfFunc *dP;
+    OptRun *runsP;
+    OptSnap *snapP;
+    DfWord *liveP;
+    Inv hoist;
+    Inv best;
+    char key[64];
+    int *orderP;
+    int *usableP;
+    DfWord *aliasP;
+    int loadWords[INV_GROUPS];
+    int loadsTried;
+    int own;
+    int s;
+    long baseWords;
+    long baseTime;
+    long words;
+    long time;
+    long bestWords;
+    long bestTime;
+    int haveBest;
+    int tried;
+    int count;
+    int i;
+    int j;
+    int k;
+
+    flowP = irBuildFlow(nameP, fn, codeP);
+    dP = dfBuild(flowP);
+    // As for the induction variables, no caller reads IO after a function
+    // whose result is in AC alone, nor AC after one that returns nothing.
+    if( genResultInAc() )
+    {
+        dP->exitLiveP[DFL_IO / DF_WORD_BITS] &= ~( (DfWord)1 << (DFL_IO % DF_WORD_BITS) );
+    }
+    if( returnsVoid() )
+    {
+        dP->exitLiveP[DFL_AC / DF_WORD_BITS] &= ~( (DfWord)1 << (DFL_AC % DF_WORD_BITS) );
+    }
+    dfLiveness(dP);
+    dfLoopsTake(dP);
+    dfRanges(dP);
+    if( !dP->rangesP || !dP->loopsP || (dP->loopsP->count == 0) )
+    {
+        dfFree(dP);
+        return 0;
+    }
+    runsP = optRuns(dP, &count);
+    orderP = malloc(((size_t)count + 1) * sizeof(int));
+    usableP = malloc(((size_t)count + 1) * sizeof(int));
+    liveP = calloc((size_t)dP->words, sizeof(DfWord));
+    if( !orderP || !usableP || !liveP )
+    {
+        diagFatal("out of memory");
+    }
+    // The runs whose code may be copied, reading no register or temporary
+    // before writing it.
+    for( i = 0; i < count; i++ )
+    {
+        usableP[i] = ( invCopyable(dP, &runsP[i], codeP, &own) && !own );
+    }
+    // The largest runs first, so a run holding another is tried before it.
+    for( i = 0; i < count; i++ )
+    {
+        orderP[i] = i;
+    }
+    for( i = 1; i < count; i++ )
+    {
+        k = orderP[i];
+        for( j = i; (j > 0) && ((runsP[orderP[j - 1]].last - runsP[orderP[j - 1]].first) < (runsP[k].last - runsP[k].first)); j-- )
+        {
+            orderP[j] = orderP[j - 1];
+        }
+        orderP[j] = k;
+    }
+    ivMeasure(nameP, fn, codeP, &baseWords, &baseTime, NULL);
+    memset(&best, 0, sizeof(best));
+    haveBest = 0;
+    bestWords = 0;
+    bestTime = 0;
+    tried = 0;
+    for( i = 0; (i < count) && (tried < INV_GROUPS); i++ )
+    {
+        k = orderP[i];
+        if( (runsP[k].first < 0) || (dP->loopsP->innermostP[dP->sitesP[runsP[k].first].blockP->id] < 0) )
+        {
+            continue;
+        }
+        // A run the best hoist so far covers is not tried on its own.
+        for( j = 0; haveBest && (j < best.runCount) && (best.runsP[j] != k); j++ )
+        {
+        }
+        if( haveBest && (j < best.runCount) )
+        {
+            continue;
+        }
+        snprintf(key, sizeof(key), "inv:%p", (const void *)runsP[k].genP);
+        if( rejected(key, 0) || !invFind(dP, runsP, usableP, count, k, codeP, liveP, &hoist) )
+        {
+            continue;
+        }
+        tried++;
+        snapP = optSnapTake(codeP);
+        invApply(dP, runsP, &hoist, countsP);
+        optRounds(nameP, fn, codeP);
+        ivMeasure(nameP, fn, codeP, &words, &time, NULL);
+        optSnapRestore(snapP);
+        optSnapFree(snapP);
+        if( !ivTaken(words, time, baseWords, baseTime) )
+        {
+            rejected(key, 1);
+        }
+        else if( !haveBest || ivBetter(words, time, bestWords, bestTime) )
+        {
+            best = hoist;
+            haveBest = 1;
+            bestWords = words;
+            bestTime = time;
+        }
+    }
+    // A load through a pointer word, one instruction no run holds, each
+    // word's loads tried once.
+    aliasP = calloc((size_t)dP->words, sizeof(DfWord));
+    if( !aliasP )
+    {
+        diagFatal("out of memory");
+    }
+    if( gLoopsInvLoad && !gEmitSharedP && aliasSet(dP, aliasP) )
+    {
+        loadsTried = 0;
+        for( s = 0; (s < dP->siteCount) && (tried < (2 * INV_GROUPS)); s++ )
+        {
+            if( !loadSite(dP, s) || (dP->loopsP->innermostP[dP->sitesP[s].blockP->id] < 0) )
+            {
+                continue;
+            }
+            for( j = 0; (j < loadsTried) && (loadWords[j] != dP->sitesP[s].memLoc); j++ )
+            {
+            }
+            if( (j < loadsTried) || (loadsTried >= INV_GROUPS) )
+            {
+                continue;
+            }
+            loadWords[loadsTried++] = dP->sitesP[s].memLoc;
+            snprintf(key, sizeof(key), "invl:%p", (const void *)dP->sitesP[s].insnP);
+            if( rejected(key, 0) || !invLoadFind(dP, s, codeP, aliasP, &hoist) )
+            {
+                continue;
+            }
+            tried++;
+            snapP = optSnapTake(codeP);
+            invApply(dP, runsP, &hoist, countsP);
+            optRounds(nameP, fn, codeP);
+            ivMeasure(nameP, fn, codeP, &words, &time, NULL);
+            optSnapRestore(snapP);
+            optSnapFree(snapP);
+            if( !ivTaken(words, time, baseWords, baseTime) )
+            {
+                rejected(key, 1);
+            }
+            else if( !haveBest || ivBetter(words, time, bestWords, bestTime) )
+            {
+                best = hoist;
+                haveBest = 1;
+                bestWords = words;
+                bestTime = time;
+            }
+        }
+    }
+    free(aliasP);
+    if( haveBest )
+    {
+        invApply(dP, runsP, &best, countsP);
+    }
+    free(orderP);
+    free(usableP);
+    free(liveP);
+    optRunsFree(runsP, count);
+    dfFree(dP);
+    if( haveBest )
+    {
+        optRounds(nameP, fn, codeP);
+    }
+    return haveBest;
+}
+
+// Unrolling.
+
+#define UNROLL_BODY_MAX 16      // a body of at most 16 words
+#define UNROLL_BY4_MAX 8        // by 4 up to 8 words, else by 2
+#define UNROLL_LABELS 32
+
+int gLoopsUnroll = 1;
+int gLoopsUnrollNoRest = 0;
+
+// A loop to unroll, a rotated loop, its end test at its head and its body
+// the blocks before the head, entered by the preheader's jmp to the head.
+typedef struct Unroll
+{
+    long trips;                 // the turns it makes
+    int words;                  // its body's
+    Insn *preJmpP;              // the preheader's jmp to the head
+    Insn *firstP;               // the body's first entry, its first label
+    Insn *lastP;                // its last entry, the one before the head
+    const char *countP;         // an isp count's word; NULL for another test
+} Unroll;
+
+// Nonzero when loop k holds no other loop.
+static int innermostLoop(const DfFunc *dP, int k)
+{
+    const DfLoop *lP;
+    int i;
+
+    lP = &dP->loopsP->loopsP[k];
+    for( i = 0; i < lP->blockCount; i++ )
+    {
+        if( dP->loopsP->innermostP[lP->blocksP[i]] != k )
+        {
+            return 0;
+        }
+    }
+    return 1;
+}
+
+// The turns loop k makes, and the site of its end test's skip, from the
+// turns the induction variables recorded for a test they made sas or isp,
+// else a counter's test as ivTest reads it; zero when not known.
+static int unrollTrips(DfFunc *dP, int k, Insn *codeP, long *tripsP, int *skipP)
+{
+    const DfLoop *lP;
+    Iv iv;
+    int i;
+    int s;
+    int w;
+    int c;
+
+    lP = &dP->loopsP->loopsP[k];
+    for( i = 0; i < lP->blockCount; i++ )
+    {
+        if( lP->blocksP[i] < lP->head )
+        {
+            continue;
+        }
+        for( s = dP->blockSiteP[lP->blocksP[i]]; s < dP->blockSiteP[lP->blocksP[i] + 1]; s++ )
+        {
+            for( c = 0; c < gCountedN; c++ )
+            {
+                if( gCounted[c].skipP == dP->sitesP[s].insnP )
+                {
+                    *tripsP = gCounted[c].trips;
+                    *skipP = s;
+                    return 1;
+                }
+            }
+        }
+    }
+    for( w = DFL_WORDS; w < dP->locCount; w++ )
+    {
+        if( ivFind(&iv, dP, k, w, codeP) && iv.testOk && (iv.bound < 0) )
+        {
+            *tripsP = iv.trips;
+            *skipP = iv.testSkip;
+            return 1;
+        }
+    }
+    return 0;
+}
+
+// Nonzero when the label is one of the n in labelsPP.
+static int labelIn(const char *labelP, const char **labelsPP, int n)
+{
+    int i;
+
+    for( i = 0; i < n; i++ )
+    {
+        if( strcmp(labelP, labelsPP[i]) == 0 )
+        {
+            return 1;
+        }
+    }
+    return 0;
+}
+
+// Nonzero when loop lP, its end test's skip at site skip, has the shape
+// unrolling copies, with *uP filled.
+static int unrollShape(DfFunc *dP, const DfLoop *lP, int skip, Insn *codeP, Unroll *uP)
+{
+    const char *labelsPP[UNROLL_LABELS];
+    const Block *hP;
+    const Block *jbP;
+    const Block *bbP;
+    DfRangeState *stP;
+    Insn *jmpP;
+    Insn *iP;
+    Insn *lastOpP;
+    const char *argP;
+    int labels;
+    int inBody;
+    int flagTest;
+    int clear;
+    int body;
+    int last;
+    int l;
+    int s;
+    int i;
+
+    memset(uP, 0, sizeof(Unroll));
+    hP = dP->flowP->blocksPP[lP->head];
+    // The skip passes over a jmp back to the body's first label; the body is
+    // the blocks from that label to the head, in the list's order, the
+    // head's only way in from them its fall-through; the preheader ends in a
+    // jmp to the head; the loop's one exit is the skip's.
+    if( ((skip + 1) >= dP->siteCount) || (dP->sitesP[skip].blockP->id < lP->head) )
+    {
+        return 0;
+    }
+    iP = dP->sitesP[skip].insnP;
+    if( untouchable(iP) || !(iP->infoP->flags & OPF_SKIP) )
+    {
+        return 0;
+    }
+    jmpP = dP->sitesP[skip + 1].insnP;
+    if( untouchable(jmpP) || (strcmp(jmpP->infoP->nameP, "jmp") != 0) || !jmpP->operandP || (jmpP->operandP->kind != OPND_LABEL) )
+    {
+        return 0;
+    }
+    jbP = dP->sitesP[skip + 1].blockP;
+    if( jbP->succCount != 1 )
+    {
+        return 0;
+    }
+    body = jbP->succPP[0]->id;
+    if( (body >= lP->head) || (lP->blocksP[0] != body) || (lP->blocksP[lP->blockCount - 1] != jbP->id) || (lP->blockCount != (jbP->id - body + 1)) )
+    {
+        return 0;
+    }
+    if( (lP->exitCount != 1) || (lP->exitFromP[0] != dP->sitesP[skip].blockP->id) )
+    {
+        return 0;
+    }
+    if( (hP->predCount != 2) || (lP->pre < 0) )
+    {
+        return 0;
+    }
+    for( i = 0; i < hP->predCount; i++ )
+    {
+        if( (hP->predPP[i]->id != lP->pre) && (hP->predPP[i]->id != (lP->head - 1)) )
+        {
+            return 0;
+        }
+    }
+    // The preheader's jmp to the head.
+    last = dP->blockSiteP[lP->pre + 1] - 1;
+    if( (last < dP->blockSiteP[lP->pre]) || dP->flowP->blocksPP[lP->pre]->isAsm )
+    {
+        return 0;
+    }
+    uP->preJmpP = dP->sitesP[last].insnP;
+    if( untouchable(uP->preJmpP) || uP->preJmpP->afterSkip || (strcmp(uP->preJmpP->infoP->nameP, "jmp") != 0) || !uP->preJmpP->operandP || (uP->preJmpP->operandP->kind != OPND_LABEL) )
+    {
+        return 0;
+    }
+    // The body's entries, its first label the back jmp's target.
+    bbP = dP->flowP->blocksPP[body];
+    uP->firstP = NULL;
+    for( iP = bbP->firstP; iP && (iP != hP->firstP); iP = iP->nextP )
+    {
+        if( !iP->deleted && !iP->commentP )
+        {
+            uP->firstP = iP;
+            break;
+        }
+    }
+    if( !uP->firstP || uP->firstP->opP || !uP->firstP->labelP || (strcmp(uP->firstP->labelP, bareArg(jmpP->argP)) != 0) )
+    {
+        return 0;
+    }
+    // The body holds at most UNROLL_BODY_MAX words, no call, IOT, __asm,
+    // KEEP word or jump table, and no skip last, every jump in it to one of
+    // its labels.
+    labels = 0;
+    lastOpP = NULL;
+    uP->lastP = NULL;
+    for( iP = uP->firstP; iP && (iP != hP->firstP); iP = iP->nextP )
+    {
+        uP->lastP = iP;
+        if( iP->deleted || iP->commentP )
+        {
+            continue;
+        }
+        if( !iP->opP )
+        {
+            if( iP->labelP )
+            {
+                if( labels >= UNROLL_LABELS )
+                {
+                    return 0;
+                }
+                labelsPP[labels++] = iP->labelP;
+            }
+            continue;
+        }
+        if( iP->raw || !iP->infoP || (iP->flags & (INSN_KEEP | INSN_TAIL)) || (iP->infoP->flags & (OPF_CALL | OPF_IOT | OPF_INDIRECT)) || iP->targetsPP )
+        {
+            return 0;
+        }
+        uP->words += iP->infoP->words;
+        lastOpP = iP;
+    }
+    if( !iP || !uP->lastP || !lastOpP || lastOpP->isSkip || (uP->words > UNROLL_BODY_MAX) )
+    {
+        return 0;
+    }
+    for( iP = uP->firstP; iP; iP = iP->nextP )
+    {
+        if( !iP->deleted && !iP->commentP && iP->opP && (iP->infoP->flags & OPF_JUMP) )
+        {
+            if( !iP->operandP || (iP->operandP->kind != OPND_LABEL) || !labelIn(bareArg(iP->argP), labelsPP, labels) )
+            {
+                return 0;
+            }
+        }
+        if( iP == uP->lastP )
+        {
+            break;
+        }
+    }
+    // No label of the body named from outside it but by the back jmp.
+    inBody = 0;
+    for( iP = codeP; iP; iP = iP->nextP )
+    {
+        if( iP == uP->firstP )
+        {
+            inBody = 1;
+        }
+        if( !inBody && !iP->deleted && (iP != jmpP) )
+        {
+            argP = ( iP->opP?iP->argP:NULL );
+            if( argP && labelIn(bareArg(argP), labelsPP, labels) )
+            {
+                return 0;
+            }
+            for( i = 0; i < iP->targetCount; i++ )
+            {
+                if( labelIn(iP->targetsPP[i], labelsPP, labels) )
+                {
+                    return 0;
+                }
+            }
+        }
+        if( iP == uP->lastP )
+        {
+            inBody = 0;
+        }
+    }
+    // Entering the body past the test must leave every turn as it was, so
+    // AC must be dead where the body starts.
+    if( setHas(dP->liveP->inPP[body], DFL_AC) )
+    {
+        return 0;
+    }
+    // When the test reads or writes the overflow flag (a comparison's szo),
+    // the flag must be dead there too or clear on the way in.
+    // Between the copies no test runs, so a body that leaves the flag set
+    // reaches a later test than it did, a known defect; a program it does
+    // not touch reads the same either way.
+    // A test that neither reads nor writes the flag (sas, isp, a comparison
+    // whose szo the range facts took) leaves it as the body left it.
+    flagTest = 0;
+    for( s = dP->blockSiteP[lP->head]; s <= (skip + 1); s++ )
+    {
+        if( setHas(dP->sitesP[s].readsP, DFL_OV) || setHas(dP->sitesP[s].mayP, DFL_OV) )
+        {
+            flagTest = 1;
+        }
+    }
+    if( flagTest && setHas(dP->liveP->inPP[body], DFL_OV) )
+    {
+        stP = rangesAtEnd(dP, lP->pre);
+        clear = ( stP && (stP->rP[DFL_OV].lo == 0) && (stP->rP[DFL_OV].hi == 0) );
+        if( stP )
+        {
+            dfRangesLeave(stP);
+        }
+        if( !clear )
+        {
+            return 0;
+        }
+    }
+    // The test may write no word, nor IO, but an isp's count, which only the
+    // isp reads.
+    for( s = dP->blockSiteP[lP->head]; s <= (skip + 1); s++ )
+    {
+        if( setHas(dP->sitesP[s].mayP, DFL_IO) )
+        {
+            return 0;
+        }
+        for( l = DFL_WORDS; l < dP->locCount; l++ )
+        {
+            if( setHas(dP->sitesP[s].mayP, l) && !((s == skip) && (strcmp(dP->sitesP[s].insnP->infoP->nameP, "isp") == 0) && (l == dP->sitesP[s].memLoc)) )
+            {
+                return 0;
+            }
+        }
+    }
+    if( strcmp(dP->sitesP[skip].insnP->infoP->nameP, "isp") == 0 )
+    {
+        l = dP->sitesP[skip].memLoc;
+        if( (l < DFL_WORDS) || !ownTempLoc(dP, l) )
+        {
+            return 0;
+        }
+        for( s = 0; s < dP->siteCount; s++ )
+        {
+            if( (s != skip) && setHas(dP->sitesP[s].readsP, l) )
+            {
+                return 0;
+            }
+        }
+        uP->countP = dP->locsP[l].nameP;
+    }
+    return 1;
+}
+
+// Unroll, the body copied after itself, each copy's labels renamed, by 4
+// when the body is at most UNROLL_BY4_MAX words and the loop turns at least
+// 4 times, else by 2.
+static void unrollApply(const Unroll *uP, Insn *codeP, long *countsP)
+{
+    const char *oldPP[UNROLL_LABELS];
+    const char *newPP[UNROLL_LABELS];
+    const char *startsPP[4];
+    const char *argP;
+    char text[64];
+    Insn *atP;
+    Insn *iP;
+    Insn *nP;
+    long groups;
+    long rest;
+    long tests;
+    int labels;
+    int by;
+    int c;
+    int i;
+    int k;
+
+    by = ( ((uP->words <= UNROLL_BY4_MAX) && (uP->trips >= 4))?4:2 );
+    groups = uP->trips / by;
+    rest = uP->trips % by;
+    startsPP[0] = uP->firstP->labelP;
+    labels = 0;
+    for( iP = uP->firstP; iP; iP = iP->nextP )
+    {
+        if( !iP->deleted && !iP->commentP && !iP->opP && iP->labelP )
+        {
+            oldPP[labels++] = iP->labelP;
+        }
+        if( iP == uP->lastP )
+        {
+            break;
+        }
+    }
+    atP = uP->lastP;
+    for( c = 1; c < by; c++ )
+    {
+        for( i = 0; i < labels; i++ )
+        {
+            newPP[i] = genNewLabel();
+        }
+        startsPP[c] = newPP[0];
+        for( iP = uP->firstP; iP; iP = iP->nextP )
+        {
+            if( !iP->deleted && !iP->commentP )
+            {
+                if( !iP->opP )
+                {
+                    for( i = 0; iP->labelP && (i < labels) && (strcmp(iP->labelP, oldPP[i]) != 0); i++ )
+                    {
+                    }
+                    if( iP->labelP && (i < labels) )
+                    {
+                        emitLabelAfter(atP, newPP[i]);
+                        atP = atP->nextP;
+                    }
+                }
+                else
+                {
+                    argP = iP->argP;
+                    for( i = 0; argP && (i < labels); i++ )
+                    {
+                        if( strcmp(bareArg(argP), oldPP[i]) == 0 )
+                        {
+                            snprintf(text, sizeof(text), "%s%s", ( (argP != bareArg(argP))?"i ":"" ), newPP[i]);
+                            argP = treeStrdup(text);
+                            break;
+                        }
+                    }
+                    nP = emitInsertAfter(atP, iP->opP, argP);
+                    nP->nodeP = iP->nodeP;
+                    nP->isSkip = iP->isSkip;
+                    atP = nP;
+                }
+            }
+            if( iP == uP->lastP )
+            {
+                break;
+            }
+        }
+    }
+    // The test then runs once a group of turns; the turns left over run
+    // first, the preheader's jmp entering the group at the copy that leaves
+    // just them before the test, and an isp count is loaded with the tests
+    // it makes.
+    k = ( (rest == 0)?0:(int)(by - rest) );
+    tests = groups + ( (rest > 0)?1:0 );
+    if( gLoopsUnrollNoRest && uP->countP )
+    {
+        k = 0;
+        tests = groups;
+    }
+    emitSetInsn(uP->preJmpP, "jmp", startsPP[k]);
+    if( uP->countP )
+    {
+        iP = insertConst(prevEntry(codeP, uP->preJmpP), -tests);
+        emitInsertAfter(iP, "dac", uP->countP);
+    }
+    countsP[OPT_LOOP_UNROLLED]++;
+}
+
+// Unrolling's pass, under -O, the first innermost loop, in the code's
+// order, whose turns are known, at least 2, and whose shape unrolling
+// copies, unrolled and tidied; nonzero when one was.
+int loopsUnroll(const char *nameP, int fn, Insn *codeP, long *countsP)
+{
+    const Flow *flowP;
+    DfFunc *dP;
+    const DfLoop *lP;
+    const char *labelP;
+    Unroll u;
+    char key[256];
+    long trips;
+    int skip;
+    int done;
+    int c;
+    int k;
+
+    flowP = irBuildFlow(nameP, fn, codeP);
+    dP = dfBuild(flowP);
+    // As for the induction variables, no caller reads IO after a function
+    // whose result is in AC alone, nor AC after one that returns nothing.
+    if( genResultInAc() )
+    {
+        dP->exitLiveP[DFL_IO / DF_WORD_BITS] &= ~( (DfWord)1 << (DFL_IO % DF_WORD_BITS) );
+    }
+    if( returnsVoid() )
+    {
+        dP->exitLiveP[DFL_AC / DF_WORD_BITS] &= ~( (DfWord)1 << (DFL_AC % DF_WORD_BITS) );
+    }
+    dfLiveness(dP);
+    dfLoopsTake(dP);
+    // Without the range facts only a test the induction variables recorded
+    // gives the turns, and the overflow flag must be dead in the body.
+    dfRanges(dP);
+    if( !dP->loopsP || (dP->loopsP->count == 0) )
+    {
+        dfFree(dP);
+        return 0;
+    }
+    done = 0;
+    for( k = 0; (k < dP->loopsP->count) && !done; k++ )
+    {
+        lP = &dP->loopsP->loopsP[k];
+        if( !innermostLoop(dP, k) || loopUntouchable(dP, lP) )
+        {
+            continue;
+        }
+        labelP = blockLabel(flowP->blocksPP[lP->head]);
+        snprintf(key, sizeof(key), "unroll:%s:%d", ( labelP?labelP:"-" ), lP->head);
+        if( rejected(key, 0) )
+        {
+            continue;
+        }
+        if( unrollTrips(dP, k, codeP, &trips, &skip) && (trips >= 2) && unrollShape(dP, lP, skip, codeP, &u) )
+        {
+            u.trips = trips;
+            unrollApply(&u, codeP, countsP);
+            // Its test runs once a group of turns, so the turns recorded
+            // for it go.
+            for( c = 0; c < gCountedN; c++ )
+            {
+                if( gCounted[c].skipP == dP->sitesP[skip].insnP )
+                {
+                    gCounted[c] = gCounted[--gCountedN];
+                    break;
+                }
+            }
+            done = 1;
+        }
+        rejected(key, 1);
+    }
+    dfFree(dP);
+    if( done )
+    {
+        optRounds(nameP, fn, codeP);
+    }
+    return done;
+}
+
+// The weights for bank 0's room.
+
+// Stamp each entry of a function's list with its weight, WEIGH_BASE to the
+// power of the depth of the innermost natural loop holding its block, at
+// most WEIGH_DEPTH, and 1 outside every loop.
+void loopsWeigh(const char *nameP, int fn, Insn *codeP)
+{
+    const Flow *flowP;
+    const Block *bP;
+    DfFunc *dP;
+    Insn *iP;
+    int weight;
+    int depth;
+    int inner;
+    int b;
+    int k;
+
+    // Run once the function's passes are done, on the code the peephole
+    // pass left; banks.c ranks the functions for bank 0's room by it.
+    flowP = irBuildFlow(nameP, fn, codeP);
+    dP = dfBuild(flowP);
+    dfLoopsTake(dP);
+    for( b = 0; b < flowP->count; b++ )
+    {
+        bP = flowP->blocksPP[b];
+        inner = ( dP->loopsP?dP->loopsP->innermostP[b]:-1 );
+        depth = ( (inner >= 0)?dP->loopsP->loopsP[inner].depth:0 );
+        if( depth > WEIGH_DEPTH )
+        {
+            depth = WEIGH_DEPTH;
+        }
+        weight = 1;
+        for( k = 0; k < depth; k++ )
+        {
+            weight *= WEIGH_BASE;
+        }
+        for( iP = bP->firstP; iP; iP = iP->nextP )
+        {
+            iP->weight = weight;
+            if( iP == bP->lastP )
+            {
+                break;
+            }
+        }
+    }
+    dfFree(dP);
+}

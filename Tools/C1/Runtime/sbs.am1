@@ -1,0 +1,67 @@
+// sbs.am1 - c1's break routine, copied by c1 into bank 0 of a program with
+// a handler (#pragma interrupt).
+// Every sequence break stores AC in location 0, the PC word in 1 (the
+// overflow flag in bit 0, extend mode in bit 1, the 16-bit PC) and IO in 2,
+// and runs location 3, which c1 writes as jmp __brk.
+// The break turns extend mode off (F-15D, "Sequence break operations with
+// extended memory") and leaves the overflow flag as it was; the return,
+// jmp i 1, puts both back with the PC.
+//
+// The handler is a C function, void f(void), called by the C convention,
+// with the return address in AC at its entry.
+// It runs with breaks held off until it returns, since the one channel
+// cannot be broken in on.
+// Nothing but AC and IO needs saving.
+// The compiled code holds nothing else in the machine from one instruction
+// to the next, and the break level's frames and run-time words are
+// separate.
+// Needs C1_HANDLER, the handler's label, by its full address with
+// C1_FARHANDLER when it is outside bank 0.
+//
+// Under C1_SIGNAL (signal.am1) a fault at break level takes its default
+// action, as without signals.
+// __sigact is set while the handler runs, as it is while a signal's
+// handler runs, and put back after.
+// Under C1_LONGJMP (setjmp.am1) __ljbrk is set while the handler runs, so
+// a longjmp there stops with fault 9.
+// The one channel cannot be broken in on, so __ljbrk is simply cleared
+// after.
+
+// __brk -- the break routine.
+// Entry: by jmp __brk from location 3, with the interrupted AC in 0, its
+//        PC word in 1 and its IO in 2.
+// Exit:  jmp i 1, back to the interrupted code.
+// AC and IO are preserved for the interrupted code, restored from 0 and 2.
+// Lives in bank 0.
+__brk,
+    eem                         // the compiled code runs with extend mode on
+    szo                         // and the overflow flag clear; szo clears it
+    nop
+#ifdef C1_SIGNAL
+    lac __sigact
+    dac __brksg
+    law 1
+    dac __sigact
+#endif
+#ifdef C1_LONGJMP
+    law 1
+    dac __ljbrk
+#endif
+#ifdef C1_FARHANDLER
+    jsp i [C1_HANDLER]
+#else
+    jsp C1_HANDLER
+#endif
+#ifdef C1_SIGNAL
+    lac __brksg
+    dac __sigact
+#endif
+#ifdef C1_LONGJMP
+    dzm __ljbrk
+#endif
+    lio 2
+    lac 0
+    jmp i 1                     // restores the PC, extend mode and the flag
+#ifdef C1_SIGNAL
+__brksg, 0                      // __sigact as the break found it
+#endif

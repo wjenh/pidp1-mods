@@ -40,6 +40,7 @@
  *    linear elsewhere, so a one-pixel line is never lost
  * 27-Oct-2026 Claude - both fades grade a point's first fade step by its age, a line drawn a few ms
  *    late dims by a part of a step, not a whole one
+ * 1-Dec-2026 wje call selectFadeTerms() on a SDL_EVENT_TARGETS_RESET, lame D3D needs this
 */
 
 #include <stdio.h>
@@ -2151,6 +2152,15 @@ handleEvent(SDL_Event *eventP, EventStateP stateP)
         else if( eventP->button.button == SDL_BUTTON_RIGHT )
         {
             stateP->dragging = false;
+        }
+        break;
+
+    case SDL_EVENT_RENDER_TARGETS_RESET:
+        // Direct3D can drop render target contents, on a fullscreen toggle for one.
+        // The terms restart from black; anything still fading is lost.
+        if( gpuFade )
+        {
+            selectFadeTerms();
         }
         break;
     }

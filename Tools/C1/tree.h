@@ -1,0 +1,178 @@
+// tree.h - c1's checked syntax tree, and the memory every part of the
+// compiler allocates from.
+// The grammar's actions build the tree through check.c, so every node here
+// is already typed, with C's implicit conversions present as N_CONV nodes;
+// later passes read it as it stands.
+
+#ifndef TREE_H
+#define TREE_H
+
+#include <stddef.h>
+#include <stdio.h>
+
+#include "diag.h"
+#include "targetarith.h"
+#include "types.h"
+
+typedef struct Node Node;
+typedef struct Symbol Symbol;
+
+typedef enum NodeKind
+{
+    // expressions
+    N_CONST,        // integer constant: bits, typeP; nameP "error" marks the
+                    // stand-in for an expression that failed its checks
+    N_STRING,       // string literal: strP; an array of char
+    N_FIODEC,       // __fiodec("..."): strP; a word pointer to the text
+    N_IDENT,        // symP
+    N_NEG,
+    N_COMPL,
+    N_NOT,
+    N_ADDR,
+    N_DEREF,
+    N_PREINC,
+    N_PREDEC,
+    N_POSTINC,
+    N_POSTDEC,
+    N_MUL,
+    N_DIV,
+    N_MOD,
+    N_ADD,
+    N_SUB,
+    N_SHL,
+    N_SHR,
+    N_LT,
+    N_GT,
+    N_LE,
+    N_GE,
+    N_EQ,
+    N_NE,
+    N_BAND,
+    N_BXOR,
+    N_BOR,
+    N_LAND,
+    N_LOR,
+    N_ASSIGN,
+    N_OPASSIGN,     // op is the binary node kind; aP the lvalue, bP the operand
+    N_COND,
+    N_COMMA,
+    N_CALL,         // aP the function (a pointer to it), bP the argument list
+    N_DPY,          // __dpy(x, y): aP x, bP y, op the intensity level 0-7
+    N_DPYI,         // __dpyi(x, y): the same, without the wait
+    N_SBS,          // __sbs(k): op the break system's instruction, 0 to 3
+    N_ROTL,         // a rotate left (<pdp1/rotate.h>): aP the value,
+                    // bP the count, an int; typeP's width 9, 18 or 36
+    N_ROTR,         // the same, right
+    N_MEMBER,       // aP the struct or union, memberP
+    N_COMPLIT,      // C99's ( type-name ) { ... }: typeP the unnamed
+                    // object's type, aP its checked initializer, op 1 for
+                    // static storage (file scope), 0 for automatic
+    N_CAST,        // an explicit cast; op is the conversion kind
+    N_CONV,         // an implicit conversion; op is the conversion kind
+    // statements
+    N_EXPRSTMT,
+    N_COMPOUND,     // aP the list of items
+    N_IF,
+    N_WHILE,
+    N_DO,
+    N_FOR,          // aP init, bP condition, cP step, dP body; any may be NULL
+    N_SWITCH,
+    N_CASE,         // bits the value, aP the statement
+    N_DEFAULT,
+    N_LABEL,        // nameP, aP the statement
+    N_GOTO,
+    N_BREAK,
+    N_CONTINUE,
+    N_RETURN,
+    N_NULLSTMT,
+    N_ASM,          // __asm("..."): nameP the text, each %name a '\001';
+                    // aP the names' N_IDENT nodes, in order; strP the
+                    // text as written; bits the line count
+    // declarations
+    N_DECL,         // symP, aP the checked initializer
+    N_TAGDEF,       // tagP
+    N_FUNCDEF,      // symP, aP the body
+    // C99's designators, in an initializer list as parsed only.
+    // The checked list holds its elements in member or index order without
+    // them.
+    N_DESIGINIT,    // a designated element: aP the designators, in order,
+                    // bP the initializer
+    N_DESIGMEMBER,  // .name: nameP
+    N_DESIGINDEX,   // [constant]: aP the index, unchecked
+    N_INITLIST      // aP the list of elements, in member or index order;
+                    // memberP a union's initialized member; op INIT_GAP
+                    // for a subobject nothing initializes, which is zero
+} NodeKind;
+
+// The op of an N_INITLIST standing in a checked list for a subobject that
+// no initializer reaches (one a designator skipped), so the list stays in
+// member or index order; it adds nothing, and the subobject is zero.
+#define INIT_GAP 1
+
+// Conversion kinds, for N_CONV and N_CAST.
+typedef enum ConvKind
+{
+    CV_NONE,        // same representation (a qualifier, a struct to itself)
+    CV_INT,         // integer to integer, __word included
+    CV_PTR,         // pointer to pointer, same addressing
+    CV_BYTE2WORD,   // byte address to word address
+    CV_WORD2BYTE,   // word address to byte address
+    CV_INT2PTR,
+    CV_PTR2INT,
+    CV_DECAY,       // array to a pointer to its first element
+    CV_FUNC2PTR,    // function to a pointer to it
+    CV_VOID,        // the value is discarded
+    CV_I2F,         // integer to floating: exact to double, rounded to float
+    CV_F2I,         // floating to integer: truncated toward zero
+    CV_F2F          // floating to floating: to float rounds, else nothing
+} ConvKind;
+
+// A string literal's characters, each up to 9 bits; len excludes the
+// terminating zero C adds.
+typedef struct StrLit
+{
+    unsigned short *charsP;
+    int len;
+} StrLit;
+
+struct Node
+{
+    NodeKind kind;
+    SrcLoc loc;
+    Type *typeP;
+    int op;
+    Node *aP;
+    Node *bP;
+    Node *cP;
+    Node *dP;
+    Node *nextP;
+    Symbol *symP;
+    Member *memberP;
+    Tag *tagP;
+    TaBits bits;
+    StrLit *strP;
+    const char *nameP;
+    int isLvalue;
+};
+
+// One line of an __asm text, split into the label it starts with
+// ("name,"), if any, and the code after it, its "//" comment cut off and
+// blanks trimmed.
+typedef struct AsmLine
+{
+    const char *labelP;
+    size_t labelLen;            // 0 for no label
+    const char *codeP;
+    size_t codeLen;             // 0 for no code
+} AsmLine;
+
+void treeAsmLine(const char *lineP, size_t len, AsmLine *outP);
+void *treeAlloc(size_t size);
+char *treeStrdup(const char *sP);
+Node *treeNew(NodeKind kind, SrcLoc loc);
+Node *treeConst(SrcLoc loc, Type *typeP, TaBits bits);
+Node *treeAppend(Node *listP, Node *itemP);
+void treeDumpUnit(FILE *outP, Node *unitP);
+const char *treeNodeName(NodeKind kind);
+
+#endif

@@ -1,0 +1,198 @@
+// setjmp.am1 - c1's setjmp and longjmp, in bank 0, linked when the program
+// reaches either.
+// A jmp_buf is four words, laid out as follows.
+//   env[0]  the full return address of the setjmp's call
+//   env[1]  the recursion stack's pointer __stp (0 in a program without
+//           the stack)
+//   env[2]  the overlay manager's in-an-overlay flag ovActive (0 in a
+//           program without overlays)
+//   env[3]  the level, __sigact, nonzero in a signal's handler (0 in a
+//           program without signals)
+//
+// The function that calls setjmp keeps its words across every call it
+// makes.
+// c1's flow graph has an edge from the end of each such call to the
+// setjmp's return, so nothing a longjmp returns to has been given to
+// another word.
+
+// int __setjmp(int *env) -- save the call's state in env.
+// Entry: env's word address in ____setjmp_p1.
+// Exit:  AC = 0; the overflow flag is preserved.
+// AC is the result.
+// IO is not changed here, but a return through longjmp brings longjmp's IO,
+// so the caller may not rely on it.
+// Called by the C convention, with the return address in AC.
+c___setjmp,
+    dac __sjr               // the return address, full
+    dac i ____setjmp_p1     // env[0]
+    idx ____setjmp_p1
+#ifdef C1_STACK
+    lac __stp
+#else
+    cla
+#endif
+    dac i ____setjmp_p1     // env[1]: the stack's pointer
+    idx ____setjmp_p1
+#ifdef C1_OVERLAYS
+    lac ovActive
+    dac i ____setjmp_p1     // env[2]: 1 inside an overlay's function
+#else
+    dzm i ____setjmp_p1     // env[2]: no overlay active
+#endif
+    idx ____setjmp_p1
+#ifdef C1_SIGNAL
+    lac __sigact
+    dac i ____setjmp_p1     // env[3]: nonzero in a signal's handler
+#else
+    dzm i ____setjmp_p1     // env[3]: the main level
+#endif
+    cla
+    jmp i __sjr
+
+#ifdef C1_LONGJMP
+// void longjmp(int *env, int val) -- return again from env's setjmp.
+// Entry: env's word address in __longjmp_p1, val in __longjmp_p2.
+// Exit:  never returns; goes to env[0] with AC = val, or 1 for a val of 0
+//        or -0, and the overflow flag clear.
+// AC is the value setjmp returns; IO is not changed, so it arrives at the
+// setjmp's return as it was at the longjmp.
+// Called by the C convention, with the return address in AC.
+//
+// Every word longjmp needs is read before the walk below.
+// A signal handler's call pushed longjmp's parameter words with the rest,
+// and the walk puts them back as they were before the handler ran.
+//
+// The recursion stack is walked down from its top to env[1] by the tags
+// stack.am1 writes.
+// A pushed run's tag, minus its count on top of its address, has the run
+// copied back, so the last pushed goes back first and each frame ends as
+// the first push after the setjmp found it.
+// An activation block's tag, its positive count, has the block dropped.
+// Under C1_LJNOPOP (c1's -fcontrol-no-tag-pops) __stp is set from env[1]
+// and nothing is copied back; under C1_LJNOOV (-fcontrol-no-ovactive)
+// ovActive is left as it is, and under C1_LJNOSIG (-fcontrol-no-sigact)
+// __sigact.
+// All three are deliberate faults, for testing.
+//
+// __sigact is set back to env[3], so a longjmp out of a signal's handler
+// to the main level's jmp_buf ends the handler (signal.am1).
+// Under C1_BREAK a longjmp at break level, whose jmp_buf can only be
+// another level's, stops with fault 9 at its call.
+// sbs.am1 holds __ljbrk set while the break handler runs.
+c_longjmp,
+#ifdef C1_BREAK
+    dac __ljpc              // the call's return address, for fault 9
+    lac __ljbrk
+    sza                     // skip unless at break level
+    jmp __ljflt
+#endif
+    lac __longjmp_p2
+    sad [777777]            // skip unless -0
+    cla
+    sza i                   // skip unless 0
+    law 1
+    dac __ljval
+    lac i __longjmp_p1      // env[0]: where setjmp returned
+    dac __sjr
+    idx __longjmp_p1
+#ifdef C1_STACK
+    lac i __longjmp_p1      // env[1]: the stack as it was then
+    dac __ljstp
+#endif
+    idx __longjmp_p1
+#ifdef C1_OVERLAYS
+    lac i __longjmp_p1      // env[2]: in an overlay's function or not
+    dac __ljov
+#endif
+    idx __longjmp_p1
+#ifdef C1_SIGNAL
+    lac i __longjmp_p1      // env[3]: the level, main or a signal's
+    dac __ljlv
+#endif
+#ifdef C1_STACK
+#ifdef C1_LJNOPOP
+    lac __ljstp
+    dac __stp
+#else
+__ljw,
+    lac __stp
+    sad __ljstp             // skip unless back where setjmp found it
+    jmp __ljx
+    sub [1]
+    dac __stp               // the top word, a tag
+    lac i __stp
+    spa                     // skip if plus, an activation block's count
+    jmp __ljrun
+    cma
+    add __stp
+    dac __stp               // the block dropped with its tag
+    jmp __ljw
+__ljrun,
+    dac __scnt              // minus the run's words
+    lac __stp
+    sub [1]
+    dac __stp
+    lac i __stp             // the run's first word's full address
+    dac __sto
+    lac __stp
+    add __scnt
+    dac __stp               // the run's first word on the stack
+    dac __sfrom
+__ljcp,
+    lac i __sfrom
+    dac i __sto
+    idx __sfrom
+    idx __sto
+    isp __scnt
+    jmp __ljcp
+    jmp __ljw
+__ljx,
+#endif
+#endif
+#ifdef C1_OVERLAYS
+#ifndef C1_LJNOOV
+    lac __ljov
+    dac ovActive
+#endif
+#endif
+#ifdef C1_SIGNAL
+#ifndef C1_LJNOSIG
+    lac __ljlv
+    dac __sigact            // 0 back at the main level
+#endif
+#endif
+    lac __ljval
+    szo                     // clears the flag; skips the nop when clear
+    nop
+    jmp i __sjr
+
+#ifdef C1_BREAK
+// Fault 9, a longjmp at break level.
+// One is added so __fault, which steps back two words, names the call's
+// jsp.
+__ljflt,
+    lac __ljpc
+    dac __fltpc
+    idx __fltpc
+    law 0d9
+    jmp __fault
+
+__ljpc, 0                   // the call's return address
+__ljbrk, 0                  // nonzero while the break handler runs
+#endif
+__longjmp_p1, 0
+__longjmp_p2, 0
+__ljval, 0                  // the value setjmp returns
+#ifdef C1_STACK
+__ljstp, 0                  // env[1]: where the walk stops
+#endif
+#ifdef C1_OVERLAYS
+__ljov, 0                   // env[2]
+#endif
+#ifdef C1_SIGNAL
+__ljlv, 0                   // env[3]
+#endif
+#endif
+
+__sjr, 0                    // the return address
+____setjmp_p1, 0

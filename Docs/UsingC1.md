@@ -1,0 +1,1278 @@
+# Using **c1**, the C compiler for the PDP-1
+
+This document describes the **c1** C compiler and how to use it.
+It is not a guide to C: it covers what is specific to C on the PDP-1, the command line, how the
+compiler differs from C99, what its data types mean on an 18-bit 1's complement machine, and how a
+program uses the emulated devices.
+
+This is version 1.0 and covers the first release of c1.\
+Edit date 01-Dec-2026
+
+## What is **c1**?
+
+A C cross compiler for the PDP-1.
+It runs under Linux, compiles a C program into **am1** source, then runs **am1** on it to make a
+loadable rim image that loads and runs on the PDP-1.
+
+It compiles C89 with most of C99's additions and it understands the PDP-1 architecture.
+It can transparently deal with all banks of memory, drum overlays, and the PDP-1 devices,
+which a program opens as files or via library functions.
+It provides direct support for the Type 30 and Type 340 displays.
+
+Features supported include:
+- C89, with C99's `for` declarations, `_Bool`, `inline`, `restrict`, designated initializers, compound
+  literals and declarations mixed with statements
+- `int` of 18 bits, `char` of 9, `long` of 36, `float` of 36, and `double` of 54.
+  Floating point operations are done in software.
+- The C89 library and most of the C99 library, linking only as much as the program uses.
+- Recursion, function pointers, variable arguments, `setjmp` and `longjmp`, and signals.
+- Programs of up to 16 banks, 64K words, automatically placed by the compiler, and drum overlays
+  also placed by the compiler.
+  The automatic placement can be overridden by directives in the program.
+- A heap for `malloc` and its variants automatically managed in whatever banks are free.
+- Stdin/stdout/stderr on the typewriter or on a telnet port with line editing, a command line, and ^C.
+- Devices are accessed as files: the typewriter, paper tape, DCS2 telnet lines, the drum, microtape, a file
+  system on the drum or a tape, the line printers, the plotter, and the Linux host's native files.
+- The Type 30 and Type 340 displays, the light pen, the BBN and ChronoLog clocks.
+- Sequence breaks and interrupt routines.
+- am1 assembler inside a C function, `__asm`.
+- An optimizer with levels for speed and for space.
+
+## What it needs
+
+To build and run **c1**, gcc, flex, bison, make, and **am1**.
+c1 runs **am1** from the search path.
+**am1** finds its includes as usual in `/opt/pidp1-mods/Am1Includes`.
+
+The compiled programs use 2 PDP-1D instructions, lai and lia, which the distributed
+configuration enables by default.
+The devices a program uses are configured via the pidp1.config file as for any other use.
+
+## Building **c1**
+
+In this directory:
+
+```
+make
+```
+
+This makes **c1**.
+It uses the headers (`include/`), the library (`lib/`) and the runtime sources (`runtime/`) in its install
+directory.
+The locations are built into c1 by the make.
+
+- `make AM1=path` explicitly locates **am1** and `make AM1INCLUDE=path` the root of its includes.
+- `make -f <this dir>/Makefile SRCDIR=<this dir>` when run in another directory builds there and leaves
+  the source directory clean.
+
+The compiled-in locations can also be overridden when c1 runs by environment variables, see *Usage*.
+
+## Usage
+
+```
+c1 [-o prog] [-I dir] [-D name[=value]] [-U name] [-S]
+   [-O0 | -O | -Os] [-restartable] [-console auto|punch|tty|dcs]
+   [-banks n] [-map] [-stackcheck] [-fpcheck] [-heapcheck]
+   [-fsyntax-only] file.c ...
+```
+
+c1 with no arguments prints this and exits.
+
+If multiple `.c` files make one program, c1 compiles them all at the same time with the library and runtime files,
+into one am1 source.
+There are no object files or linker, everything is built at one time.
+
+The output is named by `-o`, or if it is not given, after the first file, and written in the current directory:
+
+- *prog.am1*, the program as am1 source, with each C line as a comment above its code
+- *prog.rim*, the tape image to load
+- *prog.ovl*, the drum image of the overlays, only when the program has overlays
+
+The options:
+
+- **-o prog** names the output, a `.am1` or `.rim` ending is dropped.
+  It also names the program for `argv[0]` and the `#pragma args` prompt.
+- **-I dir**, **-D name[=value]**, **-U name** go to the preprocessor, as for gcc.
+- **-S** generates *prog.am1* without running **am1**.
+- **-fsyntax-only** checks the program, writing nothing.
+- **-O0**, **-O**, **-Os** choose the optimizer's level (see *Optimization*).
+  The last one given wins.
+  - With none given, c1 makes every change that costs neither time nor words.
+  - **-O** adds the changes that buy time with words.
+  - **-Os** adds the changes that save words at some cost in time.
+  - **-O0** turns the optimizer off, easiest to read against the C but generally much larger.
+- **-restartable** keeps a copy of the initialized statics and resets them at each start so the program
+  can be started again at 0100 without reloading.
+  Without it, a restarted program's initialized statics are not reinitialized, left as the program last set them.
+  The uninitialized ones are zeroed at every start, as C requires.
+  Using this costs as many additional words as the initialized data takes.
+- **-console auto|punch|tty|dcs** sets the console when compiling, see *The console*.
+  `auto`, the default, lets sense switch 6 choose between the typewriter and a telnet port when the program starts.
+- **-banks n** is how many 4K banks the PDP-1 has, 1 to 16, default 16.
+  c1 places the program within them and gives an error for one that doesn't fit.
+- **-map** prints where everything was placed on stdout, see *The map*.
+- **-stackcheck** checks the recursion stack for space at every recursive call, stopping the program with
+  fault 2 when it is full.
+  Without it, a full stack is not checked, and an overflow overwrites whatever follows the stack.
+- **-fpcheck** stops the program at a floating overflow, division by zero, or conversion out of range,
+  faults 3, 4 and 5.
+  Without it, each gives the largest value of the type, with the proper sign.
+  With it, the same condition in a constant expression is an error, not a warning.
+- **-heapcheck** stops the program with fault 7 at a `free` or `realloc` of a pointer that is not a live
+  block of the heap.
+  A program that does not use the heap is unaffected by this.
+
+The environment variables `C1_INCLUDE` (the headers), `C1_LIB` (the library),
+`C1_RUNTIME` (the runtime sources), `C1_AM1` (the assembler)
+and `C1_AM1INCLUDE` (am1's own includes) override the compiled-in locations.
+An empty one is the same as an unset one.
+
+The exit status is 0 when every file compiles and assembles with no error, 1 otherwise.
+Errors and warnings name the file and line, in gcc's form.
+
+The preprocessor is `gcc -E`, with only c1's header directory on the include path and none of
+the host's predefined names.
+A program sees c1's `<stdio.h>`, never Linux's.
+
+c1 defines `__PDP1__`, `__c1__` and `__CHAR_BIT__` (9), and the usual `__FILE__`, `__LINE__`, `__DATE__`
+and `__TIME__`.
+
+A release build of c1 has the 16 options above.
+
+A developer build (`make DEVELOPER=1`) also has switches to turn off each optimizer pass, produce dumps of the
+compiler's tree and intermediate code, and enable an interpreter that runs a program on the host.
+They are for compiler development and are not described here.
+
+## Running a program
+
+Load the `.rim` like any other tape, with *pdp1central*, *fastload*, or the reader.
+It starts at 0100.
+
+A program with overlays needs its `.ovl` file written to the drum, as for any am1 program with overlays.
+Any of *pdp1central*, *ovlload*, *fastload*, or *ad1*'s `load` will do so.
+c1 removes an old `.ovl` before it builds, so a stale version is never loaded with a new tape.
+
+A program ends when `main` returns or the program calls `exit`.
+Any `atexit` functions run, open files are flushed and closed, a DCS2 line it opened is closed,
+a Type 340 it started is stopped, and the PDP-1 halts.
+`main`'s return value or `exit`'s argument is kept in the runtime's word `__status`.
+
+A program that fails at run time prints `fault N at AAAAAA` on the console and halts,
+see *Runtime errors*.
+
+## A classic first program
+
+```
+#include <stdio.h>
+
+int
+main(void)
+{
+    printf("hello, world\n");
+    return 0;
+}
+```
+
+```
+./c1 hello.c
+```
+
+This creates *hello.am1* and *hello.rim*.
+Load *hello.rim* with sense switch 6 on and the output appears on the typewriter.
+With the switch off it waits for a telnet connection on port 2030.
+
+The *Samples* directory has four more:
+
+- *greetings.c*: a greeting and a short table of numbers, in decimal, octal and hex.
+- *guess.c*: asks your name, then asks for guesses at a number from 1 to 100, answering "Higher" or "Lower".
+- *recurse.c*: factorials to 13! as `long` by a function that calls itself, the Towers of Hanoi, and a
+  calculator whose functions call one another at each parenthesis; after its examples it evaluates what
+  you type, until an empty line.
+- *numbers.c*: a table of square roots, logarithms and powers of two, pi three ways, then a list of
+  numbers held in memory from `realloc`, sorted by `qsort`, with its mean, median and standard
+  deviation, first a list of its own, then the numbers you type, one a line, until an empty line.
+
+## The data types
+
+The PDP-1 has an 18-bit word, uses 1's complement arithmetic, has one accumulator (AC) and one IO register (IO),
+no index registers, and no byte addressing.
+The types follow from these characteristics.
+`sizeof` counts 9-bit chars, two to a word.
+
+| Type | sizeof | Words | Range or meaning |
+|---|---|---|---|
+| `char`, `unsigned char` | 1 | half | 0 to 0777; plain `char` is unsigned |
+| `signed char` | 1 | half | -0377 to 0377, 1's complement in 9 bits |
+| `_Bool` | 1 | half | 0 or 1 |
+| `short`, `int` | 2 | 1 | -0377777 to 0377777 (-131071 to 131071) |
+| `unsigned short`, `unsigned` | 2 | 1 | 0 to 0777777 (262143) |
+| `long` | 4 | 2 | -(2^35 - 1) to 2^35 - 1 |
+| `unsigned long` | 4 | 2 | 0 to 2^36 - 1 |
+| `float` | 4 | 2 | about 7 digits, to about 10^77 |
+| `double`, `long double` | 6 | 3 | about 10 digits, to about 10^616 |
+| any pointer | 2 | 1 | a word address, or for a char pointer a byte address |
+| `__word` | 2 | 1 | 18 raw bits, no arithmetic meaning |
+
+`CHAR_BIT` is 9.
+`size_t` is `unsigned`, `ptrdiff_t` and `intptr_t` are `int`, `off_t`, `time_t` and `clock_t` are `long`.
+`<limits.h>`, `<float.h>` and `<stdint.h>` give every limit, in octal.
+
+What this means for a program:
+
+- **Nothing is 8, 16, 32 or 64 bits.**
+  Code that assumes `sizeof(int)` is 4, that a `char` holds only 0 to 255, or that a `long` is 32 bits
+  will compile but will probably not work correctly.
+  `<stdint.h>` has the least and fast types.
+  `int_least8_t` is a `signed char`, `int_least16_t` an `int`,
+  `int_least32_t` a `long`, but no exact-width ones such as `int32_t` or `int64_t`
+  since C99 requires those to be 2's complement, and in any case those sizes aren't correct for the PDP-1.
+  There is no 64-bit type; `intmax_t` is `long`.
+- **1's complement.**
+  A negative number is the bitwise complement of its magnitude, so -1 is 0777776, not 0777777.
+  Code that relies on 2's complement bit patterns, e.g. `x & -x` for the lowest set bit,
+  `-1` as all ones, `~x + 1` as `-x`, gives different answers.
+  `int`'s range is symmetric.
+  There is no extra negative value as with 2's complement.
+- **Minus zero.**
+  All ones, 0777777, is -0 in an `int`.
+  c1 keeps its bits for `&`, `|`, `^`, `~` and the shifts, so `~0` is all ones and `(-1 >> 1) & 7` is 7,
+  but treats it as 0 wherever its value is used.
+  It tests false, compares equal to 0, converts to an unsigned 0, and prints as 0.
+  The arithmetic operators never produce a -0, and `-0` written in a program is converted to +0.
+  Code that uses no bitwise operator on a signed value never sees -0.
+- **Signed overflow** wraps as the PDP-1 wrapped it, end around.
+  The optimizer never assumes it cannot happen and always checks.
+- **Shifts.**
+  `>>` of a negative `int` keeps the sign and truncates toward zero, as 1's complement
+  shifts do: -7 >> 1 is -3, and -1 >> 1 is -0.
+  An `unsigned` or a `__word` shift is logical.
+  A shift by a count of the type's width or more gives 0, or for a negative `int`, its sign.
+- **Division** truncates toward zero and the remainder takes the dividend's sign as C99 requires:
+  -7 / 2 is -3, -7 % 2 is -1.
+  A division by zero is fault 1, or `SIGFPE` when the program has a handler.
+- **Unsigned** values use all 18 bits.
+  The PDP-1's `add`, `mul`, `div`, and shifts treat the top bit as a sign, so an `unsigned`
+  operation on large values takes a few instructions more.
+  On values known to be below 2^17 it is as fast as an `int` operation.
+  An octal or hex constant from 0400000 to 0777777 is an `unsigned`, a decimal one is a `long`.
+- **`long`** is two words, high word first, 1's complement over 36 bits.
+  Its loads, stores, and bitwise operators are inline but its arithmetic, comparisons and shifts are
+  runtime calls.
+  A `long` division takes most of a millisecond and far longer for a divisor of more than 17 bits.
+  Use `int` where 18 bits are sufficient.
+- **`char`.**
+  A `char` array packs two to a word, the first char in the high half, so strings are packed
+  the same way **am1**'s `ascii` directive packs them.
+  A `char` variable takes a whole word, its value in the low half.
+  In a struct, adjacent `char` members pair up in one word.
+  A lone `char` member before an `int` is a whole word.
+  Reaching a packed char takes a runtime call, inlined under `-O`, so a char is smaller but slower
+  than an `int`.
+  **An array of flags is faster as `int`, smaller as `char` or `_Bool`.**
+- **Pointers** are one word.
+  A pointer to anything but `char`, `_Bool` or `void`, and a function pointer, is a word address,
+  0 to 0177777.
+  A `char *`, `_Bool *` or `void *` is a byte address, twice the word address plus 1 for the low half.
+  Converting between the two kinds shifts the value, so `(int)p` gives different numbers for an `int *`
+  and a `char *` made from it, and a `char *` to an odd char converted to `int *` loses the other half.
+  `malloc` always returns an even byte address which is valid for any type.
+- **Floating point** is done in software.
+  Every operation is a call into a runtime package included only when the program uses a floating type.
+  It is slow and costs at least 615 words of bank 0 and about 1,250 with every arithmetic operation.
+  `printf`'s `%f` and the math functions add more.
+  - Every result is rounded to nearest, ties away from zero.
+    `float` arithmetic is done at `double`'s precision and rounded to `float`'s when a value is stored,
+    converted, passed or returned.
+    `FLT_EVAL_METHOD` is defined as 1.
+  - There is no infinity, no NaN, and no -0.0; no value is subnormal.
+    An overflow gives the type's largest value with its sign, a division by zero the largest value
+    with the dividend's sign (0 / 0 is 0), and a result too small to represent is 0, silently.
+  - A conversion to an integer type out of its range gives that type's largest value with the correct sign.
+  - An overflow sets `<fenv.h>`'s `FE_OVERFLOW`, a division by zero `FE_DIVBYZERO`, and an out-of-range
+    conversion or 0 / 0 `FE_INVALID`.
+    Each also raises `SIGFPE` when the program has a handler, or stops the program if compiled with
+    `-fpcheck`.
+    A result too small to represent sets no flag.
+  - `float` is two words, the sign, a 9-bit exponent, and a 27-bit mantissa, its leading 1 not stored.
+    `double` is three words, an exponent word, then the sign and a 35-bit mantissa.
+    `long double` is `double`.
+  - Constants are converted by c1 with the same rounding as the runtime's `strtod`, so a constant and
+    `atof` of the same text give the same value.
+- **`__word`** is c1's type for device words, 18 bits with no arithmetic meaning, never normalized.
+  It takes the bitwise operators, `<<` and `>>` as logical shifts, `==`, `!=`, a truth test and assignment,
+  and converts to and from the integer types.
+  An arithmetic operator on it is an error.
+
+## Binary data and how it maps to host files
+
+A program's data in memory is words of 18 bits and a char is 9 bits.
+How that reaches a host file depends on the device and on `b` in the `fopen` mode, `O_BINARY` for `open`.
+The rule to remember is simple: **anything that is not text must use a file opened with `b`.**
+
+**Host files** are accessed via the `ufs` device, see *The host's files*.\
+If a Linux program will read or write them:
+- **Text mode** (no `b`): each char is one host byte, 8 bits.\
+  The 9th bit is lost on a write and 0 on a read.\
+  This is the mode for text, and for reading or writing a host format byte-for-byte.\
+  `'\n'` is the host's newline in both directions, nothing is translated.\
+  An `int` written with `fwrite` in this mode loses two of its bits and a `long` or `double` is garbled.
+- **Binary mode** (`"rb"`, `"wb"`, etc.): the file holds PDP-1 words, each one 4 host bytes,
+  a 32-bit unsigned integer in the host's own byte order, little-endian on the Pi and on x86-64,
+  the PDP-1 word in its low 18 bits with bits 18 to 31 zero.\
+  Every char keeps its full 9 bits.
+  Of the two chars in a word, the even one, the first, is in the word's high
+  9 bits, the odd one in its low 9.\
+  `fwrite(&x, sizeof x, 1, f)` of an `int` writes one host 32-bit integer, a `long` two, high word
+  first, a `double` three, and a `char` array of n chars (n + 1) / 2.
+  - Offsets for `fseek`, `ftell`, and `lseek` count chars in both modes.
+    In binary mode a host file of 4K bytes is 2K chars long.
+  - A binary file written with an odd number of chars reads back one 0 char longer, as C allows,
+    and an append starts at the next whole word.\
+    Note that this means there can be embedded nulls!
+  - A word with any of bits 18 to 31 set, or a partial word at the end of the file, makes the read fail
+    with `EIO`.\
+    That catches most ordinary host files opened with `"rb"` by mistake.
+  - Binary mode needs IOT 40, Unix filesystem support.
+
+On the host side, a binary file is an array of 32-bit words.
+An example of reading one in host C:
+```
+/* Host C, not c1: a word, and its value as the PDP-1 sees it. */
+#include <stdint.h>
+
+unsigned evenChar(uint32_t w) { return (w >> 9) & 0777; }
+unsigned oddChar(uint32_t w)  { return w & 0777; }
+
+int32_t intValue(uint32_t w)                    /* an int; -0 gives 0 */
+{
+    return (w & 0400000) ? -(int32_t)(~w & 0777777) : (int32_t)w;
+}
+
+int64_t longValue(uint32_t hi, uint32_t lo)     /* a long, high word first */
+{
+    uint64_t v = ((uint64_t)hi << 18) | lo;
+
+    return (v & (1ULL << 35)) ? -(int64_t)(~v & 0777777777777ULL) : (int64_t)v;
+}
+```
+
+An `unsigned` is the word as it is, and an `unsigned long` is `((uint64_t)hi << 18) | lo`.
+A host program writing a file for a PDP-1 program to read in binary mode does the reverse, keeping
+bits 18 to 31 zero.
+A struct is its member words in order and its `char` members packed in pairs as above.
+A `float` or `double` is best passed as text, through `printf` and `scanf`, unless the host program
+decodes the formats above.
+
+**Files on a drum or microtape volume**, see *The file system*, count their length in words, two chars
+each, whatever the mode:
+
+- In **text mode** `'\n'` is stored as CR and CR is read as `'\n'`, which is how the file-system tools
+  such as `fstool` and am1 programs keep text.
+  A text file of odd length ends in a zero half word.
+- In **binary mode** the chars and words are stored as they are, every bit kept.
+
+**Raw drum and microtape** move whole words, two chars each, with nothing changed.
+
+**Paper tape** in binary mode is one char a frame.
+A frame has 8 'physical' punched holes.
+Keep chars below 0400.
+In text mode the reader skips blank frames, so leader and trailer are ignored.
+
+**DCS2 lines, the typewriter, and the printer** are text devices, ASCII on DCS2 or FIODEC on request,
+FIODEC on the typewriter, ASCII or FIODEC on the printer.
+Conversion is handled by the library and/or the device.
+
+## The differences from C99
+
+**What it accepts:**\
+C89, with these from C99:
+- a declaration in a `for`'s first clause
+- `_Bool` with `<stdbool.h>`
+- `inline`
+- `restrict`
+- designated initializers
+- compound literals
+- declarations mixed with statements
+- a trailing comma in an `enum`
+- `//` comments
+- `<stdint.h>`, `<inttypes.h>`, `<fenv.h>`, C99's `<math.h>`
+- `snprintf`, `va_copy`, `isblank` and `printf`'s and `scanf`'s `hh`, `z`, `j` and `t`
+
+**What it leaves out:**
+- `long long`, and so `llround` and `llrint`
+- variable-length arrays
+- flexible array members
+- `static` and type qualifiers inside an array parameter's brackets
+- `__func__`
+- hexadecimal floating constants
+- `printf`'s and `scanf`'s `%a`
+- `_Complex` and `<complex.h>`
+- `<tgmath.h>`
+- wide characters, `wchar_t` and the multibyte functions, `MB_CUR_MAX` is defined as 1
+- the exact-width integer types, e.g., `int32_t`
+- infinities and NaNs.
+  `INFINITY` gives the largest `float`, with a warning.
+  There is no `NAN`.
+- gcc's range designator, `[1 ... 5] = 0`
+
+**What behaves differently:**
+- `main` falling off its end returns whatever AC holds, not 0.
+  End it with `return(n);` or `exit(n)`.
+- A call of an undeclared function is an error, not an implicit declaration.
+- Implicit `int` and old-style definitions are accepted, each implicit `int` with a warning.
+- A non-`void` function whose end can be reached warns, `main` excepted.
+- `inline` is a hint, c1 decides for itself which calls to inline.
+- `restrict` is accepted and checked but its promise is not used.
+- `setjmp` can appear only where C99 allows it, the test of an `if`, `switch` or loop alone,
+  with `!`, or compared with a constant, or as a statement of its own.
+  c1 refuses it anywhere else.\
+  The locals of the function that called `setjmp` keep what they held at the `longjmp`, `volatile` or not.
+- A two-character constant, `'ab'`, packs the first char in the high half-word with a warning.
+- A designated initializer naming a subobject twice keeps the last value with a warning.
+- Signals are raised only by the program itself, e.g. a division by zero, a floating error, `abort`, `raise`,
+  and by ^C at a console read, never by a device.
+- `getenv` returns NULL for every name, and `system` runs nothing, 0 for NULL, -1 for a command.
+- The locale is "C" only.
+- `gmtime` and `localtime` are the same.
+  The clock is the host's local time with no timezone.
+
+## c1's extensions
+- `__word`, the raw 18-bit type, see *The data types*.
+- `__asm("...")`, am1 lines inside a function, see *am1 inside a function*.
+- `__fiodec("...")`, a FIODEC string for the typewriter and `<pdp1/fiodec.h>`, see *FIODEC*.
+- `__dpy(x, y)` and `__dpyi(x, y)`, the Type 30 display, see *The displays*.
+- `<pdp1/rotate.h>`
+  - `__ral(x, n)` and `__rar(x, n)` rotate 18 bits,
+  - `__rcl(x, n)` and `__rcr(x, n)` a `long`'s 36 bits,
+  - `__ral9(c, n)` and `__rar9(c, n)` a char's 9.
+  - gcc's `__builtin_stdc_rotate_left(x, n)` and `__builtin_stdc_rotate_right(x, n)` also work
+    using the width of x's unsigned type.
+  - A rotate by a constant is inline, one or two instructions for 18 or 36 bits.
+- The `<pdp1/...>` headers for the console, the clocks, the devices, the displays, sequence breaks and
+  the heap, each described below.
+
+c1 uses pragmas to add information specific to the PDP-1 and its environment:
+
+| Pragma | What it does |
+|---|---|
+| `#pragma device(name, ...)` | names the device drivers the program needs, see *The devices as files* |
+| `#pragma tmpdir "PATH"` | where `tmpfile` and `tmpnam` put their files on the host |
+| `#pragma args` or `args("prompt")` | reads a command line for `main` at every start |
+| `#pragma bank(n)`, `bank(auto)` | puts the functions and data defined after it in bank n, or back to c1's choice |
+| `#pragma stack(N)`, `stack(N, B)` | the recursion stack's words, and its bank |
+| `#pragma heap(N)`, `heap(N, B)`, `heap(all)` | the heap's words, the bank it starts in, or every free word |
+| `#pragma interrupt(f)` | makes `void f(void)` the sequence-break handler |
+| `#pragma window(name, bank, first, last)` | declares an overlay window |
+| `#pragma overlay(name, window)` ... `#pragma endoverlay` | puts the functions between into an overlay |
+| `#pragma drumreserve(...)` | keeps drum tracks from being used by overlays, as am1's `%%drumreserve` does |
+| `#pragma resident(f)` | keeps f memory resident and out of the overlays c1 makes |
+
+Each pragma can be in any of the program's files and can be repeated.
+
+## Memory
+
+### Banks
+
+The program's rim executable loads only the banks it uses.
+- A program that fits in bank 0 stays there.
+- One whose code fits there once its large arrays, 4K words or more, are moved out keeps its code in
+  bank 0 and puts only those arrays in higher banks.
+- A larger program is spread over the banks, each function kept in a bank, not split,
+  from bank 1 up, its large arrays after its code.
+  The functions that call the runtime most often are then moved into the
+  free words left in bank 0 with their data and the functions that also gain with them so those calls
+  are direct, avoiding an indirect cycle.
+
+`#pragma bank(n)` puts the functions and data defined after it into bank n, and `#pragma bank(auto)`
+returns to c1's automatic placement.
+`-banks n` tells c1 how much memory the PDP-1 has, a full 16 by default.\
+A program that does not fit is refused, giving the words it needs.\
+The only general use for this would be to create a program to run on a real PDP-1, of which
+the only working one is at the Computer History Museum in California.
+
+Nothing about bank usage changes how a program is written.
+Every pointer is a full address, valid from any bank.
+A call or a variable in another bank costs a word and an indirect cycle, 5 microseconds more.
+
+### Recursion and the stack
+
+A function can call itself directly, through others, or through a function pointer.
+Locals are in fixed words, not on a stack.
+A call inside a cycle of recursive calls saves the
+callee's words on a stack and restores them on return.
+A program with no recursion does not use the stack
+and a call that is not part of a cycle costs no more in a program that has one.
+
+- The stack is the free words at the top of the last bank the program fills, at least 256 words.
+  `#pragma stack(N)` asks for N words, and `#pragma stack(N, B)` puts them in bank B.
+  A stack that does not fit is refused when compiling.
+- A full stack is not checked unless you compile with `-stackcheck`, then it stops the program with
+  fault 2 for a stack overflow.
+- Each active call of a recursive function has its own copy of a local whose address is taken, so a
+  pointer to it stays valid while that call runs.
+- A tail recursion, e.g. `return f(n - 1);` as the last statement in f,
+  needs no stack at all once optimized.
+  It is converted into a loop.
+
+### The heap
+
+A program that calls `malloc`, `calloc` or `realloc` gets a heap of 1024 words in the lowest bank with
+room after the program, continuing into the banks above when it needs more.
+`#pragma heap(N)` asks for N words, `#pragma heap(N, B)` starts them in bank B, and `#pragma heap(all)`
+allows use of every free word.
+
+- A block of n chars takes (n + 1) / 2 words and a header word.
+- `malloc` fails by returning NULL with `errno` set to `ENOMEM`.
+- `<pdp1/heap.h>`'s `heap_free()` gives the number of words of free blocks.
+- A restarted program's heap is empty.
+- A sequence-break handler **cannot** use the heap.
+
+### Overlays
+
+A program too large for every allowed bank automatically gets drum overlays made by c1.
+Functions that are never active at the same time take turns in a window of memory,
+loaded from the drum when called.\
+`main`, the functions a break or signal handler reaches, and every function whose address is taken
+stay resident, as do ones designated by `#pragma resident(f)`.
+
+The program can control overlays by declaring them itself:
+```
+#pragma window(w1, 2, 01000, 07777)     // bank 2, words 01000 to 07777
+
+#pragma overlay(report, w1)
+void printReport(void) { ... }
+#pragma endoverlay
+
+#pragma overlay(setup, w1)
+void readSetup(void) { ... }
+#pragma endoverlay
+```
+A window is never in bank 0.
+
+`#pragma window` takes `twopass` as a fifth operand and `#pragma overlay` takes `persistent` as a third,
+both with am1's meaning.\
+`#pragma drumreserve(...)` keeps tracks for the program's own use, they will not be used for overlays.
+
+c1 enforces the overlay manager's rules when compiling.
+An overlay's functions can call resident functions and their own overlay's, but no other overlay's,
+and an overlay function's address cannot be taken.
+A loop that can load two overlays sharing a window gives a warning, since every iteration could cause
+an overlay read from the drum.
+
+*UsingOverlays.md* describes the manager and how to load the `.ovl`.
+
+### The map
+
+`-map` prints on stdout each bank's functions, data, and strings with their addresses and words, bank
+0's free words, the overlays and their windows, the recursion stack and the heap, then the runtime,
+each package and library part linked, its words, and the first line of the program that accessed it.
+
+## The console
+`printf`, `puts`, `putchar`, `getchar`, `gets`, `fgets`, `scanf`, and the other `stdin`, `stdout` and
+`stderr` functions use the console, chosen when the program starts:
+- **Sense switch 6 on:** the typewriter.
+- **Sense switch 6 off:** DCS2 line 0, a telnet server on port 2030.
+  The program waits at its first output or input until you connect:
+  ```
+  telnet <host> 2030
+  ```
+  If you disconnect, input reads as end of file and output is dropped.
+
+`c1 -console tty`, `-console dcs`, or `-console punch`, the paper-tape punch, output only,
+fixes the choice when compiling.\
+`<pdp1/console.h>` lets the program change it as it runs, `console_tty()`, `console_dcs()`,
+`console_punch()`, `console_auto()` which reverts to sense switch 6's choice, read again immediately,
+and `console_which()` to identify the current assignment.
+
+**Input is a line at a time**, as on a Unix terminal.
+The program sees the line when you press RETURN, up to 127 chars.
+Backspace erases a char.\
+On DCS2 the program echoes what you type and DEL also erases a character.\
+A key pressed before the program starts is never read.\
+For the typewriter a character the FIODEC character set has no code for, such as a colon or a semicolon, is dropped.
+
+**^C**\
+At a console read, a DCS2 caller's ^C or sense switch 3 turned on for either console interrupts
+the read and raises `SIGINT`.
+With no handler the program ends as `exit(130)` does, its files flushed and closed, `atexit`'s functions
+run, the connection closed for DCS2.
+
+A handler that returns causes the read to start again on an empty line.
+With `SIG_IGN` the ^C is dropped and ignored.
+
+Sense switch 3 fires when it is turned on, so a switch already on when the program starts must be
+turned off and on again.
+
+A ^C while the program computes or writes, rather than reads, is not seen.
+Telnet clients must send ^C as an immediate character, character mode, which DCS2's telnet negotiation asks for.
+
+**The command line**\
+With `#pragma args` or `#pragma args("prompt")` in the program, the runtime asks for a
+line at every start and splits it into words for `main(int argc, char **argv)`, recognizing the shell's
+quotes, `'...'`, `"..."`, and backslash.
+
+The bare form's prompt is `> ` followed by the program's name and a blank, `> args ` for *args.rim*.
+`argv[0]` is the program's name.
+There is no redirection.
+Without the pragma, `main` gets `argc` 1 and the program's name.
+On the punch nothing is read and `argc` is 1.
+
+## The devices as files
+
+Include `<stdio.h>`, `<fcntl.h>`, and `<unistd.h>` as needed.\
+A program opens a device as a file, by name, with `open` or `fopen` and uses
+the usual calls on it: `read`, `write`, `lseek`, `close`, `fcntl`,
+and the corresponding stream functions `fgetc`, `fgets`, `fputs`, `fprintf`,
+`fread`, `fwrite`, `fseek`, `ftell`, `fflush`, `setvbuf`, etc.\
+Errors set `errno`, `<errno.h>` lists each and when it is set, `perror` and `strerror` describe them.
+
+### Naming the drivers: `#pragma device`
+
+A file name can be built at run time so c1 cannot tell from the strings which devices a program uses.
+The program names them:
+
+```
+#pragma device(dcs, microtape, fs)
+```
+
+The names are:
+
+| Name | The driver |
+|---|---|
+| `tty` | the typewriter |
+| `ptr`, `ptp` | the paper-tape reader and punch |
+| `dcs` | DCS2 telnet lines |
+| `drum` | the Type 23 drum, raw |
+| `microtape` | the microtape drives, raw |
+| `fs` | the file system on whichever of `drum` and `microtape` is also named |
+| `lpt`, `lpt(64)` | the Type 62 line printer or the Type 64, as configured in pidp1.config |
+| `ufs` | the Linux host's files |
+| `plotter` | accepted but not needed, the plotter is linked when used |
+
+`fs` and `ufs` take counts:
+- `fs(N)` lets N volumes be mounted at once, two by default, and `fs(N, F)` also lets F volume files be
+  open at once, 1 to 5, five by default.
+  Each open file uses 0417 words, a smaller F saves memory.
+- `ufs(N)` lets N host files be open at once, 1 to 5, five by default, each with a buffer of 128 words.\
+  `ufs(buffered)` buffers writes as well as reads, as does `ufs(N, buffered)`.
+
+Only the named drivers are compiled in and a program using only the console includes none of them.
+An `open` of a name whose driver is not named fails with `ENODEV`.
+c1 warns at a call of `open`, `fopen` or `freopen` in a program with no `#pragma device` and at
+`remove`, `rename`, `tmpfile` or `tmpnam` with no file system.
+
+### Names
+
+Numbers in a name are always decimal.
+
+| Name | The device |
+|---|---|
+| `tty` | the typewriter, in and out |
+| `ptr`, `ptp` | the paper-tape reader in, the punch out |
+| `dcs:PORT` | a DCS2 channel, a telnet server listening on PORT |
+| `dcs` | the console's line 0, port 2030 |
+| `microtape:U` | drive U raw: its 576 blocks of 256 words, no file system |
+| `microtape:U:NAME` | file NAME in drive U's file system |
+| `drum`, `drum:F-L` | the drum raw: all of it, or tracks F to L |
+| `drum:F-L:NAME` | file NAME in the file system on tracks F to L |
+| `lpt`, `lpt:PATH` | the line printer, its host output file as configured, or PATH |
+| `ufs:PATH` | the host's file PATH |
+| `console` | to `freopen` only: a standard stream's own console |
+
+With `ufs` named as a device, any name that is not qualified by a device is a host file, so `"results.txt"` is
+the same as `"ufs:results.txt"`, a host file called `ptr` must be written `ufs:ptr`.
+
+Descriptors 0, 1 and 2 are the console, whichever one is chosen.
+At most `FOPEN_MAX` (8) descriptors are open at once, the console's three included.
+Every descriptor the program opens is closed at every end, `main` returning, `exit`, and a fault.
+
+### Modes, options and settings
+
+The `fopen` mode is C's (`r`, `w`, `a`, `+`, `b`), and can also be followed by device options after a comma:
+```
+fp = fopen("dcs:2031", "r+,notelnet,echo");
+fp = fopen("drum:40-47:LOG", "w,blocks=20");
+```
+
+DCS2 takes `telnet`, `notelnet`, `echo`, `noecho`, `fiodec` and `ascii`; the printer `fiodec` and `ascii`;
+a new file on a volume `blocks=N`.
+Any other option is `EINVAL`.
+
+`open` takes `O_RDONLY`, `O_WRONLY`, `O_RDWR`, `O_CREAT`, `O_TRUNC`, `O_APPEND`, `O_NONBLOCK`, `O_TEXT`
+and `O_BINARY`.
+
+Everything else is `<pdp1/devctl.h>`'s `devctl(fd, request, arg)`, which returns 0 or the value asked
+for, or -1 with `errno` set.
+
+The header lists each request, and the device sections below give the main ones.
+
+Three standard calls also apply:
+- `fcntl(fd, F_SETFL, O_NONBLOCK)` makes a descriptor non-blocking,
+  `read` returns -1 with `EAGAIN` when there is nothing to read.
+- `setvbuf` sets `_IOFBF`, `_IOLBF` or `_IONBF` on a stream.
+  It matters on a volume file and on a host file under `ufs(buffered)`, the only buffered writes.
+- `ungetc` pushes back one char.
+
+### The typewriter
+
+`tty` is the typewriter, opened regardless of what the console is.
+Output is converted from ASCII to FIODEC with case shifts, and input back to ASCII.
+Opening it clears program flag 1 so a char printed before is not read as a key.
+
+### Paper tape
+
+`ptr` reads by `rpa`, `ptp` punches by `ppa`.
+In binary mode every frame is a char.
+In text mode the reader skips blank frames.
+The reader gives no signal when its tape runs out, so once the first frame has been read, a read
+gives end of file when no frame comes for a second.\
+`devctl(fd, DC_TIMEOUT, ms)` changes the wait, 0 waiting forever.
+
+### DCS2
+
+`dcs:PORT` takes the lowest free channel from 1 up and listens on PORT with ASCII, telnet on, DCS2's echo off.
+`open` and the first `read` or `write` wait for a caller unless the descriptor is non-blocking.
+A text-mode read takes CR, CR LF, CR NUL or LF as one `'\n'`; `'\n'` is written as it is, telnet sending
+it as CR LF.
+
+After a remote connection disconnects, a read gets whatever DCS2 still holds of the last chars received
+then returns 0 (end of file).
+A `write` returns -1 with `EPIPE`.
+
+The requests:
+- `DC_CONNECTED`: 1 when a caller is connected now.
+- `DC_HANGUP`: close the port; listen for the next connection.
+- `DC_WAIT`: after a lost connection, listen again and, unless non-blocking, wait for the next.
+- `DC_ECHO`, `DC_TELNET`, `DC_FIODEC`: arg 1 or 0 turns each on or off.
+- `DC_PORT`: listen on another port.
+
+`DC_TELNET`, `DC_FIODEC` and `DC_PORT` reopen the channel, dropping a current connection.\
+A program serving several connections should open a port for each and poll them with non-blocking reads.
+
+### The drum and microtape, raw
+
+`drum`, `drum:F-L` and `microtape:U` are raw with no directory and no file system.
+- Transfers move whole words.
+  An offset or a buffer address that is an odd number of chars is `EINVAL`.
+- A tape transfers whole blocks only.
+  A count that is not blocks of 512 chars or a position not at a block's start is `EINVAL`.
+- The entire drum is 131072 words, 262144 chars, and a tape is 147456 words, 294912 chars,
+  so positions are `long` or `off_t`.
+- `devctl(fd, DC_SEEKBLOCK, n)` seeks to block n.
+- `devctl(fd, DC_MOUNT, "name")` mounts a tape image on the drive.
+  A name without a leading `/` is under `/opt/pidp1-mods/Microtapes`.
+  A missing image is created as a blank tape.
+  Null or 0 unmounts whatever is mounted.
+- A read past the end gives 0, a write `ENOSPC`.
+- A microtape transfer turns sequence breaks off while the tape seeks, up to about 30 seconds for a
+  search.
+- The drum tracks of the program's overlays cannot be opened (`EACCES`).
+
+### The file system
+
+With `fs` and `drum` or `microtape` named, `drum:F-L:NAME` and `microtape:U:NAME` are files in the file
+system of **Am1Includes**' FILESYSTEM, the same one am1 programs and **fstool** use,
+see *UsingFstool.md*.
+- Names are 1 to 9 chars, a volume holds 31 files, and a file at most 0777 blocks of 256 words.
+- A volume is mounted at the first open of a file on it and stays mounted while one is open.
+- A file never grows past the blocks it was created with.
+  A new file gets the volume's largest gap, or `blocks=N`, and is trimmed to its length when closed.
+  Until then it holds that gap, a second new file on the volume gets `ENOSPC` unless one of them was
+  given `blocks=N`.
+- `"w"` on an existing file writes a new one which replaces the old at close.
+  A halt leaves the old file intact.\
+  `"a"` and `"r+"` write within the file's blocks, error `EFBIG` if written past them.
+- `remove`, `rename`, `tmpfile` and `tmpnam` work on a volume.
+  `rename` keeps a file on its volume and refuses an existing name.
+- A volume is made by `devctl(fd, DC_FORMAT, force)` on a raw descriptor of the tracks or the drive.
+  Without force, a volume whose directory blocks hold another program's data is refused (`EEXIST`).
+- `devctl(fd, DC_SEEKBLOCK, n)` seeks to a file's block n, and `DC_FSSTATUS` gives the file system's
+  last status for a program that must tell if there was a halt from a bad block.
+
+The file system's code goes in a bank of its own so a program using `fs` needs at least two banks.
+
+### The line printer
+
+`lpt` is the Type 62 printer, or the Type 64 with `#pragma device(lpt(64))`.
+The selection must match what is configured in the pidp1.config file.
+It is written only and opened by one descriptor at a time.
+
+- `'\n'` prints the line and spaces one, `'\f'` prints it with a form feed, `'\r'` returns to the line's
+  start so the next chars overstrike, `'\t'` spaces to the next multiple of 8, and a char past column
+  120 prints the line first and starts a new one.
+- `fiodec` as an option takes each char as a FIODEC code.
+- `lpt:PATH` sends the printout to the host file PATH.
+  A name without a leading `/` is in the emulator's working directory instead of the configured one.
+- `devctl(fd, DC_LPTSPACE, n)` prints the line with spacing format n, 0 to 7, and `DC_LPTTYPE` gives 62
+  or 64.
+
+*UsingTheType62LinePrinter.md* and *UsingTheType64LinePrinter.md* describe the printers.
+
+### The host's files
+
+With `ufs` given, a program reads and writes files from the Linux host the emulator runs on.
+A name is relative to the emulator's working directory unless it is an absolute path,
+`~` is the home directory, and a name is at most 85 chars.
+```
+#include <stdio.h>
+#pragma device(ufs)
+
+int main(void)
+{
+    FILE *fp;
+
+    fp = fopen("notes.txt", "w");
+    if( fp == NULL )
+    {
+        perror("notes.txt");
+        return 1;
+    }
+    fprintf(fp, "written by the PDP-1\n");
+    fclose(fp);
+    return 0;
+}
+```
+
+- Text and binary modes are as *Binary data and how it maps to host files* describes.
+- Reads are buffered.
+  Writes go to the host at each call unless the program gives `ufs(buffered)`, much faster for many small writes.
+- A file `O_CREAT` creates takes `open`'s third argument as its permissions.
+  `fopen` sets 0666.
+  The host's umask applies as expected.
+- `remove` deletes a host file.
+  `rename` of a host file is `EINVAL`, since the ufs IOT has no rename.
+- `tmpfile` and `tmpnam` use the host when `#pragma tmpdir` names a host directory or when no volume
+  is mounted.
+- A host file stays open across a halt and a continue.
+  Starting the program again closes it.
+
+### What a halt loses
+
+A buffer's unwritten chars, a volume file's current block and, under `ufs(buffered)`, a host file's
+chars not yet sent are only in core until `fflush`, `fclose`, or the program's end flushes them.
+A continued halt keeps them.
+A halt and a new start or an emulator shutdown loses them, since the start clears the descriptors and
+buffers.
+A program that must survive a halt must call `fflush`, or set `_IOLBF` or `_IONBF` with `setvbuf` on the
+streams that matter.
+
+### The plotter
+
+The CalComp plotter is `<pdp1/plotter.h>`'s functions, not a file, only linked when the program uses them:
+- `plot_pen(down)`
+- `plot_step(dx, dy)`, one step, straight or diagonal
+- `plot_move(dx, dy)`
+- `plot_to(x, y)`, a line
+- `plot_x()`
+- `plot_y()`
+- `plot_wait()`
+
+The position counts steps from where the pen was when the program began,
+x to the right and y up.
+Each command waits only for the one before it to complete,
+so the program continues to compute after issuing a command.
+`plot_wait` waits for the last command to complete.
+A program on an emulator without the plotter waits forever at its first command.
+*UsingThePlotter.md* describes the plotter.
+
+## FIODEC
+
+The typewriter's character set is FIODEC, 6 bits with case shifts, while C's strings are ASCII.
+The library converts automatically for the console and the `tty` file.
+A program doesn't need to take any special action.
+
+For a program that wants to use FIODEC:
+- `__fiodec("text")` is a block of packed FIODEC, three codes a word, with the case shifts and a stop
+  code, as `const __word *`.
+  A char with no FIODEC code is a compile error.
+- in `<pdp1/fiodec.h>`:
+  - `fiodec_pack` packs a C string to FIODEC
+  - `fiodec_unpack` does the reverse
+  - `fiodec_len` gives the length in characters
+  - `fiodec_puts` writes to the console without translation
+
+## The displays
+
+**The Type 30:**
+- `__dpy(x, y)` plots a point and waits for it to complete, returning 1 if there was a light pen hit on it.
+- `__dpyi(x, y)` plots and continues at once, with no pen hit detection.
+
+A third argument, 0 to 7, sets the intensity.\
+`<pdp1/type30.h>` has the coordinate range and `<pdp1/lightpen.h>` `pen_aperture(d)` sets the pen's aperture
+for both displays.
+The Type 30 must be redrawn continually.
+
+**The Type 340:**\
+A display list is an array of `int`, each element one 340 word built from
+`<pdp1/type340.h>`'s `T340_` macros.
+The Type 340 executes a display list autonomously and asynchronously.
+
+```
+#include <pdp1/type340.h>
+
+static int box[] =
+{
+    T340_SCALE(0) | T340_INTENSITY(5) | T340_NEXT(T340_POINT),
+    T340_Y(400) | T340_NEXT(T340_POINT),
+    T340_X(400) | T340_NEXT(T340_VECTOR),
+    T340_DELTAX(100) | T340_RIGHT | T340_VISIBLE,
+    T340_DELTAY(100) | T340_UP | T340_VISIBLE,
+    T340_DELTAX(100) | T340_LEFT | T340_VISIBLE,
+    T340_DELTAY(100) | T340_DOWN | T340_VISIBLE | T340_END,
+    T340_HALT
+};
+
+int main(void)
+{
+    for( ;; )
+    {
+        t340_start(box);
+        t340_wait();
+    }
+}
+```
+
+- `t340_start(list)` runs a list in any bank
+- `t340_stop()` stops it
+- `t340_wait()` waits for a flag
+- `t340_flags()` and `t340_clear()` read and clear them
+- `t340_resume()` continues after a pen hit
+- `t340_where()` gives the word the 340 halted at
+- With `T340_LPON` in a list, a pen hit stops the 340, and `t340_pen(&x, &y)` gives the coordinates.
+- `t340_text(list, s)` packs a string into character words that are then displayed.
+- Every list ends with `T340_HALT`.
+- The screen coordinates range from 0 to 1023 on each axis, (0, 0) at the lower left.
+- A program that started the 340 has it automatically stopped at its end.
+
+*UsingType340Display.md* describes the display itself.
+
+## Clocks and time
+
+- `<time.h>`:
+  - `time()` reads the ChronoLog clock, which gives the host's local time to the second.
+  - `localtime()`, `gmtime()`, `mktime()`, `strftime()`, `asctime()`, `ctime()` and `difftime()` use it.
+  - `clock()`, using the BBN clock, gives milliseconds since the program started, with
+    `CLOCKS_PER_SEC` defined as 1000, and tracks the PDP-1's simulated time, halts included.
+- `<pdp1/clock.h>`:
+  - `clk_ms()` is the BBN clock's counter, 0 to 59999 ms, wrapping each minute
+  - `clk_delay(ms)` waits
+  - `clk_start(ms)` starts a countdown of up to 8191 ms
+  - `clk_done()` tells when it reaches 0
+
+## Sequence breaks
+
+`#pragma interrupt(f)` makes `void f(void)` the program's one sequence-break handler.
+The handler must determine the break cause itself and must expect a break it doesn't directly handle.
+`<pdp1/sbs.h>` has `sbs_on()`, `sbs_off()`, `sbs_clear()` and `sbs_request()`.
+
+c1 saves and restores the break state itself.
+A function called both from the handler and from the main program is compiled twice so a break inside
+one copy leaves the other's state intact.
+Inside the handler c1 refuses:
+ - the console and device input and output
+ - `signal`
+ - `raise`
+ - `setjmp`
+ - a call through a function pointer
+ - a function in an overlay
+ - heap operations
+ - library data the main program also uses
+
+A `longjmp` in the handler stops the program with fault 9.
+Declare `volatile` the variables the handler and the main program share.
+
+Breaks are off when the program starts and are turned off at its end.
+
+## Signals, `setjmp` and `longjmp`
+
+- `<signal.h>` has `signal()` and `raise()`, with Linux's numbers:
+  - SIGINT 2
+  - SIGILL 4
+  - SIGABRT 6
+  - SIGFPE 8
+  - SIGSEGV 11
+  - SIGTERM 15
+- `SIGFPE` is raised by an integer division by zero and by each floating condition
+- `SIGABRT` by `abort`
+- `SIGINT` by ^C at a console read
+- any of them by `raise`
+- A handler is called with the signal's number, the signal set back to `SIG_DFL` first.
+  When it returns, the operation gives the value it would give without one, e.g. 0 for an integer division,
+  and `abort` still stops.
+- A handler can use the library, `printf` and files included, and can leave by `longjmp` or `exit`.
+  It cannot call `raise`, call through a function pointer, or be in an overlay.
+- With no handler:
+  - `SIGFPE` is fault 1 or the floating defaults above
+  - `SIGINT` ends the program as `exit(130)`
+  - `SIGILL`, `SIGSEGV` or `SIGTERM` from `raise` is fault 8.
+
+`<setjmp.h>`'s `longjmp` works from any depth of calls, recursion and overlay calls included,
+and out of a signal handler.
+
+## Runtime errors
+
+A runtime error prints `fault N at AAAAAA` on the console, the code and the octal address of the
+failing instruction or call, and halts.
+It closes the program's files and ports first, but runs no `atexit` function.
+
+| Code | Cause | Enabled by |
+|---|---|---|
+| 1 | an integer division by zero ||
+| 2 | a full recursion stack | -stackcheck |
+| 3 | a floating overflow | -fpcheck |
+| 4 | a floating division by zero | -fpcheck |
+| 5 | a floating conversion out of range | -fpcheck |
+| 6 | abort, or a false assert ||
+| 7 | a bad free or realloc | -heapcheck |
+| 8 | a raise of SIGILL, SIGSEGV or SIGTERM with no handler ||
+| 9 | a longjmp in a sequence-break handler ||
+
+A false `assert` first prints `Assertion failed: EXPR, file F, line N`.
+
+## am1 inside a function: `__asm`
+
+`__asm("...")` inserts am1 lines into a function where it is used.
+Outside a function it is refused.
+Its argument is one string, or several across multiple lines which C joins into one.
+If you use concatenated strings, be sure to end each am1 statement with a `;` or a `\n`.
+
+This example reads the emulator's microsecond clock, IOT 2232, an extension for timing, not a real PDP-1
+device, before and after code to time:
+```
+#include <stdio.h>
+#include <stdlib.h>
+
+int main(void)
+{
+static unsigned int a, b;
+static int i;
+
+    __asm("iot 2232; dac %a");      // the clock's low 18 bits
+    // the work to time
+    for( i = 0; i < 100; ++i )
+    {
+        i += 3;
+    }
+    __asm("iot 2232; dac %b");
+    printf("Time %u microseconds\n", b - a);
+    exit(0);
+}
+```
+
+**What a block holds.**\
+Each statement is one PDP-1 word, an instruction like `lac %n` or `iot 32` or a
+number like `732132`, with an optional label before it, `again, idx %k`,
+and an optional `//` comment after it.
+A statement ends at a `\n` or, as in am1, at a `;`, so `"cla; iot 32; dio %ms"` is three words.
+A `;` inside the `//` comment is part of the comment.
+
+A constant in brackets, `[0720000]`, counts as one word.
+
+Refused, with a message naming the line of the block:
+- an am1 directive, `text`, `table`, `ascii`, `local`, etc.
+- a `%%` directive such as `%%ovcall`
+- an origin, `0100/`
+- a `#` line
+
+c1 counts each bank's words one by one, and a statement that creates more than one word or none would
+make the count wrong.
+
+**Accessing C's variables.**\
+Use `%` before the name of any variable in scope, a local, a parameter, a static, a global.
+c1 renames it to its generated am1 label, e.g., `lac %j`.\
+`%%` is an escaped `%`, as in `[4 %% 3]`, am1 `[4 % 3]`.
+
+- An array's name is its first element; `%arr+2` is the word two after it.
+- A `long`, `float` or `double` is its first word, the high one; `%big+1` is the next.
+- A `char` variable has a word of its own, the value in its low nine bits; store only a value that
+  fits.
+- A function's name is not allowed.
+  A block cannot call C.
+- Nor is an `enum` constant or a `typedef` name.
+
+Never copy a label from the `.am1` listing into a block in place of `%name`.
+The listing's labels show the C names so that it can be read,
+but the number in them changes when anything before it does, and c1 lets two
+variables that are never in use at the same time share one word.
+c1 knows a block uses a variable only from its `%name`, a label written by hand can and probably will
+be wrong.
+
+**The bank.**\
+An instruction holds a 12-bit address so a variable a block names must be in the bank of
+the block's function.
+c1 generally puts a variable in the bank of the first function whose block uses it, room allowing.
+When it cannot, the `__asm` line is refused, naming the variable.
+`#pragma bank` can put the function and the variable in the same bank.
+
+**Labels.**\
+A block's labels are private to it, c1 wraps them in am1 `local` blocks.
+Two blocks can use the same label.
+Code in a block jumps only to its own labels and leaves by its last line.
+
+**AC and IO** hold nothing for the block when it starts and nothing for C when it ends.
+The block loads what it needs through `%name` references
+and saves a value for C stored in a variable, as `dac %a` does above.
+
+**What c1 leaves to you.**\
+c1 adds nothing after a block and at every optimization level it keeps each
+of its lines, in order, as written.
+Two things follow, and the block must handle both:
+- **The overflow flag.**
+  It is clear when a block starts and c1 expects it to be clear when the block ends.
+  A block that might set it via an `add`, `sub`, a `jsp`, etc. must clear it before it
+  ends.
+  `szo i spa sma`, a skip that never skips and only clears the flag, is an easy one-instruction way to do so.
+  Loads, stores, the logical instructions, shifts and rotates, `law`, `idx`, `isp`, `mul`, `div` and
+  the IOTs never set the flag.
+  ```
+  __asm("lac %n; add %step; dac %n     // could overflow\n"
+        "szo i spa sma                 // so clear the flag");
+  ```
+- **A skip at the end.**
+  A skip on a block's last line such as `sza`, an IOT that skips, or a `div`
+  skips over the next word, whatever it is.
+  This will cause the next c1 generated instruction to be skipped.\
+  Put the skip and the word it skips in the same block:
+  ```
+  int on;
+
+  __asm("cla; szs 60; law 1; dac %on");    // szs 60 skips if switch 6 is off
+  if (on) { ... }
+  ```
+
+## Optimization
+
+The optimizer works on the program as a whole, library code included.
+None of its changes alters what a correct program does.
+Minus zero remains and a `volatile` access is never removed, merged or moved.
+
+Each level, with what it adds:
+- **The default** makes only changes that cost neither time nor words.
+  Most of the list below is done by the default.
+- **-O** adds changes that buy time with words.
+- **-Os** adds changes that save words at some cost in time.
+- **-O0** makes no optimizations at all.
+  The program will likely be bigger and slower.
+
+What is done, by kind:\
+**Clean-up of the generated code**, every level above `-O0`:
+- *Register tracking.*\
+  c1 knows what AC, IO, and each word hold and deletes a load of a value already
+  in a register or a store of a value the word already holds.
+- *Constants.*\
+  A constant is loaded by the shortest instruction, e.g. `cla` or `law`.
+- *Skips and jumps.*
+  - A skip over a jump is turned into the opposite skip
+  - a jump to a jump goes directly to the end of the chain
+  - a jump to the next word is deleted
+  - code nothing reaches is removed
+- *Combined compares.*\
+  A compare and the skip that tests it are reduced where one skip can do both.
+
+**Values**
+
+- *Constant and copy propagation.*\
+  A variable known to hold a constant or a copy of another variable is replaced by it.
+- *Dead code.*\
+  A computation whose result is never used is deleted.
+- *Common subexpressions.*\
+  A value computed twice is computed once and kept,
+  - at the default optimization only where every path gains
+  - under `-O` where it saves time
+  - under `-Os` where it saves words.
+- *Range facts.*\
+  c1 tracks the range of each value and drops any code a range makes meaningless:
+  - minus-zero corrections
+  - overflow-flag clears after `+` and `-`
+  - compare's overflow fix-up
+  - the long form of an `unsigned` operation
+  - a test whose outcome is known
+- *A minus zero per variable.*\
+  Whether a static can hold -0 is judged by its stores, so most never
+  need the correction.
+- *Calls that never return.*\
+  Code after a call of `exit`, `abort`, or a function that always ends in one
+  is known not to be reached and is removed.
+
+**Loops**
+
+- *Induction variables.*\
+  A counter and the addresses stepped with it are rewritten so the loop steps a
+  pointer, ends on an `isp` count or a single compare, and enters at its body's top.
+- *Invariant code.*\
+  A computation or a load through a pointer that does not change in the loop is
+  moved before it.
+- *An outer counter keeps its range* across an inner loop that does not touch it.
+- *The default's one trade.*\
+  A loop rewrite costing at most 2 words is done when it cuts the loop's
+  time by at least 10%.
+- `-O` does every rewrite that saves time, `-Os` every one that saves words.
+- *Unrolling*, `-O` only:\
+  a small innermost loop of a known count has its body copied two or four times.
+
+**Calls and frames**
+
+- *Tail calls.*\
+  A call that ends a function jumps to its callee, which returns straight to the caller's caller.
+  A recursive function's tail call to itself becomes a loop and needs no stack.
+- *Inlining.*\
+  A function called from one place and a callee no larger than the call it replaces is
+  written in place of the call.
+  A function declared `inline` of 64 words or fewer is inlined.
+- *Call summaries.*\
+  c1 knows what each function writes, so what a caller knows about a word the callee does not write
+  survives the call.
+  A parameter every caller passes as the same constant or a result that is always the same constant
+  becomes that constant.
+- *The first argument in AC.*\
+  A function's first argument is passed in AC where that saves a store.
+- *Frame sharing.*\
+  Locals of functions that are never active at the same time share words so a program
+  needs far fewer words for its locals.
+  Around a recursive call only the words still live are saved.
+- *IO parking.*\
+  A short-lived temporary is kept in the IO register instead of a word.
+- *The runtime in reach.*\
+  In a program over several banks, the functions that call the runtime most
+  are placed in bank 0's free room along with the functions that also gain with them so those calls are direct.
+- *`printf` split.*\
+  A `printf`, `sprintf` or `fprintf` with a literal format is compiled into direct
+  calls of the formatter's necessary pieces so only the conversions used are linked.
+  Done with `-O` always, at the default and `-Os` when the program does not grow.
+
+**Arithmetic**
+
+- *Division by a constant.*
+  - `/` and `%` by a power of two become shifts or masks.
+  - `/` by another constant becomes a multiply when that is no more words, under `-O`, wherever it is faster.
+  - a `/` and a `%` of the same operands share one `div`, and a `long`'s `/` and `%` one call.
+  - A `long`'s `%` by a power of two is inlined.
+- *Shifts by a variable count* are a tight `isp` loop with the value in IO.
+- *Small rewrites.*\
+  An `add`'s operands are swapped to save a store, two constant `and`s become one, a
+  word's two halves stored as 0 become one `dzm`, etc.
+- *Floating point.*\
+  A `float` is rounded once rather than twice, and a test of a floating value against
+  zero or its sign checks its words directly without calling the floating point package.
+
+**Chars**
+
+- *Constant byte addresses.*\
+  A char at an address known when compiling such as a constant index or a struct member is
+  accessed by its word and half with no runtime call.
+- *A char loaded again* is taken from AC, a word, or with `-O` a temporary, instead of being fetched
+  again.
+- *Inline byte access*, `-O` only.\
+  Every char load and store is written inline instead of a call and a
+  byte address is split into word and half once for its uses.
+
+**Space**, every level above `-O0` unless noted:
+- *String sharing.*\
+  A string literal that ends another or is the same as another shares its words.
+- *Tail merging.*\
+  Paths that end alike keep one copy of their common end where no path gains a jump.
+- *Procedural abstraction*, `-Os` only:\
+  A sequence of instructions repeated in a bank's functions is made one routine that each copy calls.
+
+The `.am1` file shows the result, each C line as a comment above its code, and is where to see
+what a change to the source did.

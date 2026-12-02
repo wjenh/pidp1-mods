@@ -1,4 +1,4 @@
-CC = ../c1
+CC = c1
 CFLAGS = -O
 
 # Find all .c files and strip the .c extension for target names

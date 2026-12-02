@@ -4,7 +4,7 @@
 #include <time.h>
 
 #ifndef DOCFILE
-#define DOCFILE "/opt/pidp1-mods/Tools/C1/Games/SuperStarTrek/sst.doc"
+#define DOCFILE "/opt/pidp1-mods/FunStuff/C1Games/SuperStarTrek/sst.doc"
 #endif
 
 static char line[128], *linep = line;

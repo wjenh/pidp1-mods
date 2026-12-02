@@ -4,7 +4,7 @@
 #include <time.h>
 
 #ifndef DICT
-#define DICT "/opt/pidp1-mods/Tools/C1/Games/Hangman/words.txt"
+#define DICT "/opt/pidp1-mods/FunStuff/C1Games/Hangman/words.txt"
 #endif
 
 #define MAXERR      7

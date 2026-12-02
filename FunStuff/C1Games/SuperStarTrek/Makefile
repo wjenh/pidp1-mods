@@ -1,4 +1,4 @@
-CC=../../c1
+CC=c1
 CFLAGS=-O
 
 SRCFILES= ai.c \

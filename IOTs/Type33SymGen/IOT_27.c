@@ -58,7 +58,6 @@ static bool needCompletion;     // a gpl or gpr asked for a completion when its 
 static bool draw;
 static bool autoSpace;
 static bool charDone;           // a complete gpl, gpr cycle completed
-static bool lightpenEnabled;
 static int subscript;
 static int dotSpacing;          // spacing between pixels inside a char
 static int sepSpacing;          // spacing in pixels between chars when autospacing is on

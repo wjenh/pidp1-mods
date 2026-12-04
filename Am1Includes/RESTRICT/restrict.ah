@@ -1,0 +1,26 @@
+#ifndef RESTRICT_AH
+#define RESTRICT_AH
+
+// Restrict mode, the memory protection from Stanford's PDP-1D, serial number 48.
+// Enabled when all1D is on in pidp1.config.
+// With all1D off these IOTs do nothing.
+// See Docs/UsingPDP-1DInstructions.md.
+//
+// erm - enter restrict mode.
+//       IO holds the banks to protect.
+//       IO bit 0 (400000) protects bank 0, bit 1 bank 1, to bit 15 for bank 15 (17 octal).
+//       Bits 16 and 17 are ignored.
+// lrm - leave restrict mode.
+//       Every instruction runs.
+//
+// In restrict mode while no sequence break level is active an IOT, a hlt, an illegal opcode,
+// or a reference to a protected bank does nothing at all and a break on channel 16 is
+// requested, whether or not that channel is enabled.
+// The break saves the PC after the instruction, or after the word whose fetch was protected.
+// The executive runs as break routines where nothing is restricted.
+// It executes erm when done, then returns to the user with jmp i.
+
+#define erm iot 65
+#define lrm iot 64
+
+#endif

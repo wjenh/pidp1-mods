@@ -58,6 +58,8 @@ before IOT 30-37 is called, you can't pass an argument in it!
 61 Type 23 Parallel Drum, implemented
 62 Type 23 Parallel Drum
 63 Type 23 Parallel Drum
+64 * lrm, Stanford PDP-1D restrict mode, built into the emulator under all1D
+65 * erm, Stanford PDP-1D restrict mode, built into the emulator under all1D
 
 66
 67

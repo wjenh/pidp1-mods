@@ -54,6 +54,9 @@
  *   location 0, as the Type 20's encoder would; before, the channel search never ended.
  * 7-Nov-2026 wje rand() was never seeded, so initial start condition never changed.
  * 7-Nov-2026 wje the default throttleburst is now 10 usecs
+ * 4-Dec-2026 Claude add Stanford PDP-1D's restrict mode, erm and lrm, under all1D.
+ * 4-Dec-2026 Claude a 1D operate (opcode 36) with bit 5 set no longer takes a defer cycle.
+ * 4-Dec-2026 wje review and cleanup
 */
 #include "common.h"
 #include "pdp1.h"
@@ -99,6 +102,20 @@ bool all1DEnabled = true;
 // Only the CPU thread (cycle()) touches them.
 static unsigned int lastReadAddr;
 static Word lastReadWord;
+
+// Restrict mode, the protection of Stanford's PDP-1D (serial 48): erm (IOT 65) turns it on and
+// protects the banks set in IO, lrm (IOT 64) turns it off. Both exist only under all1D.
+// While it is on and no break level is active, an IOT, a hlt, an illegal opcode or a reference
+// to a protected bank does nothing, and channel 016 is requested instead (restrictTrap()).
+// File-scope statics like lastReadAddr: nothing outside this file needs them, so pdp1.h and
+// the IOT plugin ABI are untouched. Only the CPU thread touches them.
+#define RESTRICT_CHANNEL 016
+#define RESTRICT_MASKBITS 0777774       // IO bits 0-15: bit b protects bank b
+static bool restrictMode;
+static Word restrictMask;
+
+// The executive runs as break routines, so restriction is suspended while any level is active.
+#define RESTRICTED (restrictMode && (pdp->b4 == 0))
 
 // PDP-1 words are 18 bits wide, numbered left to right as bit 0 (sign,
 // most significant) through bit 17 (least significant).
@@ -384,6 +401,9 @@ pwrclr(PDP1 *pdp)
     pdp->sbs_seq = 0;
 
     pdp->hsc = 0;
+
+    restrictMode = false;
+    restrictMask = 0;
 
     pdp->emc = rand() & 1;
     pdp->exd = rand() & 1;
@@ -705,6 +725,11 @@ sc(PDP1 *pdp)
     pdp->emc = 0;
     pdp->exd = 0;
     pdp->tyo = 0;
+
+    // Restrict mode goes with the break state cleared above: with that gone, no trap could be
+    // served, and a program started from the console would run with its IOTs silently dropped.
+    restrictMode = false;
+    restrictMask = 0;
 }
 
 // Handle a front-panel pulse from the START, STOP, CONTINUE, EXAMINE, or
@@ -1159,6 +1184,70 @@ syncov(PDP1 *pdp)
     pdp->ov2 = 0;
 }
 
+// True if the address now in ema|MA lies in a bank erm protected.
+static bool
+restrictProtected(PDP1 *pdp)
+{
+unsigned int bank;
+
+    bank = (((pdp->ema | MA) % MAXMEM) >> 12);
+    return( ((restrictMask >> (17 - bank)) & 1) != 0 );
+}
+
+// A restrict mode violation.
+// The instruction does nothing and this cycle ends it.
+// Each check runs before the instruction has changed anything but PC, which already points past it.
+// AC, IO, memory and any skip stay as they were re Supnik, "The PDP-1D": the violation
+// zeroes IR, a NOP, and forces the break.
+// Channel 016 is requested whatever its enable state directly into the synchronized requests rather
+// than b2 so the break is taken at this cycle's end and not an instruction later.
+// With breaks/ off it is held until esm and the program continues with the instruction skipped.
+// The/ single-channel system will break on its one channel.
+static void
+restrictTrap(PDP1 *pdp)
+{
+    IR = 0;
+    MB = 0;
+    pdp->df1 = 0;
+    pdp->df2 = 0;
+    pdp->b3 |= ((pdp->sbs16) ? (1 << RESTRICT_CHANNEL) : 1);
+    sbs_calc_req(pdp);
+
+    // The instruction is done: the console's stops apply as at any instruction's end.
+    if( pdp->single_cyc_sw || pdp->single_inst_sw || !pdp->run_enable )
+    {
+        pdp->run = 0;
+    }
+
+    clrmd(pdp);
+    TP(9a)
+    updatelights(pdp, pdp->panel);     // this cycle's panel sample: see TP(n)
+
+    // TP10, as at the end of any instruction (see cycle0()).
+    sbs_reset_sync(pdp);
+    memclr(pdp);
+    syncov(pdp);
+
+    if( pdp->run )
+    {
+        clr_ma(pdp);
+    }
+
+    if( SBS_BREAK )
+    {
+        pdp->bc |= SBS_BREAK;
+        pdp->cyc = 1;
+    }
+    else
+    {
+        pdp->cyc = 0;
+    }
+
+    updatelights_pwm(pdp->panel, pdp->inst_cyc);
+    pdp->inst_cyc = 0;
+    hscGrant = HSCGRANT_BOUNDARY;
+}
+
 // CYCLE 0: instruction fetch. Reads the next instruction word from the
 // location addressed by PC into MB/IR, increments PC, and for memory
 // reference instructions either finishes the instruction immediately
@@ -1256,6 +1345,14 @@ int hack;
         // 5 bits into IR (cleared first, then OR'd in at TP5 -- IR isn't
         // fully valid until TP5).
         sbs_sync(pdp);
+
+        // Restrict mode: a fetch from a protected bank, an xct's target included.
+        if( RESTRICTED && restrictProtected(pdp) )
+        {
+            restrictTrap(pdp);
+            return;
+        }
+
         readmem(pdp);
         IR = 0;
         TP(4)
@@ -1264,12 +1361,23 @@ int hack;
         IR |= MB >> 13;
         TP(5)
 
+        // Restrict mode: an IOT, an illegal opcode, or an operate with the hlt bit, whatever
+        // else it combines, does nothing. Nothing of it has happened yet: an IOT's first pulse
+        // is at TP7.
+        if( RESTRICTED && (IR_IOT || IR_INCORR || (IR_OPR && (MB & B9))) )
+        {
+            restrictTrap(pdp);
+            return;
+        }
+
         // TP6: if the indirect-address bit (B5, bit 5) is set and this
         // is a memory-reference instruction (not sho/skip/law/opr/iot/
-        // cal-jda, which use bit 5 for other purposes), enter the defer
+        // cal-jda, which use bit 5 for other purposes, nor the 1D's
+        // operate group, opcode 36, which has no address), enter the defer
         // (indirect-addressing) cycle next.
         if((MB & B5) && !IR_SHRO && !IR_SKIP &&
-            !IR_LAW && !IR_OPR && !IR_IOT && !IR_CALJDA)
+            !IR_LAW && !IR_OPR && !IR_IOT && !IR_CALJDA &&
+            !(all1DEnabled && IR_OPR1D))
         {
             pdp->df1 = 1;
         }
@@ -1685,16 +1793,15 @@ int hack;
     }
 }
 
-// DEFER (indirect addressing) CYCLE: runs when cycle0() set df1, meaning
-// the instruction's address word had its indirect bit set. Reads the
-// word MA points to; if *its* indirect bit is also set, df2 stays/gets
-// set and this cycle repeats (chasing the indirect chain) -- otherwise
-// the word becomes the final operand address (for non-jmp/jsp opcodes)
-// or the jump target (for jmp/jsp, which finish here rather than in
-// cycle1()). Also handles the 16-channel-SBS "DEBREAK" special case: a
-// "jmp 1" or "jmp 4n+1" encountered while sbm is set and PC's bank is 0
-// is interpreted as a return-from-break instruction rather than a normal
-// jump.
+// DEFER indirect addressing CYCLE.
+// Runs when cycle0() set df1, meaning the instruction's address word had its indirect bit set.
+// Reads the // word MA points to and if *its* indirect bit is also set, df2 stays/gets
+// set and this cycle repeats following the indirect chain
+// Otherwise the word becomes the final operand address for non-jmp/jsp opcodes
+// or the jump target for jmp/jsp, which finish here rather than in cycle1().
+// Also handles the 16-channel-SBS "DEBREAK" special case, a "jmp 1" or "jmp 4n+1" encountered
+// while sbm is set and PC's bank is 0/ is interpreted as a return-from-break instruction
+// rather than a normal jump.
 static void
 defer(PDP1 *pdp)
 {
@@ -1703,16 +1810,26 @@ int sbs_restore = 0;
     // TP0: point MA at the address word (from MB, the instruction word
     // fetched in cycle0).
     mb_to_ma(pdp);
+
+    // Restrict mode: an indirect word in a protected bank.
+    // A break's return, jmp i from bank 0, is not checked.
+    // Its level is still active here, and clears only at TP2.
+    if( RESTRICTED && restrictProtected(pdp) )
+    {
+        restrictTrap(pdp);
+        return;
+    }
+
     TP(0)
 
     // TP1
     pdp->emc = 0;
     TP(1)
 
-    // TP2: advance the core read/write chain. Check for the SBS
-    // "DEBREAK" pseudo-instruction: "jmp" to address 1 (SBS256) or to a
-    // multiple-of-4-plus-1 address naming a channel (16-channel SBS),
-    // executed while in a break (epc==0) with sequence breaks enabled.
+    // TP2: advance the core read/write chain.
+    // Check for the SBS/ "DEBREAK" pseudo-instruction, jmp to address 1 or to a
+    // multiple-of-4-plus-1 address for a 16 channel SBS.
+    // It is executed while in a break (epc==0) with sequence breaks enabled.
     // If matched, mark the corresponding break as no longer held (b4) and
     // arrange to restore ov1/exd from the operand word at TP9A instead of
     // treating this as a real jump.
@@ -1750,9 +1867,8 @@ int sbs_restore = 0;
     MB = 0;
     TP(3)
 
-    // TP4: synchronize sequence-break requests and read the word MA
-    // points to into MB -- this is the (possibly still-indirect) address
-    // word.
+    // TP4: synchronize sequence-break requests and read the word MA points to into MB.
+    // This is the (possibly still-indirect) address word.
     sbs_sync(pdp);
     readmem(pdp);
     TP(4)
@@ -1766,10 +1882,11 @@ int sbs_restore = 0;
 
     TP(5)
 
-    // If the word just read also has its indirect bit (B5) set, and we're
-    // not in extend mode, chase the indirect chain another level: set df2
-    // so this defer cycle repeats, and set inhibit at TP8 as every memory
-    // cycle does (see inhibit()) -- nothing else to do this time around.
+    // If the word just read also has its indirect bit (B5) set and we're
+    // not in extend mode chase the indirect chain another level.
+    // Set df2 so this defer cycle repeats and set inhibit at TP8 as every memory
+    // cycle does, see inhibit().
+    // Nothing else to do this time around.
     if((MB & B5) && (!pdp->exd))
     {
         // TP6
@@ -1798,9 +1915,8 @@ int sbs_restore = 0;
         mop2379(pdp);
         TP(7)
 
-        // TP8: set inhibit, as every memory cycle does (see inhibit()).
-        // For "jsp"/"jmp", store/clear PC now (cycle0() skipped this
-        // because df1 was set).
+        // TP8: set inhibit, as every memory cycle does, see inhibit().
+        // For "jsp"/"jmp", store/clear PC now, cycle0() skipped this because df1 was set.
         inhibit(pdp);
 
         if(IR_JSP)
@@ -1815,9 +1931,9 @@ int sbs_restore = 0;
 
         TP(8)
 
-        // TP9: for "jsp"/"jmp", the word just read (MB) is the jump
-        // target -- load it into PC, completing the instruction here
-        // (cycle1() will not run for jmp/jsp).
+        // TP9: for "jsp"/"jmp", the word just read (MB) is the jump target.
+        // Load it into PC, completing the instruction here.
+        // cycle1() will not run for jmp/jsp.
         if(IR_JSP || IR_JMP)
         {
             mb_to_pc(pdp);
@@ -1827,10 +1943,10 @@ int sbs_restore = 0;
     }
 
     // TP9 (both paths): advance the core read/write chain and write MB
-    // back to core, completing the address word's memory cycle. Nothing
-    // here changes MB after the read, so writemem() skips the store: core
-    // already holds that word (readmem() no longer zeroes it). Stop the
-    // machine if a stop condition applies.
+    // back to core, completing the address word's memory cycle.
+    // Nothing here changes MB after the read so writemem() skips the store.
+    // Xore already holds that word, readmem() no longer zeroes it.
+    // Stop the machine if a stop condition applies.
     mop2379(pdp);
     writemem(pdp);      // skipped: MB is the unchanged address word
     if( STOP )
@@ -1840,9 +1956,9 @@ int sbs_restore = 0;
 
     TP(9)
 
-    // 3.5us after TP2, shortly before TP9A
+    // 3.5us after TP2, shortly before TP9A.
     // If this was a DEBREAK, restore ov1/exd from the operand word's
-    // bits 0/1 (saved by the interrupted program at break time).
+    // bits 0/1 saved by the interrupted program at break time.
     if(sbs_restore)
     {
         pdp->ov1 = !!(MB & B0);
@@ -1852,14 +1968,13 @@ int sbs_restore = 0;
     TP(9a)
     updatelights(pdp, pdp->panel);     // this cycle's panel sample: see TP(n)
 
-    // TP10: standard end-of-cycle housekeeping (see cycle0() TP10). If a
-    // sequence break is pending, take it; otherwise, if the instruction
-    // is now fully done (non-jmp/jsp memory reference -- needs cycle1()
-    // is decided by INST_DONE), drop cyc back to 0 for cycle0() to run
-    // next... unless cycle1() still needs to run, in which case cyc stays
-    // set. Either way, df1 is cleared unless we're chasing another level
-    // of indirection (df2 set), and df2 itself is always cleared.
-    sbs_reset_sync(pdp);
+    // TP10: standard end-of-cycle housekeeping, see cycle0() TP10.
+    // If a sequence break is pending, take it.
+    // Otherwise, if the instruction is now fully done, drop cyc back to 0 for cycle0() to run
+    // next unless cycle1() still needs to run, in which case cyc stays set.
+    // Either way, df1 is cleared unless we're chasing another level
+    // of indirection, df2 set; df2 itself is always cleared.
+    // For anon-jmp/jsp memory reference, needs cycle1()/ is decided by INST_DONE, sbs_reset_sync(pdp).
     memclr(pdp);
     syncov(pdp);
 
@@ -1907,14 +2022,15 @@ int sbs_restore = 0;
     TP(10)
 }
 
-// CYCLE 1: execute cycle for memory-reference instructions (opcodes
-// < 030) that were not jmp/jsp (those finish in cycle0()/defer()).
-// Reads the operand from the (now-resolved) effective address into MB,
+// CYCLE 1: execute cycle for memory-reference instructions, opcodes < 030,
+// that were not jmp/jsp.
+// Those finish in cycle0()/defer().
+// Reads the operand from the now-resolved effective address into MB,
 // performs the opcode-specific ALU operation against AC/IO, and writes
-// any result back to MB/core. "xct" is special-cased at TP3 to jump
-// straight into cycle0() (via cychack==4, i.e. starting at TP4) on the
-// target instruction instead of doing a normal cycle1. "mul"/"div"
-// (type 10 option) run their full algorithms at TP10 once the
+// any result back to MB/core.
+// "xct" is special-cased at TP3 to jump straight into cycle0() via cychack==4, i.e. starting at TP4,
+// on the target instruction instead of doing a normal cycle1.
+// "mul"/"div", type 10 option, run their full algorithms at TP10 once the
 // add/subtract-style setup for this cycle has completed.
 static void
 cycle1(PDP1 *pdp)
@@ -1927,11 +2043,10 @@ int hack;
     switch(hack)
     {
     default:
-        // TP0: "cal"/"jda" force the effective address to 0100 (in bank 0
-        // unless extend mode is active) regardless of the address field;
-        // other memory-reference instructions use the resolved address
-        // from MB. "dis" (divide step) does one div_shift() here as part
-        // of its setup.
+        // TP0: "cal"/"jda" force the effective address to 0100 in bank 0
+        // unless extend mode is active$ regardless of the address field.
+        // Other memory-reference instructions use the resolved address from MB.
+        // "dis", divide step does one div_shift() here as part of its setup.
         if(IR_CALJDA && !(MB & B5))
         {
             MA |= 0100;
@@ -1944,6 +2059,14 @@ int hack;
         else
         {
             mb_to_ma(pdp);
+        }
+
+        // Restrict mode: an operand, a store, cal's 0100 or xct's target in a protected bank.
+        // Checked here, before dis and mul change AC and IO below.
+        if( RESTRICTED && restrictProtected(pdp) )
+        {
+            restrictTrap(pdp);
+            return;
         }
 
         // EMA stuff
@@ -1960,10 +2083,9 @@ int hack;
         pdp->emc = 0;
         TP(1)
 
-        // TP2: advance the core read/write chain. "dis" increments AC if
-        // the shifted-out IO bit was 0 (part of the divide-step
-        // correction). "mul" (single-step multiply-by-1 setup) copies AC
-        // into MB and clears IO.
+        // TP2: advance the core read/write chain.
+        // "dis" increments AC if the shifted-out IO bit was 0, part of the divide-step correction.
+        // "mul", single-step multiply-by-1 setup, copies AC into MB and clears IO.
         mop2379(pdp);
 
         if(IR_DIS && !(IO & B17))
@@ -1986,11 +2108,13 @@ int hack;
 
         TP(2)
 
-        // TP3: advance the core read/write chain. "mul" ORs the saved AC
-        // (now in MB) into IO. Clear MB ready for the operand read at
-        // TP4. "xct": instead of reading an operand here, restart this
-        // cycle as a cycle-0 fetch (from TP4) of the instruction at the
-        // resolved address -- "xct" never reaches its own TP4 onward.
+        // TP3: advance the core read/write chain.
+        // "mul" ORs the saved AC, now in MB, into IO.
+        // Clear MB so it's ready for the operand read at TP4.
+        // For "xct", instead of reading an operand here, restart this
+        // cycle as a cycle-0 fetchr, from TP4, of the instruction at the
+        // resolved address.
+        // "xct" never reaches its own TP4.
         mop2379(pdp);
 
         if(IR_MUL)
@@ -2010,8 +2134,8 @@ int hack;
 
         TP(3)
 
-        // TP4: synchronize sequence-break requests and read the operand
-        // into MB. "sub" (and "dis" when its shifted-out bit was 1)
+        // TP4: synchronize sequence-break requests and read the operand into MB.
+        // "sub", and "dis" when its shifted-out bit was 1,
         // complements AC, turning the upcoming add into a subtract.
         // "lio" clears IO first so the operand can be OR'd in at TP5.
         sbs_sync(pdp);
@@ -2029,11 +2153,11 @@ int hack;
 
         TP(4)
 
-        // TP5: the main ALU step -- and/ior/load-AC-class instructions
-        // combine MB into AC, "lio" loads IO, dio/dzm clear MB ready to
-        // receive AC/zero at TP7, and add/sub/xor-class instructions
-        // detect overflow (ov2) and/or XOR MB into AC (the "add" half of
-        // the end-around-carry add, completed by carry() at TP6).
+        // TP5: the main ALU step.
+        // and/ior/load-AC-class instructions combine MB into AC,
+        // "lio" loads IO, dio/dzm clear MB ready to receive AC/zero at TP7,
+        // and add/sub/xor-class instructions detect overflow (ov2) and/or XOR MB into AC,
+        // the "add" half of/ the end-around-carry add, completed by carry() at TP6.
         if(IR_AND)
         {
             AC &= MB;
@@ -2072,9 +2196,9 @@ int hack;
 
         TP(5)
 
-        // TP6: complete the end-around-carry add for add/sub/dis/mus
-        // (the latter only on the final multiply-shift step, IO bit 17
-        // set). idx/isp increment AC (the "index" step).
+        // TP6: complete the end-around-carry add for add/sub/dis/mus,
+        // the latter only on the final multiply-shift step, IO bit 17 set.
+        // idx/isp increment AC, the "index" step.
         if(IR_ADD || IR_SUB || IR_DIS || (IR_MUS && (IO & B17)))
         {
             carry(pdp);
@@ -2089,11 +2213,12 @@ int hack;
         TP(6a)
 
         // TP7: advance the core read/write chain and assemble the value
-        // that will be written back to core at TP9 -- dac/idx/isp store
-        // AC; cal/jda store AC (then clear it, since AC will hold the
-        // saved PC after pc_to_ac() at TP8); dap/dio replace just the
-        // address/instruction half of MB with AC's address field /
-        // instruction-code half; dio replaces all of MB with IO.
+        // that will be written back to core at TP9.
+        // dac/idx/isp store/ AC, cal/jda store AC then clear it, since AC will hold the
+        // saved PC after pc_to_ac() at TP8.
+        // dap/dio replace just the address/instruction half of MB with AC's address field
+        // instruction-code half.
+        // dio replaces all of MB with IO.
         mop2379(pdp);
 
         if(IR_DAC || IR_IDX || IR_ISP)
@@ -2123,13 +2248,12 @@ int hack;
 
         TP(7)
 
-        // TP8: set inhibit, as every memory cycle does, storing or not
-        // -- it is how the write half stores MB's 0 bits, not a
-        // suppression of the write (see inhibit()). "mus"
-        // does one multiply-shift step. "cal"/"jda" save PC into AC (now
-        // cleared) and clear PC, ready to be replaced by the call address
-        // at TP9. The skip-class tests (sas/sad/isp) bump PC past the
-        // next instruction when their condition holds.
+        // TP8: set inhibit, as every memory cycle does, storing or not.
+        // It's how the write half stores MB's 0 bits, not a/ suppression of the write, see inhibit().
+        // "mus"/ does one multiply-shift step.
+        // "cal"/"jda" save PC into AC, now cleared, and clear PC,
+        // ready to be replaced by the call address at TP9.
+        // The skip-class tests sas/sad/isp bump PC past the next instruction when their condition holds.
         inhibit(pdp);
 
         if(IR_MUS)
@@ -2149,17 +2273,18 @@ int hack;
 
         TP(8)
 
-        // TP9: advance the core read/write chain and write MB back to
-        // core. dac/dap/dio/dip/idx/isp/cal/jda (and dzm) put a new word
-        // in MB at TP5/TP7, so writemem() stores it; for the rest MB is
-        // normally still the operand read at TP4, and writemem() skips
-        // the store because core already holds it. "cal"/"jda" load PC
-        // from the call address (MA, set up at TP0). add/sub clear the
-        // deferred-overflow flag if the result's sign matches the
-        // operand's (no overflow after all). sub/dis-with-borrow
-        // complement AC back. sad/sas complete their compare by XORing
-        // the operand back in (restoring AC, with the skip at TP8 already
-        // having recorded the outcome). Check for a stop condition.
+        // TP9: advance the core read/write chain and write MB back to core.
+        // dac/dap/dio/dip/idx/isp/cal/jda and dzm put a new word
+        // in MB at TP5/TP7, so that writemem() stores it.
+        // For the rest MB is/ normally still the operand read at TP4 and writemem() skips
+        // the store because core already holds it.
+        // "cal"/"jda" load PC from the call address in MA, set up at TP).
+        // add/sub clear the deferred-overflow flag if the result's sign matches the
+        // operand's, no overflow after all.
+        // sub/dis-with-borrow complement AC back.
+        // sad/sas complete their compare by XORing the operand back in, restoring AC,
+        // with the skip at TP8 already/ having recorded the outcome.
+        // Check for a stop condition.
         mop2379(pdp);
         writemem(pdp);      // stores only if MB now differs from the operand read
 
@@ -2208,14 +2333,12 @@ int hack;
         TP(9a)
         updatelights(pdp, pdp->panel);     // this cycle's panel sample: see TP(n)
 
-        // TP10: standard end-of-cycle housekeeping (see cycle0() TP10).
-        // cycle1 always returns to cycle0 next (cyc cleared) unless a
-        // sequence break is being taken, in which case bc records it for
-        // brkcycle(). If "mul"/"div" (type 10 option), this is where
-        // their full algorithms actually run: set up AC/IO/MB signs per
-        // the option's flow chart and call multiply()/divide(), then
-        // back out the 200ns "delay to TP0" that would otherwise be
-        // double-counted.
+        // TP10: standard end-of-cycle housekeeping, see cycle0() TP10.
+        // cycle1 always returns to cycle0 next, cyc cleared, unless a
+        // sequence break is being taken, in which case bc records it for brkcycle().
+        // If "mul"/"div", type 10 option, this is where their full algorithms actually run:
+        // set up AC/IO/MB signs per/ the option's flow chart and call multiply()/divide(), then
+        // back out the 200ns "delay to TP0" that would otherwise be double-counted.
         sbs_reset_sync(pdp);
         memclr(pdp);
         syncov(pdp);
@@ -2240,9 +2363,9 @@ int hack;
             pdp->cyc = 0;
         }
 
-        // The instruction is done either way, so its cycles are tallied. A multiply or divide
-        // finishes inside this cycle, so a channel request made during it is granted after it
-        // (F17 6-19).
+        // The instruction is done either way, so its cycles are tallied.
+        // A multiply or divide finishes inside this cycle, so a channel request made during it
+        // is granted after it, F17 6-19.
         updatelights_pwm(pdp->panel, pdp->inst_cyc);
         pdp->inst_cyc = 0;
         hscGrant = HSCGRANT_BOUNDARY;
@@ -2290,17 +2413,17 @@ int hack;
     }
 }
 
-// SEQUENCE BREAK CYCLE: runs (instead of cycle0/defer/cycle1) when bc is
-// nonzero, i.e. a sequence break is being serviced. bc walks 1->2->3->0
-// over four consecutive cycles (one brkcycle() call each):
-//   bc==1: save AC and PC to the channel's two memory locations (for
+// SEQUENCE BREAK CYCLE: runs instead of cycle0/defer/cycle1 when bc is
+// nonzero, i.e. a sequence break is being serviced.
+// bc walks 1->2->3->0/ over four consecutive cycles, one brkcycle() call each:
+//   bc==1: save AC and PC to the channel's two memory locations for
 //          16-channel SBS, also compute the break-entry address from the
-//          requesting channel number).
+//          requesting channel number.
 //   bc==2: save IO to the next location.
 //   bc==3: save ov1/exd flags to the next location, then return to cyc0.
-//   bc==0: (not actually entered here) normal operation resumes.
-// Each sub-cycle also increments PC, so after all three save cycles PC
-// points at the location after the three saved words -- the start of the
+//   bc==0: not actually entered here, normal operation resumes.
+// Each sub-cycle also increments PC so after all three save cycles PC
+// points at the location after the three saved words, the start of the
 // channel's interrupt routine.
 static void
 brkcycle(PDP1 *pdp)
@@ -2308,11 +2431,11 @@ brkcycle(PDP1 *pdp)
 int be;
 int r;
 
-    // TP0: do a shro() step if mid-instruction (bit 12). For bc==1
-    // (16-channel SBS), compute the break entry address: bits 2-5 of MA
-    // become the requesting channel's number (the position of the lowest
-    // set bit in sbs_seq). For bc==2/3, point MA at PC (the next save
-    // location, following on from where bc==1 left MA).
+    // TP0: do a shro() step if mid-instruction (bit 12).
+    // For bc==1, 16-channel SBS, compute the break entry address.
+    // Bits 2-5 of MA become the requesting channel's number, the position of the lowest
+    // set bit in sbs_seq.
+    // For bc==2/3, point MA at PC, the next save location, continuing from where bc==1 left MA.
     if(IR_SHRO && (MB & B12))
     {
         shro(pdp);
@@ -2322,8 +2445,9 @@ int r;
     {
         be = 0;
 
-        // With no channel requesting (a Continue from a power-on that left bc at 1), no SEQ level
-        // drives the encoder and it reads as channel 0 (F17 6-9b(2)); searching on would never end.
+        // With no channel requesting, a Continue from a power-on that left bc at 1, no SEQ level
+        // drives the encoder and it reads as channel 0 (F17 6-9b(2)).
+        // Searching on would never end.
         for(r = pdp->sbs_seq; (r != 0) && !(r & 1); r >>= 1)
         {
             be++;
@@ -2350,7 +2474,7 @@ int r;
 
     // TP2: advance the core read/write chain, another shro() step
     // (bit 10), and the same iot in-out sync bookkeeping as cycle0()
-    // TP2 (in case an iot was interrupted by this break).
+    // TP2, in case an iot was interrupted by this break.
     mop2379(pdp);
 
     if(IR_SHRO && (MB & B10))
@@ -2379,9 +2503,8 @@ int r;
     TP(3)
 
     // TP4: synchronize sequence-break requests and read the word at the
-    // save location into MB (its old contents, about to be overwritten).
-    // For bc==1, also clear IR -- the break-entry instruction slot starts
-    // fresh.
+    // save location into MB, its old contents, about to be overwritten.
+    // For bc==1, also clear IR, the break-entry instruction slot starts fresh.
     sbs_sync(pdp);
     readmem(pdp);
     if(pdp->bc == 1)
@@ -2390,8 +2513,8 @@ int r;
     }
     TP(4)
 
-    // TP5: for bc==3 (saving ov1/exd), start with a clear word -- the
-    // flag bits get OR'd in at TP9A.
+    // TP5: for bc==3 (saving ov1/exd), start with a clear word.
+    // The flag bits get OR'd in at TP9A.
     if(pdp->bc == 3)
     {
         MB = 0;
@@ -2403,12 +2526,13 @@ int r;
     TP(6)
     TP(6a)
 
-    // TP7: advance the core read/write chain and load the value to be
-    // saved into MB: bc==1 saves AC (and clears it, ready for pc_to_ac()
-    // at TP8); bc==2 saves AC again... actually IO is saved at bc==2 via
-    // the OR below for bc==3; bc==2 saves AC's *replacement*, which here
-    // is just AC (IO is saved the cycle after); bc==3 ORs IO into the
-    // cleared MB from TP5.
+    // TP7: advance the core read/write chain and load the value to be saved into MB.
+    // c==1 saves AC and clears it, ready for pc_to_ac() at TP8.
+    // bc==2 saves AC again.
+    // IO is saved at bc==2 via/ the OR below for bc==3.
+    // bc==2 saves AC's *replacement*, which here is just AC.
+    // IO is saved the cycle after.
+    // bc==3 ORs IO into the cleared MB from TP5.
     mop2379(pdp);
 
     if(pdp->bc == 1)
@@ -2428,9 +2552,9 @@ int r;
 
     TP(7)
 
-    // TP8: set inhibit, as every memory cycle does (see inhibit()); the
-    // save *is* the write-back at TP9. For bc==1, store the
-    // (overflow/extend/PC) "saved PC" word into AC and clear PC, ready to
+    // TP8: set inhibit, as every memory cycle does, see inhibit().
+    // The save *is* the write-back at TP9.
+    // For bc==1, store the overflow/extend/PC "saved PC" word into AC and clear PC, ready to
     // be replaced by the break-entry address at TP9.
     inhibit(pdp);
 
@@ -2441,10 +2565,9 @@ int r;
 
     TP(8)
 
-    // TP9: advance the core read/write chain and write the saved value
-    // (MB) to the save location. For bc==1, load PC with the break-entry
-    // address (MA, computed at TP0). Honor SINGLE CYCLE / RUN ENABLE OFF
-    // by stopping after this sub-cycle.
+    // TP9: advance the core read/write chain and write the saved value (MB) to the save location.
+    // For bc==1, load PC with the break-entry address, MA, computed at TP0.
+    // Honor SINGLE CYCLE / RUN ENABLE OFF by stopping after this sub-cycle.
     mop2379(pdp);
     writemem(pdp);      // stores unless the saved value equals the word already there
 
@@ -2461,17 +2584,17 @@ int r;
     clrmd(pdp);
     TP(9)
 
-    // TP9A: advance PC to the next save location (or, after bc==3, to the
-    // first instruction of the interrupt routine).
+    // TP9A: advance PC to the next save location or after bc==3, to the
+    // first instruction of the interrupt routine.
     pc_inc(pdp);
     TP(9a)
     updatelights(pdp, pdp->panel);     // this cycle's panel sample: see TP(n)
 
-    // TP10: standard end-of-cycle housekeeping (see cycle0() TP10). After
-    // bc==1, the entered routine starts in extend mode off. After bc==3,
-    // the break sequence is complete and normal cycle0() execution
-    // resumes (cyc cleared) at the address now in PC. Advance bc to the
-    // next sub-cycle (1->2->3->0).
+    // TP10: standard end-of-cycle housekeeping, see cycle0() TP10.
+    // After/ bc==1, the entered routine starts in extend mode off.
+    // After bc==3, the break sequence is complete and normal cycle0() execution
+    // resumes, cyc cleared, at the address now in PC.
+    // Advance bc to the next sub-cycle (1->2->3->0).
     sbs_reset_sync(pdp);
     memclr(pdp);
     syncov(pdp);
@@ -2501,18 +2624,18 @@ int r;
         pdp->inst_cyc = 0;
     }
 
-    // No break of any kind from break cycle 1 until the jump into the routine is done (F17 6-19,
-    // 3-50); that jump's cycle 0 sets the grant at its own TP10.
+    // No break of any kind from break cycle 1 until the jump into the routine is done.
+    // That jump's cycle 0 sets the grant at its own TP10.
     hscGrant = HSCGRANT_NONE;
 
     pdp->bc = (pdp->bc + 1) & 3;
     TP(10)
 }
 
-// Top-level dispatcher: run exactly one 5us machine cycle. Runs
-// whichever of brkcycle/cycle0/defer/cycle1 applies to
-// the machine's current state (sequence-break cycle, fetch, indirect
-// defer, or execute, respectively).
+// Top-level dispatcher: run exactly one 5us machine cycle.
+// Runs whichever of brkcycle/cycle0/defer/cycle1 applies to
+// the machine's current state, sequence-break cycle, fetch, indirect
+// defer, or execute, respectively.
 void
 cycle(PDP1 *pdp)
 {
@@ -2556,7 +2679,7 @@ long throttleCapFirings;
 
 // Set the pacing tunables and reduce this thread's timer slack so a short wait lands close
 // to where it was asked for.
-//Called from configure() (main.c), which parses the throttlequantum/
+// Called from configure() (main.c), which parses the throttlequantum/
 // throttlespin/throttlemaxlag config extras and runs on the emulator thread -- prctl(
 // PR_SET_TIMERSLACK) is per-thread, so it must land there -- both at startup and on every SIGHUP
 // reconfigure. quantumNs of 0 is treated as 1000ns rather than literally zero, which would turn
@@ -2794,6 +2917,21 @@ int ch;
             if(!pulse)
             {
                 clr_sbs(pdp);
+            }
+            break;
+
+        case 064:   // lrm -- Leave Restrict Mode: nothing protected, every instruction legal
+        case 065:   // erm -- Enter Restrict Mode, protecting bank b for each IO bit b set, 0-15
+            // Stanford's PDP-1D (ODIN's instruction list), so only under all1D.
+            // Run in a break routine, the executive's, erm takes effect once no level is active.
+            if( !all1DEnabled )
+            {
+                logger(LOG_IOT, "unknown IOT %06o\n", MB);
+            }
+            else if( !pulse )
+            {
+                restrictMode = (dev == 065);
+                restrictMask = (restrictMode) ? (IO & RESTRICT_MASKBITS) : 0;
             }
             break;
 

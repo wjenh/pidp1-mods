@@ -16,6 +16,8 @@
  * 21-Jun-2026 wje cleanup, no functional change
  * 4-Jul-2026 wje more cleanup, minor fixes, no significant functional change
  * 4-Oct-2026 Claude power clear abandons a character and clears the light pen status.
+ * 4-Dec-2026 Claude each IOT decides its completion from its own operation.
+ *   A later IOT no longer drops or takes a character's owed completion.
  */
 
 #include <unistd.h>
@@ -52,7 +54,7 @@
 #define INCREMENTNS USTONS(2)   // each increment cycle after the 35th position
 #define INCREMENTS  4           // increment cycles at size 1, one more for each size up
 
-static bool needCompletion;
+static bool needCompletion;     // a gpl or gpr asked for a completion when its drawing ends
 static bool draw;
 static bool autoSpace;
 static bool charDone;           // a complete gpl, gpr cycle completed
@@ -90,7 +92,6 @@ bool noWait;
 
     lastPdp1P = pdp1P;
     noWait = false;
-    needCompletion = completion;
 
     switch( dev )
     {
@@ -113,9 +114,9 @@ bool noWait;
         {
             // Move right one character width, plus one inter-character separation if
             // autospacing is enabled. This completes immediately (no dots are drawn), so
-            // flag it as such. This lets the noWait/needCompletion check below fire
-            // IOCOMPLETE() right away if the caller asked for one (e.g. "gsp C"), instead
-            // of silently dropping the completion pulse forever.
+            // flag it as such. This lets the noWait check below fire IOCOMPLETE() right
+            // away if the caller asked for one (e.g. "gsp C"), instead of silently
+            // dropping the completion pulse forever.
             noWait = true;
 
             lockDisplayData(0);
@@ -139,6 +140,11 @@ bool noWait;
             xctr = yctr = 0;
             draw = true;
             charDone = false;
+            if( completion )
+            {
+                needCompletion = true;
+            }
+
             dueNs = iotTime(IOT_TIME_DEVICE);
             iotPollAt(IOT_TIME_DEVICE, dueNs);
             iotCondLog(LOG_CMD, "Gpl, io %06o x %04o y %04o sr %06o\n",
@@ -156,16 +162,22 @@ bool noWait;
             shiftregister = IO(pdp1P);
             iotCondLog(LOG_CMD, "Gpr, io %06o sr %06o\n", IO(pdp1P), shiftregister);
             draw = true;
+            if( completion )
+            {
+                needCompletion = true;
+            }
+
             dueNs = iotTime(IOT_TIME_DEVICE);
             iotPollAt(IOT_TIME_DEVICE, dueNs);
         }
         break;
     }
 
-    if( noWait && needCompletion )
+    // An IOT that draws nothing completes at once when it asked. A character still drawing
+    // keeps the completion it owes, to give when its drawing ends.
+    if( noWait && completion )
     {
-        needCompletion = false;
-        IOCOMPLETE(pdp1P);                  // no completion pulse if noWait
+        IOCOMPLETE(pdp1P);
     }
 
     return(1);
@@ -184,12 +196,13 @@ iotStop()
     iotCloseLog();
 }
 
-// Called once when the power switch goes off, before iotStop(). The core has disarmed the
-// deadline, so a character being drawn is abandoned, and its completion with it. The light pen
-// status, CKS 0400000, is cleared. The format set by glf (size, auto-space) is kept: the Type 33
-// manual (1964) has no clear input for the format buffer, whose flip-flops change only by a
-// jam transfer from glf (pp. 3-16, 3-18), and none of its interface signals is a power clear
-// (Table 2-1). Its intensity and subscript are cleared by the next gpl, as now.
+// Called once when the power switch goes off, before iotStop().
+// The core has disarmed the deadline so a character being drawn is abandoned and its completion with it.
+// The light pen status, CKS 0400000, is cleared.
+// The format set by glf (size, auto-space) is kept.
+// the Type 33 manual (1964) has no clear input for the format buffer, its flip-flops change only by a
+// jam transfer from glf (pp. 3-16, 3-18), and none of its interface signals is a power clear.
+// Its intensity and subscript are cleared by the next gpl, as now.
 // No return value.
 void
 iotPowerClear(void)
@@ -310,8 +323,10 @@ uint64_t now;
             }
         }
 
+        // Given once: the next gpl or gpr asks again if it wants one.
         if( needCompletion )
         {
+            needCompletion = false;
             IOCOMPLETE(pdp1P);
         }
 

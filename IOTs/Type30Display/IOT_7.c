@@ -13,6 +13,8 @@
  * 29-Sep-2026 Claude - the unused IDLEDELAY define is gone with the display aging it was for.
  * 04-Oct-2026 Claude - power clear clears the light pen status and drops an owed completion.
  * 9-Nov-2026 wje - lightpen is always enabled now
+ * 4-Dec-2026 Claude - an sdb or aperture IOT completes only when it asks to,
+ *   a point it drops still gives the completion its dpy needs.
  */
 
 #include <unistd.h>
@@ -66,7 +68,8 @@ static int penAperture = APERTURE;
 static int penRadius2 = (APERTURE/2) * ( APERTURE/2);  // radius squared
 static bool dpyShiftEnabled;
 static bool sdbEnabled;
-static bool needCompletion;
+static bool needCompletion;         // a dpy asked for a completion when its point is done
+static bool pointPending;           // the armed deadline is to draw a point, not only complete
 static bool twoscreensEnabled;
 static PDP1 *lastPdp1P;             // from the last call that had it, for the power clear; NULL
                                     // if none, and then no light pen status can have been set
@@ -95,11 +98,6 @@ bool noWait;
     lastPdp1P = pdp1P;
     noWait = false;
     delayTime = 0;
-
-    if( completion )
-    {
-        needCompletion = true;
-    }
 
     // In the original hardware, an IOT instuction caused the associated hardware to be activated twice.
     // Pulse 0 occured early in the 5usec machine cycle to allow a device to do any initialization
@@ -187,19 +185,30 @@ bool noWait;
         }
     }
 
-    if( noWait && needCompletion )
+    // An sdb or aperture IOT completes at once when it asks to do so.
+    // It drops a point still pending,/ but not the completion that point's dpy needs.
+    // The deadline stays armed to give it at the point's time so an IOT that asked
+    // for none cannot end a wait early.
+    if( noWait )
     {
-        needCompletion = false;
-        IOCOMPLETE(pdp1P);                  // no completion pulse if noWait
+        pointPending = false;
+
+        if( completion )
+        {
+            IOCOMPLETE(pdp1P);
+        }
     }
 
     if( delayTime )
     {
+        pointPending = true;
+
+        if( completion )
+        {
+            needCompletion = true;
+        }
+
         iotPollAt(IOT_TIME_DEVICE, (iotTime(IOT_TIME_DEVICE) + USTONS(delayTime)));
-    }
-    else
-    {
-        iotPollCancel();
     }
 
     return(1);
@@ -218,18 +227,20 @@ iotStop()
     iotCloseLog();
 }
 
-// Called once when the power switch goes off, before iotStop(). The core has disarmed the
-// deadline, so a point not yet shown is dropped, and the completion its dpy owed with it; left
-// owed, the next sdb or aperture IOT would give it. The light pen status, CKS 0400000, is
-// cleared. The Type 30E manual (1963, pp. 2-1, 2-2) gives the display no power clear input, only
-// the next dpy's clear pulse, but its flip-flops come up at power-on in no known state, and
-// clear is the one a program can rely on, as for the Type 33. The aperture is the pen's mask,
-// and is kept.
+// Called once when the power switch goes off, before iotStop().
+// The core has disarmed the deadline so a point not yet shown is dropped,
+// along with any pending completion.
+// The light pen status, CKS 0400000, is/ cleared.
+// The Type 30E manual (1963, pp. 2-1, 2-2) does't indicate the display gets a power clear input,
+// only/ the next dpy's clear pulse, but its flip-flops come up at power-on in no known state, and
+// clear is the one a program can rely on, as for the Type 33.
+// The aperture is the pen's mask 'physical' one and is kept.
 // No return value.
 void
 iotPowerClear(void)
 {
     needCompletion = false;
+    pointPending = false;
 
     if( lastPdp1P )
     {
@@ -237,7 +248,8 @@ iotPowerClear(void)
     }
 }
 
-// Actually put out our dots, 45 usecs after the dpy
+// Actually put out our dots, 45 usecs after the dpy, unless an sdb or aperture IOT dropped the
+// point; then only its completion is given.
 void
 iotDeadline(PDP1 *pdp1P)
 {
@@ -245,6 +257,19 @@ int curX, curY, intensity;
 int realX, realY;
 
     lastPdp1P = pdp1P;
+
+    if( !pointPending )
+    {
+        if( needCompletion )
+        {
+            needCompletion = false;
+            IOCOMPLETE(pdp1P);
+        }
+
+        return;
+    }
+
+    pointPending = false;
     getDisplayData(0, &curX, &curY, &intensity);
 
     iotCondLog(LOG_POLL, "IOT 7 poll x %d y %d intensity %d\n",

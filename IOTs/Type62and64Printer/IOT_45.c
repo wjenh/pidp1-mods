@@ -12,6 +12,8 @@
  * 3-Jul-2026 wje minor cleanup, also avoid extraneous IO completions
  * 16-Nov-2026 wje rework, was too complicated
  * 24-Nov-2026 wje rework shift state, was not correct
+ * 4-Dec-2026 Claude an owed completion is kept: a second timed IOT adds its own to it, and lpf
+ *   leaves the operation under way to end at its correct time.
 */
 
 #include <stdio.h>
@@ -101,8 +103,7 @@ static bool type64;                 // emulating a type 64, else a type 62
 static bool asciiMode;
 static bool noFF;
 
-static bool inWait;                 // completion delay in effect
-static bool wantCompletion;         // did the instruction that armed the current delay actually request IOCOMPLETE?
+static bool wantCompletion;         // a completion is owed when the armed delay ends
 
 static void configure(void);
 static void closeOutput(void);
@@ -142,7 +143,7 @@ FILE *newfP;
     }
 
     iotCondLog(LOG45, "In lpt iot mb %o dev %o cmpl %d\n", MB(pdp1P), dev, completion);
-    inWait = noWait = fail = false;
+    noWait = fail = false;
 
     if( !configDone )
     {
@@ -224,7 +225,6 @@ FILE *newfP;
         closeOutput();
 
         delaytime = MSTONS(TYPE64CLEARDELAY);
-        inWait = true;
     }
 
     // Every IOT except lpf opens the file if it is not open.
@@ -297,7 +297,6 @@ FILE *newfP;
     {
         bufLoc = 0;
         delaytime += (type64)?MSTONS(TYPE64PRINTDELAY):MSTONS(TYPE62PRINTDELAY);
-        inWait = true;
     }
 
     // do before SPACE
@@ -378,8 +377,6 @@ FILE *newfP;
             closeOutput();
             fail = true;
         }
-
-        inWait = true;
     }
 
     // lpf sets the output file, opened here.
@@ -426,20 +423,11 @@ FILE *newfP;
                 iotCondLog(LOG45FILE, "Open  file, filename '%s'\n", filenameP);
 
                 // and reset
+                // A print or spacing under way is left to end at its time, with any completion
+                // it owes: its output is already written.
                 bufLoc = 0;
                 memset(buffer, 0, sizeof(buffer));
                 curShift = SHIFTLOWER;
-                iotPollCancel();                    // just in case
-                if( inWait )
-                {
-                    // If there is a pending completion request, post it.
-                    inWait = false;
-                    if( wantCompletion )
-                    {
-                        wantCompletion = false;
-                        IOCOMPLETE(pdp1P);
-                    }
-                }
             }
         }
 
@@ -468,9 +456,15 @@ FILE *newfP;
         noWait = true;
     }
 
+    // A delay re-arms from this IOT's start. A completion an earlier one owes is kept and given
+    // when this one ends, so an IOT that asks for none cannot drop it.
     if( !fail && delaytime && !noWait )
     {
-        wantCompletion = completion;
+        if( completion )
+        {
+            wantCompletion = true;
+        }
+
         iotPollAt(IOT_TIME_DEVICE, (iotTime(IOT_TIME_DEVICE) + delaytime));
     }
 
@@ -499,8 +493,6 @@ FILE *newfP;
 void
 iotDeadline(PDP1 *pdp1P)
 {
-    inWait = false;
-
     // Post complete if one is pending.
     if( wantCompletion )
     {
@@ -521,7 +513,6 @@ iotPowerClear(void)
     memset(buffer, 0, sizeof(buffer));
     curShift = SHIFTLOWER;
     asciiMode = false;
-    inWait = false;
     wantCompletion = false;
 }
 

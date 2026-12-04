@@ -2,9 +2,9 @@
 
 This document describes /opt/pidp1-mods/pidp1.config and how to use it.
 
-This is version 1.7; it will be updated as needed.\
-Edit date 22-Nov-2026\
-Add drumfile setting
+This is version 1.8; it will be updated as needed.\
+Edit date 4-Dec-2026\
+Add Stanford MMU notes
 
 ## What is the configuration file?
 
@@ -92,7 +92,7 @@ The exceptions:
 |---|---|---|
 | lailia | pdp1 | The PDP-1D lai and lia instructions, and lsw/swp |
 | core1D | pdp1 | The core PDP-1D extensions |
-| all1D | pdp1 | All the PDP-1D extensions |
+| all1D | pdp1 | All the PDP-1D extensions, including restrict mode (erm, lrm) |
 | muldiv | pdp1 | Hardware multiply and divide |
 | sbs16 | pdp1 | The 16-channel sequence break system |
 | newmemfile | pdp1 | Save memory images in the newer, readable format |

@@ -18,6 +18,7 @@
  * 4-Oct-2026 Claude power clear abandons a character and clears the light pen status.
  * 4-Dec-2026 Claude each IOT decides its completion from its own operation.
  *   A later IOT no longer drops or takes a character's owed completion.
+ * 4-Dec-2026 wje lightpen is always enabled now
  */
 
 #include <unistd.h>
@@ -26,7 +27,6 @@
 
 #include "display.h"
 #include "iotHandler.h"
-#include "configuration.h"
 
 //#define DOLOGGING
 #include "iotLogger.h"
@@ -72,7 +72,6 @@ static uint64_t dueNs;          // device time at which the next dot position, o
 static PDP1P lastPdp1P;         // from the last call that had it, for the power clear; NULL if
                                 // none, and then no light pen status can have been set
 
-static void configure(void);
 static int flagToBits(int);
 
 extern int cvtDpyTo1024(int);
@@ -187,7 +186,6 @@ void
 iotStart()
 {
     iotLog("IOT 27 started\n");
-    configure();
 }
 
 void
@@ -316,7 +314,7 @@ uint64_t now;
             lockDisplayData(0);
             setDisplayData(0, xpos, ystart, -1);
             unlockDisplayData(0);
-            if( lightpenEnabled && checkLightpen(0, cvtDpyTo1024(xpos), cvtDpyTo1024(ystart)) )
+            if( checkLightpen(0, cvtDpyTo1024(xpos), cvtDpyTo1024(ystart)) )
             {
                 CKS(pdp1P) |= 0400000;               // cleared by next dpy
                 PFLAGS(pdp1P) |= flagToBits(3);
@@ -358,20 +356,4 @@ flagToBits(int bits)
     }
 
     return(0);
-}
-
-// Get our configurations settings, can be called more than once.
-void
-configure()
-{
-ConfigurationSettingP settingP;
-
-    iotCondLog(LOG_CONFIG, "IOT 27 checking configuration\n");
-    lightpenEnabled = false;
-
-    if( (settingP = findConfigurationSetting(getConfiguration(), "lightpen")) )
-    {
-        iotCondLog(LOG_CONFIG, "IOT 7 lightpen is enabled\n");
-        lightpenEnabled = settingP->onOff;
-    }
 }

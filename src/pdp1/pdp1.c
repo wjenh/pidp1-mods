@@ -1974,7 +1974,8 @@ int sbs_restore = 0;
     // next unless cycle1() still needs to run, in which case cyc stays set.
     // Either way, df1 is cleared unless we're chasing another level
     // of indirection, df2 set; df2 itself is always cleared.
-    // For anon-jmp/jsp memory reference, needs cycle1()/ is decided by INST_DONE, sbs_reset_sync(pdp).
+    // For anon-jmp/jsp memory reference, needs cycle1()/ is decided by INST_DONE.
+    sbs_reset_sync(pdp);
     memclr(pdp);
     syncov(pdp);
 

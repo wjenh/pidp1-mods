@@ -50,6 +50,11 @@ int trbeam, n, l, ix, iy, kink, kinks, iquad;
     quad[sectx][secty] = IHDOT;
     x = sectx;
     y = secty;
+
+    /* a move under 0.05 sectors takes no step, and the enemy distances
+     * at label100 are then taken from where the ship already is */
+    ix = sectx;
+    iy = secty;
     n = 10.0 * dist * bigger + 0.5;
     if( n > 0 )
     {

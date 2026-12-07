@@ -614,7 +614,8 @@ scom( int *ipage )
             do
             {
                 iswitch = 0;
-                for( i = 1; i < d.rembase - 1; i++ )
+                /* was i < d.rembase - 1, which never compared the last pair */
+                for( i = 1; i < d.rembase; i++ )
                 {
                     if( bdist[i] > bdist[i + 1] )
                     {
@@ -756,7 +757,9 @@ scom( int *ipage )
         {
             ibqx = d.baseqx[i];
             ibqy = d.baseqy[i];
-            if( ibqx == d.isx && ibqy == d.isy && d.isx != batx && d.isy != baty )
+            /* not the base a commander attacks: was &&, which also passed
+             * over every base sharing its row or column */
+            if( ibqx == d.isx && ibqy == d.isy && (d.isx != batx || d.isy != baty) )
             {
                 /* attack the base */
                 if( flag )

@@ -74,6 +74,7 @@ void
 thaw(void)
 {
 int key;
+int nread;
 char *x, *y;
 FILE *fp;
 
@@ -109,20 +110,29 @@ FILE *fp;
         return;
     }
 
-    fread(&d, sizeof (d), 1, fp);
-    fread(&snapsht, sizeof (snapsht), 1, fp);
-    fread(quad, sizeof (quad), 1, fp);
-    fread(kx, sizeof (kx), 1, fp);
-    fread(ky, sizeof (ky), 1, fp);
-    fread(starch, sizeof (starch), 1, fp);
-    fread(kpower, sizeof (kpower), 1, fp);
-    fread(kdist, sizeof (kdist), 1, fp);
-    fread(kavgd, sizeof (kavgd), 1, fp);
-    fread(damage, sizeof (damage), 1, fp);
-    fread(future, sizeof (future), 1, fp);
-    fread(&a, sizeof (a), 1, fp);
-    fread(passwd, sizeof (passwd), 1, fp);
+    /* count the parts read: a short file left half a game loaded */
+    nread = fread(&d, sizeof (d), 1, fp);
+    nread += fread(&snapsht, sizeof (snapsht), 1, fp);
+    nread += fread(quad, sizeof (quad), 1, fp);
+    nread += fread(kx, sizeof (kx), 1, fp);
+    nread += fread(ky, sizeof (ky), 1, fp);
+    nread += fread(starch, sizeof (starch), 1, fp);
+    nread += fread(kpower, sizeof (kpower), 1, fp);
+    nread += fread(kdist, sizeof (kdist), 1, fp);
+    nread += fread(kavgd, sizeof (kavgd), 1, fp);
+    nread += fread(damage, sizeof (damage), 1, fp);
+    nread += fread(future, sizeof (future), 1, fp);
+    nread += fread(&a, sizeof (a), 1, fp);
+    nread += fread(passwd, sizeof (passwd), 1, fp);
     fclose(fp);
+    if(nread != 13)
+    {
+        /* an empty passwd sends choose() back to ask for a game again */
+        proutn("Game file ");
+        proutn(citem);
+        prout(" is damaged.");
+        passwd[0] = '\0';
+    }
 }
 
 void

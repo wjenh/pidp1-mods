@@ -18,4 +18,5 @@ In December 2013 I added three new commands -- CLOAK to cloak the Enterprise, CA
 
 In June 2015 I fixed some bugs that kept certain counts from being reset when starting a new game.
 
+Some changes added by wje, Bill Ezell, Dec 2026 for the pidp1-mods c1 port.
 ###### END  ######

@@ -113,7 +113,8 @@ double fintim, datemin, xtime, repair, yank;
         /* Fix Deathray if docked */
         if( damage[DDRAY] > 0.0 && condit == IHDOCKED )
         {
-            damage[DDRAY] -= ( damage[l] - xtime > 0.0 ? xtime : damage[DDRAY] );
+            /* was damage[l]: l is ndevice + 1 here, past the array's end */
+            damage[DDRAY] -= ( damage[DDRAY] - xtime > 0.0 ? xtime : damage[DDRAY] );
         }
 
         /* If radio repaired, update star chart and attack reports */
@@ -401,6 +402,9 @@ double fintim, datemin, xtime, repair, yank;
             isatb = 2;
             if( d.galaxy[d.isx][d.isy] % 100 < 10 )
             {
+                /* the base is gone, so the attack is over; left at 2,
+                 * a later FCDBAS would restore batx from ixhold, never set */
+                isatb = 0;
                 break;                          /* WAS RETURN! */
             }
 
@@ -1019,7 +1023,7 @@ snova( int insx, int insy )
 #endif
         }
 
-        if( nqx != quady || nqy != quady || justin != 0 )
+        if( nqx != quadx || nqy != quady || justin != 0 )
         {
             /* it isn't here, or we just entered (treat as inroute) */
             if( REPORTS )
@@ -1038,9 +1042,10 @@ snova( int insx, int insy )
             /* we are in the quadrant! */
             insipient = 1;
             num = Rand() * ( d.galaxy[nqx][nqy] % 10 ) + 1;
-            for( nsx = 1; nsx < 10; nsx++ )
+            /* sectors run 1 to 10; < 10 never reached a star in row or column 10 */
+            for( nsx = 1; nsx <= 10; nsx++ )
             {
-                for( nsy = 1; nsy < 10; nsy++ )
+                for( nsy = 1; nsy <= 10; nsy++ )
                 {
                     if( quad[nsx][nsy] == IHSTAR )
                     {

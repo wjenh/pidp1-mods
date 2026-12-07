@@ -160,7 +160,10 @@ helpme( void )
             prout( linebuf );
         }
 
-        fgets( linebuf, 132, fp );
+        if( fgets(linebuf, 132, fp) == NULL )
+        {
+            break;
+        }
     } while( strstr(linebuf, "******") == NULL );
     fclose( fp );
 }
@@ -792,12 +795,12 @@ scan( void )
             return( IHEOL );
         }
 
-        /*
-         * gets(line);
-         */
-        /* We should really be using fgets */
-        fgets( line, sizeof(line), stdin );
-        if( line[strlen(line) - 1] == '\n' )
+        if( fgets(line, sizeof(line), stdin) == NULL )
+        {
+            exit( 0 );
+        }
+
+        if( line[0] != '\0' && line[strlen(line) - 1] == '\n' )
         {
             line[strlen( line ) - 1] = '\0';
         }

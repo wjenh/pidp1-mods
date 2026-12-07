@@ -1926,6 +1926,11 @@ capture(void)
      * if there is more than one Klingon, find out which one 
      */
     k = selectklingon();
+    if(k == 0)
+    {
+        printf("Uhura- \"Getting no response, sir.\"\n");
+        return;
+    }
     Time = 0.05;        // This action will take some time
     ididit = TRUE;      // So any others can strike back
 
@@ -1995,7 +2000,7 @@ capture(void)
 int
 selectklingon()
 {
-    int             i;
+    int             i = 0;      /* 0: none but Romulans present */
     if(nenhere < 2)
         i = 1;
 

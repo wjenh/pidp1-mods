@@ -7,7 +7,8 @@
 #     make -f <this dir>/Makefile SRCDIR=<this dir>
 # Run in this directory, it builds here.
 #
-# c1 finds its headers, library and run-time sources under SRCDIR.
+# c1 finds its headers, library, run-time sources and the Usr tree's
+# packages (curses) under SRCDIR.
 # It runs am1 from the PATH and takes am1's includes from the installed
 # /opt/pidp1-mods/Am1Includes.
 # AM1 and AM1INCLUDE override those two.
@@ -28,6 +29,7 @@ CFLAGS = -std=gnu11 -O1 -g -Wall -Wextra -Wno-unused-parameter -Wno-sign-compare
 DEFS = -DC1_INCLUDE_DIR=\"$(abspath $(SRCDIR))/Include\" \
        -DC1_RUNTIME_DIR=\"$(abspath $(SRCDIR))/Runtime\" \
        -DC1_LIBRARY_DIR=\"$(abspath $(SRCDIR))/Lib\" \
+       -DC1_USR_DIR=\"$(abspath $(SRCDIR))/Usr\" \
        -DC1_AM1=\"$(AM1)\" -DC1_AM1_INCLUDE=\"$(AM1INCLUDE)\"
 ifeq ($(DEVELOPER),1)
 DEFS += -DC1_DEVELOPER

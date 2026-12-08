@@ -1,7 +1,8 @@
-// driver.c - c1, a C cross compiler for the PDP-1, its command line and
+// main.c - c1, a C cross compiler for the PDP-1, its command line and
 // build driver.
 //
 // Usage: c1 [-o prog] [-I dir] [-D name[=value]] [-U name] [-S]
+//           [-L dir] [-l name]
 //           [-O0 | -O | -Os] [-restartable] [-console auto|punch|tty|dcs]
 //           [-banks n] [-map] [-stackcheck] [-fpcheck] [-heapcheck]
 //           [-fsyntax-only] file.c ...
@@ -13,79 +14,94 @@
 // -interp-steps and the -fcontrol- test controls.
 // A release build leaves them out.
 //
-// Each file is run through the host's preprocessor (gcc -E) with only the
-// compiler's header directory on the include path, so a program sees c1's
-// headers, never the host's.
-// The preprocessed text is read through a pipe, parsed and checked.
-// The files are then one program, which c1 writes as prog.am1 and runs am1
-// on, leaving prog.rim beside it.
-// prog is -o's name less any .am1 or .rim, or else the first file's name
-// less .c, in the current directory.
-// -S stops at the .am1, and -fsyntax-only stops after checking.
+// Each file is run through the host's preprocessor (gcc -E) with only -I's
+// directories, then the compiler's Include directory, then the Usr tree's
+// include on the include path, so a program sees c1's includes, not the gcc
+// includes.
+// The preprocessed text is read through a pipe, parsed, and checked.
+// The files are then a single program which c1 writes as prog.am1 and runs am1
+// on, creating prog.rim and, if needed, prog.ovl.
+// prog is what -o specifies without any .am1 or .rim, otherwise it is the first file's name
+// without .c, placed in the current directory.
+// -S stops at the .am1 generation, not running am1,
+// and -fsyntax-only stops after only syntax checking.
 //
-// Every .c file of the library directory is compiled with the program, in
-// name order after the program's files, unless -fsyntax-only stops first.
-// Only what the program reaches is emitted, and a program's definition of a
-// library name replaces the library's.
+// A package is a library in addition to the standard C library,
+// a directory of .c files under the Usr tree's lib directory,
+// its includes in the Usr tree's include directory.
+// -l name or #pragma library(name) in any of the program's files or in a
+// package's files names a library to use.
+// -L dir names a library directory to search before the Usr tree's lib.
+// Every .c file of each package named is compiled once regardless of often it
+// is named, after the program's files, in the order the packages were
+// first named and each package's files in its name order.
+// A package not found is an error.
+// Every .c file of the library directory is compiled with the program in
+// name order after the program's and any package files, unless -fsyntax-only
+// was given.
+// Only what the program actually uses is emitted.
+// A program's definition of a library name replaces the library, as it also does for a package.
+// Two packages defining the same name are an error.
 // The library's files see the program's #pragma device as preprocessor
-// names (devices.c).
-// A program under #pragma args, or whose main takes (int, char **), has its
-// main called by lib/args.c with its command line, argv[0] being -o's base
-// name without its extension, else the first file's base name.
+// names, as defined in xdevices.c.
+// A program using #pragma args or whose main takes (int, char **) has its
+// main called by lib/args.c with the command line, argv[0] being -o's base
+// name without its extension or the first file's base name if -o wasn't given.
 //
-// -O optimizes for speed, -Os for space and -O0 not at all; the last one
-// given wins.
-// Without any, every rule no worse in time or in words is applied, as -Os
-// does, and -O adds the rules that buy time with words.
+// -O optimizes for speed, -Os for space and -O0 not at all.
+// The last one given wins.
+// Without any flag, every rule no worse in time or in words is applied,
+// as -Os does, and -O adds the rules that buy faster time with more words.
 //
 // -stackcheck makes each push of a frame onto the recursion stack compare
 // the stack pointer with the stack's end, stopping in __fault when it would
-// pass it; without it no check is assembled.
+// exceed it.
+// Without it no check is assembled.
 //
 // -heapcheck makes free and realloc check the pointer they are given,
 // stopping in __fault with code 7 at the program's call when it is not a
 // live block of the heap.
 // The library is then compiled with __C1_HEAPCHECK, so a program that does
-// not reach the heap is unchanged.
+// not use the heap is unchanged.
 //
 // -fpcheck makes a floating error condition (an overflow, a division by
-// zero, a conversion to an integer type out of its range) stop in __fault;
-// without it the result is the type's largest value with the sign.
-// In a constant expression the same condition is then an error, not a
-// warning.
+// zero, a conversion to an integer type out of its range) stop in __fault.
+// Without it the result is the type's largest value with the proper sign.
+// In a constant expression the same condition is an error, not a warning.
 //
 // -console names the console a program starts on, the paper-tape punch, the
 // typewriter or DCS2 line 0.
-// Without it, or with -console auto, sense switch 6 chooses at start-up,
-// the typewriter while it is on, else DCS2.
-// auto is named so a script that otherwise forces a console can ask for the
+// Without it or with -console auto, sense switch 6 chooses at start-up,
+// the typewriter if it is on, else DCS2.
+// auto is used so a script that otherwise forces a console can ask for the
 // default.
 //
-// A program is first written in bank 0 alone and assembled, as a trial, in
+// A program is first written in bank 0 and assembled, as a trial, in
 // a private directory.
-// When it does not fit there, or #pragma bank or -spread asks for banks, it
-// is generated again over the banks -banks allows, 16 by default, the whole
-// of the emulator's memory (banks.c).
+// If it does not fit or #pragma bank or -spread asks for banks, it
+// is generated again with the banks -banks allows, 16 by default, the
+// entire 64K words of the emulator's memory.
 // -map reports each bank's contents on stdout.
-// Placed over banks, a program with no overlays has bank 0's free room
-// filled with the functions that reach the run-time most, weighted by their
-// loops, and the data they use.
-// The first placement is assembled to measure bank 0's end, and the program
-// is placed again.
+// If using multiple banks, a program with no overlays has bank 0's free room
+// filled with the functions that call the run-time most, weighted by their
+// loops and the data they use.
+// The first trial is assembled to measure bank 0's end and the program
+// is generated again.
 //
 // Above -O0 a call of printf, sprintf or fprintf whose format is a string
-// literal may be written as calls of the library's __pf_ entries
-// (pfsplit.c), always under -O, and at the default and -Os when the
-// program's words do not grow.
-// Two trial builds, each in a child process, count the words.
+// literal can be written as direct calls of the library's __pf_ entries.
+// This is always done with -O no flag is given, and with -Os when the
+// program's word usaage does not grow.
+// Two trial builds, each in a child process, count the total words.
 //
-// The header directory is C1_INCLUDE_DIR, the library C1_LIBRARY_DIR, the
-// run-time sources C1_RUNTIME_DIR, the assembler C1_AM1 and the root of its
-// includes C1_AM1_INCLUDE, all set by the Makefile.
-// It takes the first three from the source directory, runs am1 from the
+// The include directory is C1_INCLUDE_DIR, the library C1_LIBRARY_DIR, the
+// run-time sources C1_RUNTIME_DIR, the Usr tree C1_USR_DIR, the assembler
+// C1_AM1 and the root of its includes C1_AM1_INCLUDE, all set by the
+// Makefile.
+// It takes the first four from the source directory, runs am1 from the
 // PATH and takes am1's includes from /opt/pidp1-mods/Am1Includes by default.
-// The environment variables C1_INCLUDE, C1_LIB, C1_RUNTIME, C1_AM1 and
-// C1_AM1INCLUDE override them.
+// The environment variables C1_INCLUDE, C1_LIB, C1_RUNTIME, C1_USR, C1_AM1
+// and C1_AM1INCLUDE override them.
 //
 // Of the developer options, each -fno- option turns one pass or rewrite of
 // the optimizer off, and each -fcontrol- option breaks one rule on purpose,
@@ -109,10 +125,11 @@
 //
 // The exit status is 0 when every file compiles and assembles with no
 // error, 1 otherwise.
-// Under -interp it is 0 when the program ends (main returns, exit, a fault)
-// and 2 when it stops not modeled, at the step limit or on an internal
+// Under -interp it is 0 when the program ends via main returning, exit, or a fault,
+// and 2 when it stops with something not modeled, at the step limit, or on an internal
 // error of the model.
 //
+// 07-Dec-2026 wje - edited for release
 
 #include <dirent.h>
 #include <fcntl.h>
@@ -145,6 +162,9 @@
 #ifndef C1_LIBRARY_DIR
 #define C1_LIBRARY_DIR "lib"
 #endif
+#ifndef C1_USR_DIR
+#define C1_USR_DIR "usr"
+#endif
 #ifndef C1_AM1
 #define C1_AM1 "am1"
 #endif
@@ -156,6 +176,9 @@
 #define MAX_CPP_ARGS 512
 #define MAX_FILES 256
 #define MAX_LIB_FILES 64
+#define MAX_PACKAGES 32
+#define MAX_LIB_DIRS 32
+#define MAX_PACKAGE_NAME 64
 
 extern Node *gUnitP;
 int yyparse(void);
@@ -170,10 +193,28 @@ static int gHeapCheck = 0;
 // The program's name, argv[0] when main is given its command line.
 static const char *gArgsNameP = NULL;
 
-// Add one argument to the preprocessor's command line.
-static void cppArg(const char *argP)
+// A package a -l switch or a #pragma library named, in the order first
+// named, and the directory it was found in once looked for.
+typedef struct Package
 {
-    if( gCppArgCount >= (MAX_CPP_ARGS - 8) )
+    const char *nameP;
+    SrcLoc loc;                 // the pragma's; fileP NULL for -l
+    const char *dirP;           // NULL until found
+} Package;
+
+static Package gPackages[MAX_PACKAGES];
+static int gPackageCount = 0;
+
+// The -L directories, searched in order before the Usr tree's lib.
+static const char *gLibDirs[MAX_LIB_DIRS];
+static int gLibDirCount = 0;
+
+// Add one argument to the preprocessor's command line.
+static void
+cppArg(const char *argP)
+{
+    // compileFile adds 14 arguments of its own and the end's NULL.
+    if( gCppArgCount >= (MAX_CPP_ARGS - 16) )
     {
         diagFatal("too many preprocessor options");
     }
@@ -182,10 +223,12 @@ static void cppArg(const char *argP)
 }
 
 // Write the usage message and exit with status 1.
-static void usage(void)
+static void
+usage(void)
 {
     fprintf(stderr,
         "usage: c1 [-o prog] [-I dir] [-D name[=value]] [-U name] [-S]\n"
+        "          [-L dir] [-l name]\n"
         "          [-O0 | -O | -Os] [-restartable] [-console auto|punch|tty|dcs]\n"
         "          [-banks n] [-map] [-stackcheck] [-fpcheck] [-heapcheck]\n"
         "          [-fsyntax-only] file.c ...\n");
@@ -212,6 +255,8 @@ static void usage(void)
         "          [-fno-byte-reload-temp] [-fno-round-once] [-fno-float-sign]\n"
         "          [-fno-varshift] [-fno-jmpnext] [-fno-lmod-pow2]\n"
         "          [-fno-ldiv-share] [-spread] [-fno-bank0-fill] [-fno-fill-groups]\n"
+        "          [-fno-thread-test] [-fno-negzero-conv] [-fno-negzero-member]\n"
+        "          [-fno-negzero-sign] [-fno-add0-next]\n"
         "          [-dump-tree] [-dump-ir] [-interp] [-interp-steps n]\n");
 #endif
     exit(1);
@@ -220,7 +265,8 @@ static void usage(void)
 // Set the optimization level from -O0, -O or -Os.
 // -O0 applies no optimizer rule, the default and -Os every rule no worse in
 // time or in words, and -O those and the rules that buy time with words.
-static void optLevel(const char *argP)
+static void
+optLevel(const char *argP)
 {
     if( strcmp(argP, "-O0") == 0 )
     {
@@ -236,25 +282,42 @@ static void optLevel(const char *argP)
 
 // A setting from the environment, or its compiled-in default when the
 // variable is unset or empty.
-static const char *setting(const char *envP, const char *defaultP)
+static const char *
+setting(const char *envP, const char *defaultP)
 {
-    const char *valueP;
+const char *valueP;
 
     valueP = getenv(envP);
     return ( valueP && valueP[0] )?valueP:defaultP;
 }
 
-// Preprocess and check one file.
-// Returns nonzero when the preprocessor itself failed.
-static int compileFile(const char *fileP, int dumpTree)
+// The Usr tree's subdirectory subP, under C1_USR or its built-in root.
+static char *
+usrPath(const char *subP)
 {
-    int fds[2];
-    pid_t pid;
-    int status;
-    FILE *inP;
-    const char *argv[MAX_CPP_ARGS];
-    int argc;
-    int i;
+const char *rootP;
+char *pathP;
+
+    rootP = setting("C1_USR", C1_USR_DIR);
+    pathP = treeAlloc(strlen(rootP) + strlen(subP) + 2);
+    sprintf(pathP, "%s/%s", rootP, subP);
+    return pathP;
+}
+
+// Preprocess and check one file.
+// Its include files are looked for in -I's directories, then the C library's,
+// then the Usr tree's include.
+// Returns nonzero when the preprocessor itself failed.
+static int
+compileFile(const char *fileP, int dumpTree)
+{
+int fds[2];
+pid_t pid;
+int status;
+FILE *inP;
+const char *argv[MAX_CPP_ARGS];
+int argc;
+int i;
 
     argc = 0;
     argv[argc++] = CPP_PROGRAM;
@@ -272,6 +335,8 @@ static int compileFile(const char *fileP, int dumpTree)
     }
     argv[argc++] = "-I";
     argv[argc++] = setting("C1_INCLUDE", C1_INCLUDE_DIR);
+    argv[argc++] = "-I";
+    argv[argc++] = usrPath("include");
     argv[argc++] = "-x";
     argv[argc++] = "c";
     argv[argc++] = fileP;
@@ -325,31 +390,33 @@ static int compileFile(const char *fileP, int dumpTree)
 }
 
 // qsort's order for the library's file names.
-static int compareNames(const void *aP, const void *bP)
+static int
+compareNames(const void *aP, const void *bP)
 {
     return strcmp(*(char *const *)aP, *(char *const *)bP);
 }
 
-// Compile each .c file of the library directory as a unit numbered on from
-// nextIndex, in name order so the output does not depend on the directory's.
+// Compile each .c file of the directory dirP as a unit numbered on from
+// *nextIndexP, in name order so the output does not depend on the
+// directory's, *nextIndexP left past the last.
+// packageP names the package the directory is, or is "" for the library.
 // Returns nonzero when the preprocessor failed on one of them.
-static int compileLibrary(int nextIndex)
+static int
+compileDirectory(const char *dirP, int *nextIndexP, const char *packageP)
 {
-    const char *dirP;
-    DIR *dP;
-    struct dirent *eP;
-    char *namesP[MAX_LIB_FILES];
-    char *pathP;
-    size_t len;
-    int count;
-    int failed;
-    int i;
+DIR *dP;
+struct dirent *eP;
+char *namesP[MAX_LIB_FILES];
+char *pathP;
+size_t len;
+int count;
+int failed;
+int i;
 
-    dirP = setting("C1_LIB", C1_LIBRARY_DIR);
     dP = opendir(dirP);
     if( !dP )
     {
-        diagFatal("cannot read the library directory %s", dirP);
+        diagFatal("cannot read the %s directory %s", (packageP[0]?"package":"library"), dirP);
     }
     count = 0;
     while( (eP = readdir(dP)) != NULL )
@@ -361,7 +428,7 @@ static int compileLibrary(int nextIndex)
         }
         if( count >= MAX_LIB_FILES )
         {
-            diagFatal("too many files in the library directory %s", dirP);
+            diagFatal("too many files in the %s directory %s", (packageP[0]?"package":"library"), dirP);
         }
         namesP[count] = treeStrdup(eP->d_name);
         count++;
@@ -378,18 +445,210 @@ static int compileLibrary(int nextIndex)
         {
             failed = 1;
         }
-        progAddUnit(gUnitP, (nextIndex + i), 1);
+        progAddPackageUnit(gUnitP, *nextIndexP, packageP);
+        (*nextIndexP)++;
+    }
+    return failed;
+}
+
+// Name the package nameP, from a -l switch (loc's fileP NULL) or a #pragma
+// library at loc; a package named again is passed over.
+static void
+packageName(const char *nameP, SrcLoc loc)
+{
+int i;
+
+    for( i = 0; i < gPackageCount; i++ )
+    {
+        if( strcmp(gPackages[i].nameP, nameP) == 0 )
+        {
+            return;
+        }
+    }
+    if( gPackageCount >= MAX_PACKAGES )
+    {
+        diagFatal("more than %d packages named", MAX_PACKAGES);
+    }
+    gPackages[gPackageCount].nameP = treeStrdup(nameP);
+    gPackages[gPackageCount].loc = loc;
+    gPackages[gPackageCount].dirP = NULL;
+    gPackageCount++;
+}
+
+// Nonzero when textP is a package's name, 1 to MAX_PACKAGE_NAME letters,
+// digits and underscores, as a directory under lib takes it.
+static int
+packageNameValid(const char *textP, size_t len)
+{
+size_t i;
+
+    if( (len == 0) || (len > MAX_PACKAGE_NAME) )
+    {
+        return 0;
+    }
+    for( i = 0; i < len; i++ )
+    {
+        if( !(((textP[i] >= 'a') && (textP[i] <= 'z')) || ((textP[i] >= 'A') && (textP[i] <= 'Z'))
+              || ((textP[i] >= '0') && (textP[i] <= '9')) || (textP[i] == '_')) )
+        {
+            return 0;
+        }
+    }
+    return 1;
+}
+
+// Take a #pragma line's text after "pragma" when it is library(NAME),
+// naming the package NAME.
+// Returns 1 when the pragma is library, its errors reported, else 0.
+int
+pkgPragma(SrcLoc loc, const char *textP)
+{
+char nameText[MAX_PACKAGE_NAME + 1];
+const char *pP;
+const char *startP;
+size_t len;
+
+    if( (strncmp(textP, "library", 7) != 0)
+        || ((textP[7] != '(') && (textP[7] != ' ') && (textP[7] != '\t') && (textP[7] != '\n') && (textP[7] != '\0')) )
+    {
+        return 0;
+    }
+    pP = (textP + 7);
+    while( (*pP == ' ') || (*pP == '\t') )
+    {
+        pP++;
+    }
+    if( *pP != '(' )
+    {
+        diagError(loc, "#pragma library needs a package's name in parentheses");
+        return 1;
+    }
+    pP++;
+    while( (*pP == ' ') || (*pP == '\t') )
+    {
+        pP++;
+    }
+    startP = pP;
+    while( (*pP != ')') && (*pP != ' ') && (*pP != '\t') && (*pP != '\n') && (*pP != '\0') )
+    {
+        pP++;
+    }
+    len = (size_t)(pP - startP);
+    while( (*pP == ' ') || (*pP == '\t') )
+    {
+        pP++;
+    }
+    if( (*pP != ')') || !packageNameValid(startP, len) )
+    {
+        diagError(loc, "#pragma library needs a package's name in parentheses");
+        return 1;
+    }
+    pP++;
+    while( (*pP == ' ') || (*pP == '\t') )
+    {
+        pP++;
+    }
+    if( (*pP != '\n') && (*pP != '\0') )
+    {
+        diagError(loc, "unexpected text after #pragma library(...)");
+        return 1;
+    }
+    memcpy(nameText, startP, len);
+    nameText[len] = '\0';
+    packageName(nameText, loc);
+    return 1;
+}
+
+// The directory of the package nameP, in the first -L directory holding one
+// of that name, else in the Usr tree's lib; NULL when none has it.
+static const char *
+packageFind(const char *nameP)
+{
+DIR *dP;
+char *pathP;
+const char *usrLibP;
+int i;
+
+    usrLibP = usrPath("lib");
+    for( i = 0; i <= gLibDirCount; i++ )
+    {
+        pathP = treeAlloc(strlen((i < gLibDirCount)?gLibDirs[i]:usrLibP) + strlen(nameP) + 2);
+        sprintf(pathP, "%s/%s", ((i < gLibDirCount)?gLibDirs[i]:usrLibP), nameP);
+        dP = opendir(pathP);
+        if( dP )
+        {
+            closedir(dP);
+            return pathP;
+        }
+    }
+    return NULL;
+}
+
+// Find each package named and not yet looked for, reporting each found
+// nowhere, at its pragma or as its -l switch.
+static void
+packagesFind(void)
+{
+Package *pP;
+int i;
+
+    for( i = 0; i < gPackageCount; i++ )
+    {
+        pP = &gPackages[i];
+        if( pP->dirP )
+        {
+            continue;
+        }
+        pP->dirP = packageFind(pP->nameP);
+        if( pP->dirP )
+        {
+            continue;
+        }
+        if( pP->loc.fileP )
+        {
+            diagError(pP->loc, "no package '%s' in a -L directory or in %s", pP->nameP, usrPath("lib"));
+        }
+        else
+        {
+            fprintf(stderr, "c1: -l%s: no package '%s' in a -L directory or in %s\n", pP->nameP, pP->nameP,
+                    usrPath("lib"));
+            gErrorCount++;
+        }
+        // Found nowhere, it is compiled nowhere, and not reported again.
+        pP->dirP = "";
+    }
+}
+
+// Compile every file of each package named, in the order first named, as
+// units numbered on from *nextIndexP, *nextIndexP left past the last; a
+// package one of their files names is compiled after them.
+// Returns nonzero when the preprocessor failed on one of them.
+static int
+compilePackages(int *nextIndexP)
+{
+int failed;
+int i;
+
+    failed = 0;
+    for( i = 0; i < gPackageCount; i++ )
+    {
+        packagesFind();
+        if( gPackages[i].dirP[0] && compileDirectory(gPackages[i].dirP, nextIndexP, gPackages[i].nameP) )
+        {
+            failed = 1;
+        }
     }
     return failed;
 }
 
 // The program's base name, its path less .am1 or .rim, which is -o's when
 // given, else the first file's name less .c, in the current directory.
-static char *baseName(const char *outP, const char *firstFileP)
+static char *
+baseName(const char *outP, const char *firstFileP)
 {
-    char *baseP;
-    const char *slashP;
-    size_t len;
+char *baseP;
+const char *slashP;
+size_t len;
 
     if( outP )
     {
@@ -414,11 +673,12 @@ static char *baseName(const char *outP, const char *firstFileP)
 
 // The program's name, its argv[0], which is -o's base name without its
 // directory and extension, else the first file's base name less .c.
-static char *argsName(const char *outP, const char *firstFileP)
+static char *
+argsName(const char *outP, const char *firstFileP)
 {
-    char *nameP;
-    char *dotP;
-    const char *slashP;
+char *nameP;
+char *dotP;
+const char *slashP;
 
     nameP = baseName(outP, firstFileP);
     slashP = strrchr(nameP, '/');
@@ -436,10 +696,11 @@ static char *argsName(const char *outP, const char *firstFileP)
 
 // Under #pragma args, warn at the pragma of a main that takes no
 // parameters, since the line read at start is then dropped.
-static void argsCheck(void)
+static void
+argsCheck(void)
 {
-    const char *promptP;
-    SrcLoc loc;
+const char *promptP;
+SrcLoc loc;
 
     if( progArgsPragma(&promptP, &loc) && (gCheckMainParams == 0) )
     {
@@ -450,14 +711,15 @@ static void argsCheck(void)
 // Define the library's names for main's command line (lib/args.c) when the
 // program names #pragma args or main takes (int, char **).
 // A program with neither gets none, and args.c compiles to nothing.
-static void argsDefines(void)
+static void
+argsDefines(void)
 {
-    const char *promptP;
-    const char *pP;
-    char *textP;
-    char *tP;
-    SrcLoc loc;
-    int pragma;
+const char *promptP;
+const char *pP;
+char *textP;
+char *tP;
+SrcLoc loc;
+int pragma;
 
     pragma = progArgsPragma(&promptP, &loc);
     if( !pragma && (gCheckMainParams != 2) )
@@ -495,14 +757,15 @@ static void argsDefines(void)
 // Run am1 on fileP in dirP, where am1 writes its outputs, with flagP (or
 // NULL) before the file and its stdout and stderr on outFd and errFd (or -1).
 // Returns nonzero on a status other than 0 or no .rim beside the source.
-static int runAm1(const char *dirP, const char *fileP, const char *flagP, int outFd, int errFd)
+static int
+runAm1(const char *dirP, const char *fileP, const char *flagP, int outFd, int errFd)
 {
-    const char *argv[8];
-    char *rimP;
-    pid_t pid;
-    size_t len;
-    int status;
-    int argc;
+const char *argv[8];
+char *rimP;
+pid_t pid;
+size_t len;
+int status;
+int argc;
 
     len = strlen(dirP) + strlen(fileP) + 8;
     rimP = treeAlloc(len);
@@ -570,14 +833,15 @@ static void removeTrialDir(void);
 // Run am1 -S on a program with overlays under -map, and add to the bank map
 // am1's drum layout, since am1 chooses the overlays' tracks.
 // Returns nonzero when am1 fails.
-static int assembleWithDrumMap(const char *dirP, const char *am1NameP)
+static int
+assembleWithDrumMap(const char *dirP, const char *am1NameP)
 {
-    char outText[4096];
-    char line[512];
-    FILE *fP;
-    int outFd;
-    int failed;
-    int on;
+char outText[4096];
+char line[512];
+FILE *fP;
+int outFd;
+int failed;
+int on;
 
     snprintf(outText, sizeof(outText), "%s/am1-S.out", trialDir());
     outFd = open(outText, (O_WRONLY | O_CREAT | O_TRUNC), 0644);
@@ -610,12 +874,13 @@ static int assembleWithDrumMap(const char *dirP, const char *am1NameP)
 
 // Run am1 on the program's .am1, in the program's directory.
 // Returns nonzero when am1 fails.
-static int assemble(const char *basePathP)
+static int
+assemble(const char *basePathP)
 {
-    char *dirP;
-    char *slashP;
-    const char *fileP;
-    char *am1NameP;
+char *dirP;
+char *slashP;
+const char *fileP;
+char *am1NameP;
 
     dirP = treeStrdup(basePathP);
     slashP = strrchr(dirP, '/');
@@ -642,7 +907,8 @@ static int assemble(const char *basePathP)
 // with its files by removeTrialDir.
 static char gTrialDir[64] = "";
 
-static const char *trialDir(void)
+static const char *
+trialDir(void)
 {
     if( gTrialDir[0] == '\0' )
     {
@@ -655,11 +921,12 @@ static const char *trialDir(void)
     return gTrialDir;
 }
 
-static void removeTrialDir(void)
+static void
+removeTrialDir(void)
 {
-    struct dirent *eP;
-    char pathText[4096];
-    DIR *dirP;
+struct dirent *eP;
+char pathText[4096];
+DIR *dirP;
 
     if( gTrialDir[0] == '\0' )
     {
@@ -684,13 +951,14 @@ static void removeTrialDir(void)
 
 // Copy a file.
 // Returns nonzero when it cannot.
-static int copyFile(const char *fromP, const char *toP)
+static int
+copyFile(const char *fromP, const char *toP)
 {
-    char buffer[8192];
-    FILE *inP;
-    FILE *outP;
-    size_t n;
-    int failed;
+char buffer[8192];
+FILE *inP;
+FILE *outP;
+size_t n;
+int failed;
 
     inP = fopen(fromP, "r");
     if( !inP )
@@ -720,11 +988,12 @@ static int copyFile(const char *fromP, const char *toP)
 }
 
 // Copy a file's text to stderr.
-static void showFile(const char *pathP)
+static void
+showFile(const char *pathP)
 {
-    char buffer[8192];
-    FILE *inP;
-    size_t n;
+char buffer[8192];
+FILE *inP;
+size_t n;
 
     inP = fopen(pathP, "r");
     if( !inP )
@@ -741,13 +1010,14 @@ static void showFile(const char *pathP)
 // Assemble a copy of the program's .am1 as nameP in the trial directory,
 // with am1's switch flagP (or NULL), its messages kept there in am1.err.
 // Returns nonzero when it fails, which in bank 0 means it does not fit.
-static int trialAssemble(const char *basePathP, const char *nameP, const char *flagP)
+static int
+trialAssemble(const char *basePathP, const char *nameP, const char *flagP)
 {
-    char fromText[4096];
-    char toText[4096];
-    char errText[4096];
-    int errFd;
-    int failed;
+char fromText[4096];
+char toText[4096];
+char errText[4096];
+int errFd;
+int failed;
 
     snprintf(fromText, sizeof(fromText), "%s.am1", basePathP);
     snprintf(toText, sizeof(toText), "%s/%s", trialDir(), nameP);
@@ -769,12 +1039,13 @@ static int trialAssemble(const char *basePathP, const char *nameP, const char *f
 // -map's run-time section, read from the trial directory's nameP (an
 // .am1) and the listing and origin map am1 -l wrote beside it.
 // Returns NULL when they cannot be read.
-static RtMap *mapRead(const char *nameP)
+static RtMap *
+mapRead(const char *nameP)
 {
-    char am1Text[4096];
-    char lstText[4096];
-    char mapText[4096];
-    size_t len;
+char am1Text[4096];
+char lstText[4096];
+char mapText[4096];
+size_t len;
 
     snprintf(am1Text, sizeof(am1Text), "%s/%s", trialDir(), nameP);
     len = strlen(am1Text);
@@ -791,9 +1062,10 @@ static RtMap *mapRead(const char *nameP)
 // Write -map's report for a program over several banks, with bank 0's words
 // and the run-time section measured by a trial assembly with -l.
 // When that trial fails, the banks are reported unmeasured.
-static void writeBankMap(const char *basePathP)
+static void
+writeBankMap(const char *basePathP)
 {
-    RtMap *mP;
+RtMap *mP;
 
     mP = NULL;
     if( trialAssemble(basePathP, "map.am1", "-l") == 0 )
@@ -810,10 +1082,11 @@ static void writeBankMap(const char *basePathP)
 // Open the trial directory's baseP.am1 for a measure in bank 1, a program of
 // one word in bank 0 and then bank 1 from 0.
 // The caller writes what is measured and closes it with measureBank1.
-static FILE *measureOpen(const char *baseP, const char *whatP)
+static FILE *
+measureOpen(const char *baseP, const char *whatP)
 {
-    char pathText[4096];
-    FILE *fP;
+char pathText[4096];
+FILE *fP;
 
     snprintf(pathText, sizeof(pathText), "%s/%s.am1", trialDir(), baseP);
     fP = fopen(pathText, "w");
@@ -828,13 +1101,14 @@ static FILE *measureOpen(const char *baseP, const char *whatP)
 // Close fP, which measureOpen opened, and assemble it by am1 -S.
 // Returns the words bank 1 holds, what was written there and its constants,
 // or -1, reported, when it cannot be measured.
-static int measureBank1(FILE *fP, const char *baseP, const char *whatP)
+static int
+measureBank1(FILE *fP, const char *baseP, const char *whatP)
 {
-    char nameText[256];
-    char outText[4096];
-    char line[256];
-    int outFd;
-    int highest;
+char nameText[256];
+char outText[4096];
+char line[256];
+int outFd;
+int highest;
 
     fprintf(fP, "bank 0\nstart 100\n");
     fclose(fP);
@@ -874,9 +1148,10 @@ static int measureBank1(FILE *fP, const char *baseP, const char *whatP)
 // The words a copy of bytes.am1 takes alone in a bank, its constants
 // included, measured by am1 -S.
 // Returns -1, reported, when it cannot be.
-static int bytesWords(const char *runtimeDirP)
+static int
+bytesWords(const char *runtimeDirP)
 {
-    FILE *fP;
+FILE *fP;
 
     fP = measureOpen("bytes", "bytes.am1");
     genPasteRuntime(fP, runtimeDirP, "bytes.am1");
@@ -887,9 +1162,10 @@ static int bytesWords(const char *runtimeDirP)
 // The words the file system's library (devices.c's devFsLibrary) takes
 // alone in a bank, its constants included, measured as bytesWords does.
 // Returns -1, reported, when it cannot be.
-static int fsWords(void)
+static int
+fsWords(void)
 {
-    FILE *fP;
+FILE *fP;
 
     fP = measureOpen("fslib", "the file system's library");
     devFsLibrary(fP);
@@ -899,9 +1175,10 @@ static int fsWords(void)
 // The words the decimal conversions, fconv.am1, take alone in a bank, their
 // constants included, measured as bytesWords does.
 // Returns -1, reported, when they cannot be.
-static int fcvWords(const char *runtimeDirP)
+static int
+fcvWords(const char *runtimeDirP)
 {
-    FILE *fP;
+FILE *fP;
 
     fP = measureOpen("fconv", "fconv.am1");
     // No C1_JDA_FCV define, each of which leaves a parameter word out, so
@@ -914,10 +1191,11 @@ static int fcvWords(const char *runtimeDirP)
 
 // Open base.am1 for writing, its path left in *pathPP and the program's
 // title in *titlePP.
-static FILE *openProgram(const char *basePathP, char **pathPP, char **titlePP)
+static FILE *
+openProgram(const char *basePathP, char **pathPP, char **titlePP)
 {
-    const char *nameP;
-    FILE *outP;
+const char *nameP;
+FILE *outP;
 
     *pathPP = treeAlloc(strlen(basePathP) + 8);
     sprintf(*pathPP, "%s.am1", basePathP);
@@ -943,12 +1221,13 @@ static int writeInChild(ProgramWriter writeP, FILE *outP, const char *titleP, co
 // Write the generated program into base.am1 in bank 0 alone, the title left
 // in *titlePP, in a child process when inChild so this one keeps the code.
 // Returns nonzero on failure, the file then removed.
-static int writeProgram(const char *basePathP, int inChild, char **titlePP)
+static int
+writeProgram(const char *basePathP, int inChild, char **titlePP)
 {
-    const char *runtimeDirP;
-    char *pathP;
-    FILE *outP;
-    int failed;
+const char *runtimeDirP;
+char *pathP;
+FILE *outP;
+int failed;
 
     runtimeDirP = setting("C1_RUNTIME", C1_RUNTIME_DIR);
     outP = openProgram(basePathP, &pathP, titlePP);
@@ -974,15 +1253,16 @@ static int writeProgram(const char *basePathP, int inChild, char **titlePP)
 // Bank 0's highest address in base.am1, from am1 -S on a copy in the trial
 // directory; -1 when it does not assemble, which the program's assembly
 // then reports.
-static int zeroHighest(const char *basePathP)
+static int
+zeroHighest(const char *basePathP)
 {
-    char fromText[4096];
-    char toText[4096];
-    char outText[4096];
-    char line[256];
-    FILE *fP;
-    int outFd;
-    int highest;
+char fromText[4096];
+char toText[4096];
+char outText[4096];
+char line[256];
+FILE *fP;
+int outFd;
+int highest;
 
     snprintf(fromText, sizeof(fromText), "%s.am1", basePathP);
     snprintf(toText, sizeof(toText), "%s/zero.am1", trialDir());
@@ -1019,11 +1299,12 @@ static int zeroHighest(const char *basePathP)
 // Write the program into outP in a child process, since the writer's passes
 // change the code and the next placement over banks is made on it as it is.
 // Returns the writer's status, nonzero too when the child cannot run.
-static int writeInChild(ProgramWriter writeP, FILE *outP, const char *titleP, const char *runtimeDirP)
+static int
+writeInChild(ProgramWriter writeP, FILE *outP, const char *titleP, const char *runtimeDirP)
 {
-    pid_t pid;
-    int status;
-    int failed;
+pid_t pid;
+int status;
+int failed;
 
     fflush(stdout);
     fflush(stderr);
@@ -1054,11 +1335,12 @@ static int writeInChild(ProgramWriter writeP, FILE *outP, const char *titleP, co
 // Run the writer in this process on the code a child wrote, its text and
 // its diagnostics discarded (the child's were shown), so this process's
 // state and counts are the written program's when nothing more is placed.
-static void writeQuiet(ProgramWriter writeP, const char *titleP, const char *runtimeDirP)
+static void
+writeQuiet(ProgramWriter writeP, const char *titleP, const char *runtimeDirP)
 {
-    FILE *nullP;
-    int savedFd;
-    int nullFd;
+FILE *nullP;
+int savedFd;
+int nullFd;
 
     fflush(stderr);
     savedFd = dup(2);
@@ -1079,20 +1361,21 @@ static void writeQuiet(ProgramWriter writeP, const char *titleP, const char *run
 
 // Generate the program again over several banks and write it into base.am1.
 // Returns nonzero on failure, reported, the file then removed.
-static int writeBankProgram(const char *basePathP)
+static int
+writeBankProgram(const char *basePathP)
 {
-    const char *runtimeDirP;
-    char *pathP;
-    char *titleP;
-    FILE *outP;
-    int failed;
-    int words;
-    int fs;
-    int fcv;
-    int fill;
-    int map;
-    int highest;
-    int kept;
+const char *runtimeDirP;
+char *pathP;
+char *titleP;
+FILE *outP;
+int failed;
+int words;
+int fs;
+int fcv;
+int fill;
+int map;
+int highest;
+int kept;
 
     runtimeDirP = setting("C1_RUNTIME", C1_RUNTIME_DIR);
     words = bytesWords(runtimeDirP);
@@ -1184,15 +1467,16 @@ static int writeBankProgram(const char *basePathP)
 // Write and assemble the program, in bank 0 when it fits there and nothing
 // asks for banks, else over several banks.
 // Returns nonzero on failure, reported.
-static int buildProgram(const char *basePathP, int stopAtAsm)
+static int
+buildProgram(const char *basePathP, int stopAtAsm)
 {
-    char errText[4096];
-    char amText[4096];
-    RtMap *mP;
-    char *titleP;
-    int failed;
-    int fs;
-    int inChild;
+char errText[4096];
+char amText[4096];
+RtMap *mP;
+char *titleP;
+int failed;
+int fs;
+int inChild;
 
     if( (gProgram.needDevio & RT_FSIO) && (gBankCount == 1) )
     {
@@ -1272,11 +1556,23 @@ static int buildProgram(const char *basePathP, int stopAtAsm)
     return ( stopAtAsm?0:assemble(basePathP) );
 }
 
-// Compile the library for the drivers the program names, with the printf
-// split's entries only when gPfSplit is set, then link and generate the code.
+// Compile the packages the program names, then the library for the drivers
+// the program and its packages name, with the printf split's entries only
+// when gPfSplit is set, then link and generate the code.
+// The packages are compiled before the library's defines are added, which
+// they do not see, and before the library, whose definitions theirs
+// replace.
 // Returns nonzero on any error, reported.
-static int backEnd(int fileCount)
+static int
+backEnd(int fileCount)
 {
+int nextIndex;
+
+    nextIndex = (fileCount + 1);
+    if( compilePackages(&nextIndex) || (gErrorCount > 0) )
+    {
+        return 1;
+    }
     devLibraryDefines(cppArg);
     argsDefines();
     if( gHeapCheck )
@@ -1293,7 +1589,7 @@ static int backEnd(int fileCount)
     {
         cppArg("-D__C1_FPCHECK=1");
     }
-    if( compileLibrary(fileCount + 1) || (gErrorCount > 0) )
+    if( compileDirectory(setting("C1_LIB", C1_LIBRARY_DIR), &nextIndex, "") || (gErrorCount > 0) )
     {
         return 1;
     }
@@ -1313,23 +1609,25 @@ static int backEnd(int fileCount)
 }
 
 // qsort's order for the origin map's addresses.
-static int compareTexts(const void *aP, const void *bP)
+static int
+compareTexts(const void *aP, const void *bP)
 {
     return strcmp(*(char *const *)aP, *(char *const *)bP);
 }
 
 // A program's words, the distinct addresses of the W lines of the origin
 // map am1 -l wrote at mapP; -1 when it cannot be read.
-static long mapWords(const char *mapP)
+static long
+mapWords(const char *mapP)
 {
-    char line[512];
-    char addr[64];
-    char **addrsPP;
-    size_t count;
-    size_t cap;
-    size_t i;
-    long words;
-    FILE *fP;
+char line[512];
+char addr[64];
+char **addrsPP;
+size_t count;
+size_t cap;
+size_t i;
+long words;
+FILE *fP;
 
     fP = fopen(mapP, "r");
     if( !fP )
@@ -1377,15 +1675,16 @@ static long mapWords(const char *mapP)
 
 // In a child process, the words of the program built with its printf calls
 // split or not, its output discarded; -1 when that build fails.
-static long childWords(int fileCount, int split)
+static long
+childWords(int fileCount, int split)
 {
-    char dirText[64];
-    char baseText[128];
-    char pathText[160];
-    struct dirent *eP;
-    DIR *dirP;
-    long words;
-    int nullFd;
+char dirText[64];
+char baseText[128];
+char pathText[160];
+struct dirent *eP;
+DIR *dirP;
+long words;
+int nullFd;
 
     nullFd = open("/dev/null", O_WRONLY);
     if( nullFd >= 0 )
@@ -1442,10 +1741,11 @@ typedef struct Trial
 // Start counting the words of the program built with its printf calls
 // split or not, in a child process, so this one's state stays as the front
 // end left it; trialWords reads the count.
-static void trialStart(Trial *tP, int fileCount, int split)
+static void
+trialStart(Trial *tP, int fileCount, int split)
 {
-    int fds[2];
-    long words;
+int fds[2];
+long words;
 
     fflush(stdout);
     fflush(stderr);
@@ -1474,10 +1774,11 @@ static void trialStart(Trial *tP, int fileCount, int split)
 
 // The words trialStart's child counted, once it is done; -1 when its build
 // failed.
-static long trialWords(Trial *tP)
+static long
+trialWords(Trial *tP)
 {
-    long words;
-    int status;
+long words;
+int status;
 
     if( read(tP->fd, &words, sizeof(words)) != (ssize_t)sizeof(words) )
     {
@@ -1491,12 +1792,13 @@ static long trialWords(Trial *tP)
 // Whether to split the program's literal-format printf calls, never at -O0,
 // under -fno-printf-split or with no such call, always under -O, else when
 // the split build's words are no more than the whole one's or only it builds.
-static int pfChoose(int fileCount)
+static int
+pfChoose(int fileCount)
 {
-    Trial splitTrial;
-    Trial wholeTrial;
-    long split;
-    long whole;
+Trial splitTrial;
+Trial wholeTrial;
+long split;
+long whole;
 
     if( !gPfSplitAllowed || (gGenOpt == OPT_O0) || (pfSplitCandidates() == 0) )
     {
@@ -1521,15 +1823,16 @@ static int pfChoose(int fileCount)
 // Run the assembled program under -interp, placing the IR by the listing and
 // symbol table of a copy assembled again with am1 -d in the trial directory.
 // Returns interpRun's status, or INTERP_STOPPED when that assembly fails.
-static int interpProgram(const char *basePathP)
+static int
+interpProgram(const char *basePathP)
 {
-    char fromText[4096];
-    char toText[4096];
-    char errText[4096];
-    char lstText[4096];
-    char symText[4096];
-    int errFd;
-    int status;
+char fromText[4096];
+char toText[4096];
+char errText[4096];
+char lstText[4096];
+char symText[4096];
+int errFd;
+int status;
 
     snprintf(fromText, sizeof(fromText), "%s.am1", basePathP);
     snprintf(toText, sizeof(toText), "%s/interp.am1", trialDir());
@@ -1563,9 +1866,10 @@ static int interpProgram(const char *basePathP)
 // Take a developer's option at argv[*iP], a pass's -fno- switch, a test
 // control, a dump or the interpreter, all left out of a release build.
 // Returns 1 when argv[*iP] was one of them, else 0.
-static int devOption(int argc, char **argv, int *iP, int *dumpTreeP, int *interpP)
+static int
+devOption(int argc, char **argv, int *iP, int *dumpTreeP, int *interpP)
 {
-    int i;
+int i;
 
     i = *iP;
     if( strcmp(argv[i], "-dump-tree") == 0 )
@@ -1856,6 +2160,10 @@ static int devOption(int argc, char **argv, int *iP, int *dumpTreeP, int *interp
     {
         gDfRangeKeepWritten = 1;
     }
+    else if( strcmp(argv[i], "-fcontrol-range-widen-max") == 0 )
+    {
+        gDfRangeWidenMax = 1;
+    }
     else if( strcmp(argv[i], "-fcontrol-range-over-call") == 0 )
     {
         gDfRangeOverCall = 1;
@@ -1887,6 +2195,10 @@ static int devOption(int argc, char **argv, int *iP, int *dumpTreeP, int *interp
     else if( strcmp(argv[i], "-fcontrol-iv-no-last") == 0 )
     {
         gLoopsIvNoLast = 1;
+    }
+    else if( strcmp(argv[i], "-fcontrol-iv-whole") == 0 )
+    {
+        gLoopsIvWhole = 1;
     }
     else if( strcmp(argv[i], "-fno-loopvar") == 0 )
     {
@@ -1968,9 +2280,33 @@ static int devOption(int argc, char **argv, int *iP, int *dumpTreeP, int *interp
     {
         gLoopsTrade = 0;
     }
+    else if( strcmp(argv[i], "-fno-thread-test") == 0 )
+    {
+        gLoopsThread = 0;
+    }
+    else if( strcmp(argv[i], "-fcontrol-thread-live-reg") == 0 )
+    {
+        gLoopsThreadLiveReg = 1;
+    }
     else if( strcmp(argv[i], "-fno-negzero-own") == 0 )
     {
         gNzOwn = 0;
+    }
+    else if( strcmp(argv[i], "-fno-negzero-conv") == 0 )
+    {
+        gNzConv = 0;
+    }
+    else if( strcmp(argv[i], "-fno-negzero-member") == 0 )
+    {
+        gNzMember = 0;
+    }
+    else if( strcmp(argv[i], "-fno-negzero-sign") == 0 )
+    {
+        gNzSign = 0;
+    }
+    else if( strcmp(argv[i], "-fno-add0-next") == 0 )
+    {
+        gOptAdd0Next = 0;
     }
     else if( strcmp(argv[i], "-fcontrol-negzero-static-clean") == 0 )
     {
@@ -2059,6 +2395,10 @@ static int devOption(int argc, char **argv, int *iP, int *dumpTreeP, int *interp
     else if( strcmp(argv[i], "-fcontrol-jda-move-run") == 0 )
     {
         gFramesJdaMoveRun = 1;
+    }
+    else if( strcmp(argv[i], "-fcontrol-uninit-no-paths") == 0 )
+    {
+        gFramesUninitNoPaths = 1;
     }
     else if( strcmp(argv[i], "-fcontrol-iv-ac-after-step") == 0 )
     {
@@ -2286,21 +2626,51 @@ static int devOption(int argc, char **argv, int *iP, int *dumpTreeP, int *interp
 }
 #endif
 
+// Take -L dir (letter 'L'), a directory searched for packages before the
+// Usr tree's lib, or -l name, a package named.
+static void
+optionLibrary(int letter, const char *textP)
+{
+SrcLoc loc;
+
+    if( letter == 'L' )
+    {
+        if( gLibDirCount >= MAX_LIB_DIRS )
+        {
+            diagFatal("more than %d -L directories", MAX_LIB_DIRS);
+        }
+        gLibDirs[gLibDirCount] = textP;
+        gLibDirCount++;
+        return;
+    }
+    if( !packageNameValid(textP, strlen(textP)) )
+    {
+        fprintf(stderr, "c1: -l takes a package's name, letters, digits and underscores, not %s\n", textP);
+        usage();
+    }
+    loc.fileP = NULL;
+    loc.line = 0;
+    packageName(textP, loc);
+}
+
 // Read the command line, check each file, then link, generate and
 // assemble the program.
-int main(int argc, char **argv)
+int
+main(int argc, char **argv)
 {
-    const char *files[MAX_FILES];
-    const char *outP;
-    char *basePathP;
-    int fileCount;
-    int syntaxOnly;
-    int stopAtAsm;
-    int dumpTree;
-    int cppFailed;
-    int interp;
-    int status;
-    int i;
+const char *files[MAX_FILES];
+const char *outP;
+const char *textP;
+char *basePathP;
+int letter;
+int fileCount;
+int syntaxOnly;
+int stopAtAsm;
+int dumpTree;
+int cppFailed;
+int interp;
+int status;
+int i;
 
     fileCount = 0;
     syntaxOnly = 0;
@@ -2407,6 +2777,21 @@ int main(int argc, char **argv)
             i++;
             outP = argv[i];
         }
+        else if( (argv[i][0] == '-') && ((argv[i][1] == 'l') || (argv[i][1] == 'L')) )
+        {
+            letter = argv[i][1];
+            textP = (argv[i] + 2);
+            if( textP[0] == '\0' )
+            {
+                if( (i + 1) >= argc )
+                {
+                    usage();
+                }
+                i++;
+                textP = argv[i];
+            }
+            optionLibrary(letter, textP);
+        }
         else if( (argv[i][0] == '-') && ((argv[i][1] == 'I') || (argv[i][1] == 'D') || (argv[i][1] == 'U')) )
         {
             cppArg(argv[i]);
@@ -2454,6 +2839,9 @@ int main(int argc, char **argv)
     }
     devCheck();
     argsCheck();
+    // The packages named so far are looked for now, so -fsyntax-only
+    // reports one found nowhere.
+    packagesFind();
     if( (gErrorCount > 0) || cppFailed )
     {
         return 1;

@@ -42,7 +42,8 @@
                     them anyway.
                     EBUSY while a file of the volume is open
 
-   A file on a volume ("drum:F-L:NAME", "microtape:U:NAME"):
+   A file on a volume ("drum:F-L:NAME", "drum:F:NAME", "microtape:U:NAME");
+   a volume is formatted only through a raw descriptor:
      DC_SEEKBLOCK   arg: the position becomes the file's block arg's first
                     char, a block being 512 chars; the end is allowed
      DC_FSSTATUS    the library's last status for the file, unmapped

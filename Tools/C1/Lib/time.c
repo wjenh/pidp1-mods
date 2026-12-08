@@ -17,6 +17,7 @@
 // Its counter wraps each minute, so clock takes the wraps from the
 // Chrono-Log's seconds since the start.
 //
+// 07-Dec-2026 claude - function definitions and locals laid out to the standard.
 
 #include <time.h>
 #include <stddef.h>
@@ -68,7 +69,8 @@ static char *gMonthNames[12] =
 
 // a / b rounded toward minus infinity, for b above 0, by one division
 // (a / and a % would each be a call); a negative a's -a - 1 is 0 or more.
-static long floorDiv(long a, long b)
+static long
+floorDiv(long a, long b)
 {
     if( a < 0L )
     {
@@ -78,17 +80,19 @@ static long floorDiv(long a, long b)
 }
 
 // a modulo b, from 0 to b - 1, for b above 0.
-static long floorMod(long a, long b)
+static long
+floorMod(long a, long b)
 {
     return (a - (floorDiv(a, b) * b));
 }
 
 // The days from 1 Jan 1970 to day d of month m (1 to 12) of year y.
-static long daysFrom(long y, int m, int d)
+static long
+daysFrom(long y, int m, int d)
 {
-    long era;
-    unsigned yoe;
-    unsigned doe;
+long era;
+unsigned yoe;
+unsigned doe;
 
     // The year taken to start on 1 March, so the leap day ends it.
     if( m <= 2 )
@@ -110,20 +114,21 @@ static long daysFrom(long y, int m, int d)
 }
 
 // t broken down into *tmP's fields, tm_isdst 0.
-static void breakDown(time_t t, struct tm *tmP)
+static void
+breakDown(time_t t, struct tm *tmP)
 {
-    long days;
-    long z;
-    int secs;
-    int rest;
-    int era;
-    unsigned doe;
-    unsigned n;
-    unsigned yoe;
-    int doy;
-    int mp;
-    int month;
-    int leap;
+long days;
+long z;
+int secs;
+int rest;
+int era;
+unsigned doe;
+unsigned n;
+unsigned yoe;
+int doy;
+int mp;
+int month;
+int leap;
 
     // The truncated quotient, so the product never passes t, which
     // LONG_MIN's day would by a floored one; the seconds of the day then
@@ -182,11 +187,12 @@ static void breakDown(time_t t, struct tm *tmP)
 
 // The seconds since 1 Jan 1970 by the Chrono-Log, also stored in
 // *timerP when timerP is not NULL.
-time_t time(time_t *timerP)
+time_t
+time(time_t *timerP)
 {
-    unsigned clockAc;
-    unsigned clockIo;
-    time_t now;
+unsigned clockAc;
+unsigned clockIo;
+time_t now;
 
     // One IOT gives both halves from the same instant.
     // AC holds the hour in bits 0-4, the minute in 6-11 and the second in
@@ -214,7 +220,8 @@ time_t time(time_t *timerP)
 }
 
 // time1 less time0, in seconds.
-double difftime(time_t time1, time_t time0)
+double
+difftime(time_t time1, time_t time0)
 {
     // A double's 35-bit mantissa holds any time_t exactly, so the
     // difference is not lost to a long's overflow.
@@ -222,9 +229,10 @@ double difftime(time_t time1, time_t time0)
 }
 
 // The BBN counter, 0 to 59999 ms; 0 until the clock is enabled.
-int clk_ms(void)
+int
+clk_ms(void)
 {
-    int ms;
+int ms;
 
     // rck leaves the counter in IO; IOTs 30 to 37 clear IO first.
     __asm("cla\n"
@@ -236,7 +244,8 @@ int clk_ms(void)
 // Take the BBN counter and the Chrono-Log at the start, for clock.
 // The start-up code calls it before main, the clock already enabled, only
 // when clock is reached (callgraph.c).
-void __c1_clockstart(void)
+void
+__c1_clockstart(void)
 {
     // The counter first, then the Chrono-Log, as clock reads them, so
     // the two reads' gap counts the same at both ends.
@@ -245,11 +254,12 @@ void __c1_clockstart(void)
 }
 
 // The milliseconds since the start, (clock_t)-1 past a clock_t.
-clock_t clock(void)
+clock_t
+clock(void)
 {
-    int ms;
-    time_t secs;
-    long wraps;
+int ms;
+time_t secs;
+long wraps;
 
     ms = (clk_ms() - gClockMs);
     if( ms < 0 )
@@ -275,9 +285,10 @@ clock_t clock(void)
 
 // Wait ms milliseconds on the countdown, 8191 at a time; nothing for 0 or
 // less.
-void clk_delay(long ms)
+void
+clk_delay(long ms)
 {
-    int part;
+int part;
 
     while( ms > 0L )
     {
@@ -301,7 +312,8 @@ void clk_delay(long ms)
 // Start the countdown, 1 to 8191 ms, a larger count taken as 8191; 0 or
 // less stops it.
 // Either clears its flag.
-void clk_start(int ms)
+void
+clk_start(int ms)
 {
     if( ms < 0 )
     {
@@ -317,9 +329,10 @@ void clk_start(int ms)
 }
 
 // Nonzero once the countdown has run out, cks's bit 020.
-int clk_done(void)
+int
+clk_done(void)
 {
-    unsigned status;
+unsigned status;
 
     __asm("cla\n"
           "iot 33\n"
@@ -330,14 +343,15 @@ int clk_done(void)
 // The time_t of *tmP's fields, which may lie outside their ranges.
 // The fields are then set to that time's, tm_wday and tm_yday included.
 // Returns (time_t)-1, with *tmP unchanged, when a time_t cannot hold it.
-time_t mktime(struct tm *tmP)
+time_t
+mktime(struct tm *tmP)
 {
-    long year;
-    long secs;
-    long days;
-    long carry;
-    time_t t;
-    int month;
+long year;
+long secs;
+long days;
+long carry;
+time_t t;
+int month;
 
     // A month outside 0 to 11 carries into the year, and the seconds of
     // the hour, minute and second fields into the days, each quotient's
@@ -359,20 +373,23 @@ time_t mktime(struct tm *tmP)
 }
 
 // *timerP broken down; the result is shared with localtime.
-struct tm *gmtime(const time_t *timerP)
+struct tm *
+gmtime(const time_t *timerP)
 {
     breakDown(*timerP, &gTm);
     return &gTm;
 }
 
 // The same as gmtime, since the clock's time is the only zone there is.
-struct tm *localtime(const time_t *timerP)
+struct tm *
+localtime(const time_t *timerP)
 {
     return gmtime(timerP);
 }
 
 // One char of strftime's output.
-static void putChar(int c)
+static void
+putChar(int c)
 {
     if( (gOutCount + 1) < gOutRoom )
     {
@@ -382,9 +399,10 @@ static void putChar(int c)
 }
 
 // The first n chars of textP, or all when it is shorter.
-static void putText(const char *textP, int n)
+static void
+putText(const char *textP, int n)
 {
-    int c;
+int c;
 
     c = *textP;
     while( (n > 0) && (c != '\0') )
@@ -399,11 +417,12 @@ static void putText(const char *textP, int n)
 // v in decimal, padded with pad to width digits, a minus first when
 // negative.
 // An int has at most 6 digits, each pair of / and % one div.
-static void putNum(int v, int width, int pad)
+static void
+putNum(int v, int width, int pad)
 {
-    char digits[6];
-    int n;
-    int q;
+char digits[6];
+int n;
+int q;
 
     if( v < 0 )
     {
@@ -435,9 +454,10 @@ static void putNum(int v, int width, int pad)
 // division; the rest, 0 to 99, in *restP.
 // A year is a long, since tm_year + 1900 may pass an int, but its hundreds
 // never do.
-static int centuryOf(long year, int *restP)
+static int
+centuryOf(long year, int *restP)
 {
-    long hundreds;
+long hundreds;
 
     hundreds = floorDiv(year, 100L);
     *restP = (int)(year - (hundreds * 100L));
@@ -446,11 +466,12 @@ static int centuryOf(long year, int *restP)
 
 // The year in decimal, a minus first when negative, its hundreds and its
 // last two digits each an int.
-static void putYear(long year)
+static void
+putYear(long year)
 {
-    int hundreds;
-    int rest;
-    int width;
+int hundreds;
+int rest;
+int width;
 
     if( year < 0L )
     {
@@ -468,7 +489,8 @@ static void putYear(long year)
 }
 
 // The name of entry i of a table of n, or "?" outside it.
-static char *nameOf(char **tableP, int i, int n)
+static char *
+nameOf(char **tableP, int i, int n)
 {
     if( (i < 0) || (i >= n) )
     {
@@ -480,10 +502,11 @@ static char *nameOf(char **tableP, int i, int n)
 // The ISO 8601 weeks of a year, 53 when it starts on a Thursday or is a
 // leap year starting on a Wednesday, which the weekday of its 31 Dec
 // (p) and of the year before's (q) tell, else 52.
-static int isoWeeks(long year)
+static int
+isoWeeks(long year)
 {
-    long p;
-    long q;
+long p;
+long q;
 
     p = floorMod(year + floorDiv(year, 4L) - floorDiv(year, 100L) + floorDiv(year, 400L), 7L);
     year = (year - 1);
@@ -497,10 +520,11 @@ static int isoWeeks(long year)
 
 // The ISO 8601 week of *tmP, weeks starting on Monday and week 1 the one
 // holding the year's first Thursday; its week-based year in *yearP.
-static int isoWeek(const struct tm *tmP, long *yearP)
+static int
+isoWeek(const struct tm *tmP, long *yearP)
 {
-    long year;
-    int week;
+long year;
+int week;
 
     year = (tmP->tm_year + 1900L);
     week = ((tmP->tm_yday - ((tmP->tm_wday + 6) % 7) + 10) / 7);
@@ -521,11 +545,12 @@ static int isoWeek(const struct tm *tmP, long *yearP)
 // One conversion of strftime, c the char after the % and any E or O,
 // in the "C" locale.
 // An unknown one is written as it stands.
-static void convert(int c, const struct tm *tmP)
+static void
+convert(int c, const struct tm *tmP)
 {
-    long year;
-    int hour;
-    int rest;
+long year;
+int hour;
+int rest;
 
     year = (tmP->tm_year + 1900L);
     switch( c )
@@ -645,7 +670,8 @@ static void convert(int c, const struct tm *tmP)
 
 // The conversions that stand for others in the "C" locale.
 // Returns their format, or NULL for any other.
-static char *compositeOf(int c)
+static char *
+compositeOf(int c)
 {
     switch( c )
     {
@@ -670,9 +696,10 @@ static char *compositeOf(int c)
 // *tmP formatted by formatP into sP, at most maxsize chars with the NUL.
 // Returns the chars written without the NUL, or 0 when they and the NUL
 // do not fit, sP's contents then unspecified.
-size_t strftime(char *sP, size_t maxsize, const char *formatP, const struct tm *tmP)
+size_t
+strftime(char *sP, size_t maxsize, const char *formatP, const struct tm *tmP)
 {
-    char *subP;
+char *subP;
 
     gOutP = sP;
     gOutRoom = maxsize;
@@ -731,14 +758,16 @@ size_t strftime(char *sP, size_t maxsize, const char *formatP, const struct tm *
 
 // *tmP as C's fixed form, "Sun Sep 16 01:03:52 1973\n".
 // Returns the text, shared with ctime.
-char *asctime(const struct tm *tmP)
+char *
+asctime(const struct tm *tmP)
 {
     strftime(gAsc, sizeof(gAsc), "%a %b %e %H:%M:%S %Y\n", tmP);
     return gAsc;
 }
 
 // *timerP as asctime gives its local time.
-char *ctime(const time_t *timerP)
+char *
+ctime(const time_t *timerP)
 {
     return asctime(localtime(timerP));
 }

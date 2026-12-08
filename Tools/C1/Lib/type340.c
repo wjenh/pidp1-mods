@@ -2,6 +2,7 @@
 // 6-bit codes a word, the first in the top bits, as am1's type340
 // directive packs them (am1's asciiToType340 and type340Shift).
 //
+// 07-Dec-2026 claude - function definitions and locals laid out to the standard.
 
 #include <pdp1/type340.h>
 
@@ -19,7 +20,8 @@ static int gT3Codes;        // how many, 0 to 2
 static int gT3Words;        // the words written
 
 // Add one code, writing the word when it holds three.
-static void t3Put(int code)
+static void
+t3Put(int code)
 {
     // The word's top bit is the first code's 040, which << would push into
     // the sign (sal keeps it), so it is kept apart and set by ~0377777, the
@@ -46,7 +48,8 @@ static void t3Put(int code)
 
 // The code of c, -1 when it has none.
 // *shiftP is 1 for set 1, -1 for set 2 and 0 for either.
-static int t3Code(int c, int *shiftP)
+static int
+t3Code(int c, int *shiftP)
 {
     *shiftP = 0;
     if( (c >= 'a') && (c <= 'z') )
@@ -104,12 +107,13 @@ static int t3Code(int c, int *shiftP)
 
 // Write s at list as character words, from a shift to its end code.
 // Returns the number of words written.
-int t340_text(int *list, const char *s)
+int
+t340_text(int *list, const char *s)
 {
-    const char *p;
-    int code;
-    int shift;
-    int upper;
+const char *p;
+int code;
+int shift;
+int upper;
 
     gT3P = list;
     gT3Word = 0;

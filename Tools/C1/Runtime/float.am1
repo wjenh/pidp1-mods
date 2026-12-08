@@ -64,7 +64,7 @@
 // The entries.
 
 // __fld A, __fldi P -- FA = the double at A, or at the address in P.
-// AC and IO are clobbered.
+// AC and IO are not preserved.
 __fld,
     dac __frt
     jsp __fadr
@@ -78,7 +78,7 @@ __fldi,
     jmp __fret
 
 // __flb A, __flbi P -- FB = the double at A, or at the address in P.
-// AC and IO are clobbered.
+// AC and IO are not preserved.
 __flb,
     dac __frt
     jsp __fadr
@@ -92,7 +92,7 @@ __flbi,
     jmp __fret
 
 // __fst A, __fsti P -- the double at A, or at the address in P, = FA.
-// AC and IO are clobbered.
+// AC and IO are not preserved.
 __fst,
     dac __frt
     jsp __fadr
@@ -108,7 +108,7 @@ __fsti,
 #ifdef C1_F27
 // __ffld A, __ffldi P, __fflb A, __fflbi P -- FA, or FB, = the float at A,
 // or at the address in P.
-// AC and IO are clobbered.
+// AC and IO are not preserved.
 __ffld,
     dac __frt
     jsp __fadr
@@ -135,7 +135,7 @@ __fflbi,
 
 // __ffst A, __ffsti P -- FA rounded to float, then stored as one at A, or
 // at the address in P.
-// AC and IO are clobbered.
+// AC and IO are not preserved.
 __ffst,
     dac __frt
 #ifdef C1_FPJ
@@ -157,7 +157,7 @@ __ffsti,
     jmp __fret
 
 // __frnd -- FA rounded to float.
-// AC is clobbered, IO is preserved.
+// AC is not preserved, IO is preserved.
 __frnd,
     dac __frt
 #ifdef C1_FPJ
@@ -168,14 +168,14 @@ __frnd,
 #endif
 
 // __fzro -- FA = 0.
-// AC is clobbered, IO is preserved.
+// AC is not preserved, IO is preserved.
 __fzro,
     dac __frt
     jsp __fzA
     jmp __fret
 
-// __fadd, __fsub -- FA = FA + FB, FA - FB; FB is clobbered.
-// AC and IO are clobbered.
+// __fadd, __fsub -- FA = FA + FB, FA - FB; FB is not preserved.
+// AC and IO are not preserved.
 __fadd,
     dac __frt
 #ifdef C1_FPJ
@@ -192,8 +192,8 @@ __fsub,
     jsp __fsb0
     jmp __fret
 
-// __frsb -- FA = FB - FA; FB is clobbered.
-// AC and IO are clobbered.
+// __frsb -- FA = FB - FA; FB is not preserved.
+// AC and IO are not preserved.
 __frsb,
     dac __frt
 #ifdef C1_FPJ
@@ -204,7 +204,7 @@ __frsb,
     jmp __fret
 
 // __fneg -- FA = -FA.
-// AC is clobbered, IO is preserved.
+// AC is not preserved, IO is preserved.
 __fneg,
     dac __frt
     jsp __fng0
@@ -220,7 +220,7 @@ __fcmp,
 
 #ifdef C1_FMUL
 // __fmul -- FA = FA * FB; FB stands.
-// AC and IO are clobbered.
+// AC and IO are not preserved.
 __fmul,
     dac __frt
 #ifdef C1_FPJ
@@ -232,7 +232,7 @@ __fmul,
 
 #ifdef C1_FDIV
 // __fquo, __frqu -- FA = FA / FB, FB / FA; __frqu leaves the old FA in FB.
-// AC and IO are clobbered.
+// AC and IO are not preserved.
 __fquo,
     dac __frt
 #ifdef C1_FPJ
@@ -294,7 +294,7 @@ __fret1,
 
 // __fadr -- __fp = the word after the jsp whose return address is in
 // __frt, and __frt moved past it.
-// AC is clobbered, IO is preserved.
+// AC is not preserved, IO is preserved.
 // Called via jsp, as are all the routines below.
 __fadr, dap __fadrx
     lac i __frt
@@ -304,7 +304,7 @@ __fadrx, jmp .
 
 // __fadi -- __fp = the address in the word the word after the jsp names,
 // and __frt moved past it.
-// AC is clobbered, IO is preserved.
+// AC is not preserved, IO is preserved.
 __fadi, dap __fadix
     lac i __frt
     dac __fp
@@ -314,7 +314,7 @@ __fadi, dap __fadix
 __fadix, jmp .
 
 // __fuda -- FA = the double at the full address in __fp, which moves on.
-// AC and IO are clobbered.
+// AC and IO are not preserved.
 __fuda, dap __fudax
     lac i __fp              // e
     dac __faE
@@ -342,7 +342,7 @@ __fuda, dap __fudax
 __fudax, jmp .
 
 // __fudb -- FB = the double at the full address in __fp, as __fuda.
-// AC and IO are clobbered.
+// AC and IO are not preserved.
 __fudb, dap __fudbx
     lac i __fp
     dac __fbE
@@ -367,7 +367,7 @@ __fudb, dap __fudbx
 __fudbx, jmp .
 
 // __fpda -- the double at the full address in __fp = FA.
-// AC and IO are clobbered.
+// AC and IO are not preserved.
 __fpda, dap __fpdax
     lac __fa2
     sza i                   // skip unless zero
@@ -404,7 +404,7 @@ __fpdax, jmp .
 // A float not zero has a first word not zero (e + 256 is at least 1), so
 // that word alone tells zero; a first word 0 with a second not, which no
 // store writes, reads as 0.
-// AC and IO are clobbered.
+// AC and IO are not preserved.
 __fufa, dap __fufax
     lac i __fp
     sza i                   // skip unless zero
@@ -434,7 +434,7 @@ __fufaz,
 __fufax, jmp .
 
 // __fufb -- FB = the float at the full address in __fp, as __fufa.
-// AC and IO are clobbered.
+// AC and IO are not preserved.
 __fufb, dap __fufbx
     lac i __fp
     sza i                   // skip unless zero
@@ -469,7 +469,7 @@ __fufbx, jmp .
 
 // __fpfa -- the float at the full address in __fp = FA, which a float
 // holds, with its low 8 bits 0 and its exponent in float's range.
-// AC and IO are clobbered.
+// AC and IO are not preserved.
 __fpfa, dap __fpfax
     lac __fa2
     sza i                   // skip unless zero
@@ -500,7 +500,7 @@ __fpfax, jmp .
 // __frn0 -- FA rounded to float's 27 bits, half away from zero, as M + 2^7
 // with its low 8 bits cleared.
 // Above float's range FA is the largest float with FA's sign, below it 0.
-// AC is clobbered, IO is preserved.
+// AC is not preserved, IO is preserved.
 __frn0, dap __frn0x
     lac __fa2
     sza i                   // skip unless zero
@@ -554,7 +554,7 @@ __frn0x, jmp .
 // The arithmetic, FOCAL's method.
 
 // __fzA -- FA = 0.
-// AC is clobbered, IO is preserved.
+// AC is not preserved, IO is preserved.
 __fzA, dap __fzAx
     dzm __faS
     dzm __faE
@@ -564,7 +564,7 @@ __fzA, dap __fzAx
 __fzAx, jmp .
 
 // __fswp -- FA and FB exchanged.
-// AC and IO are clobbered.
+// AC and IO are not preserved.
 __fswp, dap __fswpx
     lac __faS
     lio __fbS
@@ -589,7 +589,7 @@ __fswp, dap __fswpx
 __fswpx, jmp .
 
 // __fng0 -- FA = -FA; zero stays +0.
-// AC is clobbered, IO is preserved.
+// AC is not preserved, IO is preserved.
 __fng0, dap __fng0x
     lac __fa2
     sza i                   // skip unless zero
@@ -602,7 +602,7 @@ __fng0x, jmp .
 // __flad -- __fadA + __fadB + __fadI as a 17-bit limb.
 // Exit:  AC = the limb, __fadI = the carry out, 0 or 1; __fadA and __fadB
 //        stand.
-// AC is the result, IO is clobbered.
+// AC is the result, IO is not preserved.
 // A + B + I can be 2^18 - 1, which one add would turn from -0 into +0, so
 // the carry is added in a second step.
 // A limb subtract is this add, a - b - borrow + 2^17 = a + (b xor 0377777)
@@ -629,7 +629,7 @@ __fladx, jmp .
 
 #if defined(C1_FMUL) || defined(C1_FDIV)
 // __flac -- __fps = __fps + IO, and __fpc counts each carry past 17 bits.
-// AC is clobbered, IO is preserved.
+// AC is not preserved, IO is preserved.
 __flac, dap __flacx
     lai
     add __fps               // at most 0777776
@@ -646,7 +646,7 @@ __flacx, jmp .
 
 // __fmkr -- __fmkA and __fmkB = the shift instructions for a count of 0 to
 // 18 in __fmkC; executed __fmkA then __fmkB, they shift AC:IO right by it.
-// AC is clobbered, IO is preserved.
+// AC is not preserved, IO is preserved.
 __fmkr, dap __fmkrx
     lac [scr]
     dac __fmkO
@@ -675,7 +675,7 @@ __fmkrx, jmp .
 // __fxsr -- shift x4..x0 right by __fxR, 0 to 16, jamming any bit shifted
 // out of x0 into x0's low bit, which only has to be nonzero below every
 // bit rounding reads.
-// AC and IO are clobbered.
+// AC and IO are not preserved.
 __fxsr, dap __fxsrx
     lac __fxR
     sza i                   // skip unless zero
@@ -743,7 +743,7 @@ __fxsrx, jmp .
 // 2^35.
 // The bit that leaves x2 becomes x1's top bit, and x1's other bits 0, since
 // rounding reads x1's top bit alone; x0 is left as it was.
-// AC and IO are clobbered.
+// AC and IO are not preserved.
 __fxd1, dap __fxd1x
     lac __fx3
     lio __fx2
@@ -772,7 +772,7 @@ __fxd1x, jmp .
 // from zero, then checked against the range.
 // Above it FA is the largest double with the result's sign, below it zero.
 // x4 must be 1.
-// AC is clobbered, IO is preserved.
+// AC is not preserved, IO is preserved.
 __fxfn, dap __fxfnx
     lac __fx1
     and [0200000]
@@ -826,7 +826,7 @@ __fxfnx, jmp .
 
 #if !defined(C1_FPCHECK) || defined(C1_FDIV)
 // __fbig -- FA's magnitude = the largest double's, its sign kept.
-// AC is clobbered, IO is preserved.
+// AC is not preserved, IO is preserved.
 __fbig, dap __fbigx
     law 0d2047
     dac __faE
@@ -843,7 +843,7 @@ __fbigx, jmp .
 // FE_DIVBYZERO or FE_INVALID, ored into the library's __c1_fexc, whose
 // full address C1_FENV is.
 // An entry each, since jsp leaves its return address in AC.
-// AC is clobbered, IO is preserved.
+// AC is not preserved, IO is preserved.
 // Under C1_SIGNAL (signal.am1) each also leaves the condition pending in
 // __fsgk as -fpcheck's code, 3 an overflow, 4 a division by zero, 5 a
 // conversion out of range, for __fret to raise SIGFPE with.
@@ -887,7 +887,7 @@ __fexx, jmp .
 
 // __fad0, __fsb0 -- FA = FA + FB (__fad0) or FA - FB (__fsb0), rounded
 // once, half away from zero.
-// FB is clobbered; AC and IO are clobbered.
+// FB is not preserved; AC and IO are not preserved.
 __fsb0, dap __fad0x
     lac __fbS
     xor [1]
@@ -1098,7 +1098,7 @@ __fad0x, jmp .
 
 #ifdef C1_FMUL
 // __fmu0 -- FA = FA times FB, rounded once, half away from zero; FB stands.
-// AC and IO are clobbered.
+// AC and IO are not preserved.
 // (2^34 + a)(2^34 + b) is 2^68 + 2^34 (a + b) + a b, a and b each two
 // limbs; it is summed a 17-bit column at a time, each column's carries
 // into the next.
@@ -1195,7 +1195,7 @@ __fmu0x, jmp .
 // __fdv0 -- FA = FA divided by FB, rounded once, half away from zero; FB
 // stands.
 // For FB zero FA is the largest double with FA's sign, and 0 / 0 is 0.
-// AC and IO are clobbered.
+// AC and IO are not preserved.
 // It is long division in base 2^17, Knuth's algorithm D, with Q =
 // floor(MA 2^37 / MB), 37 or 38 bits, as three quotient limbs of MA 2^53
 // over MB 2^16.
@@ -1326,7 +1326,7 @@ __fdv0x, jmp .
 // __fdst -- one step of the long division, floor(t / v), t3..t0 over
 // dv2..dv0; t3 is at most dv2 on entry.
 // Exit:  AC = the quotient limb, t = its remainder.
-// AC is the result, IO is clobbered.
+// AC is the result, IO is not preserved.
 __fdst, dap __fdstx
     // The estimate from the top two limbs over dv2, at most 2^17 - 1.
     lac __fdt3
@@ -1512,7 +1512,7 @@ __fcm0x, jmp .
 #ifdef C1_FFROMI
 // __fitof -- FA = the int in __fi, exactly; -0 gives 0.
 // An unsigned int or a char, whose top bit is 0, converts as an int does.
-// AC and IO are clobbered.
+// AC and IO are not preserved.
 __fitof,
     dac __frt
     jsp __flti
@@ -1521,17 +1521,17 @@ __fitof,
 // __fltof -- FA = the long in __fi and __fi1 (high, low), exactly; -0
 // gives 0.
 // An unsigned long, whose top bit is 0, converts as a long does.
-// AC and IO are clobbered.
+// AC and IO are not preserved.
 __fltof,
     dac __frt
     jsp __flt0
     jmp __fret
 
-// __flt0 -- FA = the long in __fi and __fi1, exactly, both clobbered.
+// __flt0 -- FA = the long in __fi and __fi1, exactly, both not preserved.
 // Its magnitude in AC:IO is shifted up until bit 34 of the 36 is AC's bit
 // 1, eight places at a time while AC's bits 1 to 8 are clear, then one at
 // a time; e is 35 less the places.
-// AC and IO are clobbered.
+// AC and IO are not preserved.
 __flt0, dap __flt0x
     dzm __faS
     lac __fi
@@ -1555,10 +1555,10 @@ __flt1,
     lac __fi
     jmp __flt2
 
-// __flti -- FA = the int in __fi, exactly, __fi clobbered.
+// __flti -- FA = the int in __fi, exactly, __fi not preserved.
 // It is __flt0's normalize from its magnitude in AC and IO 0, which is a
 // long's after 18 places, so e starts at 17.
-// AC and IO are clobbered.
+// AC and IO are not preserved.
 // Returns through __flt0's exit.
 __flti, dap __flt0x
     dzm __faS
@@ -1618,12 +1618,12 @@ __flt0z,
 __flt0x, jmp .
 
 #ifdef C1_FFROMUL
-// __fltou -- FA = the unsigned long in __fi and __fi1, both clobbered.
+// __fltou -- FA = the unsigned long in __fi and __fi1, both not preserved.
 // Below 2^35 it converts as a long.
 // From 2^35 it is halved, its low bit dropped, then converted and the
 // exponent raised by one, so an odd value truncates toward 0, the nearest
 // lower double, as c1 folds it (targetfloat.c's taFloatFromInt).
-// AC and IO are clobbered.
+// AC and IO are not preserved.
 __fltou,
     dac __frt
     lac __fi
@@ -1648,7 +1648,7 @@ __fltu1,
 // largest int with FA's sign.
 // FA stands.
 // Exit:  AC = the int.
-// AC is the result, IO is clobbered.
+// AC is the result, IO is not preserved.
 __fftoi,
     dac __frt
 #ifdef C1_FPJ
@@ -1712,7 +1712,7 @@ __fti3,
 // a negative one is then taken modulo 2^18, 2^18 - n, so one past the
 // range gives 1, as c1 folds it (targetfloat.c's taFloatToInt).
 // Exit:  AC = the unsigned.
-// AC is the result, IO is clobbered.
+// AC is the result, IO is not preserved.
 __fftou,
     dac __frt
 #ifdef C1_FPJ

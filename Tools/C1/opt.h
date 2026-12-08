@@ -146,6 +146,10 @@ typedef enum OptRule
                                 // temporary, under -O
     OPT_SKIP_JMP_NEXT,          // a skip and the jmp it passes over, to
                                 // the next word, deleted
+    OPT_TEST_THREADED,          // a jmp sent past a test the range facts
+                                // on its way decide (loops.c)
+    OPT_ADD0_NEXT,              // an add [0] just before an add or a mul,
+                                // deleted
     OPT_RULE_COUNT
 } OptRule;
 
@@ -249,6 +253,10 @@ extern int gOptByteReloadTempFirst;
 // labels just after it, deleted, since both paths reach the same word
 // (-fno-jmpnext clears it).
 extern int gOptJmpNext;
+// Above -O0, an add [0] just before an add or a mul deleted once the
+// rounds are done, since either makes a -0 operand +0 itself
+// (-fno-add0-next clears it).
+extern int gOptAdd0Next;
 // An operand naming a word known constant made the constant's literal
 // (-fno-operand-const clears it); a load of a word IO holds made lai
 // (-fno-lai-load); an address literal and the add of an offset after it

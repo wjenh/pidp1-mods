@@ -60,13 +60,15 @@ typedef struct End
     const char *argP;
 } End;
 
-static int isLab(const Insn *iP)
+static int
+isLab(const Insn *iP)
 {
     return ( !iP->opP && !iP->commentP );
 }
 
 // An unconditional transfer, as emit.c's isJump.
-static int isUncond(const Insn *iP)
+static int
+isUncond(const Insn *iP)
 {
     return ( iP->opP && !iP->raw && ((strcmp(iP->opP, "jmp") == 0) || (strcmp(iP->opP, "jmp i") == 0)) );
 }
@@ -75,13 +77,15 @@ static int isUncond(const Insn *iP)
 // That is one machine word, not an __asm line, not a volatile access
 // (KEEP), not an overlay call, not an unconditional jump (the tail's end is
 // separate).
-static int matchable(const Insn *iP)
+static int
+matchable(const Insn *iP)
 {
     return ( iP->opP && !iP->raw && !(iP->flags & INSN_KEEP) && (iP->opP[0] != '%') && !isUncond(iP)
              && (!iP->infoP || (iP->infoP->words == 1)) );
 }
 
-static int sameText(const char *aP, const char *bP)
+static int
+sameText(const char *aP, const char *bP)
 {
     if( !aP || !bP )
     {
@@ -92,7 +96,8 @@ static int sameText(const char *aP, const char *bP)
 
 // Two instructions that do the same, with the same text, the same skip and
 // the same flags.
-static int sameInsn(const Insn *aP, const Insn *bP)
+static int
+sameInsn(const Insn *aP, const Insn *bP)
 {
     return ( (strcmp(aP->opP, bP->opP) == 0) && sameText(aP->argP, bP->argP) && (aP->isSkip == bP->isSkip) && (aP->flags == bP->flags) );
 }
@@ -106,9 +111,10 @@ typedef struct Names
     int cap;
 } Names;
 
-static void namesAdd(Names *nP, const char *startP, size_t len)
+static void
+namesAdd(Names *nP, const char *startP, size_t len)
 {
-    char *nameP;
+char *nameP;
 
     if( nP->count >= nP->cap )
     {
@@ -125,10 +131,11 @@ static void namesAdd(Names *nP, const char *startP, size_t len)
     nP->namesPP[nP->count++] = nameP;
 }
 
-static void namesFromText(Names *nP, const char *textP)
+static void
+namesFromText(Names *nP, const char *textP)
 {
-    const char *pP;
-    const char *startP;
+const char *pP;
+const char *startP;
 
     for( pP = textP; pP && *pP; )
     {
@@ -158,7 +165,8 @@ static void namesFromText(Names *nP, const char *textP)
     }
 }
 
-static int byText(const void *aP, const void *bP)
+static int
+byText(const void *aP, const void *bP)
 {
     return strcmp(*(const char *const *)aP, *(const char *const *)bP);
 }
@@ -167,11 +175,12 @@ static int byText(const void *aP, const void *bP)
 // names, sorted.
 // A label none names is no place any jump goes, and the rewrites pass over
 // it.
-static void namedBuild(Names *nP, const FuncInfo *fnP)
+static void
+namedBuild(Names *nP, const FuncInfo *fnP)
 {
-    const Insn *iP;
-    const TextLine *lP;
-    int k;
+const Insn *iP;
+const TextLine *lP;
+int k;
 
     nP->namesPP = NULL;
     nP->count = 0;
@@ -204,9 +213,10 @@ static void namedBuild(Names *nP, const FuncInfo *fnP)
 }
 
 // Nonzero when a label entry is a place, not a local label nothing names.
-static int namedLabel(const Names *nP, const Insn *iP)
+static int
+namedLabel(const Names *nP, const Insn *iP)
 {
-    const char *p;
+const char *p;
 
     p = iP->labelP;
     if( (p[0] != 'F') || !isdigit((unsigned char)p[1]) )
@@ -231,12 +241,13 @@ static int namedLabel(const Names *nP, const Insn *iP)
     return ( bsearch(&p, nP->namesPP, (size_t)nP->count, sizeof(const char *), byText) != NULL );
 }
 
-static void entsBuild(Ents *eP, FuncInfo *fnP)
+static void
+entsBuild(Ents *eP, FuncInfo *fnP)
 {
-    Names named;
-    Insn *iP;
-    Insn *prevP;
-    int count;
+Names named;
+Insn *iP;
+Insn *prevP;
+int count;
 
     namedBuild(&named, fnP);
     count = 0;
@@ -265,14 +276,16 @@ static void entsBuild(Ents *eP, FuncInfo *fnP)
     free(named.namesPP);
 }
 
-static void entsFree(Ents *eP)
+static void
+entsFree(Ents *eP)
 {
     free(eP->entsPP);
     free(eP->beforePP);
 }
 
 // The instruction before index i, labels passed over; -1 none.
-static int prevInsn(const Ents *eP, int i)
+static int
+prevInsn(const Ents *eP, int i)
 {
     for( i--; (i >= 0) && isLab(eP->entsPP[i]); i-- )
     {
@@ -281,7 +294,8 @@ static int prevInsn(const Ents *eP, int i)
 }
 
 // The instruction after index i, labels passed over; count none.
-static int nextInsn(const Ents *eP, int i)
+static int
+nextInsn(const Ents *eP, int i)
 {
     for( i++; (i < eP->count) && isLab(eP->entsPP[i]); i++ )
     {
@@ -289,18 +303,20 @@ static int nextInsn(const Ents *eP, int i)
     return i;
 }
 
-static int byName(const void *aP, const void *bP)
+static int
+byName(const void *aP, const void *bP)
 {
     return strcmp(((const LabelName *)aP)->nameP, ((const LabelName *)bP)->nameP);
 }
 
 // The function's labels, sorted by name, each with its run's first.
-static LabelName *labelsBuild(const Ents *eP, int *countP)
+static LabelName *
+labelsBuild(const Ents *eP, int *countP)
 {
-    LabelName *namesP;
-    const char *canonP;
-    int count;
-    int i;
+LabelName *namesP;
+const char *canonP;
+int count;
+int i;
 
     namesP = malloc((size_t)(eP->count + 1) * sizeof(LabelName));
     if( !namesP )
@@ -329,21 +345,23 @@ static LabelName *labelsBuild(const Ents *eP, int *countP)
     return namesP;
 }
 
-static const char *canonOf(const LabelName *namesP, int count, const char *nameP)
+static const char *
+canonOf(const LabelName *namesP, int count, const char *nameP)
 {
-    LabelName key;
-    const LabelName *hitP;
+LabelName key;
+const LabelName *hitP;
 
     key.nameP = nameP;
     hitP = bsearch(&key, namesP, (size_t)count, sizeof(LabelName), byName);
     return ( hitP?hitP->canonP:NULL );
 }
 
-static int byPlace(const void *aP, const void *bP)
+static int
+byPlace(const void *aP, const void *bP)
 {
-    const End *xP;
-    const End *yP;
-    int c;
+const End *xP;
+const End *yP;
+int c;
 
     xP = aP;
     yP = bP;
@@ -365,14 +383,15 @@ static int byPlace(const void *aP, const void *bP)
 // instruction that falls into a label.
 // An end whose last instruction skips is left out, as it would skip what
 // follows it, which is not the same place in two copies.
-static End *endsBuild(const Ents *eP, const LabelName *namesP, int names, int *countP)
+static End *
+endsBuild(const Ents *eP, const LabelName *namesP, int names, int *countP)
 {
-    End *endsP;
-    Insn *iP;
-    const char *canonP;
-    int count;
-    int p;
-    int i;
+End *endsP;
+Insn *iP;
+const char *canonP;
+int count;
+int p;
+int i;
 
     endsP = malloc((size_t)(eP->count + 1) * sizeof(End));
     if( !endsP )
@@ -422,7 +441,8 @@ static End *endsBuild(const Ents *eP, const LabelName *namesP, int names, int *c
     return endsP;
 }
 
-static int samePlace(const End *aP, const End *bP)
+static int
+samePlace(const End *aP, const End *bP)
 {
     return ( (strcmp(aP->opP, bP->opP) == 0) && sameText(aP->argP, bP->argP) );
 }
@@ -430,16 +450,17 @@ static int samePlace(const End *aP, const End *bP)
 // The tail bP may give up to kP, as the number of instructions before their
 // jumps (or kP's fall-through) that are the same.
 // *kStartP and *bStartP receive where each copy starts.
-static int tailLength(const Ents *eP, const End *kP, const End *bP, int *kStartP, int *bStartP)
+static int
+tailLength(const Ents *eP, const End *kP, const End *bP, int *kStartP, int *bStartP)
 {
-    int a;
-    int b;
-    int n;
-    int sa;
-    int sb;
-    int p;
-    int kEnd;
-    int bEnd;
+int a;
+int b;
+int n;
+int sa;
+int sb;
+int p;
+int kEnd;
+int bEnd;
 
     // A label inside bP's copy ends it there (a jump to it would lose its
     // code), and so does one before its jump.
@@ -501,10 +522,11 @@ static int tailLength(const Ents *eP, const End *kP, const End *bP, int *kStartP
 }
 
 // A new label of fnP, put in the list just after afterP.
-static const char *labelBefore(FuncInfo *fnP, Insn *afterP)
+static const char *
+labelBefore(FuncInfo *fnP, Insn *afterP)
 {
-    Insn *lP;
-    char *nameP;
+Insn *lP;
+char *nameP;
 
     fnP->labelCount++;
     nameP = treeAlloc(32);
@@ -517,9 +539,10 @@ static const char *labelBefore(FuncInfo *fnP, Insn *afterP)
 }
 
 // The live words of a list.
-static int listWords(const Insn *iP)
+static int
+listWords(const Insn *iP)
 {
-    int words;
+int words;
 
     words = 0;
     for( ; iP; iP = iP->nextP )
@@ -546,27 +569,28 @@ static int listWords(const Insn *iP)
 // Each end's tail is given up to the keeper's copy and replaced by a jmp
 // to where that copy starts.
 // Returns the copies merged.
-static int tailRound(FuncInfo *fnP)
+static int
+tailRound(FuncInfo *fnP)
 {
-    Ents ents;
-    LabelName *namesP;
-    End *endsP;
-    const char **labelAtPP;
-    const char *labelP;
-    int names;
-    int ends;
-    int bestFrom;
-    int bestTo;
-    int bestKeep;
-    int bestSaved;
-    int from;
-    int to;
-    int k;
-    int b;
-    int saved;
-    int ka;
-    int kb;
-    int merged;
+Ents ents;
+LabelName *namesP;
+End *endsP;
+const char **labelAtPP;
+const char *labelP;
+int names;
+int ends;
+int bestFrom;
+int bestTo;
+int bestKeep;
+int bestSaved;
+int from;
+int to;
+int k;
+int b;
+int saved;
+int ka;
+int kb;
+int merged;
 
     entsBuild(&ents, fnP);
     namesP = labelsBuild(&ents, &names);
@@ -664,12 +688,13 @@ static int tailRound(FuncInfo *fnP)
 
 // Tail merging in fnP's finished code.
 // Counts what it merged and the words the function lost.
-void factorTailMerge(FuncInfo *fnP)
+void
+factorTailMerge(FuncInfo *fnP)
 {
-    int before;
-    int merged;
-    int pass;
-    int r;
+int before;
+int merged;
+int pass;
+int r;
 
     // Rounds run until none merges, then the jump rules, which may thread a
     // jmp to a jmp or delete a jmp to the next word.
@@ -769,7 +794,8 @@ static long gStepsUsed;             // windows looked at
 // put a routine in.
 // That is generated C in the root of its bank, not a break-level copy (one
 // return word would serve two levels).
-static int abstractFunc(const FuncInfo *fnP)
+static int
+abstractFunc(const FuncInfo *fnP)
 {
     return ( fnP->reachable && fnP->defP && !fnP->dropped && fnP->codeP && !fnP->atBreak && !fnP->ovlP && !fnP->copied );
 }
@@ -779,9 +805,10 @@ static int abstractFunc(const FuncInfo *fnP)
 // data word, not an __asm line, not a volatile access (KEEP), not a word of
 // a routine made already, and with no operand naming am1's location ".",
 // which would move with it.
-static int abstractable(const Insn *iP)
+static int
+abstractable(const Insn *iP)
 {
-    const OpInfo *oP;
+const OpInfo *oP;
 
     oP = iP->infoP;
     if( !iP->opP || iP->commentP || iP->raw || !oP || (iP->opP[0] == '\0') || (iP->opP[0] == '%') )
@@ -799,9 +826,10 @@ static int abstractable(const Insn *iP)
     return !( iP->argP && strchr(iP->argP, '.') );
 }
 
-static unsigned long textHash(const char *pP)
+static unsigned long
+textHash(const char *pP)
 {
-    unsigned long h;
+unsigned long h;
 
     h = 2166136261UL;
     for( ; *pP; pP++ )
@@ -811,9 +839,10 @@ static unsigned long textHash(const char *pP)
     return h;
 }
 
-static void internPut(Intern *tP, char *keyP, int id)
+static void
+internPut(Intern *tP, char *keyP, int id)
 {
-    unsigned long k;
+unsigned long k;
 
     k = ( textHash(keyP) & (unsigned long)(tP->size - 1) );
     while( tP->keysPP[k] )
@@ -826,15 +855,16 @@ static void internPut(Intern *tP, char *keyP, int id)
 
 // The number of an instruction's text.
 // Two instructions with one number are the same instruction.
-static int internId(Intern *tP, const Insn *iP)
+static int
+internId(Intern *tP, const Insn *iP)
 {
-    char **oldKeysPP;
-    int *oldIdsP;
-    char *keyP;
-    size_t len;
-    unsigned long k;
-    int oldSize;
-    int i;
+char **oldKeysPP;
+int *oldIdsP;
+char *keyP;
+size_t len;
+unsigned long k;
+int oldSize;
+int i;
 
     if( (tP->count * 2) >= tP->size )
     {
@@ -881,9 +911,10 @@ static int internId(Intern *tP, const Insn *iP)
     return tP->count;
 }
 
-static void internFree(Intern *tP)
+static void
+internFree(Intern *tP)
 {
-    int i;
+int i;
 
     for( i = 0; i < tP->size; i++ )
     {
@@ -893,7 +924,8 @@ static void internFree(Intern *tP)
     free(tP->idsP);
 }
 
-static void seqAdd(Seq *sP, Insn *iP, FuncInfo *fnP, int id, int startOk)
+static void
+seqAdd(Seq *sP, Insn *iP, FuncInfo *fnP, int id, int startOk)
 {
     if( sP->count >= sP->cap )
     {
@@ -918,7 +950,8 @@ typedef struct LabelPos
     int pos;
 } LabelPos;
 
-static int byLabelName(const void *aP, const void *bP)
+static int
+byLabelName(const void *aP, const void *bP)
 {
     return strcmp(((const LabelPos *)aP)->nameP, ((const LabelPos *)bP)->nameP);
 }
@@ -927,20 +960,21 @@ static int byLabelName(const void *aP, const void *bP)
 // entries not counted) lie inside a loop, keeping a routine's call out of
 // a loop's turns.
 // Returns a flag an entry, calloc'd.
-static char *loopMarks(const FuncInfo *fnP)
+static char *
+loopMarks(const FuncInfo *fnP)
 {
-    LabelPos *labelsP;
-    LabelPos key;
-    LabelPos *foundP;
-    Names names;
-    const Insn *iP;
-    char *marksP;
-    int *depthP;
-    int labels;
-    int count;
-    int depth;
-    int k;
-    int n;
+LabelPos *labelsP;
+LabelPos key;
+LabelPos *foundP;
+Names names;
+const Insn *iP;
+char *marksP;
+int *depthP;
+int labels;
+int count;
+int depth;
+int k;
+int n;
 
     count = 0;
     labels = 0;
@@ -1035,14 +1069,15 @@ static char *loopMarks(const FuncInfo *fnP)
 // Build the sequence of bank b's functions.
 // An instruction inside a loop ends a copy as a separator does, unless the
 // control lets it in.
-static void seqBuild(Seq *sP, Intern *tP, int b)
+static void
+seqBuild(Seq *sP, Intern *tP, int b)
 {
-    Names named;
-    FuncInfo *fnP;
-    Insn *iP;
-    char *inLoopP;
-    int prevSkip;
-    int k;
+Names named;
+FuncInfo *fnP;
+Insn *iP;
+char *inLoopP;
+int prevSkip;
+int k;
 
     sP->count = 0;
     for( fnP = gProgram.funcsP; fnP; fnP = fnP->nextP )
@@ -1088,10 +1123,11 @@ static void seqBuild(Seq *sP, Intern *tP, int b)
     }
 }
 
-static int byWin(const void *aP, const void *bP)
+static int
+byWin(const void *aP, const void *bP)
 {
-    const Win *xP;
-    const Win *yP;
+const Win *xP;
+const Win *yP;
 
     xP = aP;
     yP = bP;
@@ -1105,10 +1141,11 @@ static int byWin(const void *aP, const void *bP)
 // Nonzero when the copy at pos reads AC before it sets it, or never sets
 // it, so its routine is entered by jda, AC kept in the entry word and
 // loaded again.
-static int needsJda(const Seq *sP, int pos, int len)
+static int
+needsJda(const Seq *sP, int pos, int len)
 {
-    const OpInfo *oP;
-    int i;
+const OpInfo *oP;
+int i;
 
     // A copy that sets AC first is entered by jsp, whose return word in AC
     // it never reads.
@@ -1135,12 +1172,14 @@ static int needsJda(const Seq *sP, int pos, int len)
 // The words a routine of len instructions takes, its copy included.
 // Beyond the copy, jsp's form takes the entry dac, the return word and the
 // return, and jda's form the AC word and lac besides.
-static int routineCost(int len, int jda)
+static int
+routineCost(int len, int jda)
 {
     return ( len + (jda?5:3) );
 }
 
-static void candsAdd(Cands *cP, int len, int jda, int saved, int *startsP, int count)
+static void
+candsAdd(Cands *cP, int len, int jda, int saved, int *startsP, int count)
 {
     if( cP->count >= cP->cap )
     {
@@ -1162,23 +1201,24 @@ static void candsAdd(Cands *cP, int len, int jda, int saved, int *startsP, int c
 // Find every sequence of FACTOR_MIN to FACTOR_MAX instructions repeated in
 // the bank whose routine saves words.
 // Stops at the step limit (each window one step), keeping what it found.
-static void candsFind(const Seq *sP, Cands *cP)
+static void
+candsFind(const Seq *sP, Cands *cP)
 {
-    const Tok *tP;
-    unsigned long *hashP;
-    int *runP;
-    Win *winsP;
-    int *startsP;
-    int n;
-    int len;
-    int wins;
-    int i;
-    int a;
-    int b;
-    int k;
-    int count;
-    int jda;
-    int saved;
+const Tok *tP;
+unsigned long *hashP;
+int *runP;
+Win *winsP;
+int *startsP;
+int n;
+int len;
+int wins;
+int i;
+int a;
+int b;
+int k;
+int count;
+int jda;
+int saved;
 
     tP = sP->toksP;
     n = sP->count;
@@ -1268,10 +1308,11 @@ static void candsFind(const Seq *sP, Cands *cP)
     free(winsP);
 }
 
-static int bySaved(const void *aP, const void *bP)
+static int
+bySaved(const void *aP, const void *bP)
 {
-    const Cand *xP;
-    const Cand *yP;
+const Cand *xP;
+const Cand *yP;
 
     xP = aP;
     yP = bP;
@@ -1286,9 +1327,10 @@ static int bySaved(const void *aP, const void *bP)
     return ( (xP->startsP[0] < yP->startsP[0])?-1:((xP->startsP[0] > yP->startsP[0])?1:0) );
 }
 
-static Insn *commentAfter(Insn *afterP, const char *textP)
+static Insn *
+commentAfter(Insn *afterP, const char *textP)
 {
-    Insn *iP;
+Insn *iP;
 
     iP = treeAlloc(sizeof(Insn));
     iP->commentP = treeStrdup(textP);
@@ -1297,9 +1339,10 @@ static Insn *commentAfter(Insn *afterP, const char *textP)
     return iP;
 }
 
-static Insn *labelAfter(Insn *afterP, const char *labelP)
+static Insn *
+labelAfter(Insn *afterP, const char *labelP)
 {
-    Insn *iP;
+Insn *iP;
 
     iP = treeAlloc(sizeof(Insn));
     iP->labelP = labelP;
@@ -1308,9 +1351,10 @@ static Insn *labelAfter(Insn *afterP, const char *labelP)
     return iP;
 }
 
-static Insn *factoredAfter(Insn *afterP, const char *opP, const char *argP)
+static Insn *
+factoredAfter(Insn *afterP, const char *opP, const char *argP)
 {
-    Insn *iP;
+Insn *iP;
 
     iP = emitInsertAfter(afterP, opP, argP);
     iP->flags |= INSN_FACTORED;
@@ -1321,23 +1365,24 @@ static Insn *factoredAfter(Insn *afterP, const char *opP, const char *argP)
 // each copy.
 // The routine's code, the first copy's, goes after the code of the
 // function holding most copies, so the bank's words only fall.
-static void routineMake(Seq *sP, const int *startsP, int count, int len, int jda)
+static void
+routineMake(Seq *sP, const int *startsP, int count, int len, int jda)
 {
-    Tok *tP;
-    FuncInfo *hostP;
-    FuncInfo *fnP;
-    IrTables *savedP;
-    Insn *lastP;
-    Insn *iP;
-    Insn *endP;
-    char *entryP;
-    char *retP;
-    char text[400];
-    size_t used;
-    int best;
-    int c;
-    int j;
-    int k;
+Tok *tP;
+FuncInfo *hostP;
+FuncInfo *fnP;
+IrTables *savedP;
+Insn *lastP;
+Insn *iP;
+Insn *endP;
+char *entryP;
+char *retP;
+char text[400];
+size_t used;
+int best;
+int c;
+int j;
+int k;
 
     tP = sP->toksP;
     hostP = NULL;
@@ -1444,17 +1489,18 @@ static void routineMake(Seq *sP, const int *startsP, int count, int len, int jda
 // Every candidate, most words saved first, is made a routine with the
 // copies no routine of this round has taken, while it still saves words.
 // Returns the routines made.
-static int abstractRound(Intern *iP, int b)
+static int
+abstractRound(Intern *iP, int b)
 {
-    Seq seq;
-    Cands cands;
-    Cand *cP;
-    char *takenP;
-    int made;
-    int keep;
-    int k;
-    int i;
-    int s;
+Seq seq;
+Cands cands;
+Cand *cP;
+char *takenP;
+int made;
+int keep;
+int k;
+int i;
+int s;
 
     seq.toksP = NULL;
     seq.cap = 0;
@@ -1506,15 +1552,16 @@ static int abstractRound(Intern *iP, int b)
 // Procedural abstraction under -Os, in each bank, rounds until one makes no
 // routine, the step limit is reached or FACTOR_ROUNDS are done.
 // Counts the words the bank's functions lost and the windows looked at.
-void factorAbstract(void)
+void
+factorAbstract(void)
 {
-    Intern intern;
-    FuncInfo *fnP;
-    long before;
-    long after;
-    int lastBank;
-    int b;
-    int r;
+Intern intern;
+FuncInfo *fnP;
+long before;
+long after;
+int lastBank;
+int b;
+int r;
 
     if( (gGenOpt != OPT_SPACE) || !gFactorAbstract )
     {
@@ -1566,9 +1613,10 @@ void factorAbstract(void)
 }
 
 // The rewrites on every function's finished code, before it is written.
-void factorProgram(void)
+void
+factorProgram(void)
 {
-    FuncInfo *fnP;
+FuncInfo *fnP;
 
     for( fnP = gProgram.funcsP; fnP; fnP = fnP->nextP )
     {

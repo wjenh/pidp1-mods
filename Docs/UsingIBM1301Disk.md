@@ -1,5 +1,9 @@
 # Using the IBM 1301 disk
 
+This is version 1.1\
+Edit date 7-Dec-2026\
+Fix some typos.
+
 The Stanford PDP-1 accessed an IBM 1301 disk through an IBM 7631 file controlller shared with an IBM 7090.
 This IOT recreates what the PDP-1's programs saw, the disk adapter's IOTs, the 131D
 data channel, the 7631's orders and status word, and a two-module 1301 that spins and seeks in
@@ -141,7 +145,7 @@ then a write of the same data.
 An operation code that is not one of the orders above or
 DWRF with the key-lock off gives invalid code.
 A digit not 0-9 gives invalid address.
-An access other than 0, a module not installedd, or an access set inoperative gives access inoperative.
+An access other than 0, a module not installed, or an access set inoperative gives access inoperative.
 DSEK, a prepare-to-verify or DWRF to a module that is accessing gives access not ready.
 A failed check ends the order at once with unusual end.
 A character the channel never sent counts as 077, which is no digit.
@@ -204,7 +208,7 @@ A new format changes only the layout, the characters on the tracks stay where th
 **A fresh image** is formatted six-bit on every cylinder with HA2 `00 00` and five records of
 528 characters (176 words), each with a six-character address of the four track digits, 0, and
 the record number 1-5.
-Tecord r of track t is found by DVSR with `S_ORDER(S_DVSR, module, t, r)`.
+Record r of track t is found by DVSR with `S_ORDER(S_DVSR, module, t, r)`.
 
 ### Timing
 
@@ -258,7 +262,7 @@ runs is seen at once.
 The files are flushed at a STOP and at exit.
 A file that does not exist is created, formatted as above, at the first disk IOT.
 Creating two images takes some tens of milliseconds on the emulator's thread, a one-time jump of program time.
-make them beforehand with `dsk1301` to avoid it.
+Make them beforehand with `dsk1301` to avoid it.
 
 ### dsk1301
 

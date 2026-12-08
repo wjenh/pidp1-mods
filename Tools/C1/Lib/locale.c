@@ -3,6 +3,7 @@
 // decimal_point "." and every other string empty, every char member
 // CHAR_MAX, which C says means the value is not available.
 //
+// 07-Dec-2026 claude - function definitions and locals laid out to the standard.
 
 #include <locale.h>
 #include <limits.h>
@@ -23,7 +24,8 @@ static struct lconv gConvC =
 // NULL name queries.
 // Returns "C", or NULL for any other name or a category C does not have,
 // the locale then unchanged.
-char *setlocale(int category, const char *localeP)
+char *
+setlocale(int category, const char *localeP)
 {
     if( (category < LC_CTYPE) || (category > LC_ALL) || (category == 5) )
     {
@@ -37,7 +39,8 @@ char *setlocale(int category, const char *localeP)
 }
 
 // The "C" locale's numeric and monetary conventions.
-struct lconv *localeconv(void)
+struct lconv *
+localeconv(void)
 {
     return &gConvC;
 }

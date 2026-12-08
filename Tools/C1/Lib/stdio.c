@@ -5,6 +5,8 @@
 // Backspace and DEL erase the last character, ^C interrupts (readLine),
 // and RETURN or LF ends the line, which the program then reads to its
 // newline.
+// console_intr acts on a ^C read below the editor, by console_getc, as
+// readLine does.
 // On DCS2, whose echo is off, each character kept is echoed, an erasure
 // as backspace, space, backspace; the typewriter prints what is typed
 // itself, so nothing is echoed there.
@@ -22,6 +24,8 @@
 // In a program that names ungetc (__C1_UNGETC), getchar reads the char
 // pushed back on stdin first.
 //
+// 06-Dec-2026 claude - comments cleaned for the release.
+// 07-Dec-2026 claude - function definitions and locals laid out to the standard.
 
 #include <stdio.h>
 #include <stdlib.h>
@@ -56,7 +60,8 @@ static int gLinePos;            // the next one getchar returns
 
 // Write s and a newline to the console, or to stdout under freopen.
 // Returns 0, or EOF when stdout refuses a char.
-int puts(const char *sP)
+int
+puts(const char *sP)
 {
 #ifdef __C1_FREOPEN
     // to stdout, wherever it is
@@ -78,7 +83,8 @@ int puts(const char *sP)
 #ifdef __C1_FREOPEN
 // The program's putchar once it names freopen, writing c to stdout.
 // Returns c as a char, or EOF when stdout refuses it.
-int __c1_sputchar(int c)
+int
+__c1_sputchar(int c)
 {
     return fputc(c, stdout);
 }
@@ -87,10 +93,11 @@ int __c1_sputchar(int c)
 // Collect and edit one line from the console into gLine, waiting for it.
 // Returns the line's length, 0 at the end of input; a line cut short by
 // the end of input has no newline.
-static int readLine(void)
+static int
+readLine(void)
 {
-    int c;
-    int echo;
+int c;
+int echo;
 
     echo = ( console_which() == CONSOLE_DCS );
     gLineLen = 0;
@@ -209,7 +216,8 @@ int getchar(void)
 #ifdef __C1_FREOPEN
 // stdin's next char, wherever freopen put it.
 // The console's is __c1_congetc's, through its descriptor.
-int getchar(void)
+int
+getchar(void)
 {
     return fgetc(stdin);
 }
@@ -218,10 +226,11 @@ int getchar(void)
 // A line of stdin into sP, without its newline and without a bound, the
 // line editor's on the console; gets is provided with no warning.
 // Returns sP, or NULL when the input ended before any character was read.
-char *gets(char *sP)
+char *
+gets(char *sP)
 {
-    int i;
-    int c;
+int i;
+int c;
 
     i = 0;
     for( ;; )
@@ -245,12 +254,13 @@ char *gets(char *sP)
 // Up to n-1 characters of streamP's input into sP, through the first
 // newline, which is kept, and a 0 after them.
 // Returns sP, or NULL when the input ended before any character was read.
-char *fgets(char *sP, int n, FILE *streamP)
+char *
+fgets(char *sP, int n, FILE *streamP)
 {
-    int i;
-    int c;
+int i;
+int c;
 #ifdef C1_FAST
-    int k;
+int k;
 #endif
 
     if( n <= 0 )
@@ -296,4 +306,21 @@ char *fgets(char *sP, int n, FILE *streamP)
     }
     sP[i] = 0;
     return sP;
+}
+
+// Acts on a ^C read without the line editor (the curses' wgetch) as
+// readLine acts on one, with no echo and no line to drop.
+// Returns when SIGINT is ignored, or its handler returns.
+void
+console_intr(void)
+{
+#ifdef __C1_SIGNAL
+    if( __c1_sigdisp[SIGINT] == SIG_IGN )
+    {
+        return;
+    }
+    __c1_sigint();
+#else
+    exit(EXIT_SIGINT);
+#endif
 }

@@ -41,9 +41,10 @@
 // driver refuses tracks holding the program's overlays (EACCES), read from
 // am1's table at run time.
 //
-// Files on a volume ("drum:F-L:NAME", "microtape:U:NAME") go through the
-// file system's library (Am1Includes' FILESYSTEM, #pragma device(fs)),
-// which c1 places outside bank 0; their section below says how.
+// Files on a volume ("drum:F-L:NAME", "drum:F:NAME", "microtape:U:NAME")
+// go through the file system's library (Am1Includes' FILESYSTEM, #pragma
+// device(fs)), which c1 places outside bank 0; their section below says
+// how.
 //
 // The line printer ("lpt", "lpt:PATH") is written only, one descriptor at
 // a time, a line of up to 120 chars gathered in the printer's buffer and
@@ -61,6 +62,8 @@
 // Every descriptor the program opened is closed at each of its ends, since
 // the start-up code and __fault call __c1_closeall.
 //
+// 06-Dec-2026 claude - comments cleaned for the release.
+// 07-Dec-2026 claude - function definitions and locals laid out to the standard.
 
 #include <errno.h>
 #include <fcntl.h>
@@ -169,6 +172,7 @@
 #define FS_EREADONLY 017
 #define FS_EBADFD 020
 #define FS_HANDLEW 01047
+#define FS_HBLKS 7          // a handle's word: the volume's blocks
 #define FS_FILEW 012
 #define FS_FALLOC 3         // the blocks allocated
 #define FS_FLEN 4           // the length in words
@@ -247,7 +251,7 @@
 typedef struct Desc
 {
     int drv;                // DRV_, 0 when free
-    int flags;              // the O_ flags, and the DF_ flags
+    unsigned flags;         // the O_ flags, and the DF_ flags
     int unit;               // DCS2: its channel; the printer: the FIODEC
                             // codes not yet loaded; a host file: the
                             // host's descriptor
@@ -328,9 +332,10 @@ static void winBack(void);
 
 // The open descriptor fd; NULL with errno EBADF when it is not one.
 // The console's three are always open.
-static Desc *descOf(int fd)
+static Desc *
+descOf(int fd)
 {
-    Desc *dP;
+Desc *dP;
 
     if( (fd < 0) || (fd >= FOPEN_MAX) )
     {
@@ -354,7 +359,8 @@ static Desc *descOf(int fd)
 // DCS2.
 
 // The channel's state; line 0's is the console's.
-static int dcsState(Desc *dP)
+static int
+dcsState(Desc *dP)
 {
     if( dP->unit == 0 )
     {
@@ -364,7 +370,8 @@ static int dcsState(Desc *dP)
 }
 
 // Set the channel's state.
-static void dcsSetState(Desc *dP, int state)
+static void
+dcsSetState(Desc *dP, int state)
 {
     if( dP->unit == 0 )
     {
@@ -377,7 +384,8 @@ static void dcsSetState(Desc *dP, int state)
 }
 
 // The caller is lost, so drop it, listen again and mark the channel lost.
-static void dcsDrop(Desc *dP)
+static void
+dcsDrop(Desc *dP)
 {
     __c1_dcsscb((SCB_BND | dP->unit));
     dcsSetState(dP, DS_LOST);
@@ -387,10 +395,11 @@ static void dcsDrop(Desc *dP)
 // is set and none has come.
 // Returns 0 with a caller connected, 1 when none has come (wait not set),
 // -1 when the caller is lost.
-static int dcsReady(Desc *dP, int wait)
+static int
+dcsReady(Desc *dP, int wait)
 {
-    int state;
-    int status;
+int state;
+int status;
 
     for( ;; )
     {
@@ -433,10 +442,11 @@ static int dcsReady(Desc *dP, int wait)
 // One char from the channel, waiting for it when wait is set.
 // Returns the char, G_EOF when the caller is lost, G_WAIT when nothing
 // has come (wait not set).
-static int dcsGet(Desc *dP, int wait)
+static int
+dcsGet(Desc *dP, int wait)
 {
-    int ready;
-    int c;
+int ready;
+int c;
 
     for( ;; )
     {
@@ -480,11 +490,12 @@ static int dcsGet(Desc *dP, int wait)
 // Send c on the channel, waiting for a caller and for room unless the
 // descriptor is non-blocking.
 // Returns 0, or -1 with errno EPIPE (the caller lost) or EAGAIN.
-static int dcsPut(Desc *dP, int c)
+static int
+dcsPut(Desc *dP, int c)
 {
-    int wait;
-    int ready;
-    int sent;
+int wait;
+int ready;
+int sent;
 
     wait = !(dP->flags & O_NONBLOCK);
     for( ;; )
@@ -522,10 +533,11 @@ static int dcsPut(Desc *dP, int c)
 // Read the mode options of "dcs:PORT"'s fopen ("telnet", "notelnet",
 // "echo", "noecho", "fiodec", "ascii", separated by commas) over mode.
 // Returns the mode, or -1 for an unknown option.
-static int dcsOptions(const char *optP, int mode)
+static int
+dcsOptions(const char *optP, int mode)
 {
-    char word[12];
-    int len;
+char word[12];
+int len;
 
     while( optP && *optP )
     {
@@ -582,12 +594,13 @@ static int dcsOptions(const char *optP, int mode)
 
 // Open "dcs" or "dcs:PORT", restP the text after "dcs", on dP.
 // Returns 0, or -1 with errno set.
-static int dcsOpen(Desc *dP, const char *restP, const char *optP)
+static int
+dcsOpen(Desc *dP, const char *restP, const char *optP)
 {
-    int port;
-    int mode;
-    int chan;
-    int i;
+int port;
+int mode;
+int chan;
+int i;
 
     port = CONSOLE_PORT;
     if( *restP == ':' )
@@ -671,9 +684,10 @@ static int dcsOpen(Desc *dP, const char *restP, const char *optP)
 // Close the channel, a caller's output drained first, then the channel
 // cleared, which hangs the caller up and stops the listening.
 // Line 0 is the console's, closed at the program's end by dcs.am1's __dcsend.
-static void dcsClose(Desc *dP)
+static void
+dcsClose(Desc *dP)
 {
-    int status;
+int status;
 
     if( dP->unit == 0 )
     {
@@ -694,7 +708,8 @@ static void dcsClose(Desc *dP)
 
 // Reopen the channel with a new mode or port, dropping any caller.
 // Returns 0, or -1 with errno EIO.
-static int dcsReopen(Desc *dP, int mode, int port)
+static int
+dcsReopen(Desc *dP, int mode, int port)
 {
     __c1_dcsscb(dP->unit);
     if( __c1_dcsset(dP->unit, port, mode) != 0 )
@@ -710,9 +725,10 @@ static int dcsReopen(Desc *dP, int mode, int port)
 }
 
 // devctl on a DCS2 channel (<pdp1/devctl.h>).
-static int dcsCtl(Desc *dP, int request, int arg)
+static int
+dcsCtl(Desc *dP, int request, int arg)
 {
-    int mode;
+int mode;
 
     switch( request )
     {
@@ -779,10 +795,11 @@ static char gMtName[MT_NAME_MAX + 1];   // a name copied to a word's start
 
 // A decimal number at *pP, no more than max, *pP moved past it.
 // Returns the number, or -1 for none or one past max.
-static int decimal(const char **pP, int max)
+static int
+decimal(const char **pP, int max)
 {
-    const char *sP;
-    int n;
+const char *sP;
+int n;
 
     sP = *pP;
     if( (*sP < '0') || (*sP > '9') )
@@ -804,31 +821,72 @@ static int decimal(const char **pP, int max)
 }
 
 #ifdef __C1_DEV_DRUM
+// Nonzero when tracks first to last hold a track of one of the program's
+// overlays, read from am1's table at run time.
+static int
+drumOverlay(int first, int last)
+{
+int track;
+int k;
+
+    for( k = 0; k < __c1_ovcount(); k++ )
+    {
+        track = __c1_ovtrack(k);
+        if( (track >= first) && (track <= last) )
+        {
+            return 1;
+        }
+    }
+    return 0;
+}
+
 // Open "drum" or "drum:F-L", restP the text after "drum", on dP, for
 // tracks F to L, all of them for "drum" alone; *filePP is set to NAME for
-// "drum:F-L:NAME", a file, which needs the file system's driver.
+// "drum:F-L:NAME" or "drum:F:NAME", a file, which needs the file system's
+// driver.
+// "drum:F:NAME" names a volume by its first track alone, its size the one
+// its directory records, unknown until volGet mounts it.
+// So dP->blocks is 0, and only track F is checked against the overlays
+// here, the rest after the mount.
+// A raw range needs its last track; "drum:F" is refused, having no
+// directory to give its size.
 // Returns 0, or -1 with errno set.
-static int drumOpen(Desc *dP, const char *restP, const char **filePP)
+static int
+drumOpen(Desc *dP, const char *restP, const char **filePP)
 {
-    int first;
-    int last;
-    int track;
-    int k;
+int first;
+int last;
+int own;
 
     first = 0;
     last = (DRUM_TRACKS - 1);
+    own = 0;
     if( *restP == ':' )
     {
         restP++;
         first = decimal(&restP, 999);
-        if( (first < 0) || (*restP != '-') )
+        if( first < 0 )
         {
             errno = EINVAL;
             return -1;
         }
-        restP++;
-        last = decimal(&restP, 999);
-        if( last < 0 )
+        if( *restP == '-' )
+        {
+            restP++;
+            last = decimal(&restP, 999);
+            if( last < 0 )
+            {
+                errno = EINVAL;
+                return -1;
+            }
+        }
+        else if( *restP == ':' )
+        {
+            // the volume's tracks, F alone until it is mounted
+            own = 1;
+            last = first;
+        }
+        else
         {
             errno = EINVAL;
             return -1;
@@ -854,17 +912,13 @@ static int drumOpen(Desc *dP, const char *restP, const char **filePP)
         }
     }
     // A range holding a track of one of the program's overlays is refused.
-    for( k = 0; k < __c1_ovcount(); k++ )
+    if( drumOverlay(first, last) )
     {
-        track = __c1_ovtrack(k);
-        if( (track >= first) && (track <= last) )
-        {
-            errno = EACCES;
-            return -1;
-        }
+        errno = EACCES;
+        return -1;
     }
     dP->unit = first;
-    dP->blocks = (((last - first) + 1) * TRACK_BLOCKS);
+    dP->blocks = ( own?0:(((last - first) + 1) * TRACK_BLOCKS) );
     return 0;
 }
 #endif
@@ -874,9 +928,10 @@ static int drumOpen(Desc *dP, const char *restP, const char **filePP)
 // U, 1 to 8; *filePP is set to NAME for "microtape:U:NAME", a file, which
 // needs the file system's driver.
 // Returns 0, or -1 with errno set.
-static int tapeOpen(Desc *dP, const char *restP, const char **filePP)
+static int
+tapeOpen(Desc *dP, const char *restP, const char **filePP)
 {
-    int drive;
+int drive;
 
     if( *restP != ':' )
     {
@@ -916,7 +971,8 @@ static int tapeOpen(Desc *dP, const char *restP, const char **filePP)
 }
 
 // errno for a tape transfer's status.
-static int tapeErrno(int status)
+static int
+tapeErrno(int status)
 {
     if( (status == FS_ENOUNIT) || (status == FS_ENOMEDIUM) )
     {
@@ -935,18 +991,19 @@ static int tapeErrno(int status)
 // Returns the chars moved, fewer than n only at the device's end or after
 // a failed drum transfer, 0 for a read at the end; -1 with errno set when
 // none moved (ENOSPC for a write at the end).
-static int rawMove(Desc *dP, char *bufP, int n, int write)
+static int
+rawMove(Desc *dP, char *bufP, int n, int write)
 {
-    int at;
-    int words;
-    int left;
+int at;
+int words;
+int left;
 #ifdef __C1_DEV_MICROTAPE
-    int status;
+int status;
 #endif
 #ifdef __C1_DEV_DRUM
-    int done;
-    int addr;
-    int m;
+int done;
+int addr;
+int m;
 #endif
 
     if( (n < 0) || (n & 1) || ((int)bufP & 1) )
@@ -1036,10 +1093,11 @@ static int rawMove(Desc *dP, char *bufP, int n, int write)
 // Seek the raw device to offset chars from whence (lseek's).
 // Returns the new position in chars; -1 with errno EINVAL for an odd
 // offset or a position outside the device, the position then unchanged.
-static off_t rawSeek(Desc *dP, off_t offset, int whence)
+static off_t
+rawSeek(Desc *dP, off_t offset, int whence)
 {
-    long pos;
-    long end;
+long pos;
+long end;
 
     // Not offset & 1, since in ones' complement a negative even number's
     // low bit is set (-2 is all ones but the last).
@@ -1081,10 +1139,11 @@ static int fsFormat(Desc *dP, int force);
 #endif
 
 // devctl on a raw drum or tape (<pdp1/devctl.h>).
-static int rawCtl(Desc *dP, int request, int arg)
+static int
+rawCtl(Desc *dP, int request, int arg)
 {
-    const char *nameP;
-    int i;
+const char *nameP;
+int i;
 
     switch( request )
     {
@@ -1151,15 +1210,16 @@ static int rawCtl(Desc *dP, int request, int arg)
 #ifdef C1_FAST
 // Copy n chars from sP to dP a word at a time, a word load and store where
 // a char is two calls.
-static void moveChars(char *dP, const char *sP, int n)
+static void
+moveChars(char *dP, const char *sP, int n)
 {
-    unsigned *wP;
-    unsigned *wEndP;
-    const unsigned *vP;
-    unsigned prev;
-    unsigned next;
-    char *endP;
-    int k;
+unsigned *wP;
+unsigned *wEndP;
+const unsigned *vP;
+unsigned prev;
+unsigned next;
+char *endP;
+int k;
 
     // The word path needs a char to copy; from an odd start with none, it
     // would copy the char before it.
@@ -1216,7 +1276,9 @@ static void moveChars(char *dP, const char *sP, int n)
 #ifdef __C1_DEV_FS
 // Files on a volume.
 //
-// A file is opened as "drum:F-L:NAME" or "microtape:U:NAME".
+// A file is opened as "drum:F-L:NAME", "drum:F:NAME" (the volume whose
+// first track is F, at the size its directory records) or
+// "microtape:U:NAME".
 // Its volume is mounted at the first open of a file on it, into a free
 // handle of the pool, and the handle is free again when the volume's last
 // file closes.
@@ -1253,7 +1315,8 @@ static int gPb[8];                          // __c1_fscall's parameter block
 
 // errno for a file system's status; writing is set for a write, where
 // FS_ERANGE is a write past the allocation.
-static int fsErrno(int status, int writing)
+static int
+fsErrno(int status, int writing)
 {
     switch( status )
     {
@@ -1286,9 +1349,10 @@ static int fsErrno(int status, int writing)
 // Call the library with gPb as filled, keeping the status in dP when it
 // is not NULL.
 // Returns the status.
-static int fsCall(Desc *dP, int fn)
+static int
+fsCall(Desc *dP, int fn)
 {
-    int status;
+int status;
 
     status = __c1_fscall(fn, gPb);
     if( dP )
@@ -1299,29 +1363,33 @@ static int fsCall(Desc *dP, int fn)
 }
 
 // A handle's word address.
-static int handleOf(int vol)
+static int
+handleOf(int vol)
 {
     return (int)&gFsHand[(vol * FS_HANDLEW)];
 }
 
 // The library's file descriptor of descriptor fd, a word address.
-static int fileOf(int fd)
+static int
+fileOf(int fd)
 {
     return (int)&gFsFile[(gDesc[fd].mode * FS_FILEW)];
 }
 
 // The block buffer of descriptor fd, as chars.
-static char *bufOf(int fd)
+static char *
+bufOf(int fd)
 {
     return (char *)&gFsBuf[(gDesc[fd].mode * BLOCK_WORDS)];
 }
 
 // A slot no open volume file holds.
 // Returns its number, or -1 when all FS_SLOTS are held.
-static int fsSlotFree(void)
+static int
+fsSlotFree(void)
 {
-    Desc *dP;
-    int s;
+Desc *dP;
+int s;
 
     // walked by pointer, since an index costs a multiply for each field
     for( s = 0; s < FS_SLOTS; s++ )
@@ -1345,10 +1413,11 @@ static int fsSlotFree(void)
 // start, as the library's names are.
 // Returns the words' address, or -1 with errno EINVAL for a name empty or
 // longer than 9 chars.
-static int fsName(int *wordsP, const char *nameP)
+static int
+fsName(int *wordsP, const char *nameP)
 {
-    char *cP;
-    int i;
+char *cP;
+int i;
 
     cP = (char *)wordsP;
     for( i = 0; nameP[i]; i++ )
@@ -1371,9 +1440,10 @@ static int fsName(int *wordsP, const char *nameP)
 
 // The scratch name of slot s, "#C1TMPs", in gFsName.
 // Returns its word address.
-static int fsScratch(int s)
+static int
+fsScratch(int s)
 {
-    int name;
+int name;
 
     name = fsName(&gFsName[0], "#C1TMP0");
     ((char *)gFsName)[6] = ('0' + s);
@@ -1381,21 +1451,29 @@ static int fsScratch(int s)
 }
 
 // The volume of drv's unit and blocks, the one mounted when a file of it
-// is open, else a free handle, mounted now; its count of open files is
+// is open, else a free handle, mounted here; its count of open files is
 // raised.
-// Returns the volume, or -1 with errno set (EMFILE for no free handle).
-static int volGet(int drv, int unit, int blocks)
+// A drum volume of blocks 0 ("drum:F:NAME") is the one at that first
+// track whatever its size.
+// One already mounted there is taken, else it is mounted at the size its
+// directory records, read back from the handle, and only then are all its
+// tracks known to check against the overlays.
+// Returns the volume, or -1 with errno set (EMFILE for no free handle,
+// EACCES for a volume holding an overlay's track).
+static int
+volGet(int drv, int unit, int blocks)
 {
-    int status;
-    int free;
-    int v;
+int status;
+int free;
+int v;
 
     free = -1;
     for( v = 0; v < FS_VOLS; v++ )
     {
         if( gVol[v].files > 0 )
         {
-            if( (gVol[v].drv == drv) && (gVol[v].unit == unit) && (gVol[v].blocks == blocks) )
+            if( (gVol[v].drv == drv) && (gVol[v].unit == unit)
+                && ((gVol[v].blocks == blocks) || (blocks == 0)) )
             {
                 gVol[v].files++;
                 return v;
@@ -1427,6 +1505,20 @@ static int volGet(int drv, int unit, int blocks)
         errno = fsErrno(status, 0);
         return -1;
     }
+#ifdef __C1_DEV_DRUM
+    if( blocks == 0 )
+    {
+        // The size the mount took from the directory; a volume over an
+        // overlay's track is refused, its handle left free as after a
+        // failed mount.
+        blocks = gFsHand[((free * FS_HANDLEW) + FS_HBLKS)];
+        if( drumOverlay(unit, ((unit + (blocks / TRACK_BLOCKS)) - 1)) )
+        {
+            errno = EACCES;
+            return -1;
+        }
+    }
+#endif
     gVol[free].drv = drv;
     gVol[free].unit = unit;
     gVol[free].blocks = blocks;
@@ -1438,11 +1530,12 @@ static int volGet(int drv, int unit, int blocks)
 // when force is set (DC_FORMAT); it is refused while a file of it is open
 // (EBUSY), and with EMFILE when no handle is free for it.
 // Returns 0, or -1 with errno set.
-static int fsFormat(Desc *dP, int force)
+static int
+fsFormat(Desc *dP, int force)
 {
-    int status;
-    int free;
-    int v;
+int status;
+int free;
+int v;
 
     free = -1;
     for( v = 0; v < FS_VOLS; v++ )
@@ -1496,9 +1589,10 @@ static int fsFormat(Desc *dP, int force)
 // Make a file of the name at the word address name on volume v, for
 // descriptor fd, blocks long, or the largest gap when blocks is 0.
 // Returns 0, or -1 with errno set.
-static int fsMake(Desc *dP, int fd, int v, int name, int blocks)
+static int
+fsMake(Desc *dP, int fd, int v, int name, int blocks)
 {
-    int status;
+int status;
 
     if( blocks == 0 )
     {
@@ -1538,10 +1632,11 @@ static int fsMake(Desc *dP, int fd, int v, int name, int blocks)
 // Read the options of fopen's mode after its comma, "blocks=N", N 1 to
 // 0777 (decimal), the blocks a new file gets.
 // Returns N, 0 for none, or -1 with errno EINVAL.
-static int fileOptions(const char *optP)
+static int
+fileOptions(const char *optP)
 {
-    const char *pP;
-    int n;
+const char *pP;
+int n;
 
     if( !optP || !*optP )
     {
@@ -1566,14 +1661,15 @@ static int fileOptions(const char *optP)
 // open set them) as descriptor fd, with the O_ flags and the options optP,
 // in a free slot, which dP->mode holds.
 // Returns 0, or -1 with errno set (EMFILE when every slot is held).
-static int fileOpen(Desc *dP, int fd, const char *nameP, int flags, const char *optP)
+static int
+fileOpen(Desc *dP, int fd, const char *nameP, int flags, const char *optP)
 {
-    int blocks;
-    int status;
-    int name;
-    int info;
-    int v;
-    int *fP;
+int blocks;
+int status;
+int name;
+int info;
+int v;
+int *fP;
 
     blocks = fileOptions(optP);
     if( blocks < 0 )
@@ -1667,10 +1763,11 @@ static int fileOpen(Desc *dP, int fd, const char *nameP, int flags, const char *
 // Write the buffer's block back to the volume if it holds unwritten chars,
 // its words within the file's length.
 // Returns 0, or -1 with errno set.
-static int bufFlush(Desc *dP, int fd)
+static int
+bufFlush(Desc *dP, int fd)
 {
-    int status;
-    int words;
+int status;
+int words;
 
     if( !(dP->flags & DF_DIRTY) )
     {
@@ -1696,19 +1793,20 @@ static int bufFlush(Desc *dP, int fd)
         errno = fsErrno(status, 1);
         return -1;
     }
-    dP->flags = (dP->flags & ~DF_DIRTY);
+    dP->flags = (dP->flags & ~(unsigned)DF_DIRTY);
     return 0;
 }
 
 // Make the buffer hold the file's block blk, the one it held written back
 // first, then blk's words within the length read, the rest zeros.
 // Returns 0, or -1 with errno set.
-static int bufLoad(Desc *dP, int fd, int blk)
+static int
+bufLoad(Desc *dP, int fd, int blk)
 {
-    int status;
-    int words;
-    int *wP;
-    int i;
+int status;
+int words;
+int *wP;
+int i;
 
     if( dP->bufBlk == blk )
     {
@@ -1758,9 +1856,10 @@ static int bufLoad(Desc *dP, int fd, int blk)
 // The file's end as a block and a char in it; in text mode the last word
 // is read, if it is not known already, to learn whether it holds one char.
 // Returns 0, or -1 with errno set.
-static int fileEnd(Desc *dP, int fd, int *blkP, int *chP)
+static int
+fileEnd(Desc *dP, int fd, int *blkP, int *chP)
 {
-    int last;
+int last;
 
     if( !(dP->flags & DF_ODDKNOWN) )
     {
@@ -1786,16 +1885,17 @@ static int fileEnd(Desc *dP, int fd, int *blkP, int *chP)
 // the block holds from the position, to the file's end, moved together,
 // in text mode a char at a time with '\r' read as '\n'.
 // Returns the count, 0 at the end, or -1 with errno set.
-static int fileRead(Desc *dP, int fd, char *bufP, int n)
+static int
+fileRead(Desc *dP, int fd, char *bufP, int n)
 {
-    char *blockP;
-    char *cP;
-    int count;
-    int words;
-    int ended;
-    int k;
-    int c;
-    int i;
+char *blockP;
+char *cP;
+int count;
+int words;
+int ended;
+int k;
+int c;
+int i;
 
     blockP = bufOf(fd);
     count = 0;
@@ -1874,9 +1974,10 @@ static int fileRead(Desc *dP, int fd, char *bufP, int n)
 // Mark the buffer written and set the file's length for a run of chars in
 // the block dP->blk ending at the char last, as it would be were the chars
 // written one at a time; the run is fileWrite's piece or the write window's.
-static void fileGrow(Desc *dP, int last)
+static void
+fileGrow(Desc *dP, int last)
 {
-    int word;
+int word;
 
     dP->flags = (dP->flags | DF_DIRTY);
     word = ((dP->blk * BLOCK_WORDS) + (last >> 1));
@@ -1900,16 +2001,17 @@ static void fileGrow(Desc *dP, int last)
 // together, in text mode a char at a time with '\n' written as '\r'.
 // Returns the count written, or -1 with errno set when none was (EFBIG
 // past the file's allocation).
-static int fileWrite(Desc *dP, int fd, const char *bufP, int n)
+static int
+fileWrite(Desc *dP, int fd, const char *bufP, int n)
 {
-    char *blockP;
-    char *cP;
-    int count;
-    int k;
-    int c;
-    int i;
-    int blk;
-    int ch;
+char *blockP;
+char *cP;
+int count;
+int k;
+int c;
+int i;
+int blk;
+int ch;
 
     if( dP->flags & O_APPEND )
     {
@@ -1976,12 +2078,13 @@ static int fileWrite(Desc *dP, int fd, const char *bufP, int n)
 // Seek the file to offset chars from whence (lseek's), within its length.
 // Returns the new position in chars; -1 with errno EINVAL for a position
 // outside the file, the position then unchanged.
-static off_t fileSeek(Desc *dP, int fd, off_t offset, int whence)
+static off_t
+fileSeek(Desc *dP, int fd, off_t offset, int whence)
 {
-    int endBlk;
-    int endCh;
-    long pos;
-    long end;
+int endBlk;
+int endCh;
+long pos;
+long end;
 
     if( fileEnd(dP, fd, &endBlk, &endCh) < 0 )
     {
@@ -2016,10 +2119,11 @@ static off_t fileSeek(Desc *dP, int fd, off_t offset, int whence)
 }
 
 // devctl on a file (<pdp1/devctl.h>).
-static int fileCtl(Desc *dP, int fd, int request, int arg)
+static int
+fileCtl(Desc *dP, int fd, int request, int arg)
 {
-    int endBlk;
-    int endCh;
+int endBlk;
+int endCh;
 
     switch( request )
     {
@@ -2046,10 +2150,11 @@ static int fileCtl(Desc *dP, int fd, int request, int arg)
 // trimmed to its length, and a scratch file renamed over the file it
 // replaces; the descriptor is closed even when one of these fails.
 // Returns 0, or -1 with errno set by the first that failed.
-static int fileClose(Desc *dP, int fd)
+static int
+fileClose(Desc *dP, int fd)
 {
-    int failed;
-    int status;
+int failed;
+int status;
 
 #ifdef __C1_TMPFILE
     // tmpfile's file goes with its descriptor, its chars unwritten
@@ -2137,7 +2242,8 @@ static char gLptName[LPT_NAME_MAX + 1];     // a name copied to a word's start
 
 // Load the word of chars (two ASCII, three FIODEC) into the printer's
 // buffer.
-static void lptLoad(Desc *dP, int word)
+static void
+lptLoad(Desc *dP, int word)
 {
 #if LPT_TYPE == 64
     __c1_iot(LPT_LPB, word);
@@ -2151,9 +2257,10 @@ static void lptLoad(Desc *dP, int word)
 // three.
 // The word is made in a __word, whose << is logical, since a first code of
 // 040 or more reaches the sign bit.
-static void lptCode(Desc *dP, int code)
+static void
+lptCode(Desc *dP, int code)
 {
-    __word w;
+__word w;
 
     if( dP->state < 2 )
     {
@@ -2171,7 +2278,8 @@ static void lptCode(Desc *dP, int code)
 // Print the line the buffer holds and space by the format, 0 to 7, as the
 // printer's spacing tape defines them.
 // A FIODEC word part made is padded with the shift in force first.
-static void lptPrint(Desc *dP, int format)
+static void
+lptPrint(Desc *dP, int format)
 {
     while( dP->state )
     {
@@ -2190,7 +2298,8 @@ static void lptPrint(Desc *dP, int format)
 }
 
 // Back to the line's start, the buffer kept, so the next chars overstrike.
-static void lptReturn(Desc *dP)
+static void
+lptReturn(Desc *dP)
 {
     while( dP->state )
     {
@@ -2206,7 +2315,8 @@ static void lptReturn(Desc *dP)
 
 // One printing char or code in the next column, the line printed first
 // when it is full.
-static void lptColumn(Desc *dP, int c)
+static void
+lptColumn(Desc *dP, int c)
 {
     if( dP->arg >= LPT_WIDTH )
     {
@@ -2225,7 +2335,8 @@ static void lptColumn(Desc *dP, int c)
 
 // Write c to the printer.
 // Returns 0.
-static int lptPut(Desc *dP, int c)
+static int
+lptPut(Desc *dP, int c)
 {
     if( dP->mode & LP_FIODEC )
     {
@@ -2279,10 +2390,11 @@ static int lptPut(Desc *dP, int c)
 // Read the printer's fopen options ("fiodec", "ascii", separated by
 // commas) into dP's mode.
 // Returns 0, or -1 for an unknown option.
-static int lptOptions(Desc *dP, const char *optP)
+static int
+lptOptions(Desc *dP, const char *optP)
 {
-    char word[8];
-    int len;
+char word[8];
+int len;
 
     while( optP && *optP )
     {
@@ -2325,10 +2437,11 @@ static int lptOptions(Desc *dP, const char *optP)
 // only, one descriptor at a time, PATH the printer's host file (relative
 // to the emulator's working directory unless it starts with /).
 // Returns 0, or -1 with errno set (EIO when lpf cannot open PATH).
-static int lptOpen(Desc *dP, int flags, const char *restP, const char *optP)
+static int
+lptOpen(Desc *dP, int flags, const char *restP, const char *optP)
 {
-    int fd;
-    int i;
+int fd;
+int i;
 
     if( (flags & O_ACCMODE) != O_WRONLY )
     {
@@ -2392,7 +2505,8 @@ static int lptOpen(Desc *dP, int flags, const char *restP, const char *optP)
 
 // Close the printer, the part line printed, the host file closed, and
 // FIODEC mode and, if the open named one, the default file put back.
-static void lptClose(Desc *dP)
+static void
+lptClose(Desc *dP)
 {
     if( (dP->mode & LP_PART) || dP->state )
     {
@@ -2407,7 +2521,8 @@ static void lptClose(Desc *dP)
 
 // The printer's devctl requests.
 // Returns as each asks, or -1 with errno set.
-static int lptCtl(Desc *dP, int request, int arg)
+static int
+lptCtl(Desc *dP, int request, int arg)
 {
     switch( request )
     {
@@ -2498,9 +2613,13 @@ static int lptCtl(Desc *dP, int request, int arg)
 #define UFS_BUFC BUFSIZ             // a host file's buffer, in chars
 #define UFS_BUFW (BUFSIZ / 2)       // and in words
 
-static int gUfsBuf[UFS_FILES * UFS_BUFW];   // the host files' buffers
-static int gUfsBlk[4];      // the IOT's open, access or seek block
-static int gUfsWord;        // one char moved alone, in its high half
+// The buffers and gUfsWord hold words of chars, so they are unsigned.
+// An int viewed as chars, or a char's 9 bits in an int's high half, might
+// be -0, and would cost every signed word read through a pointer an
+// add [0].
+static unsigned gUfsBuf[UFS_FILES * UFS_BUFW];  // the host files' buffers
+static unsigned gUfsBlk[4]; // the IOT's open, access or seek block
+static unsigned gUfsWord;   // one char moved alone, in its high half
 static char gUfsName[FILENAME_MAX + 1]; // a name copied to a word's start
 static int gUfsPerm = UFS_PERM;         // open's third argument, for the
                                         // open under way
@@ -2510,14 +2629,15 @@ static const char *devName(const char *nameP, const char *devP);
 // The host's path for nameP, the text after "ufs:", or nameP itself when
 // it is no device's name, alone or before a ':'.
 // Returns the path, or NULL when nameP names a device.
-static const char *ufsPath(const char *nameP)
+static const char *
+ufsPath(const char *nameP)
 {
-    static const char *const devs[] =
-    {
-        "tty", "ptr", "ptp", "dcs", "drum", "microtape", "lpt", NULL
-    };
-    const char *restP;
-    int i;
+static const char *const devs[] =
+{
+    "tty", "ptr", "ptp", "dcs", "drum", "microtape", "lpt", NULL
+};
+const char *restP;
+int i;
 
     restP = devName(nameP, "ufs");
     if( restP )
@@ -2536,7 +2656,8 @@ static const char *ufsPath(const char *nameP)
 
 // errno for IOT 40's error result r; named is set for an open or a
 // delete, which name a file, where a descriptor's call names none.
-static int ufsErrno(int r, int named)
+static int
+ufsErrno(int r, int named)
 {
     switch( r & 077 )
     {
@@ -2562,9 +2683,10 @@ static int ufsErrno(int r, int named)
 // word's start, as the IOT reads it.
 // Returns 0, or -1 with errno EINVAL for an empty name or one longer than
 // FILENAME_MAX.
-static int ufsBlock(const char *pathP, int mode, int perm)
+static int
+ufsBlock(const char *pathP, int mode, int perm)
 {
-    int i;
+int i;
 
     for( i = 0; pathP[i]; i++ )
     {
@@ -2588,17 +2710,19 @@ static int ufsBlock(const char *pathP, int mode, int perm)
 }
 
 // dP's buffer, as chars.
-static char *ufsBufOf(Desc *dP)
+static char *
+ufsBufOf(Desc *dP)
 {
     return (char *)&gUfsBuf[(dP->mode * UFS_BUFW)];
 }
 
 // A buffer no open host file holds.
 // Returns its number, or -1 when all UFS_FILES are held.
-static int ufsBufFree(void)
+static int
+ufsBufFree(void)
 {
-    int b;
-    int fd;
+int b;
+int fd;
 
     for( b = 0; b < UFS_FILES; b++ )
     {
@@ -2620,11 +2744,12 @@ static int ufsBufFree(void)
 // Open the host's file pathP on dP with the O_ flags, and give it a free
 // buffer, empty.
 // Returns 0, or -1 with errno set (EMFILE when every buffer is held).
-static int ufsOpen(Desc *dP, const char *pathP, int flags)
+static int
+ufsOpen(Desc *dP, const char *pathP, int flags)
 {
-    int mode;
-    int r;
-    int b;
+int mode;
+int r;
+int b;
 
     b = ufsBufFree();
     if( b < 0 )
@@ -2652,7 +2777,10 @@ static int ufsOpen(Desc *dP, const char *pathP, int flags)
     {
         return -1;
     }
-    r = __c1_iot(UFS_OPEN, (int)gUfsBlk);
+    // The IOT's status, a unit or an error, is never meaningfully -0.
+    // The + 0 makes it +0 once here, so no test of it or of the unit stored
+    // needs an add [0].
+    r = (__c1_iot(UFS_OPEN, (int)gUfsBlk) + 0);
     if( r < 0 )
     {
         errno = ufsErrno(r, 1);
@@ -2667,15 +2795,16 @@ static int ufsOpen(Desc *dP, const char *pathP, int flags)
 
 // Delete the host's file pathP.
 // Returns 0, or -1 with errno set (ENOENT or EACCES).
-static int ufsDelete(const char *pathP)
+static int
+ufsDelete(const char *pathP)
 {
-    int r;
+int r;
 
     if( ufsBlock(pathP, 0, 0) < 0 )
     {
         return -1;
     }
-    r = __c1_iot(UFS_DELETE, (int)gUfsBlk);
+    r = (__c1_iot(UFS_DELETE, (int)gUfsBlk) + 0);   // made +0, as ufsOpen's
     if( r < 0 )
     {
         errno = ufsErrno(r, 1);
@@ -2686,14 +2815,15 @@ static int ufsDelete(const char *pathP)
 
 // One IOT read or write, fn, of n chars at the word address addr.
 // Returns the chars moved, 0 at the end of the file, or -1 with errno set.
-static int ufsXfer(Desc *dP, int fn, int addr, int n)
+static int
+ufsXfer(Desc *dP, int fn, int addr, int n)
 {
-    int r;
+int r;
 
     gUfsBlk[0] = dP->unit;
     gUfsBlk[1] = addr;
     gUfsBlk[2] = n;
-    r = __c1_iot(fn, (int)gUfsBlk);
+    r = (__c1_iot(fn, (int)gUfsBlk) + 0);   // made +0, as ufsOpen's
     if( r < 0 )
     {
         errno = ufsErrno(r, 0);
@@ -2706,12 +2836,13 @@ static int ufsXfer(Desc *dP, int fn, int addr, int n)
 // the IOT's).
 // Returns the new position, or -1 with errno set (EINVAL for a position
 // before the start, or a whence that is none of the three).
-static off_t ufsSeek(Desc *dP, off_t offset, int whence)
+static off_t
+ufsSeek(Desc *dP, off_t offset, int whence)
 {
-    unsigned long mag;
-    unsigned high;
-    unsigned low;
-    int r;
+unsigned long mag;
+unsigned high;
+unsigned low;
+int r;
 
     // The offset is passed as a sign and a 35-bit magnitude, high word
     // first, and the position comes back with its high 17 bits in IO and
@@ -2741,12 +2872,13 @@ static off_t ufsSeek(Desc *dP, off_t offset, int whence)
 // given.
 // Returns the count, 0 at the end of the file, or -1 with errno set when
 // nothing was moved.
-static int ufsMove(Desc *dP, char *bufP, int n, int write)
+static int
+ufsMove(Desc *dP, char *bufP, int n, int write)
 {
-    int count;
-    int got;
-    int fn;
-    int k;
+int count;
+int got;
+int fn;
+int k;
 
     fn = ( write?UFS_WRITE:UFS_READ );
     if( write && (dP->flags & O_APPEND) && (ufsSeek(dP, 0, SEEK_END) < 0) )
@@ -2768,7 +2900,7 @@ static int ufsMove(Desc *dP, char *bufP, int n, int write)
             k = 1;
             if( write )
             {
-                gUfsWord = (int)((unsigned)(bufP[count] & 0777) << 9);
+                gUfsWord = ((unsigned)(bufP[count] & 0777) << 9);
             }
             got = ufsXfer(dP, fn, (int)&gUfsWord, 1);
             if( (got > 0) && !write )
@@ -2815,17 +2947,18 @@ static int ufsMove(Desc *dP, char *bufP, int n, int write)
 // O_APPEND; the buffer is empty after, the chars dropped when the host
 // refuses them, so a failing file does not fail every later call too.
 // Returns 0, or -1 with errno set and the error flag.
-static int ufsFlush(Desc *dP)
+static int
+ufsFlush(Desc *dP)
 {
-    int n;
-    int got;
+int n;
+int got;
 
     if( !(dP->flags & DF_DIRTY) )
     {
         return 0;
     }
     n = dP->state;
-    dP->flags = (dP->flags & ~DF_DIRTY);
+    dP->flags = (dP->flags & ~(unsigned)DF_DIRTY);
     dP->state = 0;
     dP->arg = 0;
     if( n <= 0 )
@@ -2849,11 +2982,12 @@ static int ufsFlush(Desc *dP)
 // Read up to n chars of dP's file into bufP, n at least 0, the chars its
 // buffer holds first.
 // Returns the count, 0 at the end of the file, or -1 with errno set.
-static int ufsRead(Desc *dP, char *bufP, int n)
+static int
+ufsRead(Desc *dP, char *bufP, int n)
 {
-    char *cP;
-    int count;
-    int got;
+char *cP;
+int count;
+int got;
 
 #ifdef __C1_UFS_WBUF
     if( (dP->flags & DF_DIRTY) && (ufsFlush(dP) < 0) )
@@ -2910,9 +3044,10 @@ static int ufsRead(Desc *dP, char *bufP, int n)
 // Drop the chars dP's buffer read ahead, the host seeked back over them,
 // before a write.
 // Returns 0, or -1 with errno set and the error flag.
-static int ufsDrop(Desc *dP)
+static int
+ufsDrop(Desc *dP)
 {
-    int left;
+int left;
 
     left = (dP->state - dP->arg);
     dP->state = 0;
@@ -2930,7 +3065,8 @@ static int ufsDrop(Desc *dP)
 // ahead dropped first, the buffer sent when they do not fit, and a piece
 // of a buffer's length or more sent straight to the host after it.
 // Returns the count, or -1 with errno set.
-static int ufsWrite(Desc *dP, const char *bufP, int n)
+static int
+ufsWrite(Desc *dP, const char *bufP, int n)
 {
     if( !(dP->flags & DF_DIRTY) && (ufsDrop(dP) < 0) )
     {
@@ -2954,10 +3090,11 @@ static int ufsWrite(Desc *dP, const char *bufP, int n)
 // lseek on dP's file, the program's position counting the chars read
 // ahead, or under ufs(buffered) the chars written and not yet sent.
 // Returns the new position, or -1 with errno set, the buffer then kept.
-static off_t ufsLseek(Desc *dP, off_t offset, int whence)
+static off_t
+ufsLseek(Desc *dP, off_t offset, int whence)
 {
-    off_t pos;
-    int left;
+off_t pos;
+int left;
 
     // A seek that moves drops the first and sends the second; ftell's,
     // SEEK_CUR by 0, keeps both, but under O_APPEND sends the chars
@@ -2998,7 +3135,8 @@ static off_t ufsLseek(Desc *dP, off_t offset, int whence)
 // Close dP's host file.
 // Returns 0, or -1 with errno EBADF when the IOT has no such file, as
 // after the emulator stopped.
-static int ufsClose(Desc *dP)
+static int
+ufsClose(Desc *dP)
 {
     if( __c1_iot(UFS_CLOSE, dP->unit) < 0 )
     {
@@ -3009,7 +3147,8 @@ static int ufsClose(Desc *dP)
 }
 
 // Nonzero when fd is a host file, for tmpfile, which deletes one at once.
-int __c1_fdhost(int fd)
+int
+__c1_fdhost(int fd)
 {
     return ( (fd >= 3) && (fd < FOPEN_MAX) && (gDesc[fd].drv == DRV_UFS) );
 }
@@ -3066,10 +3205,11 @@ static int gWStart;         // the window's first char, in the buffer
 // Give the windows back, each one's descriptor's position from __c1_rp
 // or __c1_wp, and what the write window put in its buffer marked written;
 // the windows are then closed.
-static void winBack(void)
+static void
+winBack(void)
 {
-    Desc *dP;
-    int at;
+Desc *dP;
+int at;
 
     if( __c1_rfd )
     {
@@ -3131,13 +3271,14 @@ static void winBack(void)
 // Open the window on fd's buffer from its position, when fd is a host
 // file, or a volume's file whose block is in its buffer, and chars
 // follow; else leave it closed.
-static void winOpen(int fd)
+static void
+winOpen(int fd)
 {
-    Desc *dP;
-    char *baseP;
+Desc *dP;
+char *baseP;
 #ifdef __C1_DEV_FS
-    int words;
-    int end;
+int words;
+int end;
 #endif
 
     dP = &gDesc[fd];
@@ -3186,9 +3327,10 @@ static void winOpen(int fd)
 // read, which fills the buffer, then the window opened on the chars after
 // it.
 // Returns the char, or EOF at the end of the input or on an error.
-int __c1_fdgetc(int fd)
+int
+__c1_fdgetc(int fd)
 {
-    char c;
+char c;
 
     if( read(fd, &c, 1) != 1 )
     {
@@ -3201,15 +3343,16 @@ int __c1_fdgetc(int fd)
 // The end of the line from pP, within pP to endP, just past the first
 // '\n', or the first '\r' too when cr is set (a volume's text file, whose
 // '\r' is read as '\n'); endP when there is none.
-static char *lineEnd(char *pP, char *endP, int cr)
+static char *
+lineEnd(char *pP, char *endP, int cr)
 {
-    unsigned *wP;
-    unsigned *wEndP;
-    unsigned w;
-    unsigned half;
-    unsigned hiEnd;
-    unsigned loEnd;
-    int c;
+unsigned *wP;
+unsigned *wEndP;
+unsigned w;
+unsigned half;
+unsigned hiEnd;
+unsigned loEnd;
+int c;
 
     loEnd = ( cr?015u:012u );
     hiEnd = (loEnd << 9);
@@ -3249,11 +3392,12 @@ static char *lineEnd(char *pP, char *endP, int cr)
 // through the first '\n', found and moved a word at a time; a volume text
 // file's '\r' that ends the line is given as '\n'.
 // Returns the count, 0 when fd has no window open.
-int __c1_fdgets(int fd, char *sP, int n)
+int
+__c1_fdgets(int fd, char *sP, int n)
 {
-    char *pP;
-    char *endP;
-    int k;
+char *pP;
+char *endP;
+int k;
 
     if( fd != __c1_rfd )
     {
@@ -3281,10 +3425,11 @@ int __c1_fdgets(int fd, char *sP, int n)
 // volume's file whose block is in its buffer, or a host file under
 // ufs(buffered) whose buffer holds no chars read ahead; else leave it
 // closed.
-static void winWOpen(int fd)
+static void
+winWOpen(int fd)
 {
-    Desc *dP;
-    char *baseP;
+Desc *dP;
+char *baseP;
 
     // Called just after a write to fd succeeded, so fd may be written.
     dP = &gDesc[fd];
@@ -3324,9 +3469,10 @@ static void winWOpen(int fd)
 // by write, which sends or loads the buffer as it needs, then the window
 // opened on the room after it.
 // Returns the char, or EOF on an error.
-int __c1_fdputc(int fd, int c)
+int
+__c1_fdputc(int fd, int c)
 {
-    char ch;
+char ch;
 
     ch = c;
     if( write(fd, &ch, 1) != 1 )
@@ -3339,10 +3485,11 @@ int __c1_fdputc(int fd, int c)
 
 // The n chars at sP, n above 0, into the write window, which has room for
 // them; a volume text file's '\n' as '\r'.
-static void winPut(const char *sP, int n)
+static void
+winPut(const char *sP, int n)
 {
-    int i;
-    int c;
+int i;
+int c;
 
     if( __c1_wtext )
     {
@@ -3371,9 +3518,10 @@ static void winPut(const char *sP, int n)
 // which may wait.
 // Returns the char, G_EOF at the end of the input, G_WAIT when nothing has
 // come and the read may not wait, G_ERR on an error (errno set).
-static int getOne(Desc *dP, int first)
+static int
+getOne(Desc *dP, int first)
 {
-    int c;
+int c;
 
     // Later chars of a read are taken from the typewriter and DCS2 only
     // when they have come, so a read returns what is waiting.
@@ -3424,7 +3572,7 @@ static int getOne(Desc *dP, int first)
             }
             if( dP->flags & DF_CR )
             {
-                dP->flags = (dP->flags & ~DF_CR);
+                dP->flags = (dP->flags & ~(unsigned)DF_CR);
                 if( (c == '\n') || (c == 0) )
                 {
                     continue;
@@ -3445,7 +3593,8 @@ static int getOne(Desc *dP, int first)
 
 // Write c to the descriptor.
 // Returns 0, or -1 with errno set.
-static int putOne(Desc *dP, int c)
+static int
+putOne(Desc *dP, int c)
 {
     switch( dP->drv )
     {
@@ -3479,7 +3628,8 @@ static int putOne(Desc *dP, int c)
 // The text after a device's name at the front of nameP, "" for the name
 // alone, ":..." for the name and more.
 // Returns NULL when nameP does not start with devP.
-static const char *devName(const char *nameP, const char *devP)
+static const char *
+devName(const char *nameP, const char *devP)
 {
     while( *devP )
     {
@@ -3500,14 +3650,15 @@ static const char *devName(const char *nameP, const char *devP)
 // Open the device nameP with the O_ flags, and the device's options optP
 // (fopen's text after the comma in its mode, or NULL).
 // Returns the descriptor, or -1 with errno set.
-int __c1_open(const char *nameP, int flags, const char *optP)
+int
+__c1_open(const char *nameP, int flags, const char *optP)
 {
-    Desc *dP;
-    const char *restP;
-    const char *fileP;
-    int access;
-    int fd;
-    int drv;
+Desc *dP;
+const char *restP;
+const char *fileP;
+int access;
+int fd;
+int drv;
 
     for( fd = 3; fd < FOPEN_MAX; fd++ )
     {
@@ -3665,11 +3816,12 @@ int __c1_open(const char *nameP, int flags, const char *optP)
 // is the permissions of a host file the open makes, and is not used
 // elsewhere.
 // Returns the descriptor, or -1 with errno set.
-int open(const char *nameP, int flags, ...)
+int
+open(const char *nameP, int flags, ...)
 {
 #ifdef __C1_DEV_UFS
-    va_list ap;
-    int fd;
+va_list ap;
+int fd;
 
     if( flags & O_CREAT )
     {
@@ -3690,12 +3842,13 @@ int open(const char *nameP, int flags, ...)
 // char is read; up to n from the reader, fewer only at the end of the tape.
 // Returns the count, 0 at the end of the input, or -1 with errno set
 // (EAGAIN when non-blocking and nothing has come).
-int read(int fd, void *bufP, int n)
+int
+read(int fd, void *bufP, int n)
 {
-    Desc *dP;
-    char *pP;
-    int count;
-    int c;
+Desc *dP;
+char *pP;
+int count;
+int c;
 
     dP = descOf(fd);
     if( !dP )
@@ -3777,9 +3930,10 @@ int read(int fd, void *bufP, int n)
 // The open descriptor fd when it may be written, the read window given
 // back; NULL with errno set when it is not one, or was opened for reading
 // only (EBADF).
-static Desc *writable(int fd)
+static Desc *
+writable(int fd)
 {
-    Desc *dP;
+Desc *dP;
 
 #ifdef C1_FAST
     winBack();
@@ -3796,9 +3950,10 @@ static Desc *writable(int fd)
 // Write n chars from bufP to dP, descriptor fd, a file or a device that
 // takes a char at a time, not the raw drum or tape.
 // Returns the count written, or -1 with errno set when none was.
-static int writeChars(Desc *dP, int fd, const char *bufP, int n)
+static int
+writeChars(Desc *dP, int fd, const char *bufP, int n)
 {
-    int count;
+int count;
 
     // write and __c1_fdputs each take the raw drum and tape apart, so a
     // program that never writes them a count it does not know keeps
@@ -3850,9 +4005,10 @@ static int writeChars(Desc *dP, int fd, const char *bufP, int n)
 
 // Write n chars from bufP to fd.
 // Returns the count written, or -1 with errno set when none was.
-int write(int fd, const void *bufP, int n)
+int
+write(int fd, const void *bufP, int n)
 {
-    Desc *dP;
+Desc *dP;
 
     dP = writable(fd);
     if( !dP )
@@ -3923,11 +4079,12 @@ int __c1_fdputs(int fd, const char *sP, int n)
 
 // Close fd; the console's three stay open.
 // Returns 0, or -1 with errno EBADF.
-int close(int fd)
+int
+close(int fd)
 {
-    Desc *dP;
+Desc *dP;
 #ifdef __C1_UFS_WBUF
-    int failed;
+int failed;
 
     failed = 0;
 #endif
@@ -3996,9 +4153,10 @@ int close(int fd)
 // host's can.
 // Returns the new position in chars, or -1 with errno set (ESPIPE for a
 // device that cannot seek, or EBADF).
-off_t lseek(int fd, off_t offset, int whence)
+off_t
+lseek(int fd, off_t offset, int whence)
 {
-    Desc *dP;
+Desc *dP;
 
     dP = descOf(fd);
     if( !dP )
@@ -4032,11 +4190,12 @@ off_t lseek(int fd, off_t offset, int whence)
 
 // fcntl's F_GETFL, F_SETFL (O_NONBLOCK and O_APPEND), F_GETFD and F_SETFD.
 // Returns as each asks, or -1 with errno set.
-int fcntl(int fd, int cmd, ...)
+int
+fcntl(int fd, int cmd, ...)
 {
-    va_list ap;
-    Desc *dP;
-    int arg;
+va_list ap;
+Desc *dP;
+int arg;
 
     dP = descOf(fd);
     if( !dP )
@@ -4054,7 +4213,7 @@ int fcntl(int fd, int cmd, ...)
     case F_GETFL:
         return (dP->flags & (O_ACCMODE | O_APPEND | O_NONBLOCK));
     case F_SETFL:
-        dP->flags = ((dP->flags & ~(O_APPEND | O_NONBLOCK)) | (arg & (O_APPEND | O_NONBLOCK)));
+        dP->flags = ((dP->flags & ~(unsigned)(O_APPEND | O_NONBLOCK)) | (arg & (O_APPEND | O_NONBLOCK)));
         return 0;
     }
     errno = EINVAL;
@@ -4063,11 +4222,12 @@ int fcntl(int fd, int cmd, ...)
 
 // A device's settings (<pdp1/devctl.h>).
 // Returns 0 or the value asked for, or -1 with errno set.
-int devctl(int fd, int request, ...)
+int
+devctl(int fd, int request, ...)
 {
-    va_list ap;
-    Desc *dP;
-    int arg;
+va_list ap;
+Desc *dP;
+int arg;
 
     dP = descOf(fd);
     if( !dP )
@@ -4118,10 +4278,11 @@ int devctl(int fd, int request, ...)
 // host, for fflush; every file's when fd is -1.
 // A volume file's length reaches the volume only at the close.
 // Returns 0, or -1 with errno set.
-int __c1_fdflush(int fd)
+int
+__c1_fdflush(int fd)
 {
-    int failed;
-    int k;
+int failed;
+int k;
 
     winBack();
     failed = 0;
@@ -4149,7 +4310,8 @@ int __c1_fdflush(int fd)
 #endif
 
 // The end-of-file and error flags of fd, DF_EOF and DF_ERR, for <stdio.h>.
-int __c1_fdflags(int fd)
+int
+__c1_fdflags(int fd)
 {
     if( (fd < 0) || (fd >= FOPEN_MAX) )
     {
@@ -4159,20 +4321,22 @@ int __c1_fdflags(int fd)
 }
 
 // Clear fd's end-of-file and error flags.
-void __c1_fdclear(int fd)
+void
+__c1_fdclear(int fd)
 {
     if( (fd >= 0) && (fd < FOPEN_MAX) )
     {
-        gDesc[fd].flags = (gDesc[fd].flags & ~(DF_EOF | DF_ERR));
+        gDesc[fd].flags = (gDesc[fd].flags & ~(unsigned)(DF_EOF | DF_ERR));
     }
 }
 
 // Close every descriptor the program opened, at each of its ends, main's
 // return, exit and __fault.
 // Once only, so a fault in a driver while closing does not close again.
-void __c1_closeall(void)
+void
+__c1_closeall(void)
 {
-    int fd;
+int fd;
 
     if( gEnding )
     {
@@ -4189,11 +4353,12 @@ void __c1_closeall(void)
 }
 
 // Clear fd's end-of-file flag alone, for ungetc.
-void __c1_fdnoeof(int fd)
+void
+__c1_fdnoeof(int fd)
 {
     if( (fd >= 0) && (fd < FOPEN_MAX) )
     {
-        gDesc[fd].flags = (gDesc[fd].flags & ~DF_EOF);
+        gDesc[fd].flags = (gDesc[fd].flags & ~(unsigned)DF_EOF);
     }
 }
 
@@ -4223,16 +4388,17 @@ static int gTmpNext;            // the counter tmpnam tries next
 // Returns 0, or -1 with errno set (ENOENT when it does not exist, EACCES
 // when it is read-only, EINVAL when nameP is not a file of a volume or
 // the host's, ENODEV when it names a device the program does not have).
-int remove(const char *nameP)
+int
+remove(const char *nameP)
 {
 #ifdef __C1_DEV_FS
-    Desc *dP;
-    int status;
-    int fd;
-    int e;
+Desc *dP;
+int status;
+int fd;
+int e;
 #endif
 #ifdef __C1_DEV_UFS
-    const char *pathP;
+const char *pathP;
 
     pathP = ufsPath(nameP);
     if( pathP )
@@ -4276,14 +4442,15 @@ int remove(const char *nameP)
 // Returns 0, or -1 with errno set (ENOENT for no file oldP, EEXIST for a
 // file newP already there, EINVAL for another volume, a bad name or a
 // host file's name, ENODEV for a device the program does not have).
-int rename(const char *oldP, const char *newP)
+int
+rename(const char *oldP, const char *newP)
 {
 #ifdef __C1_DEV_FS
-    const char *oldNameP;
-    const char *newNameP;
-    Desc *dP;
-    int status;
-    int fd;
+const char *oldNameP;
+const char *newNameP;
+Desc *dP;
+int status;
+int fd;
 #endif
 
 #ifdef __C1_DEV_UFS
@@ -4336,7 +4503,8 @@ int rename(const char *oldP, const char *newP)
 #ifdef __C1_DEV_FS
 // n, 0 to 999, in decimal at pP.
 // Returns the place after its digits.
-static char *putNumber(char *pP, int n)
+static char *
+putNumber(char *pP, int n)
 {
     if( n >= 100 )
     {
@@ -4357,7 +4525,8 @@ static char *putNumber(char *pP, int n)
 // the program gives one (c1 checks it fits L_tmpnam), else the mounted
 // volume of the lowest handle, else, with the host's files, "ufs:".
 // Returns the path's length, or -1 when there is none.
-static int tmpDir(char *pathP)
+static int
+tmpDir(char *pathP)
 {
 #ifdef __C1_TMPDIR
     strcpy(pathP, __C1_TMPDIR);
@@ -4411,17 +4580,18 @@ static int tmpDir(char *pathP)
 // of the library's when sP is NULL; errno is left as it was.
 // Returns the name, or NULL when there is no place for temporaries, it
 // cannot be read, or all TMP_MAX names are taken.
-char *tmpnam(char *sP)
+char *
+tmpnam(char *sP)
 {
-    char *pP;
-    int saved;
-    int tries;
-    int len;
-    int fd;
-    int n;
-    int i;
+char *pP;
+int saved;
+int tries;
+int len;
+int fd;
+int n;
+int i;
 #ifdef __C1_DEV_UFS
-    int sep;
+int sep;
 #endif
 
     if( !sP )
@@ -4494,7 +4664,8 @@ char *tmpnam(char *sP)
 
 #ifdef __C1_DEV_FS
 // Mark fd, a file tmpfile has just made, to be deleted at its close.
-void __c1_fdtemp(int fd)
+void
+__c1_fdtemp(int fd)
 {
     gDesc[fd].flags = (gDesc[fd].flags | DF_TEMP);
 }
@@ -4502,7 +4673,8 @@ void __c1_fdtemp(int fd)
 #else
 // With no file system there is no file to delete.
 // Returns -1 with errno ENODEV.
-int remove(const char *nameP)
+int
+remove(const char *nameP)
 {
     errno = ENODEV;
     return -1;
@@ -4510,7 +4682,8 @@ int remove(const char *nameP)
 
 // With no file system there is no file to rename.
 // Returns -1 with errno ENODEV.
-int rename(const char *oldP, const char *newP)
+int
+rename(const char *oldP, const char *newP)
 {
     errno = ENODEV;
     return -1;
@@ -4518,7 +4691,8 @@ int rename(const char *oldP, const char *newP)
 
 // With no file system there is no volume for temporaries.
 // Returns NULL.
-char *tmpnam(char *sP)
+char *
+tmpnam(char *sP)
 {
     return NULL;
 }

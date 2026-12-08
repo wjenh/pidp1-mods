@@ -145,6 +145,12 @@ typedef struct WriteSummary
     int nameCount;
     int nameCap;
     int ready;                  // made: its callers' passes may use it
+    const char **hashPP;        // namesPP again, open addressed by hash,
+                                // so a name is found without a walk
+    int hashCap;                // a power of two, or 0 with no names
+    int *framesP;               // each n of a name "F<n>*" in namesPP
+    int frameCount;
+    int frameCap;
 } WriteSummary;
 
 // A function of the program, one defined in C or one the run-time library
@@ -176,6 +182,8 @@ struct FuncInfo
     // Set by negzero.c:
     int resultMayNegZero;       // its result may be -0
     unsigned char *paramMayNegZeroP;    // [k]: parameter k may be -0
+    int resultOnesMay;          // an unsigned result's word may be all ones
+    unsigned char *paramOnesMayP;       // [k]: so may unsigned parameter k's
     // Set by layout.c, the symbols given frame words, so a second
     // generation can name them again.
     Symbol **namedPP;
@@ -349,6 +357,9 @@ struct DataInfo
     int mayNegZero;             // negzero.c: it may hold -0
     int nzOwn;                  // negzero.c: no pointer may reach it, so
                                 // mayNegZero alone judges it (NZ_ kinds)
+    int nzEscapes;              // negzero.c: a pointer or __asm may reach it
+    int onesMay;                // negzero.c: an unsigned's word may be all
+                                // ones
     const char **wordsPP;       // layout.c: its initialized words as am1
     int wordCount;              // text, made once for the data and its copy
     int pin;                    // banks.c: #pragma bank's bank, or -1
@@ -481,14 +492,22 @@ enum
     RT_FIOCODE = 02000,         // a FIODEC code typed as it is (console.am1)
     RT_HEAPFAULT = 04000,       // not a driver's: fault.am1's heap fault,
                                 // a separate entry beside abort
-    RT_SIGDIE = 010000          // not a driver's: fault.am1's raise fault,
+    RT_SIGDIE = 010000,         // not a driver's: fault.am1's raise fault,
                                 // a separate entry beside abort
+    RT_T33 = 020000,            // the Type 33's functions (display.am1)
+    RT_T33TAB = 040000          // t33_putc, t33_puts and their glyph
+                                // table (display.am1), with RT_T33
 };
 
 extern Program gProgram;
 
+// main.c
+int pkgPragma(SrcLoc loc, const char *textP);
+
 // callgraph.c
 void progAddUnit(Node *unitP, int fileIndex, int isLibrary);
+void progAddPackageUnit(Node *unitP, int fileIndex, const char *packageP);
+const char *progPackageOf(int fileIndex);
 void progLink(void);
 void progEachOwnUnit(void (*visitP)(Node *itemsP));
 FuncInfo *progFuncByLabel(const char *labelP);
@@ -536,6 +555,8 @@ void progSummariesReset(void);
 void progSummaryOwn(FuncInfo *fnP);
 void progSummaryJoin(FuncInfo **membersPP, int count);
 const WriteSummary *progSummaryOf(const char *labelP);
+FuncInfo *progFuncInC(const char *labelP);
+unsigned progTextHash(const char *textP);
 int progSummaryWrites(const WriteSummary *sP, const char *baseP, int runtime);
 void progSummaryDumpWrite(FILE *outP);
 // The constant parameters and results, found with the summaries.
@@ -567,7 +588,18 @@ void devFsDefines(FILE *outP);
 // -fno-negzero-own clears gNzOwn.
 // gNzStaticClean and gNzArrayClean are controls that take every static
 // scalar, or every static array, of the program's files as never -0.
+// Above -O0, a conversion to int is judged by whether its value may be all
+// ones, an unsigned's by a flag of its own; -fno-negzero-conv clears
+// gNzConv.
+// Above -O0, a struct member's read is judged by flags of its own, set by
+// every store to that member of that struct type, unless its word escapes;
+// -fno-negzero-member clears gNzMember.
+// Above -O0, a | or ^ of two words whose sign bits are known clear is never
+// -0; -fno-negzero-sign clears gNzSign.
 extern int gNzOwn;
+extern int gNzConv;
+extern int gNzMember;
+extern int gNzSign;
 extern int gNzStaticClean;
 extern int gNzArrayClean;
 void nzAnalyze(void);
@@ -856,6 +888,7 @@ extern int gInline;         // -fno-inline clears it
 extern long gInlineLimit;   // -inline-limit: the words no caller grows past
 void inlineReset(void);
 void inlineAllow(int on);
+int inlineAllowed(void);
 int inlineMade(void);
 int inlineChoose(FuncInfo *fnP);
 int inlineAt(Node *callP, FuncInfo *calleeP);

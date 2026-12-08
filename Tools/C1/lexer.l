@@ -4,8 +4,8 @@
  * What is left of the preprocessor is its line markers ("# 12 "file.c" 2"),
  * which set the location every token carries, and #pragma lines.
  * bank(n) is recorded for banks.c, the overlay pragmas for overlays.c,
- * device for devices.c and interrupt for callgraph.c; C99's STDC ones are
- * accepted and any other is ignored with a warning.
+ * device for devices.c, interrupt for callgraph.c and library for main.c;
+ * C99's STDC ones are accepted and any other is ignored with a warning.
  * An identifier visible as a typedef name is returned as TYPE_NAME; the
  * grammar enters a typedef before it reads the token after the declarator,
  * so the answer is always current.
@@ -149,7 +149,8 @@ IS      [uUlL]*
 %%
 
 // Start reading a new file's preprocessed text.
-void lexStart(FILE *inP, const char *fileP)
+void
+lexStart(FILE *inP, const char *fileP)
 {
     gLexFileP = fileP;
     gLexLine = 1;
@@ -158,11 +159,12 @@ void lexStart(FILE *inP, const char *fileP)
 
 // Take the line number and file name from a cpp line marker; the marker
 // names the line that follows it.
-static void lexLineMarker(const char *textP)
+static void
+lexLineMarker(const char *textP)
 {
-    const char *pP;
-    const char *startP;
-    int line;
+const char *pP;
+const char *startP;
+int line;
 
     pP = strchr(textP, '#') + 1;
     line = (int)strtol(pP, (char **)&pP, 10);
@@ -177,7 +179,8 @@ static void lexLineMarker(const char *textP)
 }
 
 // Skip blanks.
-static const char *skipBlanks(const char *pP)
+static const char *
+skipBlanks(const char *pP)
 {
     while( (*pP == ' ') || (*pP == '\t') )
     {
@@ -188,9 +191,10 @@ static const char *skipBlanks(const char *pP)
 
 // pP past the word at it and the blanks after, when the word is wordP
 // whole; else NULL.
-static const char *skipWord(const char *pP, const char *wordP)
+static const char *
+skipWord(const char *pP, const char *wordP)
 {
-    size_t len;
+size_t len;
 
     len = strlen(wordP);
     if( (strncmp(pP, wordP, len) != 0) || (isalnum((unsigned char)pP[len]) || (pP[len] == '_')) )
@@ -202,9 +206,10 @@ static const char *skipWord(const char *pP, const char *wordP)
 
 // Nonzero for one of C99's standard pragmas (6.10.6), STDC FENV_ACCESS,
 // FP_CONTRACT or CX_LIMITED_RANGE, then ON, OFF or DEFAULT.
-static int stdcPragma(const char *pP)
+static int
+stdcPragma(const char *pP)
 {
-    const char *qP;
+const char *qP;
 
     pP = skipWord(pP, "STDC");
     if( !pP )
@@ -242,15 +247,17 @@ static int stdcPragma(const char *pP)
 // Pass a #pragma line to its owner, or warn that it is ignored.
 // bank(n) and bank(auto) are handled here; window, overlay, endoverlay and
 // drumreserve go to overlays.c, device and tmpdir to devices.c, interrupt
-// and stack to callgraph.c, and C99's STDC pragmas are accepted.
-static void lexPragma(const char *textP)
+// and stack to callgraph.c, library to main.c, and C99's STDC pragmas are
+// accepted.
+static void
+lexPragma(const char *textP)
 {
-    const char *pP;
-    long bank;
+const char *pP;
+long bank;
 
     pP = skipBlanks(strstr(textP, "pragma") + 6);
     if( ovlPragma(yylloc, pP) || devPragma(yylloc, pP) || devTmpdirPragma(yylloc, pP) || progPragma(yylloc, pP)
-        || stdcPragma(pP) )
+        || pkgPragma(yylloc, pP) || stdcPragma(pP) )
     {
         return;
     }
@@ -301,7 +308,8 @@ static void lexPragma(const char *textP)
 }
 
 // An identifier, or a typedef name.
-static int lexIdentifier(const char *textP)
+static int
+lexIdentifier(const char *textP)
 {
     yylval.nameP = symIntern(textP, (int)strlen(textP));
     if( symIsTypedefName(yylval.nameP) )
@@ -312,17 +320,18 @@ static int lexIdentifier(const char *textP)
 }
 
 // An integer constant, typed by C89's rules over the target's limits.
-static int lexInteger(const char *textP)
+static int
+lexInteger(const char *textP)
 {
-    const char *pP;
-    int base;
-    int digit;
-    unsigned long long value;
-    int tooLarge;
-    int sawUnsigned;
-    int sawLong;
-    Type *typeP;
-    TaBits bits;
+const char *pP;
+int base;
+int digit;
+unsigned long long value;
+int tooLarge;
+int sawUnsigned;
+int sawLong;
+Type *typeP;
+TaBits bits;
 
     pP = textP;
     base = 10;
@@ -420,11 +429,12 @@ static int lexInteger(const char *textP)
 // One character of a literal at *pPP, an escape sequence included; *pPP
 // is left after it.
 // The value is up to 9 bits, a char's width.
-static unsigned lexOneChar(const char **pPP)
+static unsigned
+lexOneChar(const char **pPP)
 {
-    const char *pP;
-    unsigned value;
-    int count;
+const char *pP;
+unsigned value;
+int count;
 
     pP = *pPP;
     if( *pP != '\\' )
@@ -524,11 +534,12 @@ static unsigned lexOneChar(const char **pPP)
 // A character constant, an int.
 // Two characters pack as two 9-bit halves, the first high, as am1 packs a
 // word.
-static int lexCharConst(const char *textP)
+static int
+lexCharConst(const char *textP)
 {
-    const char *pP;
-    unsigned chars[3];
-    int count;
+const char *pP;
+unsigned chars[3];
+int count;
 
     pP = (textP + 1);
     count = 0;
@@ -562,11 +573,12 @@ static int lexCharConst(const char *textP)
 }
 
 // A string literal, its escapes decoded.
-static int lexString(const char *textP)
+static int
+lexString(const char *textP)
 {
-    const char *pP;
-    StrLit *strP;
-    int len;
+const char *pP;
+StrLit *strP;
+int len;
 
     strP = treeAlloc(sizeof(StrLit));
     strP->charsP = treeAlloc((strlen(textP) + 1) * sizeof(unsigned short));
@@ -583,9 +595,10 @@ static int lexString(const char *textP)
 }
 
 // The concatenation of two adjacent string literals.
-StrLit *lexConcat(StrLit *aP, StrLit *bP)
+StrLit *
+lexConcat(StrLit *aP, StrLit *bP)
 {
-    StrLit *strP;
+StrLit *strP;
 
     strP = treeAlloc(sizeof(StrLit));
     strP->charsP = treeAlloc((size_t)(aP->len + bP->len + 1) * sizeof(unsigned short));

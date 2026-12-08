@@ -4,7 +4,9 @@
 // It then closes every descriptor the program may have open (the library's
 // __c1_closeall, under C1_CLOSEALL) and a DCS2 line it opened (dcs.am1's
 // __dcsend, under C1_DCS), stops the Type 340 (display.am1's __t340end,
-// under C1_T340END), and halts; Continue halts again.
+// under C1_T340END), and halts with AC the code N and IO errno (C1_ERRNO,
+// crt0.am1's), or 0 in a program without it.
+// Continue halts again, the same.
 // The message goes through putchar when the console is linked
 // (C1_CONSOLE), straight to the punch otherwise.
 // Bank 0, extend mode on.
@@ -23,6 +25,8 @@
 //   8  under C1_SIGDIE, raise's default action for any signal but
 //      SIGABRT's 6, at the program's call of raise.
 //   9  a longjmp at break level, at its call (setjmp.am1).
+//
+// 06-Dec-2026 claude - comments cleaned for the release.
 
 #ifdef C1_HEAPFAULT
 // void __c1_heapfault(unsigned at) -- fault 7.
@@ -154,13 +158,21 @@ __fltdig,
 #ifdef C1_T340END
     jsp __t340end               // stop the Type 340, as at main's end
 #endif
+    // The registers as at main's end, the code in the status's place, so
+    // every end leaves AC and IO meaning the same.
+    lac __fltcode
+#ifdef C1_ERRNO
+    lio i [C1_ERRNO]
+#else
+    cli
+#endif
 __fltstop,
     hlt
     jmp __fltstop
 
 // __fltstr -- print the string of one character a word, zero-ended, at the
 // bank-0 address in __fltsp.
-// AC and IO are clobbered.
+// AC and IO are not preserved.
 // Called via jsp.
 __fltstr,
     dac __fltsr
@@ -174,7 +186,7 @@ __fltsl,
     jmp __fltsl
 
 // __fltch -- print the character in __fltc.
-// AC and IO are clobbered.
+// AC and IO are not preserved.
 // Called via jsp.
 __fltch,
     dac __fltcr

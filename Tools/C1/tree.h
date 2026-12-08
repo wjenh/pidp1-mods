@@ -172,6 +172,14 @@ char *treeStrdup(const char *sP);
 Node *treeNew(NodeKind kind, SrcLoc loc);
 Node *treeConst(SrcLoc loc, Type *typeP, TaBits bits);
 Node *treeAppend(Node *listP, Node *itemP);
+// The last list treeAppendTail appended to, and its last node.
+typedef struct TreeTail
+{
+    Node *headP;
+    Node *tailP;
+} TreeTail;
+
+Node *treeAppendTail(Node *listP, Node *itemP, TreeTail *kP);
 void treeDumpUnit(FILE *outP, Node *unitP);
 const char *treeNodeName(NodeKind kind);
 

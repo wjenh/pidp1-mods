@@ -15,9 +15,10 @@
 
 // size bytes of zeroed memory.
 // Out of memory is fatal.
-void *treeAlloc(size_t size)
+void *
+treeAlloc(size_t size)
 {
-    void *P;
+void *P;
 
     P = calloc(1, size);
     if( !P )
@@ -28,10 +29,11 @@ void *treeAlloc(size_t size)
 }
 
 // A copy of the string, from treeAlloc.
-char *treeStrdup(const char *sP)
+char *
+treeStrdup(const char *sP)
 {
-    char *copyP;
-    size_t len;
+char *copyP;
+size_t len;
 
     len = strlen(sP);
     copyP = treeAlloc(len + 1);
@@ -40,9 +42,10 @@ char *treeStrdup(const char *sP)
 }
 
 // A new node of the kind at loc, every other field zero.
-Node *treeNew(NodeKind kind, SrcLoc loc)
+Node *
+treeNew(NodeKind kind, SrcLoc loc)
 {
-    Node *nP;
+Node *nP;
 
     nP = treeAlloc(sizeof(Node));
     nP->kind = kind;
@@ -51,9 +54,10 @@ Node *treeNew(NodeKind kind, SrcLoc loc)
 }
 
 // An integer constant of the type, holding the pattern bits.
-Node *treeConst(SrcLoc loc, Type *typeP, TaBits bits)
+Node *
+treeConst(SrcLoc loc, Type *typeP, TaBits bits)
 {
-    Node *nP;
+Node *nP;
 
     nP = treeNew(N_CONST, loc);
     nP->typeP = typeP;
@@ -64,11 +68,12 @@ Node *treeConst(SrcLoc loc, Type *typeP, TaBits bits)
 // Split one line of an __asm text, [lineP, lineP + len), into its label
 // and its code (tree.h's AsmLine).
 // A label is a name, then blanks, then a comma, as am1 writes one.
-void treeAsmLine(const char *lineP, size_t len, AsmLine *outP)
+void
+treeAsmLine(const char *lineP, size_t len, AsmLine *outP)
 {
-    const char *endP;
-    const char *pP;
-    const char *nameEndP;
+const char *endP;
+const char *pP;
+const char *nameEndP;
 
     endP = lineP + len;
     for( pP = lineP; (pP + 1) < endP; pP++ )
@@ -112,9 +117,10 @@ void treeAsmLine(const char *lineP, size_t len, AsmLine *outP)
 }
 
 // The list listP with itemP added at its end; either may be NULL.
-Node *treeAppend(Node *listP, Node *itemP)
+Node *
+treeAppend(Node *listP, Node *itemP)
 {
-    Node *nP;
+Node *nP;
 
     if( !listP )
     {
@@ -127,12 +133,52 @@ Node *treeAppend(Node *listP, Node *itemP)
     return listP;
 }
 
+// treeAppend for the parser's file and block item lists, which grow only at
+// their end; *kP holds the last list appended to and its last node, so the
+// next item of that list is linked there without a walk to its end.
+Node *
+treeAppendTail(Node *listP, Node *itemP, TreeTail *kP)
+{
+Node *nP;
+
+    if( !listP )
+    {
+        listP = itemP;
+        nP = itemP;
+    }
+    else
+    {
+        if( (listP == kP->headP) && kP->tailP && !kP->tailP->nextP )
+        {
+            nP = kP->tailP;
+        }
+        else
+        {
+            for( nP = listP; nP->nextP; nP = nP->nextP )
+            {
+            }
+        }
+        nP->nextP = itemP;
+    }
+    kP->headP = listP;
+    kP->tailP = nP;
+    if( nP )
+    {
+        while( kP->tailP->nextP )
+        {
+            kP->tailP = kP->tailP->nextP;
+        }
+    }
+    return listP;
+}
+
 // Write a constant as its octal pattern and its value, "0777776 (-1)".
 // A floating one is its double's three words and its value, "0000001
 // 0200000 0000000 (1)", for a float too, which is folded as a double.
-static void treeDumpConstText(FILE *outP, Type *typeP, TaBits bits)
+static void
+treeDumpConstText(FILE *outP, Type *typeP, TaBits bits)
 {
-    TaKind kind;
+TaKind kind;
 
     kind = typeTaKind(typeP);
     if( (kind == TA_F35) || (kind == TA_F27) )
@@ -159,17 +205,18 @@ static void treeDumpConstText(FILE *outP, Type *typeP, TaBits bits)
 }
 
 // The dump's name for an expression node kind.
-static const char *treeKindName(NodeKind kind)
+static const char *
+treeKindName(NodeKind kind)
 {
-    static const char *namesP[] =
-    {
-        "const", "string", "fiodec", "ident", "neg", "compl", "not", "addr",
-        "deref", "preinc", "predec", "postinc", "postdec", "mul", "div", "mod",
-        "add", "sub", "shl", "shr", "lt", "gt", "le", "ge", "eq", "ne", "and",
-        "xor", "or", "land", "lor", "assign", "opassign", "cond", "comma",
-        "call", "dpy", "dpyi", "sbs", "rotl", "rotr", "member", "complit",
-        "cast", "conv"
-    };
+static const char *namesP[] =
+{
+    "const", "string", "fiodec", "ident", "neg", "compl", "not", "addr",
+    "deref", "preinc", "predec", "postinc", "postdec", "mul", "div", "mod",
+    "add", "sub", "shl", "shr", "lt", "gt", "le", "ge", "eq", "ne", "and",
+    "xor", "or", "land", "lor", "assign", "opassign", "cond", "comma",
+    "call", "dpy", "dpyi", "sbs", "rotl", "rotr", "member", "complit",
+    "cast", "conv"
+};
 
     if( (int)kind <= (int)N_CONV )
     {
@@ -181,15 +228,16 @@ static const char *treeKindName(NodeKind kind)
 // The name of any node kind, statements too, for -dump-ir's tags.
 // The two kinds after the last are gen.c's operand and object-initializing
 // nodes (gen.h).
-const char *treeNodeName(NodeKind kind)
+const char *
+treeNodeName(NodeKind kind)
 {
-    static const char *namesP[] =
-    {
-        "exprstmt", "compound", "if", "while", "do", "for", "switch", "case",
-        "default", "label", "goto", "break", "continue", "return", "nullstmt",
-        "asm", "decl", "tagdef", "funcdef", "desiginit", "desigmember",
-        "desigindex", "initlist", "operand", "init"
-    };
+static const char *namesP[] =
+{
+    "exprstmt", "compound", "if", "while", "do", "for", "switch", "case",
+    "default", "label", "goto", "break", "continue", "return", "nullstmt",
+    "asm", "decl", "tagdef", "funcdef", "desiginit", "desigmember",
+    "desigindex", "initlist", "operand", "init"
+};
 
     if( (int)kind <= (int)N_CONV )
     {
@@ -203,22 +251,24 @@ const char *treeNodeName(NodeKind kind)
 }
 
 // The dump's name for a conversion kind.
-static const char *treeConvName(int op)
+static const char *
+treeConvName(int op)
 {
-    static const char *namesP[] =
-    {
-        "none", "int", "ptr", "byte2word", "word2byte", "int2ptr", "ptr2int",
-        "decay", "func2ptr", "void", "int2float", "float2int", "float2float"
-    };
+static const char *namesP[] =
+{
+    "none", "int", "ptr", "byte2word", "word2byte", "int2ptr", "ptr2int",
+    "decay", "func2ptr", "void", "int2float", "float2int", "float2float"
+};
 
     return namesP[op];
 }
 
 // Write string characters, escaping all but printable ASCII.
-static void treeDumpChars(FILE *outP, StrLit *strP)
+static void
+treeDumpChars(FILE *outP, StrLit *strP)
 {
-    int i;
-    unsigned c;
+int i;
+unsigned c;
 
     fputc('"', outP);
     for( i = 0; i < strP->len; i++ )
@@ -241,9 +291,10 @@ static void treeDumpChars(FILE *outP, StrLit *strP)
 }
 
 // Write an expression as an S-expression: (kind 'type' operands...).
-static void treeDumpExpr(FILE *outP, Node *nP)
+static void
+treeDumpExpr(FILE *outP, Node *nP)
 {
-    Node *argP;
+Node *argP;
 
     if( !nP )
     {
@@ -373,9 +424,10 @@ static void treeDumpExpr(FILE *outP, Node *nP)
 }
 
 // Write depth levels of indentation.
-static void treeIndent(FILE *outP, int depth)
+static void
+treeIndent(FILE *outP, int depth)
 {
-    int i;
+int i;
 
     for( i = 0; i < depth; i++ )
     {
@@ -384,7 +436,8 @@ static void treeIndent(FILE *outP, int depth)
 }
 
 // The dump's name for a storage class, with a leading space, or "".
-static const char *treeStorageText(int storage)
+static const char *
+treeStorageText(int storage)
 {
     switch( storage )
     {
@@ -403,9 +456,10 @@ static const char *treeStorageText(int storage)
 
 // Write one declaration of an object, function, typedef or enumeration
 // constant, with its size and its initializer.
-static void treeDumpDecl(FILE *outP, Node *nP, int depth)
+static void
+treeDumpDecl(FILE *outP, Node *nP, int depth)
 {
-    Symbol *symP;
+Symbol *symP;
 
     symP = nP->symP;
     treeIndent(outP, depth);
@@ -444,9 +498,10 @@ static void treeDumpDecl(FILE *outP, Node *nP, int depth)
 }
 
 // Write a struct or union's layout, or an enum's name.
-static void treeDumpTag(FILE *outP, Tag *tagP, int depth)
+static void
+treeDumpTag(FILE *outP, Tag *tagP, int depth)
 {
-    Member *mP;
+Member *mP;
 
     treeIndent(outP, depth);
     if( tagP->kind == TY_ENUM )
@@ -471,7 +526,8 @@ static void treeDumpTag(FILE *outP, Tag *tagP, int depth)
 static void treeDumpStmt(FILE *outP, Node *nP, int depth);
 
 // Write a line naming a statement, with an optional expression after it.
-static void treeDumpLine(FILE *outP, int depth, const char *wordP, Node *exprP)
+static void
+treeDumpLine(FILE *outP, int depth, const char *wordP, Node *exprP)
 {
     treeIndent(outP, depth);
     fputs(wordP, outP);
@@ -484,9 +540,10 @@ static void treeDumpLine(FILE *outP, int depth, const char *wordP, Node *exprP)
 }
 
 // Write a statement and everything inside it.
-static void treeDumpStmt(FILE *outP, Node *nP, int depth)
+static void
+treeDumpStmt(FILE *outP, Node *nP, int depth)
 {
-    Node *itemP;
+Node *itemP;
 
     if( !nP )
     {
@@ -596,10 +653,11 @@ static void treeDumpStmt(FILE *outP, Node *nP, int depth)
 // Write a function definition with its type, its parameters and its body.
 // The node's type is the definition's, whose parameters are the ones the
 // body sees; the symbol's may be an earlier prototype's.
-static void treeDumpFunction(FILE *outP, Node *nP)
+static void
+treeDumpFunction(FILE *outP, Node *nP)
 {
-    Symbol *symP;
-    Param *pP;
+Symbol *symP;
+Param *pP;
 
     symP = nP->symP;
     fprintf(outP, "function %s: %s%s\n", symP->nameP, typeName(nP->typeP), treeStorageText(symP->storage));
@@ -612,9 +670,10 @@ static void treeDumpFunction(FILE *outP, Node *nP)
 
 // Write the -dump-tree listing of a translation unit's external
 // declarations, in order.
-void treeDumpUnit(FILE *outP, Node *unitP)
+void
+treeDumpUnit(FILE *outP, Node *unitP)
 {
-    Node *nP;
+Node *nP;
 
     for( nP = unitP; nP; nP = nP->nextP )
     {

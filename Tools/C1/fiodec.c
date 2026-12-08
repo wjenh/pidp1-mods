@@ -42,7 +42,8 @@ static const unsigned short gFioTab[128] =
 };
 
 // The entry of character c, FIO_NONE above 0177.
-static unsigned int fioEntry(unsigned int c)
+static unsigned int
+fioEntry(unsigned int c)
 {
     if( c > 0177 )
     {
@@ -54,9 +55,10 @@ static unsigned int fioEntry(unsigned int c)
 // The index of the first character with no FIODEC code, or -1 when every
 // one has one.
 // '\0' has none.
-int fiodecBadChar(const unsigned short *charsP, int len)
+int
+fiodecBadChar(const unsigned short *charsP, int len)
 {
-    int i;
+int i;
 
     for( i = 0; i < len; i++ )
     {
@@ -70,9 +72,10 @@ int fiodecBadChar(const unsigned short *charsP, int len)
 
 // Add one code to the block being packed, written to wordsP when it is
 // not NULL and counted either way.
-static void fioPut(unsigned int *wordsP, int *countP, unsigned int code)
+static void
+fioPut(unsigned int *wordsP, int *countP, unsigned int code)
 {
-    int word;
+int word;
 
     word = (*countP / 3);
     if( wordsP )
@@ -89,14 +92,15 @@ static void fioPut(unsigned int *wordsP, int *countP, unsigned int code)
 // Pack len characters, every one with a code (fiodecBadChar), as a block,
 // into wordsP when it is not NULL.
 // Returns the count of words, the end word included.
-int fiodecPack(const unsigned short *charsP, int len, unsigned int *wordsP)
+int
+fiodecPack(const unsigned short *charsP, int len, unsigned int *wordsP)
 {
-    unsigned int entry;
-    unsigned int caseBits;
-    unsigned int current;
-    int count;
-    int words;
-    int i;
+unsigned int entry;
+unsigned int caseBits;
+unsigned int current;
+int count;
+int words;
+int i;
 
     count = 0;
     current = 0;                // unknown, so the first cased one shifts

@@ -52,7 +52,8 @@ static void resolveResidents(void);
 
 // Reading the pragmas.
 
-static const char *skipBlanks(const char *pP)
+static const char *
+skipBlanks(const char *pP)
 {
     while( (*pP == ' ') || (*pP == '\t') )
     {
@@ -62,17 +63,19 @@ static const char *skipBlanks(const char *pP)
 }
 
 // Nonzero when the line has nothing left but blanks.
-static int atEnd(const char *pP)
+static int
+atEnd(const char *pP)
 {
     pP = skipBlanks(pP);
     return ( (*pP == '\n') || (*pP == '\0') );
 }
 
 // Nonzero when textP starts with the word, not followed by a name char.
-static int isWord(const char *textP, const char *wordP)
+static int
+isWord(const char *textP, const char *wordP)
 {
-    size_t len;
-    char c;
+size_t len;
+char c;
 
     len = strlen(wordP);
     if( strncmp(textP, wordP, len) != 0 )
@@ -85,10 +88,11 @@ static int isWord(const char *textP, const char *wordP)
 
 // Read a name at *pPP into an interned string, moving past it; NULL when
 // there is none.
-static const char *readName(const char **pPP)
+static const char *
+readName(const char **pPP)
 {
-    const char *startP;
-    const char *pP;
+const char *startP;
+const char *pP;
 
     pP = skipBlanks(*pPP);
     startP = pP;
@@ -107,10 +111,11 @@ static const char *readName(const char **pPP)
 // Read a number written as C writes it (0 for octal, 0x for hex) at *pPP,
 // moving past it.
 // Returns nonzero when there is one.
-static int readNumber(const char **pPP, long *valueP)
+static int
+readNumber(const char **pPP, long *valueP)
 {
-    const char *pP;
-    char *endP;
+const char *pP;
+char *endP;
 
     pP = skipBlanks(*pPP);
     if( !((*pP >= '0') && (*pP <= '9')) )
@@ -123,9 +128,10 @@ static int readNumber(const char **pPP, long *valueP)
 }
 
 // Expect the character c at *pPP, moving past it.
-static int expect(const char **pPP, char c)
+static int
+expect(const char **pPP, char c)
 {
-    const char *pP;
+const char *pP;
 
     pP = skipBlanks(*pPP);
     if( *pP != c )
@@ -136,9 +142,10 @@ static int expect(const char **pPP, char c)
     return 1;
 }
 
-static Window *findWindow(const char *nameP)
+static Window *
+findWindow(const char *nameP)
 {
-    Window *wP;
+Window *wP;
 
     for( wP = gWindowsP; wP; wP = wP->nextP )
     {
@@ -150,9 +157,10 @@ static Window *findWindow(const char *nameP)
     return NULL;
 }
 
-static Overlay *findOverlay(const char *nameP)
+static Overlay *
+findOverlay(const char *nameP)
 {
-    Overlay *oP;
+Overlay *oP;
 
     for( oP = gOverlaysP; oP; oP = oP->nextP )
     {
@@ -164,9 +172,10 @@ static Overlay *findOverlay(const char *nameP)
     return NULL;
 }
 
-static void addRange(SrcLoc loc, Overlay *ovlP)
+static void
+addRange(SrcLoc loc, Overlay *ovlP)
 {
-    OvlRange *rP;
+OvlRange *rP;
 
     rP = treeAlloc(sizeof(OvlRange));
     rP->fileP = loc.fileP;
@@ -185,10 +194,11 @@ static void addRange(SrcLoc loc, Overlay *ovlP)
 
 // The overlay open at loc in its file, from the last range started before
 // it; NULL for none.
-static Overlay *openAt(SrcLoc loc)
+static Overlay *
+openAt(SrcLoc loc)
 {
-    OvlRange *rP;
-    Overlay *ovlP;
+OvlRange *rP;
+Overlay *ovlP;
 
     ovlP = NULL;
     for( rP = gRangesP; rP; rP = rP->nextP )
@@ -205,15 +215,16 @@ static Overlay *openAt(SrcLoc loc)
 // twopass).
 // ovlCheck checks the bank against -banks and the other windows, once every
 // pragma is read.
-static void windowPragma(SrcLoc loc, const char *pP)
+static void
+windowPragma(SrcLoc loc, const char *pP)
 {
-    static const char *const usageP = "#pragma window needs (name, bank, first, last), and may end in twopass";
-    const char *nameP;
-    Window *wP;
-    long bank;
-    long first;
-    long last;
-    int twopass;
+static const char *const usageP = "#pragma window needs (name, bank, first, last), and may end in twopass";
+const char *nameP;
+Window *wP;
+long bank;
+long first;
+long last;
+int twopass;
 
     if( !expect(&pP, '(') || !(nameP = readName(&pP)) || !expect(&pP, ',') || !readNumber(&pP, &bank) || !expect(&pP, ',')
         || !readNumber(&pP, &first) || !expect(&pP, ',') || !readNumber(&pP, &last) )
@@ -275,13 +286,14 @@ static void windowPragma(SrcLoc loc, const char *pP)
 // #pragma overlay(name, window) or (name, window, persistent).
 // The functions defined after it in its file are the overlay's.
 // Its window may be declared later, or in another file.
-static void overlayPragma(SrcLoc loc, const char *pP)
+static void
+overlayPragma(SrcLoc loc, const char *pP)
 {
-    static const char *const usageP = "#pragma overlay needs (name, window), and may end in persistent";
-    const char *nameP;
-    const char *windowP;
-    Overlay *oP;
-    int persistent;
+static const char *const usageP = "#pragma overlay needs (name, window), and may end in persistent";
+const char *nameP;
+const char *windowP;
+Overlay *oP;
+int persistent;
 
     if( !expect(&pP, '(') || !(nameP = readName(&pP)) || !expect(&pP, ',') || !(windowP = readName(&pP)) )
     {
@@ -335,7 +347,8 @@ static void overlayPragma(SrcLoc loc, const char *pP)
 
 // #pragma endoverlay.
 // Definitions after it in its file are the root's.
-static void endPragma(SrcLoc loc, const char *pP)
+static void
+endPragma(SrcLoc loc, const char *pP)
 {
     if( expect(&pP, '(') && !expect(&pP, ')') )
     {
@@ -358,13 +371,14 @@ static void endPragma(SrcLoc loc, const char *pP)
 // #pragma drumreserve(list), the tracks the overlays may not use, as am1's
 // %%drumreserve reads them (octal tracks and ranges, 0 to 37).
 // Several are joined.
-static void reservePragma(SrcLoc loc, const char *pP)
+static void
+reservePragma(SrcLoc loc, const char *pP)
 {
-    const char *startP;
-    const char *endP;
-    size_t len;
-    size_t old;
-    char *newP;
+const char *startP;
+const char *endP;
+size_t len;
+size_t old;
+char *newP;
 
     if( !expect(&pP, '(') )
     {
@@ -400,10 +414,11 @@ static void reservePragma(SrcLoc loc, const char *pP)
 // #pragma resident(fn), which keeps fn and what it calls in the root under
 // automatic overlays.
 // ovlCheck resolves it, once every function is known.
-static void residentPragma(SrcLoc loc, const char *pP)
+static void
+residentPragma(SrcLoc loc, const char *pP)
 {
-    Resident *rP;
-    const char *nameP;
+Resident *rP;
+const char *nameP;
 
     if( !expect(&pP, '(') || !(nameP = readName(&pP)) || !expect(&pP, ')') || !atEnd(pP) )
     {
@@ -419,9 +434,10 @@ static void residentPragma(SrcLoc loc, const char *pP)
 
 // Read textP, a #pragma line's text after "pragma", reporting errors at loc.
 // Returns nonzero when it is one of the overlay pragmas.
-int ovlPragma(SrcLoc loc, const char *textP)
+int
+ovlPragma(SrcLoc loc, const char *textP)
 {
-    const char *pP;
+const char *pP;
 
     pP = skipBlanks(textP);
     if( isWord(pP, "resident") )
@@ -456,16 +472,18 @@ int ovlPragma(SrcLoc loc, const char *textP)
 
 // Nonzero when the program declares an overlay, which takes it to the
 // placement over several banks whatever its size.
-int ovlDeclared(void)
+int
+ovlDeclared(void)
 {
     return ( gOverlaysP != NULL );
 }
 
 // Nonzero when an overlay holds a reachable function.
 // The program then has the manager, its start-up call and the overlay table.
-int ovlUsed(void)
+int
+ovlUsed(void)
 {
-    Overlay *oP;
+Overlay *oP;
 
     for( oP = gOverlaysP; oP; oP = oP->nextP )
     {
@@ -477,18 +495,21 @@ int ovlUsed(void)
     return 0;
 }
 
-Window *ovlWindows(void)
+Window *
+ovlWindows(void)
 {
     return gWindowsP;
 }
 
-Overlay *ovlOverlays(void)
+Overlay *
+ovlOverlays(void)
 {
     return gOverlaysP;
 }
 
 // The #pragma drumreserve lists, joined, or NULL.
-const char *ovlDrumReserve(void)
+const char *
+ovlDrumReserve(void)
 {
     return gReserveP;
 }
@@ -496,10 +517,11 @@ const char *ovlDrumReserve(void)
 // The operands of am1's %%ovcall for a call from callerP to calleeP.
 // NULL when the call is a plain jsp, as it is when the callee is in the root
 // or in the caller's overlay.
-const char *ovlCallText(FuncInfo *callerP, FuncInfo *calleeP)
+const char *
+ovlCallText(FuncInfo *callerP, FuncInfo *calleeP)
 {
-    char *textP;
-    size_t size;
+char *textP;
+size_t size;
 
     if( !calleeP->ovlP || (calleeP->ovlP == callerP->ovlP) )
     {
@@ -526,9 +548,10 @@ static int *gNestSeenP = NULL;
 // overlay's function.
 // gNestSeenP keeps the walk from visiting a callee twice, so it ends on the
 // call graph's cycles (recursion) too.
-static int findNest(FuncInfo *fnP)
+static int
+findNest(FuncInfo *fnP)
 {
-    CallEdge *eP;
+CallEdge *eP;
 
     if( (gNestDepth >= MAX_NEST_PATH) || (gNestSeenP[fnP->number] == gNestMark) )
     {
@@ -555,11 +578,12 @@ static int findNest(FuncInfo *fnP)
 }
 
 // The path in gNestPathP after fromP, as "from -> a -> b -> f".
-static const char *nestText(FuncInfo *fromP)
+static const char *
+nestText(FuncInfo *fromP)
 {
-    char *textP;
-    size_t size;
-    int i;
+char *textP;
+size_t size;
+int i;
 
     size = strlen(fromP->nameP) + 8;
     for( i = 0; i < gNestDepth; i++ )
@@ -579,14 +603,15 @@ static const char *nestText(FuncInfo *fromP)
 // Resolve the windows, put each function in its overlay, and refuse what
 // the overlay manager cannot do.
 // Errors are reported; the driver stops on gErrorCount.
-void ovlCheck(void)
+void
+ovlCheck(void)
 {
-    FuncInfo *fnP;
-    CallEdge *eP;
-    Overlay *oP;
-    Window *wP;
-    Window *xP;
-    FuncInfo *lastP;
+FuncInfo *fnP;
+CallEdge *eP;
+Overlay *oP;
+Window *wP;
+Window *xP;
+FuncInfo *lastP;
 
     resolveResidents();
     if( !gWindowsP && !gOverlaysP )
@@ -703,11 +728,12 @@ void ovlCheck(void)
 
 // Give each #pragma resident its functions, every one of that name,
 // including a static one in each file.
-static void resolveResidents(void)
+static void
+resolveResidents(void)
 {
-    Resident *rP;
-    FuncInfo *fnP;
-    int found;
+Resident *rP;
+FuncInfo *fnP;
+int found;
 
     for( rP = gResidentsP; rP; rP = rP->nextP )
     {
@@ -758,20 +784,23 @@ static int *gSeenP = NULL;
 static int gSeenMark = 0;
 
 // Nonzero when c1 made the overlays (automatic overlays).
-int ovlAutomatic(void)
+int
+ovlAutomatic(void)
 {
     return gAutoMade;
 }
 
 // The words fnP's code takes in an overlay, with its pool.
 // Its frame is not counted, since the frame stays in the root.
-static int codeWords(FuncInfo *fnP)
+static int
+codeWords(FuncInfo *fnP)
 {
     return ( (fnP->words - layoutFrameWords(fnP)) + fnP->poolBound );
 }
 
 // Nonzero for a function the partition places, one defined in C and reached.
-static int placeable(FuncInfo *fnP)
+static int
+placeable(FuncInfo *fnP)
 {
     return ( fnP->defP && fnP->reachable );
 }
@@ -779,9 +808,10 @@ static int placeable(FuncInfo *fnP)
 // Forget the last partition and its windows.
 // The lists then hold nothing, since a program with automatic overlays
 // declares none.
-void ovlAutoReset(void)
+void
+ovlAutoReset(void)
 {
-    FuncInfo *fnP;
+FuncInfo *fnP;
 
     gWindowsP = NULL;
     gWindowTailP = NULL;
@@ -801,9 +831,10 @@ void ovlAutoReset(void)
 // Claim fnP, and what it reaches outside the root, for the overlay rooted
 // at rootP.
 // A function reached from two roots is marked shared.
-static void claim(FuncInfo *fnP, FuncInfo *rootP)
+static void
+claim(FuncInfo *fnP, FuncInfo *rootP)
 {
-    CallEdge *eP;
+CallEdge *eP;
 
     if( !placeable(fnP) || fnP->resident || (gSeenP[fnP->number] == gSeenMark) )
     {
@@ -826,10 +857,11 @@ static void claim(FuncInfo *fnP, FuncInfo *rootP)
 
 // Keep in the root fnP and everything it reaches.
 // Returns nonzero when that changed anything.
-static int keepAll(FuncInfo *fnP)
+static int
+keepAll(FuncInfo *fnP)
 {
-    CallEdge *eP;
-    int changed;
+CallEdge *eP;
+int changed;
 
     if( !placeable(fnP) || (gSeenP[fnP->number] == gSeenMark) )
     {
@@ -846,10 +878,11 @@ static int keepAll(FuncInfo *fnP)
 }
 
 // Nonzero when fnP is called from the root, so it roots an overlay.
-static int isAutoRoot(FuncInfo *fnP)
+static int
+isAutoRoot(FuncInfo *fnP)
 {
-    FuncInfo *callerP;
-    CallEdge *eP;
+FuncInfo *callerP;
+CallEdge *eP;
 
     if( !placeable(fnP) || fnP->resident )
     {
@@ -874,9 +907,10 @@ static int isAutoRoot(FuncInfo *fnP)
 
 // Nonzero when fnP may be copied into each overlay reaching it.
 // It must be small, called only from overlays, and calling only the root.
-static int copyable(FuncInfo *fnP)
+static int
+copyable(FuncInfo *fnP)
 {
-    CallEdge *eP;
+CallEdge *eP;
 
     if( fnP->addrTaken || isAutoRoot(fnP) || (codeWords(fnP) > COPY_WORDS) )
     {
@@ -893,9 +927,10 @@ static int copyable(FuncInfo *fnP)
 }
 
 // Add fnP to the copies oP holds, once.
-static void addCopy(Overlay *oP, FuncInfo *fnP)
+static void
+addCopy(Overlay *oP, FuncInfo *fnP)
 {
-    int i;
+int i;
 
     for( i = 0; i < oP->copyCount; i++ )
     {
@@ -920,9 +955,10 @@ static void addCopy(Overlay *oP, FuncInfo *fnP)
 // Put in oP every function its root reaches outside the root.
 // Those it alone reaches become its functions, and the copied ones its
 // copies.
-static void gather(FuncInfo *fnP, Overlay *oP)
+static void
+gather(FuncInfo *fnP, Overlay *oP)
 {
-    CallEdge *eP;
+CallEdge *eP;
 
     if( !placeable(fnP) || fnP->resident || (gSeenP[fnP->number] == gSeenMark) )
     {
@@ -941,9 +977,10 @@ static void gather(FuncInfo *fnP, Overlay *oP)
     }
 }
 
-static Overlay *newOverlay(const char *nameP)
+static Overlay *
+newOverlay(const char *nameP)
 {
-    Overlay *oP;
+Overlay *oP;
 
     oP = treeAlloc(sizeof(Overlay));
     oP->nameP = nameP;
@@ -966,13 +1003,14 @@ static Overlay *newOverlay(const char *nameP)
 // Sets each function's resident, copied and ovlP, and makes the overlays,
 // their windows not yet chosen.
 // Returns how many overlays there are.
-int ovlPartition(void)
+int
+ovlPartition(void)
 {
-    FuncInfo *fnP;
-    CallEdge *eP;
-    Overlay *oP;
-    int changed;
-    int count;
+FuncInfo *fnP;
+CallEdge *eP;
+Overlay *oP;
+int changed;
+int count;
 
     ovlAutoReset();
     if( !gSeenP )
@@ -1069,9 +1107,10 @@ int ovlPartition(void)
     return count;
 }
 
-Window *ovlAddWindow(const char *nameP, int bank, int first, int last)
+Window *
+ovlAddWindow(const char *nameP, int bank, int first, int last)
 {
-    Window *wP;
+Window *wP;
 
     wP = treeAlloc(sizeof(Window));
     wP->nameP = nameP;
@@ -1108,9 +1147,10 @@ static int gOvlCount = 0;
 static unsigned char **gLoadsPP = NULL;
 
 // Count the overlays and index them.
-static void indexOverlays(void)
+static void
+indexOverlays(void)
 {
-    Overlay *oP;
+Overlay *oP;
 
     gOvlCount = 0;
     for( oP = gOverlaysP; oP; oP = oP->nextP )
@@ -1121,12 +1161,13 @@ static void indexOverlays(void)
 }
 
 // The overlays a call to root function fnP may load, kept per function.
-static unsigned char *loadsOf(FuncInfo *fnP)
+static unsigned char *
+loadsOf(FuncInfo *fnP)
 {
-    unsigned char *setP;
-    unsigned char *subP;
-    CallEdge *eP;
-    int i;
+unsigned char *setP;
+unsigned char *subP;
+CallEdge *eP;
+int i;
 
     if( gLoadsPP[fnP->number] )
     {
@@ -1154,15 +1195,16 @@ static unsigned char *loadsOf(FuncInfo *fnP)
 }
 
 // The loops of root functions that may load two overlays or more.
-static LoopSet *findLoops(void)
+static LoopSet *
+findLoops(void)
 {
-    LoopSet *listP;
-    LoopSet *lP;
-    FuncInfo *fnP;
-    CallEdge *eP;
-    unsigned char *subP;
-    int count;
-    int i;
+LoopSet *listP;
+LoopSet *lP;
+FuncInfo *fnP;
+CallEdge *eP;
+unsigned char *subP;
+int count;
+int i;
 
     indexOverlays();
     gLoadsPP = treeAlloc((gProgram.funcCount + 2) * sizeof(unsigned char *));
@@ -1224,9 +1266,10 @@ static LoopSet *findLoops(void)
 
 // Nonzero when some loop may load two automatic overlays, which a second
 // window keeps apart.
-int ovlNeedTwoWindows(void)
+int
+ovlNeedTwoWindows(void)
 {
-    LoopSet *lP;
+LoopSet *lP;
 
     for( lP = findLoops(); lP; lP = lP->nextP )
     {
@@ -1242,14 +1285,15 @@ int ovlNeedTwoWindows(void)
 // NULL.
 // Otherwise each goes where it shares a loop with the fewest overlays
 // already there, the first window on a tie, as it has the most room.
-void ovlAssignWindows(Window *firstP, Window *secondP)
+void
+ovlAssignWindows(Window *firstP, Window *secondP)
 {
-    LoopSet *listP;
-    LoopSet *lP;
-    Overlay *oP;
-    Overlay *xP;
-    int clash[2];
-    int w;
+LoopSet *listP;
+LoopSet *lP;
+Overlay *oP;
+Overlay *xP;
+int clash[2];
+int w;
 
     listP = findLoops();
     for( oP = gOverlaysP; oP; oP = oP->nextP )
@@ -1288,12 +1332,13 @@ void ovlAssignWindows(Window *firstP, Window *secondP)
 
 // Warn of each loop that may load two overlays sharing a window, since every
 // pass may then read both from the drum.
-void ovlLoopWarnings(void)
+void
+ovlLoopWarnings(void)
 {
-    LoopSet *lP;
-    Overlay *oP;
-    Overlay *xP;
-    int done;
+LoopSet *lP;
+Overlay *oP;
+Overlay *xP;
+int done;
 
     for( lP = findLoops(); lP; lP = lP->nextP )
     {

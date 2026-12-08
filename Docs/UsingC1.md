@@ -5,8 +5,8 @@ It is not a guide to C: it covers what is specific to C on the PDP-1, the comman
 compiler differs from C99, what its data types mean on an 18-bit 1's complement machine, and how a
 program uses the emulated devices.
 
-This is version 1.0 and covers the first release of c1.\
-Edit date 01-Dec-2026
+This is version 1.1 and covers the second release of c1.\
+Edit date 06-Dec-2026
 
 ## What is **c1**?
 
@@ -33,7 +33,10 @@ Features supported include:
 - Stdin/stdout/stderr on the typewriter or on a telnet port with line editing, a command line, and ^C.
 - Devices are accessed as files: the typewriter, paper tape, DCS2 telnet lines, the drum, microtape, a file
   system on the drum or a tape, the line printers, the plotter, and the Linux host's native files.
-- The Type 30 and Type 340 displays, the light pen, the BBN and ChronoLog clocks.
+- The Type 30 and Type 340 displays, the Type 33 symbol generator, the light pen, the BBN and
+  ChronoLog clocks.
+- Packages in additon C's library, including a curses for full-screen programs on a telnet terminal or the
+  Type 340.
 - Sequence breaks and interrupt routines.
 - am1 assembler inside a C function, `__asm`.
 - An optimizer with levels for speed and for space.
@@ -57,8 +60,8 @@ make
 ```
 
 This makes **c1**.
-It uses the headers (`include/`), the library (`lib/`) and the runtime sources (`runtime/`) in its install
-directory.
+It uses the headers (`Include/`), the library (`Lib/`), the runtime sources (`Runtime/`) and the
+packages (`Usr/`) in its install directory.
 The locations are built into c1 by the make.
 
 - `make AM1=path` explicitly locates **am1** and `make AM1INCLUDE=path` the root of its includes.
@@ -71,6 +74,7 @@ The compiled-in locations can also be overridden when c1 runs by environment var
 
 ```
 c1 [-o prog] [-I dir] [-D name[=value]] [-U name] [-S]
+   [-L dir] [-l name]
    [-O0 | -O | -Os] [-restartable] [-console auto|punch|tty|dcs]
    [-banks n] [-map] [-stackcheck] [-fpcheck] [-heapcheck]
    [-fsyntax-only] file.c ...
@@ -93,6 +97,8 @@ The options:
 - **-o prog** names the output, a `.am1` or `.rim` ending is dropped.
   It also names the program for `argv[0]` and the `#pragma args` prompt.
 - **-I dir**, **-D name[=value]**, **-U name** go to the preprocessor, as for gcc.
+- **-l name** links the package *name*, as `#pragma library(name)` does, see *Packages*.
+- **-L dir** adds a directory searched for packages before c1's library, see *Packages*.
 - **-S** generates *prog.am1* without running **am1**.
 - **-fsyntax-only** checks the program, writing nothing.
 - **-O0**, **-O**, **-Os** choose the optimizer's level (see *Optimization*).
@@ -123,21 +129,21 @@ The options:
   A program that does not use the heap is unaffected by this.
 
 The environment variables `C1_INCLUDE` (the headers), `C1_LIB` (the library),
-`C1_RUNTIME` (the runtime sources), `C1_AM1` (the assembler)
+`C1_RUNTIME` (the runtime sources), `C1_USR` (the packages), `C1_AM1` (the assembler)
 and `C1_AM1INCLUDE` (am1's own includes) override the compiled-in locations.
 An empty one is the same as an unset one.
 
 The exit status is 0 when every file compiles and assembles with no error, 1 otherwise.
 Errors and warnings name the file and line, in gcc's form.
 
-The preprocessor is `gcc -E`, with only c1's header directory on the include path and none of
-the host's predefined names.
+The preprocessor is `gcc -E`, with only `-I`'s directories, then c1's include directory, then the
+package includes from `Usr/include`on the include path, and none of the host's predefined names.
 A program sees c1's `<stdio.h>`, never Linux's.
 
 c1 defines `__PDP1__`, `__c1__` and `__CHAR_BIT__` (9), and the usual `__FILE__`, `__LINE__`, `__DATE__`
 and `__TIME__`.
 
-A release build of c1 has the 16 options above.
+A release build of c1 has the 18 options above.
 
 A developer build (`make DEVELOPER=1`) also has switches to turn off each optimizer pass, produce dumps of the
 compiler's tree and intermediate code, and enable an interpreter that runs a program on the host.
@@ -156,6 +162,10 @@ A program ends when `main` returns or the program calls `exit`.
 Any `atexit` functions run, open files are flushed and closed, a DCS2 line it opened is closed,
 a Type 340 it started is stopped, and the PDP-1 halts.
 `main`'s return value or `exit`'s argument is kept in the runtime's word `__status`.
+At the halt, AC holds that status.
+When the status is not 0, IO holds `errno`, the last error the program saw, otherwise IO is 0,
+as it also is in a program that never uses `errno`.
+Pressing Continue halts again with the same AC and IO.
 
 A program that fails at run time prints `fault N at AAAAAA` on the console and halts,
 see *Runtime errors*.
@@ -456,6 +466,7 @@ c1 uses pragmas to add information specific to the PDP-1 and its environment:
 | Pragma | What it does |
 |---|---|
 | `#pragma device(name, ...)` | names the device drivers the program needs, see *The devices as files* |
+| `#pragma library(name)` | links the package *name*, see *Packages* |
 | `#pragma tmpdir "PATH"` | where `tmpfile` and `tmpnam` put their files on the host |
 | `#pragma args` or `args("prompt")` | reads a command line for `main` at every start |
 | `#pragma bank(n)`, `bank(auto)` | puts the functions and data defined after it in bank n, or back to c1's choice |
@@ -579,15 +590,29 @@ each package and library part linked, its words, and the first line of the progr
   If you disconnect, input reads as end of file and output is dropped.
 
 `c1 -console tty`, `-console dcs`, or `-console punch`, the paper-tape punch, output only,
-fixes the choice when compiling.\
+chooses the device when compiling.\
 `<pdp1/console.h>` lets the program change it as it runs, `console_tty()`, `console_dcs()`,
 `console_punch()`, `console_auto()` which reverts to sense switch 6's choice, read again immediately,
 and `console_which()` to identify the current assignment.
 
-**Input is a line at a time**, as on a Unix terminal.
+A full-screen program on a DCS2 console reads keystrokes one at a time.
+This is hidden by the line-orientend input methods.
+The typewriter and the punch do not support character input.
+However, it can use these single-character calls:
+- `console_getc()` waits for the caller's next char and returns it as sent, 0 to 0377, unedited and not
+  echoed.
+  It returns 003 when sense switch 3 is turned on while it waits, and `EOF` when the port disconnects.
+- `console_ready()` is nonzero when `console_getc` would not block, a char waiting, the port closed, or
+  sense switch 3 on.
+  It never waits for a char, however the first operation on the line waits for a connection.
+- `console_intr()` acts on a ^C that `console_getc` returned as `getchar` acts on one, raising `SIGINT`,
+  or under `SIG_DFL` ending the program as `exit(130)` does.
+  It returns when `SIGINT` is ignored or its handler returns.
+
+Otherwise, **input is a line at a time**, as on a Unix terminal.
 The program sees the line when you press RETURN, up to 127 chars.
 Backspace erases a char.\
-On DCS2 the program echoes what you type and DEL also erases a character.\
+On DCS2 the program echoes what you type and DEL erases a character.\
 A key pressed before the program starts is never read.\
 For the typewriter a character the FIODEC character set has no code for, such as a colon or a semicolon, is dropped.
 
@@ -650,10 +675,10 @@ The names are:
 | `plotter` | accepted but not needed, the plotter is linked when used |
 
 `fs` and `ufs` take counts:
-- `fs(N)` lets N volumes be mounted at once, two by default, and `fs(N, F)` also lets F volume files be
-  open at once, 1 to 5, five by default.
+- `fs(N)` lets N volumes be mounted simultaneously, two by default, and `fs(N, F)` also lets F volume files be
+  open simultaneously, 1 to 5, five by default.
   Each open file uses 0417 words, a smaller F saves memory.
-- `ufs(N)` lets N host files be open at once, 1 to 5, five by default, each with a buffer of 128 words.\
+- `ufs(N)` lets N host files be open, 1 to 5, five by default, each with a buffer of 128 words.\
   `ufs(buffered)` buffers writes as well as reads, as does `ufs(N, buffered)`.
 
 Only the named drivers are compiled in and a program using only the console includes none of them.
@@ -675,6 +700,7 @@ Numbers in a name are always decimal.
 | `microtape:U:NAME` | file NAME in drive U's file system |
 | `drum`, `drum:F-L` | the drum raw: all of it, or tracks F to L |
 | `drum:F-L:NAME` | file NAME in the file system on tracks F to L |
+| `drum:F:NAME` | file NAME in the file system whose first track is F, the size from its directory records |
 | `lpt`, `lpt:PATH` | the line printer, its host output file as configured, or PATH |
 | `ufs:PATH` | the host's file PATH |
 | `console` | to `freopen` only: a standard stream's own console |
@@ -691,7 +717,7 @@ Every descriptor the program opens is closed at every end, `main` returning, `ex
 The `fopen` mode is C's (`r`, `w`, `a`, `+`, `b`), and can also be followed by device options after a comma:
 ```
 fp = fopen("dcs:2031", "r+,notelnet,echo");
-fp = fopen("drum:40-47:LOG", "w,blocks=20");
+fp = fopen("drum:24:LOG", "w,blocks=20");
 ```
 
 DCS2 takes `telnet`, `notelnet`, `echo`, `noecho`, `fiodec` and `ascii`; the printer `fiodec` and `ascii`;
@@ -752,6 +778,7 @@ A program serving several connections should open a port for each and poll them 
 ### The drum and microtape, raw
 
 `drum`, `drum:F-L` and `microtape:U` are raw with no directory and no file system.
+A raw range needs both tracks, so `drum:F` alone is `EINVAL`.
 - Transfers move whole words.
   An offset or a buffer address that is an odd number of chars is `EINVAL`.
 - A tape transfers whole blocks only.
@@ -770,14 +797,17 @@ A program serving several connections should open a port for each and poll them 
 
 ### The file system
 
-With `fs` and `drum` or `microtape` named, `drum:F-L:NAME` and `microtape:U:NAME` are files in the file
-system of **Am1Includes**' FILESYSTEM, the same one am1 programs and **fstool** use,
+With `fs` and `drum` or `microtape` named, `drum:F-L:NAME`, `drum:F:NAME` and `microtape:U:NAME` are
+files in the file system defined by **Am1Includes**' FILESYSTEM, the same one am1 programs and **fstool** use,
 see *UsingFstool.md*.
+- `drum:F:NAME` names a drum volume by its first track alone.
+  It is mounted at the size its directory gives, as **fstool** does.
+  `drum:F-L:NAME` must give the volume's actual size or the mount is refused (`ENXIO`).
 - Names are 1 to 9 chars, a volume holds 31 files, and a file at most 0777 blocks of 256 words.
-- A volume is mounted at the first open of a file on it and stays mounted while one is open.
+- A volume is mounted at the first open of a file on it and stays mounted while any are open.
 - A file never grows past the blocks it was created with.
-  A new file gets the volume's largest gap, or `blocks=N`, and is trimmed to its length when closed.
-  Until then it holds that gap, a second new file on the volume gets `ENOSPC` unless one of them was
+  A new file gets the volume's largest gap, or `blocks=N`, and is trimmed to its actual length when closed.
+  Until then it holds that entire gap, a second new file on the volume gets `ENOSPC` unless one of them was
   given `blocks=N`.
 - `"w"` on an existing file writes a new one which replaces the old at close.
   A halt leaves the old file intact.\
@@ -902,6 +932,28 @@ A third argument, 0 to 7, sets the intensity.\
 for both displays.
 The Type 30 must be redrawn continually.
 
+**The Type 33 symbol generator** draws 5 by 7 dot characters on the Type 30, by `<pdp1/type30.h>`'s
+functions:
+- `t33_format(format)` sets the size, `T33_SIZE(0)` to `T33_SIZE(3)`, ored with `T33_AUTOSPACE` for a
+  gap after each character.
+- `t33_at(x, y, level)` places the next character's lower left corner in the Type 30's coordinates, at
+  a level of 0 (normal) to 3 (brightest), or 4, drawn but not seen.
+  It needs the emulator's `sdb` setting on, its default, and a `__dpyi` immediately before it loses its
+  point.
+- `t33_space()` moves one character space to the right.
+- `t33_putc(c)` draws an ASCII character, 040 to 0177, and skips any other, `'\n'` included.
+  `t33_puts(s)` draws each character of a string.
+  Their glyphs are **Am1Includes**' SYMGEN/ascchars.ac, linked only when one of the two is called.
+- `t33_glyph(left, right)` draws a character from its two words, as the Type 33 gpl and gpr IOTs expect them.
+  `T33_SUBSCRIPT` in the left word lowers it two dot pitches.
+
+Each character steps the current location one character right plus the gap defined by `T33_AUTOSPACE`.
+Each line of text usually starts with its own `t33_at` unless text is being concatenated.
+Each drawing call returns the light pen's hit, 1 when the pen saw a character the call drew, 0
+otherwise, and a hit also sets program flag 3, as `__dpy` does.
+The pen sees a character at its bottom center or bottom right dot.
+Like any Type 30 display, the text must be redrawn to remain visible.
+
 **The Type 340:**\
 A display list is an array of `int`, each element one 340 word built from
 `<pdp1/type340.h>`'s `T340_` macros.
@@ -934,17 +986,97 @@ int main(void)
 
 - `t340_start(list)` runs a list in any bank
 - `t340_stop()` stops it
-- `t340_wait()` waits for a flag
+- `t340_wait()` waits for a 340 condition flag(s)
 - `t340_flags()` and `t340_clear()` read and clear them
 - `t340_resume()` continues after a pen hit
-- `t340_where()` gives the word the 340 halted at
-- With `T340_LPON` in a list, a pen hit stops the 340, and `t340_pen(&x, &y)` gives the coordinates.
+- `t340_where()` gives the address where the 340 halted
+- With `T340_LPON` in a list, a pen hit stops the 340 and `t340_pen(&x, &y)` gives the coordinates.
 - `t340_text(list, s)` packs a string into character words that are then displayed.
-- Every list ends with `T340_HALT`.
+- Every list ends with `T340_HALT` or a jump back to an earlier location for automatic refresh.
 - The screen coordinates range from 0 to 1023 on each axis, (0, 0) at the lower left.
-- A program that started the 340 has it automatically stopped at its end.
+- A program that started the 340 has it automatically stopped when it halts.
 
-*UsingType340Display.md* describes the display itself.
+**IMPORTANT** - if any of the subroutine modes are used, the instructions **MUST** be in bank 0 or 1.
+Those instructions have the target address as a 13 bit field in the instruction, addresses 0-8091,
+0-01777 octal.
+
+*UsingType340Display.md* describes the operations in more detail.
+
+## Packages
+
+A package is a library in addtion to C's intrinsic library, a directory of `.c` files under
+c1's `Usr/lib`, with its includes in `Usr/include`.
+A program uses one by `-l name` on the command line or by `#pragma library(name)` in any of its files,
+and a package's include file can also name it, including that is enough if the include has the #pragma in it.
+- `-L dir` names a directory searched for packages before `Usr/lib.
+  `C1_USR` overrides the location of `Usr`.
+- Each package named is compiled once regardless of how often it is given, after the program's files.
+  As with the C library, only what the program uses is linked.
+- A program's definition of a name replaces a package of the same name.
+  Two packages defining one name are an error, as is a package not found.
+
+c1 comes with an implementation of curses as three packages,
+`cursescore`,(the screen, the calls and the keys, `curses` for VT100 output,
+and `curses340` or output on the Type 340 display.
+
+`#include <curses.h>` names the ones the program needs.
+
+### The curses library
+
+The curses implementation is a trimmed one for full-screen programs,
+written to the *ncurses* interface so a program written for that compiles unchanged where it uses only these calls:
+- The screen is a fixed 80 by 24 VT100 on a DCS2 console, its telnet client's terminal.
+  `initscr` on the typewriter or the punch writes a message and ends the program with status 1.
+- There is one window, `stdscr`.
+  `curscr` is a name only, and `wrefresh(curscr)` clears the terminal and sends the whole screen again.
+- A cell holds a char of 7 bits and two attributes, `A_BOLD` and `A_REVERSE`.
+  `A_STANDOUT` is `A_REVERSE`, as a VT100 shows standout.
+  `winch` returns the char with its attributes, and `A_CHARTEXT` masks it to the char alone.
+- `waddch` draws BS, CR, LF and TAB as curses does, any other control char as ^X in two cells, and wraps
+  at the right margin.
+- Nothing scrolls.
+  A char stored at the bottom-right corner is kept but never sent, since the VT100 would scroll, and
+  `waddch` returns `ERR` there.
+- A row is copied by one call.
+  `winchnstr` gives up to n cells from the cursor to the right margin, all of them for a negative n,
+  then a 0, and returns the count.
+  `waddchnstr` stores up to n cells, all for a negative n, stopping at a 0 or the right margin, each as
+  it is, with no control char treated specially, no attribute added, and no wrap.
+  Neither moves the cursor.
+- Keys are read a character at a time, unedited, and `echo`, the default, displays each one read.
+  Under `keypad`, arrow keyssequences arriving within `ESCDELAY` ms (100 by default) are
+  `KEY_UP`, `KEY_DOWN`, `KEY_LEFT` and `KEY_RIGHT`, BS and DEL are `KEY_BACKSPACE`, and an ESC alone
+  is 033.
+- A ^C, a client's 003, or sense switch 3, raises `SIGINT` as `getchar` does unless `raw` has made it
+  data.
+  `nocbreak` changes nothing else.
+- `wgetch` refreshes the screen first when it has changed.
+  A lost connection reads as `ERR`.
+- On the VT100, `initscr` sets an `atexit` function that puts the terminal back into normal mode,
+  its attributes off and the cursor on the last row, so a program that ends by `exit`,
+  `main`'s return or a ^C leaves it clean, `endwin` or not.
+
+The calls are `initscr`, `endwin`, `cbreak`, `nocbreak`, `raw`, `noraw`, `echo`, `noecho`, `nl`,
+`nonl`, `keypad`, `nodelay`, `clearok`, `waddch`, `waddnstr`, `wmove`, `winch`, `winchnstr`,
+`waddchnstr`, `wclear`, `werase`, `wclrtoeol`, `wclrtobot`, `wrefresh`, `wgetch`, `wattrset`,
+`wattr_on`, `wattr_off`, `beep`, `napms`, `printw`, `wprintw`, `mvprintw` and `vwprintw`, with their
+usual macros `addch`, `addstr`, `move`, `mvaddstr`, `getch`, `refresh`, `attron`, `getyx` and the
+rest; `<curses.h>` lists each.
+
+**Curses on the Type 340.**\
+A program compiled with `-DCURSES_340` draws its screen on the Type 340, its keys still come from the DCS2
+client's telnet.
+The macro must be seen by every file that includes `<curses.h>`, which is why it sould be given on the
+command line.
+- The screen is the 342's characters at scale 1, 80 by 24 in a 960 by 432 area centered on the display.
+  `A_BOLD` is drawn brighter, `A_REVERSE` brighter and underlined, the cursor as an underline, and @,
+  which the 342 has no code for, as its blob.
+- The 340 redraws the screen by itself from a pool of `CURSES340_POOL` words in bank 1, 1000 unless
+  the program defines it, again the same in every file (`-DCURSES340_POOL=2500`).
+  A screen too large for the pool is drawn by the program while `wgetch` waits for a key.
+- `curses340_stop()` stops the 340 and the screen fades.
+  `curses340_start()` starts it again.
+- A file that sets `#pragma bank` before including `<curses.h>` finds it set to `bank(auto)` after.
 
 ## Clocks and time
 
@@ -957,7 +1089,7 @@ int main(void)
   - `clk_ms()` is the BBN clock's counter, 0 to 59999 ms, wrapping each minute
   - `clk_delay(ms)` waits
   - `clk_start(ms)` starts a countdown of up to 8191 ms
-  - `clk_done()` tells when it reaches 0
+  - `clk_done()` true set when the countdown reaches 0
 
 ## Sequence breaks
 
@@ -969,7 +1101,7 @@ c1 saves and restores the break state itself.
 A function called both from the handler and from the main program is compiled twice so a break inside
 one copy leaves the other's state intact.
 Inside the handler c1 refuses:
- - the console and device input and output
+ - console and device input and output
  - `signal`
  - `raise`
  - `setjmp`
@@ -1014,6 +1146,7 @@ and out of a signal handler.
 A runtime error prints `fault N at AAAAAA` on the console, the code and the octal address of the
 failing instruction or call, and halts.
 It closes the program's files and ports first, but runs no `atexit` function.
+At the halt, AC holds the code N and IO holds `errno`, or 0 in a program that never uses `errno`.
 
 | Code | Cause | Enabled by |
 |---|---|---|

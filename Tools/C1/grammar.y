@@ -33,6 +33,11 @@ StrLit *lexConcat(StrLit *aP, StrLit *bP);
 
 Node *gUnitP = NULL;
 
+// The file's item list and the innermost block's, each appended at its
+// tail; a function's body does not then make the file's list walk again.
+static TreeTail gUnitTail;
+static TreeTail gBlockTail;
+
 #define YYLLOC_DEFAULT(Cur, Rhs, N) \
     do \
     { \
@@ -142,7 +147,7 @@ unit
 translation_unit
     : %empty                            { $$ = NULL; }
     | translation_unit external_declaration
-                                        { $$ = treeAppend($1, $2); }
+                                        { $$ = treeAppendTail($1, $2, &gUnitTail); }
     ;
 
 external_declaration
@@ -559,7 +564,7 @@ block_item_list_opt
 
 block_item_list
     : block_item
-    | block_item_list block_item        { $$ = treeAppend($1, $2); }
+    | block_item_list block_item        { $$ = treeAppendTail($1, $2, &gBlockTail); }
     ;
 
 block_item
@@ -806,7 +811,8 @@ constant_expression
 %%
 
 // Report a syntax error at the token the parser stopped on.
-void yyerror(const char *msgP)
+void
+yyerror(const char *msgP)
 {
     diagError(yylloc, "%s", msgP);
 }

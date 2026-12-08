@@ -305,6 +305,50 @@ extern int gDfRangeMulSign;
 // way a word an inner loop writes but its exits do not read.
 extern int gDfRangeKeep;
 extern int gDfRangeKeepWritten;
+// A control widening a moving bound straight to the word's limit, not to
+// half of it first, so a counter tested after its step loses its range.
+extern int gDfRangeWidenMax;
+
+// A loop's region cut from its function as a list of its own, for the
+// induction pass's trials (loops.c), whose rounds tidy the region alone.
+// Its exits go on into the rest of the function, not to the caller, and
+// its entry comes from that rest, so while gDfRegionP is set:
+// - left, every word is live but the function's own words, which are live
+//   when named in liveNamesPP, and the registers, live when their bit
+//   (1 << DFL_AC, DFL_IO, DFL_OV) is in regsLive;
+// - entered, no value fact is known, and each word named in rangeNamesPP
+//   holds its range of rangesP, each register of regRangedBits its range
+//   of regRanges, every other word its type's bounds;
+// - a word named in wordNamesPP escapes, for the frame liveness too, or is
+//   named by a KEEP instruction, as wordFlagsP's DF_REGION_ bits say, since
+//   the whole function's code, much of it not in the region, decides these.
+// The name lists are sorted by strcmp.
+// The liveness at the exits is the one the rounds take over the whole
+// function, IO live where it returns; the common subexpressions, which take
+// IO dead there in a function whose result is in AC alone, take it dead at
+// the region's exits when cseIoDead.
+typedef struct DfRegion
+{
+    const char **liveNamesPP;
+    int liveNames;
+    int regsLive;
+    int cseIoDead;
+    const char **rangeNamesPP;
+    DfRange *rangesP;
+    int ranges;
+    DfRange regRanges[DFL_WORDS];
+    int regRangedBits;
+    const char **wordNamesPP;
+    int *wordFlagsP;
+    int wordNames;
+} DfRegion;
+enum
+{
+    DF_REGION_ESCAPED = 01,
+    DF_REGION_FESCAPED = 02,
+    DF_REGION_KEEP_NAMED = 04
+};
+extern const DfRegion *gDfRegionP;
 
 DfResult *dfSolve(const Flow *flowP, const DfProblem *pP);
 DfFunc *dfBuild(const Flow *flowP);
@@ -342,6 +386,9 @@ void dfRanges(DfFunc *dP);
 DfRangeState *dfRangesEnter(DfFunc *dP, const Block *bP);
 void dfRangesStep(DfFunc *dP, DfRangeState *stP, int site);
 void dfRangesLeave(DfRangeState *stP);
+DfRangeState *dfRangesNew(DfFunc *dP);
+void dfRangesAt(DfFunc *dP, const Block *bP, DfRangeState *stP);
+int dfRangesEdge(DfFunc *dP, const Block *bP, const Block *toP, const DfRangeState *outP, DfRangeState *stP);
 void dfRangeOperand(const DfFunc *dP, const DfRangeState *stP, int site, DfRange *rP);
 long dfRangeValue(unsigned long bits, int *mzP);
 

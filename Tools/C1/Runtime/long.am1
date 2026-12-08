@@ -11,7 +11,7 @@
 // shift's count, an int, in __lb).
 // A long result comes back in AC (high) and IO (low), so neither register
 // is preserved.
-// The operands' words are clobbered.
+// The operands' words are not preserved.
 // The signed arithmetic routines never return -0; the overflow flag is
 // left clear.
 //
@@ -341,7 +341,7 @@ __lshx,
 
 // __lsct -- the shifts' count.
 // Exit:  returns to the word after its jsp when there is nothing to shift
-//        (a count not above 0, -0 included), with AC clobbered and IO
+//        (a count not above 0, -0 included), with AC not preserved and IO
 //        preserved.
 // Skip:  else returns past that word, with __lsn = minus the count, for
 //        isp, and a in AC (high) and IO (low).
@@ -435,7 +435,7 @@ __lrem,
 
 // __labs -- the magnitudes of a and b in place.
 // A negative pair is complemented, so -0 becomes +0.
-// AC is clobbered, IO is preserved.
+// AC is not preserved, IO is preserved.
 __labs,
     dac __lar
     lac __la
@@ -493,7 +493,7 @@ __lret1,
 // The low words are added, then the high words with the low words' carry,
 // then the high words' carry, if any, back into the low words.
 // A second carry cannot happen.
-// AC is clobbered, IO is preserved.
+// AC is not preserved, IO is preserved.
 __lad,
     dac __ladr
     lac __la1
@@ -531,7 +531,7 @@ __lad,
 // __luad -- __ls = __la + __lb + __wc modulo 2^36, unsigned.
 // The low words are added with the carry in, then the high words with
 // theirs, the carry out left in __wc.
-// AC is clobbered, IO is preserved.
+// AC is not preserved, IO is preserved.
 __luad,
     dac __ladr
     lac __la1
@@ -556,7 +556,7 @@ __luad,
 // places, then the low 2 bits of a0 b2 + a1 b1 + a2 b0 shifted 34.
 // mul leaves twice the product of the magnitudes, which scr 1s halves, its
 // low 18 bits then in IO and bit 18 in AC's low bit.
-// AC, IO, __la and __lb are clobbered.
+// AC, IO, __la and __lb are not preserved.
 __lmu,
     dac __lmr
     // a's pieces.
@@ -658,10 +658,10 @@ __lmu,
     jmp i __lmr
 
 // __ldu -- the unsigned division of __la by __lb, each a 36-bit number.
-// Exit:  the quotient in __ls, the remainder in __lb; __la is clobbered.
+// Exit:  the quotient in __ls, the remainder in __lb; __la is not preserved.
 // Skip:  returns to the word after its jsp when the divisor is 0, else
 //        past it.
-// AC and IO are clobbered.
+// AC and IO are not preserved.
 __ldu,
     dac __ldur
     lac __lb
@@ -829,7 +829,7 @@ __ldvs,
 // So the sum's top bit is the xor of x's, y's, r's and l's, and the carry
 // out is x's top bit when x's and y's agree, else the carry into bit 17.
 // The adds can set the overflow flag; it is cleared on the way out.
-// AC is clobbered, IO is preserved.
+// AC is not preserved, IO is preserved.
 __lwad,
     dac __lwr
     lac __wx

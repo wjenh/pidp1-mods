@@ -138,7 +138,8 @@ static int gUfsBuffered = 0;    // ufs(buffered) was named
 static char gTmpDir[TMPDIR_MAX + 1];    // #pragma tmpdir's path, "" when none
 
 // Skip blanks.
-static const char *skipBlanks(const char *pP)
+static const char *
+skipBlanks(const char *pP)
 {
     while( (*pP == ' ') || (*pP == '\t') )
     {
@@ -151,9 +152,10 @@ static const char *skipBlanks(const char *pP)
 // C1_FOPEN_MAX, and optionally after a comma a number of volume files open
 // at once, 1 to FS_FILES_MAX; the largest of each named is kept.
 // Returns the text after the ')', or NULL with the error reported at loc.
-static const char *fsOptions(SrcLoc loc, const char *pP)
+static const char *
+fsOptions(SrcLoc loc, const char *pP)
 {
-    long count;
+long count;
 
     pP = skipBlanks(pP);
     if( (*pP >= '0') && (*pP <= '9') )
@@ -197,12 +199,13 @@ static const char *fsOptions(SrcLoc loc, const char *pP)
 // UFS_MAX, and buffered, each at most once, in either order, between
 // commas.
 // Returns the text after the ')', or NULL with the error reported at loc.
-static const char *ufsOptions(SrcLoc loc, const char *pP)
+static const char *
+ufsOptions(SrcLoc loc, const char *pP)
 {
-    const char *startP;
-    long count;
-    int gotCount;
-    int gotBuffered;
+const char *startP;
+long count;
+int gotCount;
+int gotBuffered;
 
     gotCount = 0;
     gotBuffered = 0;
@@ -254,14 +257,15 @@ static const char *ufsOptions(SrcLoc loc, const char *pP)
 // Read a #pragma device from textP, a #pragma line's text after "pragma",
 // reporting errors at loc.
 // Returns nonzero when it is a #pragma device, zero for any other.
-int devPragma(SrcLoc loc, const char *textP)
+int
+devPragma(SrcLoc loc, const char *textP)
 {
-    const char *pP;
-    const char *startP;
-    char name[32];
-    size_t len;
-    long count;
-    int i;
+const char *pP;
+const char *startP;
+char name[32];
+size_t len;
+long count;
+int i;
 
     if( (strncmp(textP, "device", 6) != 0) || ((textP[6] != '(') && (textP[6] != ' ') && (textP[6] != '\t') && (textP[6] != '\n') && (textP[6] != '\0')) )
     {
@@ -374,11 +378,12 @@ int devPragma(SrcLoc loc, const char *textP)
 // Read a #pragma tmpdir "PATH" from textP, a #pragma line's text after
 // "pragma", reporting errors at loc.
 // Returns nonzero when it is a #pragma tmpdir, zero for any other.
-int devTmpdirPragma(SrcLoc loc, const char *textP)
+int
+devTmpdirPragma(SrcLoc loc, const char *textP)
 {
-    const char *pP;
-    const char *startP;
-    size_t len;
+const char *pP;
+const char *startP;
+size_t len;
 
     if( (strncmp(textP, "tmpdir", 6) != 0) || ((textP[6] != '"') && (textP[6] != ' ') && (textP[6] != '\t') && (textP[6] != '\n') && (textP[6] != '\0')) )
     {
@@ -433,14 +438,16 @@ int devTmpdirPragma(SrcLoc loc, const char *textP)
 }
 
 // Nonzero when the program has a #pragma device.
-int devAny(void)
+int
+devAny(void)
 {
     return gDevAny;
 }
 
 // Check the union of the program's #pragma device lines, once all its
 // files are read; fs needs a device to be on.
-void devCheck(void)
+void
+devCheck(void)
 {
     if( (gDevMask & DEV_FS) && !(gDevMask & (DEV_DRUM | DEV_MICROTAPE)) )
     {
@@ -449,35 +456,25 @@ void devCheck(void)
 }
 
 // Nonzero when the program names the file system, #pragma device(fs).
-int devFsNamed(void)
+int
+devFsNamed(void)
 {
     return ( (gDevMask & DEV_FS) != 0 );
-}
-
-// Nonzero when the drum's layer is built without tracks of 0
-// (Am1Includes' DRUM/drum.ah, DR_FIXEDTRACKS), about 90 words fewer; fd.c
-// always gives a volume's tracks, a "drum:F-L" range of at least one track.
-static int devFixedTracks(void)
-{
-    // Above -O0 only; -O0 keeps the unoptimized layer.
-    return ( (gDevMask & DEV_DRUM) && (gGenOpt != OPT_O0) );
 }
 
 // Write the am1 lines that include the file system's library (Am1Includes'
 // FILESYSTEM) with the mount and format of each device the program names,
 // the calls fd.c makes through devio.am1's __c1_fscall.
-void devFsLibrary(FILE *outP)
+// The drum's layer is built as DRUM/drum.ah's default, with tracks of 0,
+// never DR_FIXEDTRACKS.
+// fd.c mounts a "drum:F:NAME" volume by its first track alone, which the
+// name gives only at run time.
+void
+devFsLibrary(FILE *outP)
 {
     fprintf(outP, "#include <FILESYSTEM/fsio.ac>\n#include <FILESYSTEM/fscreate.ac>\n"
             "#include <FILESYSTEM/fstrim.ac>\n#include <FILESYSTEM/fsrename.ac>\n"
             "#include <FILESYSTEM/fsdelete.ac>\n");
-    // DR_FIXEDTRACKS is defined here too, for driver.c's measure of this
-    // text alone; in a program, devFsDefines has defined it before
-    // devio.am1's include of drum.ah.
-    if( devFixedTracks() )
-    {
-        fprintf(outP, "#ifndef DR_FIXEDTRACKS\n#define DR_FIXEDTRACKS 1\n#endif\n");
-    }
     if( gDevMask & DEV_DRUM )
     {
         fprintf(outP, "#include <DRUM/drmount.ac>\n#include <DRUM/drformat.ac>\n");
@@ -492,17 +489,13 @@ void devFsLibrary(FILE *outP)
 }
 
 // Write, for devio.am1's __c1_fscall, which devices' mounts and formats
-// the file system's library has (C1_FSDRUM, C1_FSMT), and DR_FIXEDTRACKS
-// (devFixedTracks), before any include of drum.ah.
-void devFsDefines(FILE *outP)
+// the file system's library has (C1_FSDRUM, C1_FSMT).
+void
+devFsDefines(FILE *outP)
 {
     if( gDevMask & DEV_DRUM )
     {
         fprintf(outP, "#define C1_FSDRUM\n");
-    }
-    if( devFixedTracks() )
-    {
-        fprintf(outP, "#define DR_FIXEDTRACKS 1\n");
     }
     if( gDevMask & DEV_MICROTAPE )
     {
@@ -512,13 +505,14 @@ void devFsDefines(FILE *outP)
 
 // Give the preprocessor, through addArg, the names the library's files
 // are compiled with, for the drivers, the volumes and the stream layer.
-void devLibraryDefines(void (*addArg)(const char *argP))
+void
+devLibraryDefines(void (*addArg)(const char *argP))
 {
-    static char fsText[48];
-    static char fsFilesText[48];
-    static char ufsText[48];
-    static char tmpText[TMPDIR_MAX + 32];
-    int i;
+static char fsText[48];
+static char fsFilesText[48];
+static char ufsText[48];
+static char tmpText[TMPDIR_MAX + 32];
+int i;
 
     if( progNamesAny(gStreamNames) )
     {

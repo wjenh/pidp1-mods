@@ -154,6 +154,12 @@ struct DfFunc;
 extern int gIrNoRecognize;
 // Control: no edge from a call to a setjmp's return.
 extern int gIrNoSetjmpEdges;
+// While set (loops.c's region trials), the block holding each of these
+// entries, or the first block after one that is in none, is an entry as the
+// list's start is.
+// Each is a way in from the code the list was cut from.
+extern struct Insn *const *gIrEntriesPP;
+extern int gIrEntries;
 // -dump-ir: each function's code is kept for irDumpWrite.
 extern int gIrDump;
 // The tree node gen.c is generating, which every instruction carries.

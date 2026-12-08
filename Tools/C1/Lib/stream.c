@@ -20,6 +20,7 @@
 // freopen keeps the stream and gives it the new descriptor, or for the
 // name "console" a standard stream's own.
 //
+// 07-Dec-2026 claude - function definitions and locals laid out to the standard.
 
 #include <errno.h>
 #include <fcntl.h>
@@ -84,9 +85,10 @@ static int gBufMode[FOPEN_MAX]; // each descriptor's _IO mode, _IOFBF at 0
 
 // After c is written to the stream, send its buffer to the volume or the
 // host when its mode says so, every char for _IONBF and '\n' for _IOLBF.
-static void modeFlush(FILE *streamP, int c)
+static void
+modeFlush(FILE *streamP, int c)
 {
-    int mode;
+int mode;
 
     mode = gBufMode[streamP->__fd];
     if( (mode == _IONBF) || ((mode == _IOLBF) && (c == '\n')) )
@@ -98,11 +100,12 @@ static void modeFlush(FILE *streamP, int c)
 
 // Open the device nameP as a stream, in the fopen mode modeP.
 // Returns the stream, or NULL with errno set.
-FILE *fopen(const char *nameP, const char *modeP)
+FILE *
+fopen(const char *nameP, const char *modeP)
 {
-    const char *pP;
-    int flags;
-    int fd;
+const char *pP;
+int flags;
+int fd;
 
     switch( *modeP )
     {
@@ -151,7 +154,8 @@ FILE *fopen(const char *nameP, const char *modeP)
 
 // Close the stream.
 // Returns 0, or EOF with errno set.
-int fclose(FILE *streamP)
+int
+fclose(FILE *streamP)
 {
 #ifdef __C1_UNGETC
     __c1_ungot[streamP->__fd] = 0;
@@ -166,9 +170,10 @@ int fclose(FILE *streamP)
 // window while it is open on the stream's descriptor and holds one.
 // Returns it, or EOF at the end of the input or on an error, which feof
 // and ferror tell apart.
-int fgetc(FILE *streamP)
+int
+fgetc(FILE *streamP)
 {
-    char c;
+char c;
 
 #ifdef __C1_UNGETC
     int held;
@@ -204,16 +209,18 @@ int fgetc(FILE *streamP)
 }
 
 // fgetc.
-int getc(FILE *streamP)
+int
+getc(FILE *streamP)
 {
     return fgetc(streamP);
 }
 
 // Write c, made a char, to the stream.
 // Returns it, or EOF on an error.
-int fputc(int c, FILE *streamP)
+int
+fputc(int c, FILE *streamP)
 {
-    char ch;
+char ch;
 
     ch = c;
     // A file whose writes are buffered takes c into fd.c's write window
@@ -261,7 +268,8 @@ int fputc(int c, FILE *streamP)
 }
 
 // fputc.
-int putc(int c, FILE *streamP)
+int
+putc(int c, FILE *streamP)
 {
     return fputc(c, streamP);
 }
@@ -269,11 +277,12 @@ int putc(int c, FILE *streamP)
 // Write s, without a newline, to the stream, as fputc a char at a time
 // would.
 // Returns 0, or EOF on an error.
-int fputs(const char *sP, FILE *streamP)
+int
+fputs(const char *sP, FILE *streamP)
 {
-    const char *endP;
+const char *endP;
 #ifdef C1_MODEFLUSH
-    int mode;
+int mode;
 
     mode = gBufMode[streamP->__fd];
 #endif
@@ -318,12 +327,13 @@ int fputs(const char *sP, FILE *streamP)
 // Read up to count items of size chars into bufP.
 // Returns the items read whole, fewer than count at the end of the input
 // or on an error.
-int fread(void *bufP, int size, int count, FILE *streamP)
+int
+fread(void *bufP, int size, int count, FILE *streamP)
 {
-    char *pP;
-    int want;
-    int got;
-    int n;
+char *pP;
+int want;
+int got;
+int n;
 
     if( (size <= 0) || (count <= 0) )
     {
@@ -354,12 +364,13 @@ int fread(void *bufP, int size, int count, FILE *streamP)
 
 // Write count items of size chars from bufP.
 // Returns the items written whole.
-int fwrite(const void *bufP, int size, int count, FILE *streamP)
+int
+fwrite(const void *bufP, int size, int count, FILE *streamP)
 {
-    const char *pP;
-    int want;
-    int done;
-    int n;
+const char *pP;
+int want;
+int done;
+int n;
 
     if( (size <= 0) || (count <= 0) )
     {
@@ -390,7 +401,8 @@ int fwrite(const void *bufP, int size, int count, FILE *streamP)
 
 // Seek the stream (lseek).
 // Returns 0, or -1 with errno set.
-int fseek(FILE *streamP, long offset, int whence)
+int
+fseek(FILE *streamP, long offset, int whence)
 {
     if( lseek(streamP->__fd, offset, whence) < 0 )
     {
@@ -405,10 +417,11 @@ int fseek(FILE *streamP, long offset, int whence)
 
 // The stream's position (lseek).
 // Returns it, or -1 with errno set.
-long ftell(FILE *streamP)
+long
+ftell(FILE *streamP)
 {
 #ifdef __C1_UNGETC
-    long pos;
+long pos;
 
     // a char pushed back is one before the device's position
     pos = lseek(streamP->__fd, 0, SEEK_CUR);
@@ -423,19 +436,22 @@ long ftell(FILE *streamP)
 }
 
 // Nonzero once a read of the stream has found the end of its input.
-int feof(FILE *streamP)
+int
+feof(FILE *streamP)
 {
     return ( (__c1_fdflags(streamP->__fd) & DF_EOF) != 0 );
 }
 
 // Nonzero once a read or write of the stream has failed.
-int ferror(FILE *streamP)
+int
+ferror(FILE *streamP)
 {
     return ( (__c1_fdflags(streamP->__fd) & DF_ERR) != 0 );
 }
 
 // Clear the stream's end-of-file and error flags.
-void clearerr(FILE *streamP)
+void
+clearerr(FILE *streamP)
 {
     __c1_fdclear(streamP->__fd);
 }
@@ -445,21 +461,24 @@ void clearerr(FILE *streamP)
 // a host file's buffer to the host, every file's for a NULL stream; the
 // devices are not buffered.
 // Returns 0, or EOF with errno set.
-int fflush(FILE *streamP)
+int
+fflush(FILE *streamP)
 {
     return ( (__c1_fdflush((streamP ? streamP->__fd : -1)) < 0) ? EOF : 0 );
 }
 #else
 // Streams are not buffered, so there is nothing to do.
 // Returns 0.
-int fflush(FILE *streamP)
+int
+fflush(FILE *streamP)
 {
     return 0;
 }
 #endif
 
 // The stream's descriptor.
-int fileno(FILE *streamP)
+int
+fileno(FILE *streamP)
 {
     return streamP->__fd;
 }
@@ -468,9 +487,10 @@ int fileno(FILE *streamP)
 // Push c back onto the stream, made an unsigned char, for the next read,
 // one char at a time; the end-of-file flag is cleared.
 // Returns c, or EOF for EOF or a char already held.
-int ungetc(int c, FILE *streamP)
+int
+ungetc(int c, FILE *streamP)
 {
-    int fd;
+int fd;
 
     fd = streamP->__fd;
     if( (c == EOF) || (fd < 0) || (fd >= FOPEN_MAX) || __c1_ungot[fd] )
@@ -485,7 +505,8 @@ int ungetc(int c, FILE *streamP)
 #endif
 
 // Seek the stream to its start, its error flag cleared as well.
-void rewind(FILE *streamP)
+void
+rewind(FILE *streamP)
 {
     fseek(streamP, 0L, SEEK_SET);
     clearerr(streamP);
@@ -493,9 +514,10 @@ void rewind(FILE *streamP)
 
 // The stream's position into *posP, for fsetpos.
 // Returns 0, or -1 with errno set.
-int fgetpos(FILE *streamP, fpos_t *posP)
+int
+fgetpos(FILE *streamP, fpos_t *posP)
 {
-    long pos;
+long pos;
 
     pos = ftell(streamP);
     if( pos < 0 )
@@ -508,7 +530,8 @@ int fgetpos(FILE *streamP, fpos_t *posP)
 
 // Seek the stream to a position fgetpos gave.
 // Returns 0, or -1 with errno set.
-int fsetpos(FILE *streamP, const fpos_t *posP)
+int
+fsetpos(FILE *streamP, const fpos_t *posP)
 {
     return fseek(streamP, *posP, SEEK_SET);
 }
@@ -517,10 +540,11 @@ int fsetpos(FILE *streamP, const fpos_t *posP)
 // Close the stream, then open nameP in the mode modeP on it.
 // Returns the stream, or NULL with errno set, the stream then closed but
 // for a NULL name.
-FILE *freopen(const char *nameP, const char *modeP, FILE *streamP)
+FILE *
+freopen(const char *nameP, const char *modeP, FILE *streamP)
 {
-    FILE *newP;
-    int std;
+FILE *newP;
+int std;
 
     // A NULL name, which C99 gives to change the mode alone, is refused
     // (EINVAL), the stream left open.
@@ -570,7 +594,8 @@ FILE *freopen(const char *nameP, const char *modeP, FILE *streamP)
 // file's block, or under ufs(buffered) a host file's chars.
 // The buffer is the library's, bufP and size not used.
 // Returns 0, or -1 with errno EINVAL for a mode C does not name.
-int setvbuf(FILE *streamP, char *bufP, int mode, size_t size)
+int
+setvbuf(FILE *streamP, char *bufP, int mode, size_t size)
 {
     // C asks for the call before any other on the stream; should the write
     // window be open on it all the same, its room is ended, so the next
@@ -592,7 +617,8 @@ int setvbuf(FILE *streamP, char *bufP, int mode, size_t size)
 }
 
 // setvbuf's _IOFBF with a buffer, _IONBF for NULL.
-void setbuf(FILE *streamP, char *bufP)
+void
+setbuf(FILE *streamP, char *bufP)
 {
     setvbuf(streamP, bufP, ( bufP?_IOFBF:_IONBF ), BUFSIZ);
 }
@@ -601,16 +627,17 @@ void setbuf(FILE *streamP, char *bufP)
 // A new file for update in the temporaries' place (tmpnam's), gone once
 // it is closed, at the latest at the program's end.
 // Returns its stream, or NULL with errno set.
-FILE *tmpfile(void)
+FILE *
+tmpfile(void)
 {
-    // A volume's file is deleted at its close, a host file at once, the
-    // Unix way, its descriptor still good, so nothing is left if the
-    // program is stopped.
+// A volume's file is deleted at its close, a host file at once, the
+// Unix way, its descriptor still good, so nothing is left if the
+// program is stopped.
 #if defined(__C1_DEV_FS) || defined(__C1_DEV_UFS)
-    char name[L_tmpnam];
-    FILE *fP;
+char name[L_tmpnam];
+FILE *fP;
 #ifdef __C1_DEV_UFS
-    int e;
+int e;
 #endif
 
     if( !tmpnam(name) )
@@ -647,9 +674,10 @@ FILE *tmpfile(void)
 
 // Write errno's text on stderr, after sP and ": " when sP is a string with
 // chars.
-void perror(const char *sP)
+void
+perror(const char *sP)
 {
-    int e;
+int e;
 
     e = errno;
     if( sP && *sP )

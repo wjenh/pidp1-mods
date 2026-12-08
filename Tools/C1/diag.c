@@ -17,7 +17,8 @@ int gErrorCount = 0;
 int gWarningCount = 0;
 
 // Write one diagnostic of the given kind.
-static void diagEmit(SrcLoc loc, const char *kindP, const char *fmtP, va_list args)
+static void
+diagEmit(SrcLoc loc, const char *kindP, const char *fmtP, va_list args)
 {
     if( loc.fileP )
     {
@@ -32,9 +33,10 @@ static void diagEmit(SrcLoc loc, const char *kindP, const char *fmtP, va_list ar
 }
 
 // Report an error at loc; the run fails, but checking goes on.
-void diagError(SrcLoc loc, const char *fmtP, ...)
+void
+diagError(SrcLoc loc, const char *fmtP, ...)
 {
-    va_list args;
+va_list args;
 
     va_start(args, fmtP);
     diagEmit(loc, "error", fmtP, args);
@@ -48,9 +50,10 @@ void diagError(SrcLoc loc, const char *fmtP, ...)
 }
 
 // Report a warning at loc; the run does not fail on it.
-void diagWarning(SrcLoc loc, const char *fmtP, ...)
+void
+diagWarning(SrcLoc loc, const char *fmtP, ...)
 {
-    va_list args;
+va_list args;
 
     va_start(args, fmtP);
     diagEmit(loc, "warning", fmtP, args);
@@ -60,9 +63,10 @@ void diagWarning(SrcLoc loc, const char *fmtP, ...)
 
 // Report an error with no source location (the command line, the host) and
 // exit with status 1.
-void diagFatal(const char *fmtP, ...)
+void
+diagFatal(const char *fmtP, ...)
 {
-    va_list args;
+va_list args;
 
     va_start(args, fmtP);
     fprintf(stderr, "c1: fatal: ");
@@ -73,7 +77,8 @@ void diagFatal(const char *fmtP, ...)
 }
 
 // Clear the counts, for a fresh run over the next file.
-void diagReset(void)
+void
+diagReset(void)
 {
     gErrorCount = 0;
     gWarningCount = 0;

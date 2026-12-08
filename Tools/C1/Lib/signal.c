@@ -4,6 +4,7 @@
 // The dispositions are zeroed statics, so every one is SIG_DFL at every
 // start, -restartable's included.
 //
+// 07-Dec-2026 claude - function definitions and locals laid out to the standard.
 
 #include <signal.h>
 #include <errno.h>
@@ -25,7 +26,8 @@ void __c1_sigdie(int code, unsigned at);
 unsigned __c1_caller(void);
 
 // Nonzero for one of the six signals.
-static int sigKnown(int sig)
+static int
+sigKnown(int sig)
 {
     return ( (sig == SIGINT) || (sig == SIGILL) || (sig == SIGABRT) || (sig == SIGFPE) || (sig == SIGSEGV)
              || (sig == SIGTERM) );
@@ -36,8 +38,8 @@ static int sigKnown(int sig)
 // signal's, or for SIG_ERR as the disposition.
 void (*signal(int sig, void (*func)(int)))(int)
 {
-    void (**slotP)(int);
-    void (*oldP)(int);
+void (**slotP)(int);
+void (*oldP)(int);
 
     if( !sigKnown(sig) || (func == SIG_ERR) )
     {
@@ -55,7 +57,8 @@ void (*signal(int sig, void (*func)(int)))(int)
 // SIGINT's handler is called, its disposition set back to SIG_DFL first.
 // Under SIG_DFL, or while a handler runs, the program ends as exit(130)
 // does.
-void __c1_sigint(void)
+void
+__c1_sigint(void)
 {
     // Not raise, which a handler may not reach, so a handler may read the
     // console.
@@ -69,9 +72,10 @@ void __c1_sigint(void)
 
 // Raise sig, calling its handler or ignoring it.
 // Returns 0, or nonzero for a number that is not a signal's.
-int raise(int sig)
+int
+raise(int sig)
 {
-    unsigned at;
+unsigned at;
 
     at = __c1_caller();
     if( !sigKnown(sig) )

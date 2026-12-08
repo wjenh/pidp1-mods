@@ -12,7 +12,7 @@
 // Entry: __mcs = the source's word address, __mcd = the destination's,
 //        __mcn = minus the count.
 // Exit:  __mcs and __mcd are left past the blocks, __mcn is +0.
-// AC is clobbered, IO is preserved.
+// AC is not preserved, IO is preserved.
 // Called via jsp; lives in bank 0.
 __mcpy,
     dac __mcr
@@ -28,7 +28,7 @@ __mcpl,
 // __mclr -- zero a block of words.
 // Entry: __mcd = the block's word address, __mcn = minus the count.
 // Exit:  __mcd is left past the block, __mcn is +0.
-// AC is clobbered, IO is preserved.
+// AC is not preserved, IO is preserved.
 // Called via jsp; lives in bank 0.
 __mclr,
     dac __mcr

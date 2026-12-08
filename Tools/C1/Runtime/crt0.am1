@@ -7,8 +7,9 @@
 // from __bss to __ebss (an initial value on the tape holds only on a cold
 // load), and calls main by the C convention.
 // When main returns, its result is kept in __status, a DCS2 line the
-// program opened is closed (dcs.am1's __dcsend), and the machine halts;
-// Continue halts again.
+// program opened is closed (dcs.am1's __dcsend), and the machine halts
+// with AC the status, and IO errno when the status is not 0, else 0.
+// Continue halts again, the same.
 // Under C1_EXIT it also holds C's exit, which ends the program the same way
 // from anywhere.
 // With the console linked it sets the start-up console and clears the
@@ -25,6 +26,8 @@
 //       console, and C1_GETC when console.am1's __c1_getc is reached.
 //   C1_DCS  dcs.am1 is linked.
 //   C1_EXIT  the program calls exit.
+//   C1_ERRNO  errno, by its full address when outside bank 0, in a program
+//       that links it; read for IO at the halt.
 //   C1_RUNS  a program over several banks (banks.c).
 //       The data is in runs in several banks, from tables c1 writes in bank
 //       0, __zruns (each run's first word and the word after it, then 0)
@@ -69,6 +72,8 @@
 //       which takes the counter and the Chrono-Log at the start for it.
 //       It is called after the enable, by its full address with
 //       C1_FARCLOCK.
+//
+// 06-Dec-2026 claude - comments cleaned for the release.
 
 // __start -- the program's start, at 0100; never returns.
 // AC and IO need no value at entry.
@@ -262,6 +267,18 @@ __zdone,
 #ifdef C1_T340END
     jsp __t340end               // stop the Type 340
 #endif
+    // The registers are loaded after every close, which may clobber them,
+    // so the panel shows how the program ended.
+    // AC is the status, and IO errno on a nonzero status, else 0, since a
+    // run that succeeds may still have set errno.
+    // exit comes here too.
+__stregs,
+    cli
+    lac __status
+#ifdef C1_ERRNO
+    sza                         // skip if the status is 0, IO left 0
+    lio i [C1_ERRNO]
+#endif
 __stop,
     hlt
     jmp __stop
@@ -314,7 +331,7 @@ __exit_p1,
 #ifdef C1_T340END
     jsp __t340end               // stop the Type 340
 #endif
-    jmp __stop
+    jmp __stregs                // the registers, then the halt
 
 #ifndef C1_JDA_EXIT
 __exit_p1, 0

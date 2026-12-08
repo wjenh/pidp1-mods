@@ -157,10 +157,11 @@ static unsigned gStopAddr;
 
 // Names.
 
-static unsigned hashName(const char *nameP, size_t len)
+static unsigned
+hashName(const char *nameP, size_t len)
 {
-    unsigned h;
-    size_t i;
+unsigned h;
+size_t i;
 
     h = 5381u;
     for( i = 0; i < len; i++ )
@@ -172,9 +173,10 @@ static unsigned hashName(const char *nameP, size_t len)
 
 // The first symbol of the name, its other banks' copies chained after it;
 // NULL for none.
-static ISym *symFirst(ISym **tablePP, const char *nameP, size_t len)
+static ISym *
+symFirst(ISym **tablePP, const char *nameP, size_t len)
 {
-    ISym *sP;
+ISym *sP;
 
     for( sP = tablePP[hashName(nameP, len)]; sP; sP = sP->hashP )
     {
@@ -187,10 +189,11 @@ static ISym *symFirst(ISym **tablePP, const char *nameP, size_t len)
 }
 
 // Add a symbol at an address, or a run-time label's file (addr unused).
-static ISym *symAdd(ISym **tablePP, const char *nameP, unsigned addr)
+static ISym *
+symAdd(ISym **tablePP, const char *nameP, unsigned addr)
 {
-    ISym *sP;
-    ISym *firstP;
+ISym *sP;
+ISym *firstP;
 
     sP = treeAlloc(sizeof(ISym));
     sP->nameP = treeStrdup(nameP);
@@ -213,11 +216,12 @@ static ISym *symAdd(ISym **tablePP, const char *nameP, unsigned addr)
 // definition, else bank 0's.
 // Returns 0 when the name is undefined or ambiguous, 1 with *addrP set
 // otherwise.
-static int symFind(const char *nameP, size_t len, int bank, unsigned *addrP)
+static int
+symFind(const char *nameP, size_t len, int bank, unsigned *addrP)
 {
-    ISym *sP;
-    ISym *zeroP;
-    int count;
+ISym *sP;
+ISym *zeroP;
+int count;
 
     zeroP = NULL;
     count = 0;
@@ -249,7 +253,8 @@ static int symFind(const char *nameP, size_t len, int bank, unsigned *addrP)
 
 // The address of a run-time or start-up word by name, bank 0's.
 // Returns 0 with a report when it is missing.
-static int wordOf(const char *nameP, unsigned *addrP)
+static int
+wordOf(const char *nameP, unsigned *addrP)
 {
     if( symFind(nameP, strlen(nameP), 0, addrP) )
     {
@@ -260,9 +265,10 @@ static int wordOf(const char *nameP, unsigned *addrP)
 }
 
 // The value of a #define of the header, or NULL when it is not defined.
-static const char *defineOf(const char *nameP)
+static const char *
+defineOf(const char *nameP)
 {
-    Define *dP;
+Define *dP;
 
     for( dP = gDefinesP; dP; dP = dP->nextP )
     {
@@ -280,14 +286,15 @@ static int evalSum(const char **pPP, int bank, unsigned here, long *valueP);
 
 // A number (octal, am1's default), a character constant, a name with an
 // optional ":bank", ".", a parenthesized sum, or a negated factor.
-static int evalFactor(const char **pPP, int bank, unsigned here, long *valueP)
+static int
+evalFactor(const char **pPP, int bank, unsigned here, long *valueP)
 {
-    const char *pP;
-    const char *nameP;
-    size_t nameLen;
-    unsigned addr;
-    long value;
-    int tagBank;
+const char *pP;
+const char *nameP;
+size_t nameLen;
+unsigned addr;
+long value;
+int tagBank;
 
     pP = *pPP;
     if( *pP == '(' )
@@ -378,10 +385,11 @@ static int evalFactor(const char **pPP, int bank, unsigned here, long *valueP)
 }
 
 // Factors joined by * and /.
-static int evalProduct(const char **pPP, int bank, unsigned here, long *valueP)
+static int
+evalProduct(const char **pPP, int bank, unsigned here, long *valueP)
 {
-    long right;
-    char op;
+long right;
+char op;
 
     if( !evalFactor(pPP, bank, here, valueP) )
     {
@@ -412,10 +420,11 @@ static int evalProduct(const char **pPP, int bank, unsigned here, long *valueP)
 }
 
 // Products joined by + and -.
-static int evalSum(const char **pPP, int bank, unsigned here, long *valueP)
+static int
+evalSum(const char **pPP, int bank, unsigned here, long *valueP)
 {
-    long right;
-    char op;
+long right;
+char op;
 
     if( !evalProduct(pPP, bank, here, valueP) )
     {
@@ -436,9 +445,10 @@ static int evalSum(const char **pPP, int bank, unsigned here, long *valueP)
 
 // Evaluate the whole of textP as seen from the instruction at here.
 // Returns nonzero with *valueP set when it can be.
-static int evalText(const char *textP, unsigned here, long *valueP)
+static int
+evalText(const char *textP, unsigned here, long *valueP)
 {
-    const char *pP;
+const char *pP;
 
     pP = textP;
     if( !evalSum(&pP, (int)(here >> 12), here, valueP) || (*pP != '\0') )
@@ -450,7 +460,8 @@ static int evalText(const char *textP, unsigned here, long *valueP)
 
 // 18 bits of a value.
 // A negative is its magnitude's complement, as am1 folds it.
-static unsigned long wordOfValue(long value)
+static unsigned long
+wordOfValue(long value)
 {
     if( value < 0 )
     {
@@ -523,7 +534,8 @@ static const XName gNames[] =
 };
 
 // The words an IR entry assembles to, as the writers count them.
-static int insnWords(const Insn *iP)
+static int
+insnWords(const Insn *iP)
 {
     if( iP->raw )
     {
@@ -537,15 +549,16 @@ static int insnWords(const Insn *iP)
 }
 
 // Decode an instruction at its address for the model.
-static void decode(XInsn *xP, const Insn *iP, const FuncInfo *fnP, unsigned addr)
+static void
+decode(XInsn *xP, const Insn *iP, const FuncInfo *fnP, unsigned addr)
 {
-    char mnemonic[32];
-    const char *argP;
-    const char *spaceP;
-    char *innerP;
-    size_t len;
-    int opInd;
-    int i;
+char mnemonic[32];
+const char *argP;
+const char *spaceP;
+char *innerP;
+size_t len;
+int opInd;
+int i;
 
     memset(xP, 0, sizeof(*xP));
     xP->iP = iP;
@@ -693,12 +706,13 @@ static void decode(XInsn *xP, const Insn *iP, const FuncInfo *fnP, unsigned addr
 // It checks the opcode of a memory reference, its address where it is not
 // rewritten through a pool word (banks.c), its pool word's value, and the
 // whole word of an operate, a skip or a shift.
-static int wordMatches(const XInsn *xP, unsigned long word)
+static int
+wordMatches(const XInsn *xP, unsigned long word)
 {
-    unsigned long expect;
-    unsigned long poolWord;
-    unsigned at;
-    int i;
+unsigned long expect;
+unsigned long poolWord;
+unsigned at;
+int i;
 
     switch( xP->op )
     {
@@ -796,9 +810,10 @@ static int wordMatches(const XInsn *xP, unsigned long word)
 // Reading am1's outputs.
 
 // Nonzero when pP starts with six octal digits.
-static int sixOctal(const char *pP)
+static int
+sixOctal(const char *pP)
 {
-    int i;
+int i;
 
     for( i = 0; i < 6; i++ )
     {
@@ -812,13 +827,14 @@ static int sixOctal(const char *pP)
 
 // Read the listing's words, "  LINE: AAAAAA WWWWWW text", into memory.
 // Returns nonzero when it cannot be read.
-static int readListing(const char *pathP)
+static int
+readListing(const char *pathP)
 {
-    char line[1024];
-    const char *pP;
-    unsigned long addr;
-    unsigned long word;
-    FILE *fP;
+char line[1024];
+const char *pP;
+unsigned long addr;
+unsigned long word;
+FILE *fP;
 
     fP = fopen(pathP, "r");
     if( !fP )
@@ -869,14 +885,15 @@ static int readListing(const char *pathP)
 // Read am1's symbol table, "AAAAAA T NAME LINE" after its three header
 // lines.
 // Returns nonzero when it cannot be read.
-static int readSymbols(const char *pathP)
+static int
+readSymbols(const char *pathP)
 {
-    char line[1024];
-    char name[512];
-    char type[16];
-    unsigned addr;
-    ISym *sP;
-    FILE *fP;
+char line[1024];
+char name[512];
+char type[16];
+unsigned addr;
+ISym *sP;
+FILE *fP;
 
     fP = fopen(pathP, "r");
     if( !fP )
@@ -904,14 +921,15 @@ static int readSymbols(const char *pathP)
 
 // Read the C1_ defines at the head of the program's .am1.
 // Returns nonzero when it cannot be read.
-static int readDefines(const char *pathP)
+static int
+readDefines(const char *pathP)
 {
-    char line[1024];
-    char name[256];
-    char value[512];
-    Define *dP;
-    FILE *fP;
-    int n;
+char line[1024];
+char name[256];
+char value[512];
+Define *dP;
+FILE *fP;
+int n;
 
     fP = fopen(pathP, "r");
     if( !fP )
@@ -943,16 +961,17 @@ static int readDefines(const char *pathP)
 
 // The labels of the run-time sources, each with its file, so a stop can
 // name the file of the routine it reached.
-static void readRuntimeLabels(const char *dirP)
+static void
+readRuntimeLabels(const char *dirP)
 {
-    char pathText[4096];
-    char line[1024];
-    struct dirent *eP;
-    const char *fileP;
-    size_t len;
-    DIR *dP;
-    FILE *fP;
-    char *pP;
+char pathText[4096];
+char line[1024];
+struct dirent *eP;
+const char *fileP;
+size_t len;
+DIR *dP;
+FILE *fP;
+char *pP;
 
     dP = opendir(dirP);
     if( !dP )
@@ -1000,9 +1019,10 @@ static void readRuntimeLabels(const char *dirP)
 }
 
 // The run-time file defining a name, or NULL.
-static const char *runtimeFileOf(const char *nameP)
+static const char *
+runtimeFileOf(const char *nameP)
 {
-    ISym *sP;
+ISym *sP;
 
     sP = symFirst(gRtHashPP, nameP, strlen(nameP));
     return ( sP?sP->fileP:NULL );
@@ -1013,7 +1033,8 @@ static const char *runtimeFileOf(const char *nameP)
 static int gMapErrors;
 
 // Report a defect of the address map, the first few in full.
-static void mapError(const char *fmtP, const char *aP, unsigned x, unsigned y)
+static void
+mapError(const char *fmtP, const char *aP, unsigned x, unsigned y)
 {
     if( gMapErrors < MAX_REPORTS )
     {
@@ -1028,9 +1049,10 @@ static void mapError(const char *fmtP, const char *aP, unsigned x, unsigned y)
 // automatic overlay, a jsp, or a tail call's jmp, written as am1's %%ovcall
 // (and the tail call's jmp i through fnP's return word).
 // Returns 0 for any other.
-static int autoOvlWords(const Insn *iP, const FuncInfo *fnP)
+static int
+autoOvlWords(const Insn *iP, const FuncInfo *fnP)
 {
-    const FuncInfo *calleeP;
+const FuncInfo *calleeP;
 
     if( fnP->ovlP || fnP->copied || !iP->opP || !iP->argP )
     {
@@ -1060,17 +1082,18 @@ static int autoOvlWords(const Insn *iP, const FuncInfo *fnP)
 // be the word am1 assembled there.
 // An __asm block's labels are local to it (am1's local and endloc), so
 // am1's table has none of them; the count places them.
-static void mapList(const Insn *firstP, const FuncInfo *fnP, int bank)
+static void
+mapList(const Insn *firstP, const FuncInfo *fnP, int bank)
 {
-    const Insn *iP;
-    XInsn *xP;
-    unsigned labelAddr;
-    unsigned addr;
-    int placed;
-    int inLocal;
-    int words;
-    int ovlWords;
-    char text[600];
+const Insn *iP;
+XInsn *xP;
+unsigned labelAddr;
+unsigned addr;
+int placed;
+int inLocal;
+int words;
+int ovlWords;
+char text[600];
 
     placed = 0;
     inLocal = 0;
@@ -1143,16 +1166,17 @@ static void mapList(const Insn *firstP, const FuncInfo *fnP, int bank)
 // "NAME," is a label, "NAME, WORD" a label and a word of data, "op arg" an
 // instruction; a comment after "//" is dropped.
 // Returns the entries, linked, or NULL for a line with none.
-static Insn *textEntries(const char *lineP)
+static Insn *
+textEntries(const char *lineP)
 {
-    char text[512];
-    char *pP;
-    char *endP;
-    char *commaP;
-    char *argP;
-    Insn *labelP;
-    Insn *iP;
-    size_t len;
+char text[512];
+char *pP;
+char *endP;
+char *commaP;
+char *argP;
+Insn *labelP;
+Insn *iP;
+size_t len;
 
     snprintf(text, sizeof(text), "%s", lineP);
     if( (pP = strstr(text, "//")) )
@@ -1224,9 +1248,10 @@ static Insn *textEntries(const char *lineP)
 }
 
 // Append a line's entries to a list.
-static void appendText(Insn **firstPP, Insn **lastPP, const char *lineP)
+static void
+appendText(Insn **firstPP, Insn **lastPP, const char *lineP)
 {
-    Insn *iP;
+Insn *iP;
 
     for( iP = textEntries(lineP); iP; iP = iP->nextP )
     {
@@ -1248,11 +1273,12 @@ static void appendText(Insn **firstPP, Insn **lastPP, const char *lineP)
 
 // Place a function's jump tables, the lines gen.c writes after its frame,
 // each a label, then a jmp to each case.
-static void mapTables(const FuncInfo *fnP)
+static void
+mapTables(const FuncInfo *fnP)
 {
-    const TextLine *lP;
-    Insn *firstP;
-    Insn *lastP;
+const TextLine *lP;
+Insn *firstP;
+Insn *lastP;
 
     firstP = NULL;
     lastP = NULL;
@@ -1270,14 +1296,15 @@ static void mapTables(const FuncInfo *fnP)
 // address is taken (genWritePtrEntries).
 // It moves the arguments from __args to the function's parameters, then
 // jumps to the function, its return address kept in the entry's word.
-static void mapPtrEntry(FuncInfo *fnP)
+static void
+mapPtrEntry(FuncInfo *fnP)
 {
-    char line[512];
-    const char *entryP;
-    Insn *firstP;
-    Insn *lastP;
-    unsigned addr;
-    int k;
+char line[512];
+const char *entryP;
+Insn *firstP;
+Insn *lastP;
+unsigned addr;
+int k;
 
     entryP = progEntryLabel(fnP);
     firstP = NULL;
@@ -1325,9 +1352,10 @@ static void mapPtrEntry(FuncInfo *fnP)
 // The offset of the first code word of the run-time routine labeled
 // labelP, 1 when its first parameter's word is its entry (gen.c's
 // genJdaEntries), else 0.
-static int codeOffset(const char *labelP)
+static int
+codeOffset(const char *labelP)
 {
-    FuncInfo *fnP;
+FuncInfo *fnP;
 
     for( fnP = gProgram.funcsP; fnP; fnP = fnP->nextP )
     {
@@ -1340,9 +1368,10 @@ static int codeOffset(const char *labelP)
 }
 
 // Put a handler at every copy of a routine, at its entry.
-static void handlerAt(const char *nameP, int offset, Handler h)
+static void
+handlerAt(const char *nameP, int offset, Handler h)
 {
-    ISym *sP;
+ISym *sP;
 
     for( sP = symFirst(gSymHashPP, nameP, strlen(nameP)); sP; sP = sP->sameP )
     {
@@ -1353,10 +1382,11 @@ static void handlerAt(const char *nameP, int offset, Handler h)
 // Build the map of every function's instructions and the modeled routines'
 // entries.
 // Returns nonzero, reported, on any defect.
-static int buildMap(void)
+static int
+buildMap(void)
 {
-    FuncInfo *fnP;
-    ISym *sP;
+FuncInfo *fnP;
+ISym *sP;
 
     gMapErrors = 0;
     for( fnP = gProgram.funcsP; fnP; fnP = fnP->nextP )
@@ -1416,7 +1446,8 @@ static int buildMap(void)
 
 // The address after a, counting within its bank.
 // In extend mode only PC bits 6-17 count (F15D).
-static unsigned nextAddr(unsigned a)
+static unsigned
+nextAddr(unsigned a)
 {
     return ( (a & 0170000) | ((a + 1) & 07777) );
 }
@@ -1424,16 +1455,18 @@ static unsigned nextAddr(unsigned a)
 // What jsp and jda leave in AC.
 // That is the overflow flag in bit 0, extend mode in bit 1, the 16-bit
 // address in bits 2-17 (F15D, Enter Extend Mode).
-static unsigned long returnWord(unsigned a)
+static unsigned long
+returnWord(unsigned a)
 {
     return ( (gOV?SIGN_BIT:0) | EXTEND_BIT | (a & ADDR_MASK) );
 }
 
 // The ones' complement sum, the end-around carry added back, unless the
 // control drops it.
-static unsigned long onesSum(unsigned long a, unsigned long b)
+static unsigned long
+onesSum(unsigned long a, unsigned long b)
 {
-    unsigned long s;
+unsigned long s;
 
     s = (a + b);
     if( s > WORD_MASK )
@@ -1446,9 +1479,10 @@ static unsigned long onesSum(unsigned long a, unsigned long b)
 // add, per F15D, Add.
 // A result of minus zero is made plus zero; like-signed operands giving the
 // other sign set the overflow flag.
-static unsigned long doAdd(unsigned long a, unsigned long m)
+static unsigned long
+doAdd(unsigned long a, unsigned long m)
 {
-    unsigned long r;
+unsigned long r;
 
     r = onesSum(a, m);
     if( ((a & SIGN_BIT) == (m & SIGN_BIT)) && ((r & SIGN_BIT) != (a & SIGN_BIT)) )
@@ -1465,9 +1499,10 @@ static unsigned long doAdd(unsigned long a, unsigned long m)
 // sub, per F15D, Subtract.
 // Unlike-signed operands must leave the original AC's sign, or the
 // overflow flag is set; minus zero survives only (-0) - (+0).
-static unsigned long doSub(unsigned long a, unsigned long m)
+static unsigned long
+doSub(unsigned long a, unsigned long m)
 {
-    unsigned long r;
+unsigned long r;
 
     r = onesSum(a, ((~m) & WORD_MASK));
     if( ((a & SIGN_BIT) != (m & SIGN_BIT)) && ((r & SIGN_BIT) != (a & SIGN_BIT)) )
@@ -1482,9 +1517,10 @@ static unsigned long doSub(unsigned long a, unsigned long m)
 }
 
 // idx and isp's one more, no overflow, -1 becoming plus zero (F15D, Index).
-static unsigned long plusOne(unsigned long m)
+static unsigned long
+plusOne(unsigned long m)
 {
-    unsigned long r;
+unsigned long r;
 
     r = onesSum(m, 1);
     if( r == WORD_MASK )
@@ -1495,7 +1531,8 @@ static unsigned long plusOne(unsigned long m)
 }
 
 // A word's magnitude, 17 bits.
-static unsigned long magnitude(unsigned long w)
+static unsigned long
+magnitude(unsigned long w)
 {
     return ( (w & SIGN_BIT)?((~w) & 0377777UL):(w & 0377777UL) );
 }
@@ -1504,9 +1541,10 @@ static unsigned long magnitude(unsigned long w)
 // The 34-bit magnitude goes from AC bit 1 to IO bit 16, the sign in AC bit
 // 0 and IO bit 17, a negative product the complement of the whole; a zero
 // product is plus zero.
-static void doMul(unsigned long m)
+static void
+doMul(unsigned long m)
 {
-    unsigned long long p;
+unsigned long long p;
 
     p = ( (unsigned long long)magnitude(gAC) * magnitude(m) );
     if( p == 0 )
@@ -1526,19 +1564,20 @@ static void doMul(unsigned long m)
 
 // div, per F15D, Divide.
 // Returns nonzero to skip.
-static int doDiv(unsigned long m)
+static int
+doDiv(unsigned long m)
 {
-    // The dividend is in AC and IO in mul's form, IO bit 17 ignored.
-    // The quotient goes to AC, the remainder to IO with the dividend's sign,
-    // a minus zero of either made plus zero, and the next instruction is
-    // skipped.
-    // When the high part's magnitude is not below the divisor's, AC and IO
-    // are left and nothing is skipped.
-    unsigned long long d;
-    unsigned long long q;
-    unsigned long long r;
-    unsigned long y;
-    int negative;
+// The dividend is in AC and IO in mul's form, IO bit 17 ignored.
+// The quotient goes to AC, the remainder to IO with the dividend's sign,
+// a minus zero of either made plus zero, and the next instruction is
+// skipped.
+// When the high part's magnitude is not below the divisor's, AC and IO
+// are left and nothing is skipped.
+unsigned long long d;
+unsigned long long q;
+unsigned long long r;
+unsigned long y;
+int negative;
 
     d = ( ((unsigned long long)gAC << 18) | gIO );
     negative = ( (gAC & SIGN_BIT) != 0 );
@@ -1571,11 +1610,12 @@ static int doDiv(unsigned long m)
 // An arithmetic shift keeps the sign and fills from it.
 // The combined registers are AC then IO, IO an 18-bit magnitude extension
 // of AC.
-static void shiftOnce(ShiftKind kind)
+static void
+shiftOnce(ShiftKind kind)
 {
-    unsigned long long w;
-    unsigned long long s;
-    unsigned long sign;
+unsigned long long w;
+unsigned long long s;
+unsigned long sign;
 
     switch( kind )
     {
@@ -1634,9 +1674,10 @@ static void shiftOnce(ShiftKind kind)
 // Reports.
 
 // The C source line an instruction computes, as "file:line", or "".
-static const char *whereOf(const XInsn *xP)
+static const char *
+whereOf(const XInsn *xP)
 {
-    static char text[600];
+static char text[600];
 
     text[0] = '\0';
     if( xP && xP->iP->nodeP && xP->iP->nodeP->loc.fileP )
@@ -1648,12 +1689,13 @@ static const char *whereOf(const XInsn *xP)
 
 // The routine at an address, by its label, or the nearest label before it
 // and the words past it, with its run-time file when it has one.
-static const char *routineAt(unsigned a)
+static const char *
+routineAt(unsigned a)
 {
-    static char text[700];
-    const char *fileP;
-    ISym *sP;
-    unsigned b;
+static char text[700];
+const char *fileP;
+ISym *sP;
+unsigned b;
 
     for( b = a; ; b-- )
     {
@@ -1684,9 +1726,10 @@ static const char *routineAt(unsigned a)
 }
 
 // Stop the run "not modeled", naming what was reached and from where.
-static Outcome notModeled(const char *whatP)
+static Outcome
+notModeled(const char *whatP)
 {
-    const char *fromP;
+const char *fromP;
 
     fromP = whereOf(gLastP);
     fprintf(stderr, "c1: -interp: not modeled: %s", whatP);
@@ -1703,7 +1746,8 @@ static Outcome notModeled(const char *whatP)
 }
 
 // Stop the run on a defect of the model or the map.
-static Outcome internalError(const char *whatP, const XInsn *xP)
+static Outcome
+internalError(const char *whatP, const XInsn *xP)
 {
     fprintf(stderr, "c1: -interp: internal error: %s at %06o%s%s, after %ld steps\n", whatP, gPC,
             whereOf(xP)[0]?", ":"", whereOf(xP), gSteps);
@@ -1711,10 +1755,11 @@ static Outcome internalError(const char *whatP, const XInsn *xP)
 }
 
 // Note that the program has ended, with its status and how.
-static Outcome ended(void)
+static Outcome
+ended(void)
 {
-    unsigned statusAddr;
-    unsigned long status;
+unsigned statusAddr;
+unsigned long status;
 
     status = 0;
     if( symFind("__status", 8, 0, &statusAddr) )
@@ -1729,9 +1774,10 @@ static Outcome ended(void)
 // The start and the ends.
 
 // Zero words [from, to), full addresses.
-static void zeroWords(unsigned long from, unsigned long to)
+static void
+zeroWords(unsigned long from, unsigned long to)
 {
-    unsigned long a;
+unsigned long a;
 
     for( a = from; (a & ADDR_MASK) != (to & ADDR_MASK); a++ )
     {
@@ -1740,7 +1786,8 @@ static void zeroWords(unsigned long from, unsigned long to)
 }
 
 // Copy words to [to, end) from from, full addresses.
-static void copyWords(unsigned long from, unsigned long to, unsigned long end)
+static void
+copyWords(unsigned long from, unsigned long to, unsigned long end)
 {
     while( (to & ADDR_MASK) != (end & ADDR_MASK) )
     {
@@ -1751,9 +1798,10 @@ static void copyWords(unsigned long from, unsigned long to, unsigned long end)
 }
 
 // Clear a start-up word when the program has it.
-static void clearWord(const char *nameP)
+static void
+clearWord(const char *nameP)
 {
-    unsigned a;
+unsigned a;
 
     if( symFind(nameP, strlen(nameP), 0, &a) )
     {
@@ -1763,10 +1811,11 @@ static void clearWord(const char *nameP)
 
 // The value of a define naming an address, as am1 reads it in bank 0.
 // Returns nonzero with *addrP set when it can be evaluated.
-static int defineAddr(const char *nameP, unsigned *addrP)
+static int
+defineAddr(const char *nameP, unsigned *addrP)
 {
-    const char *valueP;
-    long value;
+const char *valueP;
+long value;
 
     valueP = defineOf(nameP);
     if( !valueP || !evalText(valueP, 0, &value) )
@@ -1781,10 +1830,11 @@ static int defineAddr(const char *nameP, unsigned *addrP)
 // The value of a define used as a constant word, as am1 assembles it in a
 // literal, all 18 bits, not an address's 16.
 // Returns nonzero with *wordP set when it can be evaluated.
-static int defineWord(const char *nameP, unsigned long *wordP)
+static int
+defineWord(const char *nameP, unsigned long *wordP)
 {
-    const char *valueP;
-    long value;
+const char *valueP;
+long value;
 
     // C1_STEND is the word after the stack's last, 0200000 when the stack
     // ends at the top of bank 017, which as an address would be 0.
@@ -1801,14 +1851,15 @@ static int defineWord(const char *nameP, unsigned long *wordP)
 // Model crt0.am1's start-up before main, then call main by jsp, its return
 // modeled at __stop.
 // Returns nonzero, reported, when the program's words are missing.
-static int startUp(void)
+static int
+startUp(void)
 {
-    unsigned a;
-    unsigned b;
-    unsigned c;
-    unsigned tableAddr;
-    unsigned mainAddr;
-    unsigned long consWord;
+unsigned a;
+unsigned b;
+unsigned c;
+unsigned tableAddr;
+unsigned mainAddr;
+unsigned long consWord;
 
     // The start-up sets the console, the drivers' words, the runs zeroed
     // and, under -restartable, copied back, and the recursion stack's
@@ -1924,9 +1975,10 @@ static int startUp(void)
 
 // Begin every end, once __status is set; atexitToo at main's return and
 // exit.
-static Outcome beginEnd(int atexitToo)
+static Outcome
+beginEnd(int atexitToo)
 {
-    unsigned a;
+unsigned a;
 
     // atexit's functions run by the library's __c1_atexitrun, then the
     // descriptors are closed by the library's __c1_closeall (the IR runs
@@ -1961,9 +2013,10 @@ static Outcome beginEnd(int atexitToo)
 // The end after the descriptors.
 // A DCS2 line the program opened is not modeled; __t340end's dla stops a
 // list the model never started.
-static Outcome finishEnd(void)
+static Outcome
+finishEnd(void)
 {
-    unsigned a;
+unsigned a;
 
     if( defineOf("C1_DCS") && symFind("__dcsst", 7, 0, &a) && gMem[a] )
     {
@@ -1975,10 +2028,11 @@ static Outcome finishEnd(void)
 // Write one character on the console.
 // The punch takes its low 8 bits (console.am1); the typewriter and DCS2 are
 // not modeled.
-static Outcome consoleOut(unsigned long c)
+static Outcome
+consoleOut(unsigned long c)
 {
-    unsigned a;
-    unsigned long cons;
+unsigned a;
+unsigned long cons;
 
     cons = 0;
     if( defineOf("C1_CONSOLE") )
@@ -2003,15 +2057,16 @@ static Outcome consoleOut(unsigned long c)
 
 // Model fault.am1, "\nfault N at AAAAAA\n" on the console, AAAAAA the word
 // two before __fltpc's address, then the end, as main's.
-static Outcome fault(unsigned long code)
+static Outcome
+fault(unsigned long code)
 {
-    static const char msgText[] = "\nfault ";
-    static const char atText[] = " at ";
-    static char howText[64];
-    unsigned long v;
-    unsigned a;
-    Outcome r;
-    int i;
+static const char msgText[] = "\nfault ";
+static const char atText[] = " at ";
+static char howText[64];
+unsigned long v;
+unsigned a;
+Outcome r;
+int i;
 
     if( !wordOf("__fltpc", &a) )
     {
@@ -2055,9 +2110,10 @@ static Outcome fault(unsigned long code)
 // The modeled routines.
 
 // The word of a name in the routine's bank (a copy of bytes.am1).
-static unsigned long *bankWord(const char *nameP, unsigned entry)
+static unsigned long *
+bankWord(const char *nameP, unsigned entry)
 {
-    unsigned a;
+unsigned a;
 
     if( !symFind(nameP, strlen(nameP), (int)(entry >> 12), &a) )
     {
@@ -2070,12 +2126,13 @@ static unsigned long *bankWord(const char *nameP, unsigned entry)
 // high half for an even address.
 // It leaves the word address in __ldb itself, and IO as rcr 1s leaves it,
 // the half in its sign.
-static Outcome modelLdb(unsigned entry)
+static Outcome
+modelLdb(unsigned entry)
 {
-    unsigned long b;
-    unsigned long w;
-    unsigned long *rP;
-    unsigned long *wP;
+unsigned long b;
+unsigned long w;
+unsigned long *rP;
+unsigned long *wP;
 
     wP = &gMem[(entry - 1) & ADDR_MASK];
     b = *wP;
@@ -2100,13 +2157,14 @@ static Outcome modelLdb(unsigned entry)
 // __stb, by jda, stores the char deposited in __stb into the half the byte
 // address in IO names, the other half kept.
 // It leaves AC the char, IO as rcr 1s leaves it.
-static Outcome modelStb(unsigned entry)
+static Outcome
+modelStb(unsigned entry)
 {
-    unsigned long c;
-    unsigned long w;
-    unsigned long *rP;
-    unsigned long *wP;
-    unsigned long b;
+unsigned long c;
+unsigned long w;
+unsigned long *rP;
+unsigned long *wP;
+unsigned long b;
 
     // The word is formed as bytes.am1 forms it, for the high half its
     // halves swapped, the low half masked off and the char or'ed in,
@@ -2140,7 +2198,8 @@ static Outcome modelStb(unsigned entry)
 
 // Copy words, a negated count of them run by isp until it reaches plus
 // zero, so at least one, as the run-time's loops do.
-static void copyCounted(unsigned long *fromP, unsigned long *toP, unsigned long *countP)
+static void
+copyCounted(unsigned long *fromP, unsigned long *toP, unsigned long *countP)
 {
     do
     {
@@ -2155,18 +2214,19 @@ static void copyCounted(unsigned long *fromP, unsigned long *toP, unsigned long 
 // the call, puts the words onto the stack at __stp.
 // Under -stackcheck a run that does not fit below C1_STEND faults with code
 // 2 at the jsp.
-static Outcome modelPush(void)
+static Outcome
+modelPush(void)
 {
-    unsigned stp;
-    unsigned sret;
-    unsigned sfrom;
-    unsigned scnt;
-    unsigned fltpc;
-    unsigned long stend;
-    unsigned long ret;
-    unsigned long first;
-    unsigned long count;
-    int tagged;
+unsigned stp;
+unsigned sret;
+unsigned sfrom;
+unsigned scnt;
+unsigned fltpc;
+unsigned long stend;
+unsigned long ret;
+unsigned long first;
+unsigned long count;
+int tagged;
 
     if( !wordOf("__stp", &stp) || !wordOf("__sret", &sret) || !wordOf("__sfrom", &sfrom) || !wordOf("__scnt", &scnt) )
     {
@@ -2220,12 +2280,13 @@ static Outcome modelPush(void)
 // reservation has moved __stp, faults with code 2 at the jsp for a stack
 // past C1_STEND, __fltpc one past its return address; else it returns.
 // AC is clobbered.
-static Outcome modelSchk(void)
+static Outcome
+modelSchk(void)
 {
-    unsigned stp;
-    unsigned fltpc;
-    unsigned long stend;
-    unsigned long ret;
+unsigned stp;
+unsigned fltpc;
+unsigned long stend;
+unsigned long ret;
 
     if( !wordOf("__stp", &stp) || !defineWord("C1_STEND", &stend) )
     {
@@ -2256,11 +2317,12 @@ static Outcome modelSchk(void)
 // block's reservation has moved __stp, stores the block's count of words,
 // which follows the call, at __stp as the block's tag.
 // __stp moves past it, and the return is past the word; AC is clobbered.
-static Outcome modelStag(void)
+static Outcome
+modelStag(void)
 {
-    unsigned stp;
-    unsigned sret;
-    unsigned long ret;
+unsigned stp;
+unsigned sret;
+unsigned long ret;
 
     if( !wordOf("__stp", &stp) || !wordOf("__sret", &sret) )
     {
@@ -2278,16 +2340,17 @@ static Outcome modelStag(void)
 // __pop and __popx, by jsp, drop words first (__popx's extra word, or under
 // C1_LONGJMP __pop's two tag words), then restore the run from the top of
 // the stack, AC from __sac.
-static Outcome modelPop(int extra)
+static Outcome
+modelPop(int extra)
 {
-    unsigned stp;
-    unsigned sret;
-    unsigned sfrom;
-    unsigned sto;
-    unsigned scnt;
-    unsigned sdrop;
-    unsigned sac;
-    unsigned long ret;
+unsigned stp;
+unsigned sret;
+unsigned sfrom;
+unsigned sto;
+unsigned scnt;
+unsigned sdrop;
+unsigned sac;
+unsigned long ret;
 
     if( !wordOf("__stp", &stp) || !wordOf("__sret", &sret) || !wordOf("__sfrom", &sfrom) || !wordOf("__sto", &sto)
         || !wordOf("__scnt", &scnt) || !wordOf("__sdrop", &sdrop) || !wordOf("__sac", &sac) )
@@ -2316,12 +2379,13 @@ static Outcome modelPop(int extra)
 
 // __mcpy and __mclr, by jsp, copy a block from __mcs, or zero it, at
 // __mcd, minus its count in __mcn, leaving both past the blocks.
-static Outcome modelBlock(int clear)
+static Outcome
+modelBlock(int clear)
 {
-    unsigned mcs;
-    unsigned mcd;
-    unsigned mcn;
-    unsigned long ret;
+unsigned mcs;
+unsigned mcd;
+unsigned mcn;
+unsigned long ret;
 
     if( !wordOf("__mcs", &mcs) || !wordOf("__mcd", &mcd) || !wordOf("__mcn", &mcn) )
     {
@@ -2344,11 +2408,12 @@ static Outcome modelBlock(int clear)
 }
 
 // Run the modeled routine entered at the PC.
-static Outcome runHandler(Handler h)
+static Outcome
+runHandler(Handler h)
 {
-    unsigned a;
-    unsigned long ret;
-    Outcome r;
+unsigned a;
+unsigned long ret;
+Outcome r;
 
     switch( h )
     {
@@ -2480,7 +2545,8 @@ static Outcome runHandler(Handler h)
 // The address a memory reference names, direct, or through the word (a
 // pool word's value its address).
 // Pool literals read as their value.
-static unsigned operandAddr(const XInsn *xP)
+static unsigned
+operandAddr(const XInsn *xP)
 {
     if( xP->ind )
     {
@@ -2494,7 +2560,8 @@ static unsigned operandAddr(const XInsn *xP)
 }
 
 // The word a memory reference reads.
-static unsigned long readOperand(const XInsn *xP)
+static unsigned long
+readOperand(const XInsn *xP)
 {
     if( xP->pool && !xP->ind )
     {
@@ -2506,7 +2573,8 @@ static unsigned long readOperand(const XInsn *xP)
 // Store into the word a memory reference names.
 // Returns nonzero when it names a pool literal, which compiled code never
 // stores into.
-static int writeOperand(const XInsn *xP, unsigned long w)
+static int
+writeOperand(const XInsn *xP, unsigned long w)
 {
     if( xP->pool && !xP->ind )
     {
@@ -2517,14 +2585,15 @@ static int writeOperand(const XInsn *xP, unsigned long w)
 }
 
 // Run one instruction.
-static Outcome step(const XInsn *xP)
+static Outcome
+step(const XInsn *xP)
 {
-    static char text[64];
-    unsigned next;
-    unsigned long m;
-    unsigned long r;
-    int skip;
-    int i;
+static char text[64];
+unsigned next;
+unsigned long m;
+unsigned long r;
+int skip;
+int i;
 
     next = nextAddr(gPC);
     if( xP->bad )
@@ -2707,11 +2776,12 @@ static Outcome step(const XInsn *xP)
 // Run the program, its start-up, main and an end.
 // Returns INTERP_ENDED when the program ends, INTERP_STOPPED when it stops
 // not modeled, at the step limit, or on an internal error, reported.
-int interpRun(const char *lstPathP, const char *symPathP, const char *am1PathP, const char *runtimeDirP)
+int
+interpRun(const char *lstPathP, const char *symPathP, const char *am1PathP, const char *runtimeDirP)
 {
-    const XInsn *xP;
-    Outcome r;
-    Handler h;
+const XInsn *xP;
+Outcome r;
+Handler h;
 
     // The listing's words, am1's symbols and the header's defines are read,
     // and the map is built and checked, before the start-up.

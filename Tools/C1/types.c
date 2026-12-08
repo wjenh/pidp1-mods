@@ -23,9 +23,10 @@
 static Type *gBasicP[TY_UNION + 1];
 
 // Create the singleton basic types.
-void typeInit(void)
+void
+typeInit(void)
 {
-    int kind;
+int kind;
 
     for( kind = TY_VOID; kind <= TY_LDOUBLE; kind++ )
     {
@@ -37,16 +38,18 @@ void typeInit(void)
 }
 
 // The unqualified basic type of the kind.
-Type *typeBasic(TypeKind kind)
+Type *
+typeBasic(TypeKind kind)
 {
     return gBasicP[kind];
 }
 
 // The type with quals added to its qualifiers.
 // An array's qualifiers belong to its elements, as C says.
-Type *typeQualified(Type *typeP, int quals)
+Type *
+typeQualified(Type *typeP, int quals)
 {
-    Type *newP;
+Type *newP;
 
     if( (quals == 0) || ((typeP->quals | quals) == typeP->quals) )
     {
@@ -64,7 +67,8 @@ Type *typeQualified(Type *typeP, int quals)
 }
 
 // The type without its qualifiers.
-Type *typeUnqualified(Type *typeP)
+Type *
+typeUnqualified(Type *typeP)
 {
     if( typeP->quals == 0 )
     {
@@ -74,9 +78,10 @@ Type *typeUnqualified(Type *typeP)
 }
 
 // A new derived type of the kind, with base baseP.
-static Type *typeDerived(TypeKind kind, Type *baseP)
+static Type *
+typeDerived(TypeKind kind, Type *baseP)
 {
-    Type *newP;
+Type *newP;
 
     newP = treeAlloc(sizeof(Type));
     newP->kind = kind;
@@ -87,15 +92,17 @@ static Type *typeDerived(TypeKind kind, Type *baseP)
 }
 
 // Pointer to baseP.
-Type *typePointer(Type *baseP)
+Type *
+typePointer(Type *baseP)
 {
     return typeDerived(TY_POINTER, baseP);
 }
 
 // Array of len baseP elements; len -1 when not given.
-Type *typeArray(Type *baseP, long len)
+Type *
+typeArray(Type *baseP, long len)
 {
-    Type *newP;
+Type *newP;
 
     newP = typeDerived(TY_ARRAY, baseP);
     newP->arrayLen = len;
@@ -105,10 +112,11 @@ Type *typeArray(Type *baseP, long len)
 // Function returning resultP.
 // A non-prototype type (isPrototype 0) has no parameter list, except the
 // names of an old-style definition.
-Type *typeFunction(Type *resultP, Param *paramsP, int isPrototype, int isVariadic)
+Type *
+typeFunction(Type *resultP, Param *paramsP, int isPrototype, int isVariadic)
 {
-    Type *newP;
-    Param *pP;
+Type *newP;
+Param *pP;
 
     newP = typeDerived(TY_FUNCTION, resultP);
     newP->paramsP = paramsP;
@@ -122,16 +130,18 @@ Type *typeFunction(Type *resultP, Param *paramsP, int isPrototype, int isVariadi
 }
 
 // The unqualified type that names a tag.
-Type *typeTagged(Tag *tagP)
+Type *
+typeTagged(Tag *tagP)
 {
     return tagP->typeP;
 }
 
 // A new tag, incomplete, with its type.
-Tag *typeNewTag(TypeKind kind, const char *nameP, SrcLoc loc, int scopeLevel)
+Tag *
+typeNewTag(TypeKind kind, const char *nameP, SrcLoc loc, int scopeLevel)
 {
-    Tag *tagP;
-    Type *typeP;
+Tag *tagP;
+Type *typeP;
 
     tagP = treeAlloc(sizeof(Tag));
     tagP->nameP = nameP;
@@ -147,45 +157,52 @@ Tag *typeNewTag(TypeKind kind, const char *nameP, SrcLoc loc, int scopeLevel)
 }
 
 // Nonzero for the integer types, enum and __word included.
-int typeIsInteger(Type *typeP)
+int
+typeIsInteger(Type *typeP)
 {
     return ( (typeP->kind >= TY_CHAR) && (typeP->kind <= TY_ENUM) );
 }
 
 // Nonzero for float, double and long double.
-int typeIsFloating(Type *typeP)
+int
+typeIsFloating(Type *typeP)
 {
     return ( (typeP->kind >= TY_FLOAT) && (typeP->kind <= TY_LDOUBLE) );
 }
 
 // Nonzero for the integer types with arithmetic, every one but __word.
-int typeIsIntArith(Type *typeP)
+int
+typeIsIntArith(Type *typeP)
 {
     return ( typeIsInteger(typeP) && (typeP->kind != TY_WORD) );
 }
 
 // Nonzero for the arithmetic types.
 // __word is not one, since it has no arithmetic.
-int typeIsArithmetic(Type *typeP)
+int
+typeIsArithmetic(Type *typeP)
 {
     return ( typeIsIntArith(typeP) || typeIsFloating(typeP) );
 }
 
 // Nonzero for the scalar types, which are the integers, __word, the
 // floating types and pointers.
-int typeIsScalar(Type *typeP)
+int
+typeIsScalar(Type *typeP)
 {
     return ( typeIsInteger(typeP) || typeIsFloating(typeP) || (typeP->kind == TY_POINTER) );
 }
 
 // Nonzero for a pointer type.
-int typeIsPointer(Type *typeP)
+int
+typeIsPointer(Type *typeP)
 {
     return ( typeP->kind == TY_POINTER );
 }
 
 // Nonzero for char, signed char and unsigned char.
-int typeIsCharacter(Type *typeP)
+int
+typeIsCharacter(Type *typeP)
 {
     return ( (typeP->kind == TY_CHAR) || (typeP->kind == TY_SCHAR) || (typeP->kind == TY_UCHAR) );
 }
@@ -193,37 +210,43 @@ int typeIsCharacter(Type *typeP)
 // Nonzero for the types stored in one char, the character types and _Bool.
 // They are laid out, addressed and loaded alike; only the character types
 // are text.
-int typeIsByte(Type *typeP)
+int
+typeIsByte(Type *typeP)
 {
     return ( typeIsCharacter(typeP) || (typeP->kind == TY_BOOL) );
 }
 
 // Nonzero for void, qualified or not.
-int typeIsVoid(Type *typeP)
+int
+typeIsVoid(Type *typeP)
 {
     return ( typeP->kind == TY_VOID );
 }
 
 // Nonzero for a struct or union type.
-int typeIsStructOrUnion(Type *typeP)
+int
+typeIsStructOrUnion(Type *typeP)
 {
     return ( (typeP->kind == TY_STRUCT) || (typeP->kind == TY_UNION) );
 }
 
 // Nonzero for a pointer to an object or incomplete type (not a function).
-int typeIsObjectPointer(Type *typeP)
+int
+typeIsObjectPointer(Type *typeP)
 {
     return ( (typeP->kind == TY_POINTER) && (typeP->baseP->kind != TY_FUNCTION) );
 }
 
 // Nonzero for a pointer to a function.
-int typeIsFunctionPointer(Type *typeP)
+int
+typeIsFunctionPointer(Type *typeP)
 {
     return ( (typeP->kind == TY_POINTER) && (typeP->baseP->kind == TY_FUNCTION) );
 }
 
 // Nonzero for a pointer to void, qualified or not.
-int typeIsVoidPointer(Type *typeP)
+int
+typeIsVoidPointer(Type *typeP)
 {
     return ( (typeP->kind == TY_POINTER) && (typeP->baseP->kind == TY_VOID) );
 }
@@ -231,9 +254,10 @@ int typeIsVoidPointer(Type *typeP)
 // Nonzero when a pointer of this type holds a byte address, because its
 // target, arrays stripped, is a character type, _Bool or void.
 // Everything else a pointer can point to starts on a word.
-int typeIsByteAddressed(Type *typeP)
+int
+typeIsByteAddressed(Type *typeP)
 {
-    Type *targetP;
+Type *targetP;
 
     if( typeP->kind != TY_POINTER )
     {
@@ -248,14 +272,16 @@ int typeIsByteAddressed(Type *typeP)
 }
 
 // Nonzero when the type's size is known.
-int typeIsComplete(Type *typeP)
+int
+typeIsComplete(Type *typeP)
 {
     return ( typeSize(typeP) >= 0 );
 }
 
 // Nonzero for the unsigned integer types.
 // Plain char is unsigned here.
-int typeIsUnsigned(Type *typeP)
+int
+typeIsUnsigned(Type *typeP)
 {
     switch( typeP->kind )
     {
@@ -273,9 +299,10 @@ int typeIsUnsigned(Type *typeP)
 }
 
 // The size in chars, or -1 for an incomplete type, void and functions.
-int typeSize(Type *typeP)
+int
+typeSize(Type *typeP)
 {
-    int elemSize;
+int elemSize;
 
     switch( typeP->kind )
     {
@@ -324,7 +351,8 @@ int typeSize(Type *typeP)
 
 // The alignment in chars, 1 for the one-char types and arrays of them and
 // a word for everything else.
-int typeAlign(Type *typeP)
+int
+typeAlign(Type *typeP)
 {
     if( typeP->kind == TY_ARRAY )
     {
@@ -338,7 +366,8 @@ int typeAlign(Type *typeP)
 }
 
 // The width in bits of an integer type's storage.
-int typeBits(Type *typeP)
+int
+typeBits(Type *typeP)
 {
     if( typeIsByte(typeP) )
     {
@@ -354,7 +383,8 @@ int typeBits(Type *typeP)
 // The representation of an integer or pointer type's values.
 // A pointer folds as a 17-bit unsigned value, which holds every byte
 // address; unsigned int has all 18 bits.
-TaKind typeTaKind(Type *typeP)
+TaKind
+typeTaKind(Type *typeP)
 {
     switch( typeP->kind )
     {
@@ -388,7 +418,8 @@ TaKind typeTaKind(Type *typeP)
 // The integer promotion.
 // Every type narrower than int becomes int, and unsigned short, whose 18
 // bits int cannot hold, becomes unsigned int.
-Type *typePromote(Type *typeP)
+Type *
+typePromote(Type *typeP)
 {
     switch( typeP->kind )
     {
@@ -410,7 +441,8 @@ Type *typePromote(Type *typeP)
 // A floating type wins, the wider first; then the integer rules apply.
 // long holds every unsigned int value, so long with unsigned is long.
 // __word with anything is __word, which only the bitwise operators reach.
-Type *typeUsualArith(Type *aP, Type *bP)
+Type *
+typeUsualArith(Type *aP, Type *bP)
 {
     if( (aP->kind == TY_LDOUBLE) || (bP->kind == TY_LDOUBLE) )
     {
@@ -449,9 +481,10 @@ Type *typeUsualArith(Type *aP, Type *bP)
 // promotions, as a non-prototype declaration needs of a prototype's
 // parameters.
 // float promotes to double.
-static int typePromotesToSelf(Type *typeP)
+static int
+typePromotesToSelf(Type *typeP)
 {
-    Type *promotedP;
+Type *promotedP;
 
     if( typeUnqualified(typeP)->kind == TY_FLOAT )
     {
@@ -462,12 +495,13 @@ static int typePromotesToSelf(Type *typeP)
 }
 
 // Nonzero when two function types are compatible.
-static int typeFunctionsCompatible(Type *aP, Type *bP)
+static int
+typeFunctionsCompatible(Type *aP, Type *bP)
 {
-    Param *paP;
-    Param *pbP;
-    Param *pP;
-    Type *protoP;
+Param *paP;
+Param *pbP;
+Param *pP;
+Type *protoP;
 
     if( !typeCompatible(aP->baseP, bP->baseP) )
     {
@@ -509,10 +543,11 @@ static int typeFunctionsCompatible(Type *aP, Type *bP)
 
 // Nonzero when the two types are compatible (C89 3.1.2.6), qualifiers
 // included.
-int typeCompatible(Type *aP, Type *bP)
+int
+typeCompatible(Type *aP, Type *bP)
 {
-    TypeKind ka;
-    TypeKind kb;
+TypeKind ka;
+TypeKind kb;
 
     if( aP == bP )
     {
@@ -563,9 +598,10 @@ int typeCompatible(Type *aP, Type *bP)
 
 // The composite of two compatible types, taking an array's known length
 // and a function's prototype.
-Type *typeComposite(Type *aP, Type *bP)
+Type *
+typeComposite(Type *aP, Type *bP)
 {
-    Type *newP;
+Type *newP;
 
     if( (aP->kind == TY_ARRAY) && (bP->kind == TY_ARRAY) )
     {
@@ -595,15 +631,16 @@ Type *typeComposite(Type *aP, Type *bP)
 // size and alignment.
 // A struct always starts on a word and its size is whole words, so a
 // pointer to it can be a word address and an array of it stays aligned.
-void typeLayoutTag(Tag *tagP)
+void
+typeLayoutTag(Tag *tagP)
 {
-    Member *mP;
-    int offset;
-    int size;
-    int align;
-    int memberSize;
-    int fieldWord;      // the offset of the word fields are filling, or -1
-    int fieldBits;      // the bits of that word they have taken
+Member *mP;
+int offset;
+int size;
+int align;
+int memberSize;
+int fieldWord;      // the offset of the word fields are filling, or -1
+int fieldBits;      // the bits of that word they have taken
 
     offset = 0;
     size = 0;
@@ -680,7 +717,8 @@ void typeLayoutTag(Tag *tagP)
 // The first named member at or after mP, or NULL.
 // An unnamed bit-field has no initializer and no designator names it (C99
 // 6.7.8p9).
-Member *typeNamedMember(Member *mP)
+Member *
+typeNamedMember(Member *mP)
 {
     while( mP && !mP->nameP )
     {
@@ -692,7 +730,8 @@ Member *typeNamedMember(Member *mP)
 // The widest a bit-field of the type may be, or 0 when no field may have
 // the type.
 // int, signed int and unsigned int allow 18 bits, _Bool one.
-int typeFieldMaxWidth(Type *typeP)
+int
+typeFieldMaxWidth(Type *typeP)
 {
     switch( typeUnqualified(typeP)->kind )
     {
@@ -710,25 +749,29 @@ int typeFieldMaxWidth(Type *typeP)
 // and a mask and written into the word's other bits.
 // A field of 18 bits fills its word and is read and written as an int
 // member is.
-int typeIsPartField(const Member *mP)
+int
+typeIsPartField(const Member *mP)
 {
     return ( mP && mP->isField && (mP->bitWidth > 0) && (mP->bitWidth < BITS_PER_WORD) );
 }
 
 // The places a bit-field's value is shifted left to its bits in the word.
-int typeFieldShift(const Member *mP)
+int
+typeFieldShift(const Member *mP)
 {
     return ((BITS_PER_WORD - mP->bitPos) - mP->bitWidth);
 }
 
 // A bit-field's bits in its word.
-TaBits typeFieldMask(const Member *mP)
+TaBits
+typeFieldMask(const Member *mP)
 {
     return ((((TaBits)1 << mP->bitWidth) - 1) << typeFieldShift(mP));
 }
 
 // The qualifier words, each followed by a space.
-static void typeQualText(int quals, char *bufP)
+static void
+typeQualText(int quals, char *bufP)
 {
     bufP[0] = '\0';
     if( quals & Q_CONST )
@@ -746,7 +789,8 @@ static void typeQualText(int quals, char *bufP)
 }
 
 // The name of a basic type or tag.
-static const char *typeBaseName(Type *typeP, char *tmpP)
+static const char *
+typeBaseName(Type *typeP, char *tmpP)
 {
     switch( typeP->kind )
     {
@@ -795,14 +839,15 @@ static const char *typeBaseName(Type *typeP, char *tmpP)
 // Write the C spelling of typeP around the declarator text innerP into
 // outP.
 // The declarator grows outward from the name, as C reads it.
-static void typeSpell(Type *typeP, const char *innerP, char *outP)
+static void
+typeSpell(Type *typeP, const char *innerP, char *outP)
 {
-    char innerBuf[NAME_BUF];
-    char qualBuf[32];
-    char tmpBuf[NAME_BUF];
-    char numBuf[32];
-    Param *pP;
-    int baseIsDeclarator;
+char innerBuf[NAME_BUF];
+char qualBuf[32];
+char tmpBuf[NAME_BUF];
+char numBuf[32];
+Param *pP;
+int baseIsDeclarator;
 
     switch( typeP->kind )
     {
@@ -885,9 +930,10 @@ static void typeSpell(Type *typeP, const char *innerP, char *outP)
 
 // The C spelling of a type, as diagnostics and the tree dump show it
 // ("int", "char *", "int (*)(int)"), as a fresh string.
-const char *typeName(Type *typeP)
+const char *
+typeName(Type *typeP)
 {
-    char buf[NAME_BUF];
+char buf[NAME_BUF];
 
     typeSpell(typeP, "", buf);
     return treeStrdup(buf);

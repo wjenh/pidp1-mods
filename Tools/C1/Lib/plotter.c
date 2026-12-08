@@ -3,6 +3,7 @@
 // the IOT's wait, so the program computes while the pen moves; a command
 // given while the plotter is busy would be lost.
 //
+// 07-Dec-2026 claude - function definitions and locals laid out to the standard.
 
 #include <pdp1/plotter.h>
 
@@ -29,7 +30,8 @@ static int gPlotOn;         // plnop has been given
 // Wait until the plotter is free.
 // Until the program's first command the flag reads 0 whatever the
 // plotter's state, so that command is plnop.
-void plot_wait(void)
+void
+plot_wait(void)
 {
     if( !gPlotOn )
     {
@@ -42,22 +44,25 @@ void plot_wait(void)
 }
 
 // Start the command bits once the plotter is free.
-static void plotCmd(int bits)
+static void
+plotCmd(int bits)
 {
     plot_wait();
     __c1_iot(bits, 0);
 }
 
 // Lower or lift the pen.
-void plot_pen(int down)
+void
+plot_pen(int down)
 {
     plotCmd( down?PL_PD:PL_PU );
 }
 
 // One step by dx's and dy's signs.
-void plot_step(int dx, int dy)
+void
+plot_step(int dx, int dy)
 {
-    int bits;
+int bits;
 
     if( dx > 0 )
     {
@@ -111,16 +116,17 @@ void plot_step(int dx, int dy)
 }
 
 // A straight line of dx, dy steps.
-void plot_move(int dx, int dy)
+void
+plot_move(int dx, int dy)
 {
-    int sx;
-    int sy;
-    int ax;
-    int ay;
-    int major;
-    int minor;
-    int acc;
-    int k;
+int sx;
+int sy;
+int ax;
+int ay;
+int major;
+int minor;
+int acc;
+int k;
 
     sx = ( (dx > 0)?1:((dx < 0)?-1:0) );
     sy = ( (dy > 0)?1:((dy < 0)?-1:0) );
@@ -165,19 +171,22 @@ void plot_move(int dx, int dy)
 }
 
 // A straight line to (x, y).
-void plot_to(int x, int y)
+void
+plot_to(int x, int y)
 {
     plot_move((x - gPlotX), (y - gPlotY));
 }
 
 // The carriage position the library keeps.
-int plot_x(void)
+int
+plot_x(void)
 {
     return gPlotX;
 }
 
 // The drum position the library keeps.
-int plot_y(void)
+int
+plot_y(void)
 {
     return gPlotY;
 }

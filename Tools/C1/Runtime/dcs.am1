@@ -1,8 +1,8 @@
 // dcs.am1 - c1's run-time DCS2 console, line 0 in ASCII with telnet on and
 // DCS2's echo off, as a server on port 2030, as FOCAL runs it.
 // Linked (C1_DCS) when the program may choose DCS2, when the start-up
-// console is sense switch 6's choice or DCS2, or when it calls console_dcs
-// or console_auto.
+// console is sense switch 6's choice or DCS2, or when it calls console_dcs,
+// console_auto, console_ready or console_getc.
 // Bank 0, extend mode on; uses the PDP-1D's lai.
 //
 // The line's state, __dcsst, is one of these.
@@ -30,13 +30,15 @@
 // Under C1_DCS0IO the library's descriptor layer opens this line as a
 // stream "dcs" and keeps its state here, through __c1_dcs0open,
 // __c1_dcs0st and __c1_dcs0set.
+//
+// 06-Dec-2026 claude - comments cleaned for the release.
 
 #include <DCS/dcs2defs.ah>
 
 // __dcsrdy -- make the line ready for an operation, waiting for a caller
 // when none has come yet.
 // Exit:  AC = 0 when a caller is connected, not 0 when the caller is lost.
-// AC is the result, IO is clobbered.
+// AC is the result, IO is not preserved.
 // Called via jsp.
 __dcsrdy,
     dac __dsrtn
@@ -91,7 +93,7 @@ __dscon,
 // __dcsdrop -- the caller is lost, so drop it, listen again, and mark the
 // line lost.
 // Exit:  AC = 3, not 0.
-// AC is the result, IO is clobbered.
+// AC is the result, IO is not preserved.
 // Called via jsp; entered at __dcsdrop+1 from __dcsrdy, returning to its
 // caller.
 __dcsdrop,
@@ -104,7 +106,7 @@ __dcsdrop,
 
 // __dcsput -- send the ASCII character in __dsch to the caller, waiting
 // while the send buffer is full; it is dropped when the caller is lost.
-// AC and IO are clobbered.
+// AC and IO are not preserved.
 // Called via jsp.
 __dcsput,
     dac __dsprtn
@@ -136,7 +138,7 @@ __dspl,
 // Exit:  AC = the character, 0 to 0377, or -1 when the caller is lost, or
 //        003 when sense switch 3 is turned on while it waits (console.am1's
 //        __gcsw3).
-// AC is the result, IO is clobbered.
+// AC is the result, IO is not preserved.
 // Called via jsp.
 __dcsget,
     dac __dsgrtn
@@ -212,7 +214,7 @@ __dsgeof,
 // Then channel 0 is cleared, which hangs up any caller and stops the
 // listening, and the line is marked closed.
 // A line never opened is left alone.
-// AC and IO are clobbered.
+// AC and IO are not preserved.
 // Called via jsp.
 __dcsend,
     dac __dsrtn
@@ -244,7 +246,7 @@ __dsecl,
 
 // void console_dcs(void) -- the console is DCS2 line 0 from here on; a
 // lost line waits for a new caller at its next operation.
-// AC is clobbered, IO is preserved.
+// AC is not preserved, IO is preserved.
 // Called by the C convention.
 c_console_dcs,
     dac __dsrtn
@@ -258,18 +260,94 @@ c_console_dcs,
 
 // void console_auto(void) -- the console sense switch 6 chooses, as at
 // start-up, the typewriter while it is on, else DCS2 line 0.
-// AC is clobbered, IO is preserved, as by console_tty and console_dcs.
+// AC is not preserved, IO is preserved, as by console_tty and console_dcs.
 // Called by the C convention.
 c_console_auto,
     szs 60                      // skip if switch 6 is off
     jmp c_console_tty
     jmp c_console_dcs
 
+// int console_ready(void) -- nonzero when console_getc would not wait: a
+// character the caller sent is waiting, the caller is lost (the read gives
+// EOF), or sense switch 3 is on and armed (the read gives 003).
+// Off DCS2 it is 0, since the typewriter and the punch are not supported.
+// Like every operation on the line, the first call waits for a caller; it
+// never waits for a character.
+// A connected line's status is read as __dcsget reads it, a waiting
+// character before the error and closed bits.
+// Sense switch 3 seen off arms it, as console.am1's __gcsw3 does, so a
+// program that polls and reads only when a key waits still sees it fire.
+// AC is the result, IO is not preserved.
+// Called by the C convention.
+// Linked only when reached (C1_CONSRDY), as console_getc (C1_CONSGETC).
+#ifdef C1_CONSRDY
+c_console_ready,
+    dac __crrtn
+    lac __cons
+    sas [2]                     // skip if DCS2
+    jmp __crno
+    lac __dcsst
+    sad [2]                     // skip unless connected
+    jmp __crst
+    jsp __dcsrdy                // waits for a first caller
+    sza                         // skip if connected
+    jmp __cryes                 // lost, so a read gives EOF at once
+__crst,
+    cli
+    rcs
+    lai
+    and [dsfrdy dsfser dsfcls]
+    sza                         // skip if no character waits and no failure
+    jmp __cryes
+    lai
+    and [dsfcon]
+    sza i                       // skip if still connected
+    jmp __cryes
+#ifdef C1_GETC
+    szs 30                      // skip if switch 3 is off
+    jmp __crsw
+    law 1
+    dac __gcarm                 // seen off, so armed
+#endif
+__crno,
+    cla
+    jmp i __crrtn
+#ifdef C1_GETC
+__crsw,
+    lac __gcarm                 // not 0 when armed, so the read fires it
+    jmp i __crrtn
+#endif
+__cryes,
+    law 1
+    jmp i __crrtn
+#endif
+
+// int console_getc(void) -- the next character the DCS2 caller sends,
+// waiting for it, unedited and unechoed (__dcsget): 0 to 0377, 003 when
+// sense switch 3 is turned on while it waits, or -1 (EOF) when the caller
+// is lost.
+// Off DCS2 it is EOF at once, since the typewriter and the punch are not
+// supported.
+// AC is the result, IO is not preserved.
+// Called by the C convention.
+#ifdef C1_CONSGETC
+c_console_getc,
+    dac __cgrtn
+    lac __cons
+    sas [2]                     // skip if DCS2
+    jmp __cgeof
+    jsp __dcsget
+    jmp i __cgrtn
+__cgeof,
+    law i 1
+    jmp i __cgrtn
+#endif
+
 #ifdef C1_DCS0IO
 // int __c1_dcs0open(void) -- open line 0 if it is closed, resetting DCS2 if
 // nothing has this program, so it listens; no caller is waited for.
 // Exit:  AC = 0.
-// AC is the result, IO is clobbered.
+// AC is the result, IO is not preserved.
 // Called by the C convention.
 c___c1_dcs0open,
     dac __d0rtn
@@ -295,7 +373,7 @@ c___c1_dcs0st,
     jmp i __d0rtn
 
 // void __c1_dcs0set(int state) -- set the line's state.
-// AC is clobbered, IO is preserved.
+// AC is not preserved, IO is preserved.
 // Called by the C convention.
 c___c1_dcs0set,
 #ifdef C1_JDA_DCS0SET
@@ -320,6 +398,12 @@ __dsgc, 0
 __dsrtn, 0
 __dsprtn, 0
 __dsgrtn, 0
+#ifdef C1_CONSRDY
+__crrtn, 0
+#endif
+#ifdef C1_CONSGETC
+__cgrtn, 0
+#endif
 __dsch, 0
 __dcsst, 0
 

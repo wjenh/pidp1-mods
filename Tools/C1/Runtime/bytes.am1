@@ -14,7 +14,7 @@
 // __ldb -- read the char at a byte address.
 // Entry: AC = the byte address.
 // Exit:  AC = the char, 0 to 0777.
-// AC is the result, IO is clobbered.
+// AC is the result, IO is not preserved.
 // Called via jda, which stores AC in the entry word and leaves the return
 // address in AC; the entry word then holds the word address.
 // Lives in bank 0.
@@ -36,7 +36,7 @@ __ldbr, 0
 // alone.
 // Entry: AC = the char, 0 to 0777; IO = the byte address.
 // Exit:  AC = the char stored.
-// AC is the char, IO is clobbered.
+// AC is the char, IO is not preserved.
 // Called via jda, which stores AC in the entry word and leaves the return
 // address in AC.
 // Lives in bank 0.

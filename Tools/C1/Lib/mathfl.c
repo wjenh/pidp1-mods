@@ -9,6 +9,7 @@
 // lib/fma.c's core, and nextafterf and nexttowardf, which step a float's
 // last place.
 //
+// 07-Dec-2026 claude - function definitions and locals laid out to the standard.
 
 #include <math.h>
 #include <errno.h>
@@ -53,7 +54,8 @@ double __c1_fmabits(double x, double y, double z, int bits);
 #define LOWW(v) (((unsigned *)&(v))[2])
 
 // d as a float, or from FLTOVER on, ERANGE and HUGE_VALF with d's sign.
-static float toFloat(double d)
+static float
+toFloat(double d)
 {
     // The tests read d's words, not the package's compares.
     // FLTOVER's words are 255, 0377777 and 0777600, so |d| reaches it past
@@ -113,114 +115,134 @@ FORMS2(fmax)
 FORMS2(fmin)
 
 // frexp's fraction is in [1/2, 1), a float's exactly.
-float frexpf(float value, int *expP)
+float
+frexpf(float value, int *expP)
 {
     return (float)frexp(value, expP);
 }
 
-long double frexpl(long double value, int *expP)
+long double
+frexpl(long double value, int *expP)
 {
     return frexp(value, expP);
 }
 
-float ldexpf(float x, int n)
+float
+ldexpf(float x, int n)
 {
     return toFloat(ldexp(x, n));
 }
 
-long double ldexpl(long double x, int n)
+long double
+ldexpl(long double x, int n)
 {
     return ldexp(x, n);
 }
 
 // Both parts of a float are floats exactly.
-float modff(float value, float *iptrP)
+float
+modff(float value, float *iptrP)
 {
-    double i;
-    float f;
+double i;
+float f;
 
     f = (float)modf(value, &i);
     *iptrP = (float)i;
     return f;
 }
 
-long double modfl(long double value, long double *iptrP)
+long double
+modfl(long double value, long double *iptrP)
 {
-    double i;
-    double f;
+double i;
+double f;
 
     f = modf(value, &i);
     *iptrP = i;
     return f;
 }
 
-float scalbnf(float x, int n)
+float
+scalbnf(float x, int n)
 {
     return toFloat(scalbn(x, n));
 }
 
-long double scalbnl(long double x, int n)
+long double
+scalbnl(long double x, int n)
 {
     return scalbn(x, n);
 }
 
-float scalblnf(float x, long n)
+float
+scalblnf(float x, long n)
 {
     return toFloat(scalbln(x, n));
 }
 
-long double scalblnl(long double x, long n)
+long double
+scalblnl(long double x, long n)
 {
     return scalbln(x, n);
 }
 
-int ilogbf(float x)
+int
+ilogbf(float x)
 {
     return ilogb(x);
 }
 
-int ilogbl(long double x)
+int
+ilogbl(long double x)
 {
     return ilogb(x);
 }
 
-long lrintf(float x)
+long
+lrintf(float x)
 {
     return lrint(x);
 }
 
-long lrintl(long double x)
+long
+lrintl(long double x)
 {
     return lrint(x);
 }
 
-long lroundf(float x)
+long
+lroundf(float x)
 {
     return lround(x);
 }
 
-long lroundl(long double x)
+long
+lroundl(long double x)
 {
     return lround(x);
 }
 
-float remquof(float x, float y, int *quoP)
+float
+remquof(float x, float y, int *quoP)
 {
     return toFloat(remquo(x, y, quoP));
 }
 
-long double remquol(long double x, long double y, int *quoP)
+long double
+remquol(long double x, long double y, int *quoP)
 {
     return remquo(x, y, quoP);
 }
 
 // 0, as nan gives, there being no NaN.
-float nanf(const char *tagP)
+float
+nanf(const char *tagP)
 {
     return 0;
 }
 
-long double nanl(const char *tagP)
+long double
+nanl(const char *tagP)
 {
     return 0;
 }
@@ -228,16 +250,17 @@ long double nanl(const char *tagP)
 // The next float after x toward y.
 // Past FLT_MAX it is HUGE_VALF with ERANGE, below FLT_MIN 0, and from 0
 // FLT_MIN.
-static float nextFloat(float x, double y)
+static float
+nextFloat(float x, double y)
 {
-    // A float's magnitude bits, its exponent field above its fraction,
-    // count up as its values do, so one more or one less in the last place
-    // is the next value either way.
-    unsigned *wP;
-    unsigned top;
-    unsigned low;
-    unsigned sign;
-    int up;
+// A float's magnitude bits, its exponent field above its fraction,
+// count up as its values do, so one more or one less in the last place
+// is the next value either way.
+unsigned *wP;
+unsigned top;
+unsigned low;
+unsigned sign;
+int up;
 
     if( x == y )
     {
@@ -293,29 +316,34 @@ static float nextFloat(float x, double y)
     return x;
 }
 
-float nextafterf(float x, float y)
+float
+nextafterf(float x, float y)
 {
     return nextFloat(x, y);
 }
 
-float nexttowardf(float x, long double y)
+float
+nexttowardf(float x, long double y)
 {
     return nextFloat(x, y);
 }
 
-long double nextafterl(long double x, long double y)
+long double
+nextafterl(long double x, long double y)
 {
     return nextafter(x, y);
 }
 
-long double nexttowardl(long double x, long double y)
+long double
+nexttowardl(long double x, long double y)
 {
     return nextafter(x, y);
 }
 
 // x y + z rounded once to float's 27 bits, then checked against its
 // range.
-float fmaf(float x, float y, float z)
+float
+fmaf(float x, float y, float z)
 {
     return toFloat(__c1_fmabits(x, y, z, 27));
 }

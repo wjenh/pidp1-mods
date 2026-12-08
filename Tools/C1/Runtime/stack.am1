@@ -42,7 +42,7 @@
 // Entry: two inline words follow the jsp, the run's first word's full
 //        address, and minus its count of words, at least 1.
 // Exit:  returns past the two words.
-// AC is clobbered, IO is preserved.
+// AC is not preserved, IO is preserved.
 // Called via jsp __push, or jsp i [__push:0] from another bank.
 // Under C1_LONGJMP the two words are copied above the run as its tag, kept
 // meanwhile in __sto and __sdrop, which only __pop otherwise uses.
@@ -104,7 +104,7 @@ __sover,
 // Entry: the function's entry has moved __stp past its block inline.
 // Exit:  returns when __stp is at most C1_STEND, as __push's check takes
 //        it; else stops in __fault with code 2 at the jsp.
-// AC is clobbered, IO is preserved.
+// AC is not preserved, IO is preserved.
 // Called via jsp.
 // Assembled only under -stackcheck, in a program that reserves a block
 // (C1_SCHK).
@@ -139,7 +139,7 @@ __schko,
 //        block's count of words.
 // Exit:  the count is at the old __stp, which moves past it; returns past
 //        the inline word.
-// AC is clobbered, IO is preserved.
+// AC is not preserved, IO is preserved.
 // Called via jsp __stag, or jsp i [__stag:0] from another bank.
 // Assembled only in a program that reaches longjmp and reserves a block.
 __stag,

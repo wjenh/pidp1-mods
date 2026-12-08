@@ -1,8 +1,11 @@
 // display.am1 - c1's run-time for the displays (<pdp1/lightpen.h>,
-// <pdp1/type340.h>).
+// <pdp1/type340.h>, the Type 33 of <pdp1/type30.h>).
 // The pen's aperture is under C1_PENAP, linked when a program calls
 // pen_aperture, and the Type 340's functions under C1_T340, linked when it
 // calls any of them.
+// The Type 33's functions are under C1_T33, linked when a program calls
+// any of them, and t33_putc and t33_puts, with the glyph table they read,
+// under C1_T33TAB as well, linked only when it calls one of those two.
 // The Type 30's points are c1's inline __dpy and __dpyi, no call.
 // Each function follows the C convention, with its parameters in
 // __<name>_p<k>, the return address in AC at entry and the value in AC;
@@ -15,14 +18,16 @@
 //   drc 0116 (into IO alone), dsp 0117, dss 0217, dsv 0417, dsh 01017,
 //   and 01617, the three of dss, dsv and dsh at once.
 //
-// Under C1_T340END (a program that reaches t340_start), the start-up code
+// With C1_T340END, a program that calls t340_start, the start-up code
 // and __fault call __t340end at every end, which starts the 340 on a halt
 // word and so stops any list still running.
+//
+// 06-Dec-2026 claude - comments cleaned for the release.
 
 #ifdef C1_PENAP
 // void pen_aperture(int diameter) -- the Type 30's aperture IOT, with the
 // size in IO, which the emulator's pen uses for both displays.
-// AC and IO are clobbered.
+// AC and IO are not preserved.
 c_pen_aperture,
 #ifdef C1_JDA_PEN_APERTURE
 __pen_aperture_p1,
@@ -41,7 +46,7 @@ __pen_aperture_p1, 0
 
 #ifdef C1_T340
 // void t340_start(int *list) -- dla at the list's full address.
-// AC and IO are clobbered.
+// AC and IO are not preserved.
 c_t340_start,
 #ifdef C1_JDA_T340_START
 __t340_start_p1,
@@ -54,7 +59,7 @@ __t340_start_p1,
 
 // void t340_stop(void), and __t340end, called via jsp at each end -- dla at
 // a halt word, which stops whatever list was running.
-// AC and IO are clobbered.
+// AC and IO are not preserved.
 c_t340_stop,
 __t340end,
     dac __t3rtn
@@ -63,7 +68,7 @@ __t340end,
     jmp i __t3rtn
 
 // void t340_resume(void) -- drs, on after a pen hit.
-// AC is clobbered; IO is not loaded here.
+// AC is not preserved; IO is not loaded here.
 c_t340_resume,
     dac __t3rtn
     iot 0115
@@ -71,7 +76,7 @@ c_t340_resume,
 
 // void t340_clear(void) -- dcf, the flags cleared; the 340 neither starts
 // nor stops.
-// AC is clobbered; IO is not loaded here.
+// AC is not preserved; IO is not loaded here.
 c_t340_clear,
     dac __t3rtn
     iot 0215
@@ -102,7 +107,7 @@ __t3wd,
 
 // int *t340_where(void) -- dra, the full address of the word the 340 is
 // at.
-// AC is the result, IO is clobbered.
+// AC is the result, IO is not preserved.
 c_t340_where,
     dac __t3rtn
     cli
@@ -114,7 +119,7 @@ c_t340_where,
 // int t340_pen(int *x, int *y) -- drc, with x/2 in IO's top 9 bits and y/2
 // in its low 9, each doubled into *x and *y unless the pointer is NULL.
 // The value is 1 while the pen flag is set, else 0.
-// AC is the result, IO is clobbered.
+// AC is the result, IO is not preserved.
 c_t340_pen,
 #ifdef C1_JDA_T340_PEN
 __t340_pen_p1,
@@ -193,4 +198,196 @@ __t340_start_p1, 0
 __t340_pen_p1, 0
 #endif
 __t340_pen_p2, 0
+#endif
+
+// The Type 33's IOTs are written as numbers, as the 340's are:
+//   gpl 02027 and gpr 027, with the optional i, glf 02026, gsp 026,
+//   gcf 0127, and sdb 0722007 with the level in bits 0700.
+// gpl, gpr and gsp give a completion pulse, waited for by i, so the next IOT
+// never executes too early.
+// Glf, sdb and gcf don't use completion.
+#ifdef C1_T33
+// void t33_format(int format) -- glf, with format in IO, the size in its
+// bits 16-17 and auto-spacing in bit 15.
+// AC and IO are not preserved.
+// Called by the C convention.
+c_t33_format,
+#ifdef C1_JDA_T33_FORMAT
+__t33_format_p1,
+    0
+#endif
+    dac __t33r
+    lio __t33_format_p1
+    iot 02026
+    jmp i __t33r
+
+// void t33_at(int x, int y, int level) -- sdb, with x in AC and y in IO,
+// each rotated into the top 10 bits as __dpy's coordinates are.
+// The level's low 3 bits are the instruction's 0700 field, so the
+// instruction is built in place.
+// AC and IO are not preserved.
+// Called by the C convention.
+c_t33_at,
+#ifdef C1_JDA_T33_AT
+__t33_at_p1,
+    0
+#endif
+    dac __t33r
+    lac __t33_at_p3
+    and [07]
+    ral 6s
+    add [0722007]
+    dac __t33sd
+    lac __t33_at_p2
+    ral 8s
+    lia
+    lac __t33_at_p1
+    ral 8s
+__t33sd, 0                      // the sdb built above
+    jmp i __t33r
+
+// void t33_space(void) -- gsp, waited for.
+// AC is not preserved; IO is not loaded here.
+// Called by the C convention.
+c_t33_space,
+    dac __t33r
+    iot 026 i
+    jmp i __t33r
+
+// int t33_glyph(unsigned left, unsigned right) -- gcf, then gpl with left
+// and gpr with right, each waited for.
+// The value is the pen's hit, as __t33pen gives it, into which it falls.
+// AC is the result, IO is not preserved.
+// Called by the C convention.
+c_t33_glyph,
+#ifdef C1_JDA_T33_GLYPH
+__t33_glyph_p1,
+    0
+#endif
+    dac __t33r
+    iot 0127
+    lio __t33_glyph_p1
+    iot 02027 i
+    lio __t33_glyph_p2
+    iot 027 i
+
+// __t33pen -- the pen's hit since the gcf, cks bit 0, as 1 or 0, returned
+// to the caller's return address in __t33r.
+// AC is the result, IO is not preserved.
+// Reached by a jmp from t33_putc and t33_puts, and by falling through from
+// t33_glyph.
+__t33pen,
+    cli
+    cks
+    lai
+    ral 1s
+    and [01]
+    jmp i __t33r
+
+#ifdef C1_T33TAB
+// int t33_putc(int c) -- gcf, then the character's glyph.
+// The value is the pen's hit (__t33pen).
+// AC is the result, IO is not preserved.
+// Called by the C convention.
+c_t33_putc,
+#ifdef C1_JDA_T33_PUTC
+__t33_putc_p1,
+    0
+#endif
+    dac __t33r
+    iot 0127
+    lac __t33_putc_p1
+    dac __t33c
+    jsp __t33ch
+    jmp __t33pen
+
+// int t33_puts(const char *s) -- gcf, then each character's glyph up to the
+// terminating 0.
+// The value is the pen's hit over them all (__t33pen).
+// The string is read by its byte address as bytes.am1's __ldb reads it.
+// AC is the result, IO is not preserved.
+// Called by the C convention.
+c_t33_puts,
+#ifdef C1_JDA_T33_PUTS
+__t33_puts_p1,
+    0
+#endif
+    dac __t33r
+    iot 0127
+    lac __t33_puts_p1
+    dac __t33s
+__t33pl,
+    lac __t33s
+    cli
+    rcr 1s
+    dac __t33w
+    lac i __t33w
+    spi i                       // skip for the low half
+    rar 9s
+    and [0777]
+    sza i
+    jmp __t33pen
+    dac __t33c
+    jsp __t33ch
+    idx __t33s
+    jmp __t33pl
+
+// __t33ch -- draw the glyph of the character in __t33c, gpl and gpr each
+// waited for; a character outside 040 to 0177 draws nothing.
+// The tests are masks, not subtractions, so no -0 can pass them.
+// A character passes with no bit above 0177 (the sign included) and a bit
+// of 0140.
+// The table, t33ascchrs, holds two words a character from 040, so the
+// glyph is at t33ascchrs - 0100 + 2c.
+// AC and IO are not preserved.
+// Called via jsp.
+__t33ch,
+    dac __t33cr
+    lac __t33c
+    and [0777600]
+    sza
+    jmp i __t33cr
+    lac __t33c
+    and [0140]
+    sza i
+    jmp i __t33cr
+    lac __t33c
+    ral 1s
+    add [t33ascchrs - 0100]
+    dac __t33g
+    lio i __t33g
+    iot 02027 i
+    idx __t33g
+    lio i __t33g
+    iot 027 i
+    jmp i __t33cr
+
+#include <SYMGEN/ascchars.ac>
+
+__t33cr, 0
+__t33c, 0
+__t33g, 0
+__t33s, 0
+__t33w, 0
+#ifndef C1_JDA_T33_PUTC
+__t33_putc_p1, 0
+#endif
+#ifndef C1_JDA_T33_PUTS
+__t33_puts_p1, 0
+#endif
+#endif
+
+__t33r, 0
+#ifndef C1_JDA_T33_FORMAT
+__t33_format_p1, 0
+#endif
+#ifndef C1_JDA_T33_AT
+__t33_at_p1, 0
+#endif
+__t33_at_p2, 0
+__t33_at_p3, 0
+#ifndef C1_JDA_T33_GLYPH
+__t33_glyph_p1, 0
+#endif
+__t33_glyph_p2, 0
 #endif

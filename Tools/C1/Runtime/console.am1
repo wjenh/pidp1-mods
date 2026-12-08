@@ -28,7 +28,7 @@
 // int putchar(int c) -- write c on the console.
 // Entry: c in __putchar_p1.
 // Exit:  AC = c.
-// AC is the result, IO is clobbered.
+// AC is the result, IO is not preserved.
 // Called by the C convention, with the return address in AC.
 // Under C1_JDA_PUTCHAR, which c1 defines above -O0 when a call gains by
 // it, __putchar_p1 is the entry word.
@@ -120,7 +120,7 @@ __pcdone,
 //        AC = 003, which no typewriter key gives, when sense switch 3 is
 //        turned on while it waits (__gcsw3), the library's ^C as a DCS2
 //        caller's 003 is.
-// AC is the result, IO is clobbered.
+// AC is the result, IO is not preserved.
 // Called by the C convention.
 c___c1_getc,
     dac __gcrtn
@@ -236,7 +236,7 @@ __g3on,
 // punch, or the typewriter, from here on.
 // int console_which(void) -- the console of the moment, CONSOLE_PUNCH 0,
 // CONSOLE_TTY 1 or CONSOLE_DCS 2.
-// AC is clobbered (console_which's is the result), IO is preserved.
+// AC is not preserved (console_which's is the result), IO is preserved.
 // Called by the C convention.
 c_console_punch,
     dac __cnrtn
@@ -256,7 +256,7 @@ c_console_which,
 // void __c1_tyocode(int code) -- type one FIODEC code as it is, whatever
 // the console (<pdp1/fiodec.h>'s fiodec_puts).
 // A shift typed sets __pccase, so a later putchar shifts only when it must.
-// AC and IO are clobbered.
+// AC and IO are not preserved.
 // Called by the C convention.
 // Under C1_JDA_TYOCODE the code's word is the entry word, as putchar's is
 // under C1_JDA_PUTCHAR.

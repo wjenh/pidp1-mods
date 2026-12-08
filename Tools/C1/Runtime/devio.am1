@@ -21,7 +21,7 @@
 // console.am1's putchar with the console made the typewriter for the one
 // character, so the case shift is shared with it.
 // Exit:  AC = c.
-// AC is the result, IO is clobbered.
+// AC is the result, IO is not preserved.
 c___c1_ttyput,
 #ifdef C1_JDA_TTYPUT
 ____c1_ttyput_p1,
@@ -48,7 +48,7 @@ ____c1_ttyput_p1,
 // for it, unedited, whatever the console (console.am1's __c1_getc).
 // Exit:  AC = the ASCII character, RETURN as '\n', or 003 when sense
 //        switch 3 fires, as __c1_getc gives them.
-// AC is the result, IO is clobbered.
+// AC is the result, IO is not preserved.
 c___c1_ttyget,
     dac __dvrtn
     lac __cons
@@ -93,7 +93,7 @@ __dvch, 0
 #ifdef C1_PTPIO
 // int __c1_ptpput(int c) -- c's low 8 bits punched as one frame.
 // Exit:  AC = c.
-// AC is the result, IO is clobbered.
+// AC is the result, IO is not preserved.
 c___c1_ptpput,
 #ifdef C1_JDA_PTPPUT
 ____c1_ptpput_p1,
@@ -119,7 +119,7 @@ ____c1_ptpput_p1, 0
 // A request still pending from a wait that ended is not made again;
 // __prpend notes it, and the start-up code clears it.
 // Exit:  AC = the frame, 0 to 0377, or -1 when none came in time.
-// AC is the result, IO is clobbered.
+// AC is the result, IO is not preserved.
 
 // About 32 polls of the loop below take a millisecond on the emulator.
 // The end of a tape is a guess, not a signal, so this need not be exact.
@@ -184,7 +184,7 @@ __prn, 0
 // left open, unless this program has done so already (__dcsrsd, which the
 // start-up code clears).
 // Exit:  AC = 0.
-// AC is the result, IO is clobbered.
+// AC is the result, IO is not preserved.
 // Also called via jsp from dcs.am1.
 c___c1_dcsrst,
     dac __dvrtn
@@ -202,7 +202,7 @@ __dvz,
 // int __c1_dcsset(int chan, int port, int mode) -- open channel chan as a
 // server on port, mode's bits 1 telnet, 2 DCS2's echo, 4 FIODEC.
 // Exit:  AC = 0, or -1 when DCS2 refused it.
-// AC is the result, IO is clobbered.
+// AC is the result, IO is not preserved.
 c___c1_dcsset,
 #ifdef C1_JDA_DCSSET
 ____c1_dcsset_p1,
@@ -246,7 +246,7 @@ __dvs8,
 // int __c1_dcsmod(int chan, int mode) -- DCS2's echo for channel chan on
 // when mode has bit 2, else off, by a general modify request.
 // Exit:  AC = 0, or -1 when DCS2 refused it.
-// AC is the result, IO is clobbered.
+// AC is the result, IO is not preserved.
 c___c1_dcsmod,
 #ifdef C1_JDA_DCSMOD
 ____c1_dcsmod_p1,
@@ -272,7 +272,7 @@ __dvm,
 // clear it, or scbbnd and the number to hang its caller up and listen
 // again.
 // Exit:  AC = 0, or -1 when DCS2 refused it.
-// AC is the result, IO is clobbered.
+// AC is the result, IO is not preserved.
 c___c1_dcsscb,
 #ifdef C1_JDA_DCSSCB
 ____c1_dcsscb_p1,
@@ -292,7 +292,7 @@ __dvres,
 
 // int __c1_dcsstat(int chan) -- channel chan's status from rcs, its low 12
 // bits (dsfopn to dsfcur).
-// AC is the result, IO is clobbered.
+// AC is the result, IO is not preserved.
 c___c1_dcsstat,
 #ifdef C1_JDA_DCSSTAT
 ____c1_dcsstat_p1,
@@ -311,7 +311,7 @@ ____c1_dcsstat_p1,
 // rsc changes IO, so the character is kept first.
 // Exit:  AC = the character, 0 to 0377; -1 when none was waiting; -2 on
 //        any other error (the caller lost among them).
-// AC is the result, IO is clobbered.
+// AC is the result, IO is not preserved.
 c___c1_dcsrd,
 #ifdef C1_JDA_DCSRD
 ____c1_dcsrd_p1,
@@ -342,7 +342,7 @@ __dvr2,
 // channel first (ssb).
 // Exit:  AC = 0 when sent; 1 when the send buffer is full and c was not
 //        sent; -1 on any other error (the caller lost among them).
-// AC is the result, IO is clobbered.
+// AC is the result, IO is not preserved.
 c___c1_dcswr,
 #ifdef C1_JDA_DCSWR
 ____c1_dcswr_p1,
@@ -416,7 +416,7 @@ __dvblk,
 // on, clearing the end break it requests (FS_SBS_OFF, FS_SBS_RESTORE).
 // Exit:  AC = 0, or -1 when dra reports an error (a halt cut it short, or
 //        the host could not write the drum file).
-// AC is the result, IO is clobbered.
+// AC is the result, IO is not preserved.
 c___c1_drio,
 #ifdef C1_JDA_DRIO
 ____c1_drio_p1,
@@ -541,7 +541,7 @@ __drv2, 0
 // c1's code keeps clear since its comparisons read the flag, so it is
 // cleared after the call.
 // Exit:  AC = the block layer's status, 0 (FS_OK) or an FS_E code.
-// AC is the result, IO is clobbered.
+// AC is the result, IO is not preserved.
 c___c1_mtio,
 #ifdef C1_JDA_MTIO
 ____c1_mtio_p1,
@@ -576,7 +576,7 @@ __mtend,
 // The name must end in the bank it starts in.
 // Exit:  AC = 0 (mtmok) mounted, 1 (mtmlck) mounted write-locked, -1
 //        (mtmerr) refused.
-// AC is the result, IO is clobbered.
+// AC is the result, IO is not preserved.
 c___c1_mtmount,
 #ifdef C1_JDA_MTMOUNT
 ____c1_mtmount_p1,
@@ -632,7 +632,7 @@ __mtpb,
 // c1's code keeps clear, so it is cleared after the call.
 // Exit:  AC = the call's status, 0 (FS_OK) or an FS_E code; -1 for an fn
 //        this program's library does not have.
-// AC is the result, IO is clobbered.
+// AC is the result, IO is not preserved.
 c___c1_fscall,
 #ifdef C1_JDA_FSCALL
 ____c1_fscall_p1,

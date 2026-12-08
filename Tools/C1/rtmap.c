@@ -1,11 +1,13 @@
 // rtmap.c - -map's run-time section.
 // It lists each run-time package and each optional part of the library the
-// program links, the words am1 assembled for it, and the first place in the
-// program's own files that reached it.
+// program links, and each package of the Usr tree's (-l), with the words am1
+// assembled for it and the first place in the program's own files that
+// reached it.
+// A Usr package's words are its functions' regions, not those inlined.
 //
 // It is read once the program is written, from its .am1 and from the
 // listing (.lst) and origin map (.map) that a second assembly with am1 -l
-// wrote (driver.c runs it).
+// wrote (main.c runs it).
 // The .am1 is cut into regions.
 // A package runs from its "// run-time: NAME" mark through the pasted
 // file's lines, since genPasteRuntime copies the file whole.
@@ -44,12 +46,14 @@
 #define LINE_MAX_TEXT 4096
 #define BREAK_SUFFIX ", the break level's copy"
 
-// A region of the .am1, or an optional part of the library.
+// A region of the .am1, an optional part of the library, or a package of
+// the Usr tree's (-l), whose functions' regions are its words.
 enum
 {
     RN_PACKAGE,
     RN_PART,
-    RN_FUNC
+    RN_FUNC,
+    RN_LIB
 };
 
 // A library part's kind, the conditional that compiles it.
@@ -67,6 +71,8 @@ typedef struct RtNode
                                 // function's C name
     FuncInfo *fnP;              // RN_FUNC
     int own;                    // RN_FUNC in one of the program's own files
+    int lib;                    // RN_FUNC in a package: its RN_LIB node,
+                                // else -1
     int bit;                    // a package's or part's bit in reach, or -1
     unsigned long long reach;   // the packages and parts it reaches
     long words;
@@ -150,17 +156,19 @@ static const char *const gPartWords[PART_KINDS] = { "floating", "long" };
 static const char *const gPartMacros[PART_KINDS] = { "__C1_FLOAT", "__C1_LONG" };
 
 // The text after the last '/' of pathP.
-static const char *baseName(const char *pathP)
+static const char *
+baseName(const char *pathP)
 {
-    const char *slashP;
+const char *slashP;
 
     slashP = strrchr(pathP, '/');
     return ( slashP?(slashP + 1):pathP );
 }
 
-static unsigned labelHash(const char *nameP)
+static unsigned
+labelHash(const char *nameP)
 {
-    unsigned h;
+unsigned h;
 
     h = 0;
     while( *nameP )
@@ -172,9 +180,10 @@ static unsigned labelHash(const char *nameP)
 }
 
 // The region owning the label, or -1.
-static int labelNode(const RtMap *mP, const char *nameP)
+static int
+labelNode(const RtMap *mP, const char *nameP)
 {
-    RtLabel *lP;
+RtLabel *lP;
 
     for( lP = mP->labelsPP[labelHash(nameP)]; lP; lP = lP->nextP )
     {
@@ -188,10 +197,11 @@ static int labelNode(const RtMap *mP, const char *nameP)
 
 // Enter the label as defined in region node.
 // A name defined twice (bytes.am1 in each bank) keeps its first.
-static void labelAdd(RtMap *mP, const char *nameP, int node)
+static void
+labelAdd(RtMap *mP, const char *nameP, int node)
 {
-    RtLabel *lP;
-    unsigned h;
+RtLabel *lP;
+unsigned h;
 
     if( labelNode(mP, nameP) >= 0 )
     {
@@ -208,9 +218,10 @@ static void labelAdd(RtMap *mP, const char *nameP, int node)
 // Make a new node; a package or part gets a bit in the reach sets while
 // there are bits.
 // Returns its index.
-static int nodeAdd(RtMap *mP, int kind, const char *nameP)
+static int
+nodeAdd(RtMap *mP, int kind, const char *nameP)
 {
-    RtNode *nP;
+RtNode *nP;
 
     if( mP->nodeCount == mP->nodeCap )
     {
@@ -225,6 +236,7 @@ static int nodeAdd(RtMap *mP, int kind, const char *nameP)
     memset(nP, 0, sizeof(RtNode));
     nP->kind = kind;
     nP->nameP = treeStrdup(nameP);
+    nP->lib = -1;
     nP->bit = -1;
     if( (kind != RN_FUNC) && (mP->bitCount < 64) )
     {
@@ -237,9 +249,10 @@ static int nodeAdd(RtMap *mP, int kind, const char *nameP)
 
 // The package node named nameP, made on first sight.
 // bytes.am1's copies in several banks are one package.
-static int packageNode(RtMap *mP, const char *nameP)
+static int
+packageNode(RtMap *mP, const char *nameP)
 {
-    int i;
+int i;
 
     for( i = 0; i < mP->nodeCount; i++ )
     {
@@ -251,11 +264,33 @@ static int packageNode(RtMap *mP, const char *nameP)
     return nodeAdd(mP, RN_PACKAGE, nameP);
 }
 
-// The function node of fnP, made on first sight.
-static int funcNode(RtMap *mP, FuncInfo *fnP, int own)
+// The node of the package of the Usr tree named nameP, made on first sight.
+static int
+libNode(RtMap *mP, const char *nameP)
 {
-    int i;
-    int node;
+char nameText[256];
+int i;
+
+    snprintf(nameText, sizeof(nameText), "package %s", nameP);
+    for( i = 0; i < mP->nodeCount; i++ )
+    {
+        if( (mP->nodesP[i].kind == RN_LIB) && (strcmp(mP->nodesP[i].nameP, nameText) == 0) )
+        {
+            return i;
+        }
+    }
+    return nodeAdd(mP, RN_LIB, nameText);
+}
+
+// The function node of fnP, made on first sight, with its package's node
+// when a package defines it.
+static int
+funcNode(RtMap *mP, FuncInfo *fnP, int own)
+{
+const char *packageP;
+int lib;
+int i;
+int node;
 
     for( i = 0; i < mP->nodeCount; i++ )
     {
@@ -264,15 +299,19 @@ static int funcNode(RtMap *mP, FuncInfo *fnP, int own)
             return i;
         }
     }
+    packageP = ( fnP->defP?progPackageOf(fnP->fileIndex):NULL );
+    lib = ( packageP?libNode(mP, packageP):-1 );
     node = nodeAdd(mP, RN_FUNC, fnP->nameP);
     mP->nodesP[node].fnP = fnP;
     mP->nodesP[node].own = own;
+    mP->nodesP[node].lib = lib;
     return node;
 }
 
-static void edgeAdd(RtMap *mP, int from, int to, int line, const char *labelP)
+static void
+edgeAdd(RtMap *mP, int from, int to, int line, const char *labelP)
 {
-    RtEdge *eP;
+RtEdge *eP;
 
     if( mP->edgeCount == mP->edgeCap )
     {
@@ -295,9 +334,10 @@ static void edgeAdd(RtMap *mP, int from, int to, int line, const char *labelP)
 }
 
 // The index of the program's own file whose base name is baseP, or 0.
-static int ownFile(const RtMap *mP, const char *baseP)
+static int
+ownFile(const RtMap *mP, const char *baseP)
 {
-    RtOwnFile *oP;
+RtOwnFile *oP;
 
     for( oP = mP->ownP; oP; oP = oP->nextP )
     {
@@ -311,11 +351,12 @@ static int ownFile(const RtMap *mP, const char *baseP)
 
 // Collect the program's own files, named as the source comments name them,
 // from the functions they define.
-static void readOwnFiles(RtMap *mP)
+static void
+readOwnFiles(RtMap *mP)
 {
-    FuncInfo *fnP;
-    RtOwnFile *oP;
-    const char *baseP;
+FuncInfo *fnP;
+RtOwnFile *oP;
+const char *baseP;
 
     for( fnP = gProgram.funcsP; fnP; fnP = fnP->nextP )
     {
@@ -337,9 +378,10 @@ static void readOwnFiles(RtMap *mP)
 }
 
 // The library file whose base name is baseP, or NULL.
-static RtLibFile *libFile(const RtMap *mP, const char *baseP)
+static RtLibFile *
+libFile(const RtMap *mP, const char *baseP)
 {
-    RtLibFile *lP;
+RtLibFile *lP;
 
     for( lP = mP->libsP; lP; lP = lP->nextP )
     {
@@ -354,22 +396,23 @@ static RtLibFile *libFile(const RtMap *mP, const char *baseP)
 // Read one library file's #ifdef __C1_FLOAT and __C1_LONG blocks (and the
 // #else of an #ifndef of either), nested conditionals followed.
 // Returns NULL when the file has no such block or cannot be read.
-static RtLibFile *readLibFile(const char *pathP)
+static RtLibFile *
+readLibFile(const char *pathP)
 {
-    // Each open conditional's part its current branch is in, or -1.
-    int stack[64];
-    int negated[64];
-    char line[LINE_MAX_TEXT];
-    char word[64];
-    RtLibFile *lP;
-    FILE *fP;
-    const char *pP;
-    int depth;
-    int lineNo;
-    int cap;
-    int any;
-    int k;
-    int d;
+// Each open conditional's part its current branch is in, or -1.
+int stack[64];
+int negated[64];
+char line[LINE_MAX_TEXT];
+char word[64];
+RtLibFile *lP;
+FILE *fP;
+const char *pP;
+int depth;
+int lineNo;
+int cap;
+int any;
+int k;
+int d;
 
     fP = fopen(pathP, "r");
     if( !fP )
@@ -482,13 +525,14 @@ static RtLibFile *readLibFile(const char *pathP)
 }
 
 // Read every library file's optional parts.
-static void readLibrary(RtMap *mP, const char *libDirP)
+static void
+readLibrary(RtMap *mP, const char *libDirP)
 {
-    char pathText[4096];
-    struct dirent *eP;
-    RtLibFile *lP;
-    DIR *dirP;
-    size_t len;
+char pathText[4096];
+struct dirent *eP;
+RtLibFile *lP;
+DIR *dirP;
+size_t len;
 
     dirP = opendir(libDirP);
     if( !dirP )
@@ -515,13 +559,14 @@ static void readLibrary(RtMap *mP, const char *libDirP)
 
 // The lines in a run-time file, as genPasteRuntime copies it; -1 when it
 // cannot be read.
-static int runtimeLines(const char *dirP, const char *fileP)
+static int
+runtimeLines(const char *dirP, const char *fileP)
 {
-    char pathText[4096];
-    char line[1024];
-    FILE *fP;
-    int count;
-    size_t len;
+char pathText[4096];
+char line[1024];
+FILE *fP;
+int count;
+size_t len;
 
     snprintf(pathText, sizeof(pathText), "%s/%s", dirP, fileP);
     fP = fopen(pathText, "r");
@@ -549,12 +594,13 @@ static int runtimeLines(const char *dirP, const char *fileP)
 
 // Read the .am1's lines.
 // Returns nonzero when it cannot be read.
-static int readAm1(RtMap *mP, const char *am1P)
+static int
+readAm1(RtMap *mP, const char *am1P)
 {
-    char line[LINE_MAX_TEXT];
-    FILE *fP;
-    int cap;
-    size_t len;
+char line[LINE_MAX_TEXT];
+FILE *fP;
+int cap;
+size_t len;
 
     fP = fopen(am1P, "r");
     if( !fP )
@@ -600,9 +646,10 @@ static int readAm1(RtMap *mP, const char *am1P)
 }
 
 // The include point of pathP, or 0.
-static int includeLine(const RtMap *mP, const char *pathP)
+static int
+includeLine(const RtMap *mP, const char *pathP)
 {
-    RtInclude *iP;
+RtInclude *iP;
 
     for( iP = mP->includesP; iP; iP = iP->nextP )
     {
@@ -618,11 +665,12 @@ static int includeLine(const RtMap *mP, const char *pathP)
 // am1 lists "table N" as "AAAAAA 000000     . = .+N", N octal, and the
 // words it reserves have no line in the origin map, so bank 0's count
 // takes them from here.
-static void readReserved(RtMap *mP, const char *pP)
+static void
+readReserved(RtMap *mP, const char *pP)
 {
-    long addr;
-    long words;
-    long i;
+long addr;
+long words;
+long i;
 
     addr = strtol(pP, (char **)&pP, 8);
     (void)strtol(pP, (char **)&pP, 8);
@@ -646,19 +694,20 @@ static void readReserved(RtMap *mP, const char *pP)
 // reserves in bank 0.
 // am1 lists a line only when its conditionals take it.
 // Returns nonzero when it cannot be read.
-static int readListing(RtMap *mP, const char *lstP, const char *mainP)
+static int
+readListing(RtMap *mP, const char *lstP, const char *mainP)
 {
-    char line[LINE_MAX_TEXT];
-    char nameText[LINE_MAX_TEXT];
-    char currentText[LINE_MAX_TEXT];
-    RtInclude *iP;
-    FILE *fP;
-    const char *pP;
-    int inMain;
-    int lastMain;
-    int point;
-    int n;
-    size_t len;
+char line[LINE_MAX_TEXT];
+char nameText[LINE_MAX_TEXT];
+char currentText[LINE_MAX_TEXT];
+RtInclude *iP;
+FILE *fP;
+const char *pP;
+int inMain;
+int lastMain;
+int point;
+int n;
+size_t len;
 
     fP = fopen(lstP, "r");
     if( !fP )
@@ -727,12 +776,14 @@ static int readListing(RtMap *mP, const char *lstP, const char *mainP)
 }
 
 // Nonzero when c may start an am1 name, or continue one.
-static int nameStart(int c)
+static int
+nameStart(int c)
 {
     return ( ((c >= 'a') && (c <= 'z')) || ((c >= 'A') && (c <= 'Z')) || (c == '_') );
 }
 
-static int nameChar(int c)
+static int
+nameChar(int c)
 {
     return ( nameStart(c) || ((c >= '0') && (c <= '9')) );
 }
@@ -740,9 +791,10 @@ static int nameChar(int c)
 // Copy to nameText the label a line defines at its start ("NAME," or
 // "NAME=").
 // Returns 0 when it defines none.
-static int lineLabel(const char *lineP, char *nameText, size_t size)
+static int
+lineLabel(const char *lineP, char *nameText, size_t size)
 {
-    size_t n;
+size_t n;
 
     if( !nameStart((unsigned char)lineP[0]) )
     {
@@ -766,11 +818,12 @@ static int lineLabel(const char *lineP, char *nameText, size_t size)
 // or "// LINE: text", giving its line in *lineNoP and its file's base name
 // in fileText ("" for the file named last).
 // Returns 0 when the line is no such comment.
-static int sourceComment(const char *lineP, char *fileText, size_t size, int *lineNoP)
+static int
+sourceComment(const char *lineP, char *fileText, size_t size, int *lineNoP)
 {
-    const char *pP;
-    const char *colonP;
-    size_t n;
+const char *pP;
+const char *colonP;
+size_t n;
 
     if( strncmp(lineP, "// ", 3) != 0 )
     {
@@ -805,7 +858,8 @@ static int sourceComment(const char *lineP, char *fileText, size_t size, int *li
 // A function's name as -map's run-time section gives it.
 // The printf family's entries that a split call names (__pf_con, __pf_int,
 // ...) are the call the program wrote.
-static const char *shownName(const char *nameP)
+static const char *
+shownName(const char *nameP)
 {
     return ( (strncmp(nameP, "__pf_", 5) == 0)?"the printf family":nameP );
 }
@@ -813,10 +867,11 @@ static const char *shownName(const char *nameP)
 // The name of the function defined in the file baseP around line lineNo,
 // the last defined there at or before it, a library's (library set) or the
 // program's own; NULL when there is none.
-static const char *functionAt(const char *baseP, int lineNo, int library)
+static const char *
+functionAt(const char *baseP, int lineNo, int library)
 {
-    FuncInfo *fnP;
-    FuncInfo *bestP;
+FuncInfo *fnP;
+FuncInfo *bestP;
 
     bestP = NULL;
     for( fnP = gProgram.funcsP; fnP; fnP = fnP->nextP )
@@ -836,12 +891,13 @@ static const char *functionAt(const char *baseP, int lineNo, int library)
 
 // The node of the function whose heading is at line k ("// NAME" after a
 // blank line, its entry label next), or -1.
-static int headingAt(RtMap *mP, int k)
+static int
+headingAt(RtMap *mP, int k)
 {
-    char nameText[256];
-    const char *lineP;
-    FuncInfo *fnP;
-    size_t n;
+char nameText[256];
+const char *lineP;
+FuncInfo *fnP;
+size_t n;
 
     lineP = mP->linesPP[k];
     if( (k < 2) || (k >= mP->lineCount) || (mP->linesPP[k - 1][0] != '\0') || (strncmp(lineP, "// ", 3) != 0) )
@@ -871,11 +927,12 @@ static int headingAt(RtMap *mP, int k)
 }
 
 // The part node of a library file's line, or -1.
-static int partOf(RtMap *mP, const char *baseP, int lineNo)
+static int
+partOf(RtMap *mP, const char *baseP, int lineNo)
 {
-    char nameText[256];
-    RtLibFile *lP;
-    int k;
+char nameText[256];
+RtLibFile *lP;
+int k;
 
     lP = libFile(mP, baseP);
     if( !lP || (lineNo <= 0) || (lineNo > lP->lineCount) )
@@ -901,25 +958,26 @@ static int partOf(RtMap *mP, const char *baseP, int lineNo)
 // place in the program's own files its region is at, and enter the labels
 // each region defines.
 // Returns nonzero when a pasted run-time file cannot be read.
-static int readRegions(RtMap *mP, const char *runtimeDirP)
+static int
+readRegions(RtMap *mP, const char *runtimeDirP)
 {
-    char nameText[LINE_MAX_TEXT];
-    char fileText[256];
-    const char *lineP;
-    const char *curBaseP;
-    const char *ownBaseP;
-    RtNode *nP;
-    int region;
-    int regionEnd;
-    int ownIndex;
-    int ownLine;
-    int lineNo;
-    int isBreak;
-    int lines;
-    int count;
-    int node;
-    int k;
-    size_t len;
+char nameText[LINE_MAX_TEXT];
+char fileText[256];
+const char *lineP;
+const char *curBaseP;
+const char *ownBaseP;
+RtNode *nP;
+int region;
+int regionEnd;
+int ownIndex;
+int ownLine;
+int lineNo;
+int isBreak;
+int lines;
+int count;
+int node;
+int k;
+size_t len;
 
     region = -1;
     regionEnd = 0;
@@ -1007,7 +1065,8 @@ static int readRegions(RtMap *mP, const char *runtimeDirP)
                 // program's own functions.
                 mP->lineViaPP[k] = functionAt(curBaseP, lineNo, 1);
             }
-            if( curBaseP )
+            // A package's file is never the library's, whatever its name.
+            if( curBaseP && (mP->nodesP[region].lib < 0) )
             {
                 // The line's part holds until the next source comment.
                 mP->linePartP[k] = partOf(mP, curBaseP, lineNo);
@@ -1031,16 +1090,17 @@ static int readRegions(RtMap *mP, const char *runtimeDirP)
 
 // Enter the references, each name a region's assembled lines use that
 // another region (or a library part's lines) owns.
-static void readReferences(RtMap *mP)
+static void
+readReferences(RtMap *mP)
 {
-    char nameText[LINE_MAX_TEXT];
-    const char *lineP;
-    const char *endP;
-    int region;
-    int part;
-    int target;
-    int k;
-    size_t n;
+char nameText[LINE_MAX_TEXT];
+const char *lineP;
+const char *endP;
+int region;
+int part;
+int target;
+int k;
+size_t n;
 
     for( k = 1; k <= mP->lineCount; k++ )
     {
@@ -1105,14 +1165,25 @@ static void readReferences(RtMap *mP)
 }
 
 // Compute each node's reach, the packages and parts it names, and theirs.
-static void readReach(RtMap *mP)
+static void
+readReach(RtMap *mP)
 {
-    RtEdge *eP;
-    RtNode *toP;
-    unsigned long long add;
-    int changed;
-    int i;
+RtEdge *eP;
+RtNode *toP;
+unsigned long long add;
+int changed;
+int lib;
+int i;
 
+    // A package's function reaches its package.
+    for( i = 0; i < mP->nodeCount; i++ )
+    {
+        lib = mP->nodesP[i].lib;
+        if( (lib >= 0) && (mP->nodesP[lib].bit >= 0) )
+        {
+            mP->nodesP[i].reach |= (1ULL << mP->nodesP[lib].bit);
+        }
+    }
     do
     {
         changed = 0;
@@ -1138,22 +1209,23 @@ static void readReach(RtMap *mP)
 // given to that line's part or package, else to the program's own, and
 // bank 0's words, W and P.
 // Returns nonzero when the map cannot be read.
-static int readWords(RtMap *mP, const char *mapP)
+static int
+readWords(RtMap *mP, const char *mapP)
 {
-    char line[LINE_MAX_TEXT];
-    char pathText[LINE_MAX_TEXT];
-    char addrText[64];
-    char dashText[8];
-    const char **filesPP;
-    int *ownerP;
-    unsigned char *bank0P;
-    FILE *fP;
-    long addr;
-    int fileCap;
-    int file;
-    int lineNo;
-    int owner;
-    int i;
+char line[LINE_MAX_TEXT];
+char pathText[LINE_MAX_TEXT];
+char addrText[64];
+char dashText[8];
+const char **filesPP;
+int *ownerP;
+unsigned char *bank0P;
+FILE *fP;
+long addr;
+int fileCap;
+int file;
+int lineNo;
+int owner;
+int i;
 
     fP = fopen(mapP, "r");
     if( !fP )
@@ -1222,6 +1294,10 @@ static int readWords(RtMap *mP, const char *mapP)
             {
                 owner = mP->lineNodeP[lineNo];
             }
+            else if( (mP->lineNodeP[lineNo] >= 0) && (mP->nodesP[mP->lineNodeP[lineNo]].lib >= 0) )
+            {
+                owner = mP->nodesP[mP->lineNodeP[lineNo]].lib;
+            }
         }
         ownerP[addr] = owner;
     }
@@ -1252,9 +1328,10 @@ static int readWords(RtMap *mP, const char *mapP)
 // .map am1 -l wrote for it, its run-time files in runtimeDirP and its
 // library in libDirP.
 // Returns NULL when a file cannot be read.
-RtMap *rtmapRead(const char *am1P, const char *lstP, const char *mapP, const char *runtimeDirP, const char *libDirP)
+RtMap *
+rtmapRead(const char *am1P, const char *lstP, const char *mapP, const char *runtimeDirP, const char *libDirP)
 {
-    RtMap *mP;
+RtMap *mP;
 
     mP = treeAlloc(sizeof(RtMap));
     if( readAm1(mP, am1P) || readListing(mP, lstP, baseName(am1P)) )
@@ -1278,14 +1355,16 @@ RtMap *rtmapRead(const char *am1P, const char *lstP, const char *mapP, const cha
 
 // Bank 0's words, what am1 placed there, the constant pool's included,
 // and what its tables reserve.
-int rtmapBank0Words(const RtMap *mP)
+int
+rtmapBank0Words(const RtMap *mP)
 {
     return (int)mP->bank0Words;
 }
 
 // Nonzero when place a (file, line) is before place b in the program's
 // own files.
-static int placeBefore(const RtEdge *aP, const RtEdge *bP)
+static int
+placeBefore(const RtEdge *aP, const RtEdge *bP)
 {
     if( aP->fileIndex != bP->fileIndex )
     {
@@ -1294,32 +1373,97 @@ static int placeBefore(const RtEdge *aP, const RtEdge *bP)
     return ( aP->line < bP->line );
 }
 
+// Nonzero when the .am1 has the line "#define NAME", NAME whole.
+static int
+amDefines(const RtMap *mP, const char *nameP)
+{
+size_t len;
+const char *tP;
+int i;
+
+    len = strlen(nameP);
+    for( i = 1; i <= mP->lineCount; i++ )
+    {
+        tP = mP->linesPP[i];
+        if( (strncmp(tP, "#define ", 8) == 0) && (strncmp(tP + 8, nameP, len) == 0)
+            && ((tP[8 + len] == '\0') || (tP[8 + len] == '\n') || (tP[8 + len] == ' ')) )
+        {
+            return 1;
+        }
+    }
+    return 0;
+}
+
+// The parts of display.am1 the program links, named by the C1_ defines
+// genWriteDeviceHeader wrote, so a program drawing on the Type 30 with the
+// Type 33 is not told of the 340; NULL when it links none.
+static const char *
+displayFeature(const RtMap *mP)
+{
+static char text[128];
+const char *partsP[3];
+int n;
+int i;
+
+    n = 0;
+    if( amDefines(mP, "C1_PENAP") )
+    {
+        partsP[n++] = "the pen's aperture";
+    }
+    if( amDefines(mP, "C1_T340") )
+    {
+        partsP[n++] = "the Type 340";
+    }
+    if( amDefines(mP, "C1_T33TAB") )
+    {
+        partsP[n++] = "the Type 33 and its glyphs";
+    }
+    else if( amDefines(mP, "C1_T33") )
+    {
+        partsP[n++] = "the Type 33";
+    }
+    if( n == 0 )
+    {
+        return NULL;
+    }
+    text[0] = '\0';
+    for( i = 0; i < n; i++ )
+    {
+        if( i > 0 )
+        {
+            strcat(text, ( (i == (n - 1))?" and ":", " ));
+        }
+        strcat(text, partsP[i]);
+    }
+    return text;
+}
+
 // What a package or part is for, by its name, or NULL.
 // direct is set when the place names it and not another region, narrow
 // when the place names long.am1's unsigned routines (__lu) or float.am1's
 // float ones (__ff, __frnd).
-static const char *feature(const char *nameP, int direct, int narrow)
+static const char *
+feature(const char *nameP, int direct, int narrow)
 {
-    static const struct
-    {
-        const char *fileP;
-        const char *featureP;
-    } features[] =
-    {
-        { "console.am1", "the console" },
-        { "dcs.am1", "DCS2" },
-        { "devio.am1", "a device" },
-        { "display.am1", "the Type 340" },
-        { "fault.am1", "a run-time check" },
-        { "signal.am1", "raise" },
-        { "setjmp.am1", "setjmp" },
-        { "sbs.am1", "#pragma interrupt" },
-        { "bytes.am1", "a char through a pointer" },
-        { "block.am1", "a block copied or cleared" },
-        { NULL, NULL }
-    };
-    size_t len;
-    int i;
+static const struct
+{
+    const char *fileP;
+    const char *featureP;
+} features[] =
+{
+    { "console.am1", "the console" },
+    { "dcs.am1", "DCS2" },
+    { "devio.am1", "a device" },
+    { "fault.am1", "a run-time check" },
+    { "signal.am1", "raise" },
+    { "setjmp.am1", "setjmp" },
+    { "sbs.am1", "#pragma interrupt" },
+    { "bytes.am1", "a char through a pointer" },
+    { "block.am1", "a block copied or cleared" },
+    { NULL, NULL }
+};
+size_t len;
+int i;
 
     if( strncmp(nameP, "long.am1", 8) == 0 )
     {
@@ -1361,17 +1505,18 @@ static const char *feature(const char *nameP, int direct, int narrow)
 // That is the first place in the program's own files whose code names it,
 // or names a region that reaches it; else the first region that does, by
 // its place in the .am1.
-static void writeReason(FILE *outP, const RtMap *mP, int p)
+static void
+writeReason(FILE *outP, const RtMap *mP, int p)
 {
-    const RtNode *pP;
-    const RtEdge *bestP;
-    const RtEdge *eP;
-    const RtNode *toP;
-    const char *featureP;
-    const char *funcP;
-    int narrow;
-    int other;
-    int i;
+const RtNode *pP;
+const RtEdge *bestP;
+const RtEdge *eP;
+const RtNode *toP;
+const char *featureP;
+const char *funcP;
+int narrow;
+int other;
+int i;
 
     pP = &mP->nodesP[p];
     if( strcmp(pP->nameP, "crt0.am1") == 0 )
@@ -1429,7 +1574,14 @@ static void writeReason(FILE *outP, const RtMap *mP, int p)
             narrow = 1;
         }
     }
-    featureP = feature(pP->nameP, (bestP->to == p), narrow);
+    if( strncmp(pP->nameP, "display.am1", 11) == 0 )
+    {
+        featureP = displayFeature(mP);
+    }
+    else
+    {
+        featureP = feature(pP->nameP, (bestP->to == p), narrow);
+    }
     if( featureP )
     {
         fprintf(outP, ", %s", featureP);
@@ -1447,16 +1599,19 @@ static void writeReason(FILE *outP, const RtMap *mP, int p)
 }
 
 // Write -map's run-time section.
-// It gives a line for each package, in the order they are pasted, and each
-// library part with words, then the program's own words and the total.
-void rtmapWrite(FILE *outP, const RtMap *mP)
+// It gives a line for each run-time package, in the order they are pasted,
+// each library part with words and each package of the Usr tree's with
+// words, then the program's own words and the total.
+void
+rtmapWrite(FILE *outP, const RtMap *mP)
 {
-    char wordsText[32];
-    long rest;
-    int width;
-    int pass;
-    int i;
-    int len;
+static const int kinds[3] = { RN_PACKAGE, RN_PART, RN_LIB };
+char wordsText[32];
+long rest;
+int width;
+int pass;
+int i;
+int len;
 
     width = 0;
     rest = mP->totalWords;
@@ -1470,11 +1625,11 @@ void rtmapWrite(FILE *outP, const RtMap *mP)
         }
     }
     fprintf(outP, "run-time, in words assembled (constant pools left out):\n");
-    for( pass = 0; pass < 2; pass++ )
+    for( pass = 0; pass < 3; pass++ )
     {
         for( i = 0; i < mP->nodeCount; i++ )
         {
-            if( (mP->nodesP[i].kind != ((pass == 0)?RN_PACKAGE:RN_PART)) || (mP->nodesP[i].words <= 0) )
+            if( (mP->nodesP[i].kind != kinds[pass]) || (mP->nodesP[i].words <= 0) )
             {
                 continue;
             }

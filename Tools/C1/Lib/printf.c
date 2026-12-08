@@ -60,6 +60,7 @@
 // In a program that names freopen (__C1_FREOPEN) the console sink is
 // stdout, wherever it was reopened.
 //
+// 07-Dec-2026 claude - function definitions and locals laid out to the standard.
 
 #include <stdio.h>
 #include <stdarg.h>
@@ -95,7 +96,8 @@ static char gSpill;         // snprintf's buffer when n is 0, never written
 #endif
 
 // One character to the current sink.
-PF_STATIC void emit(int c)
+PF_STATIC void
+emit(int c)
 {
     if( gBufP )
     {
@@ -132,7 +134,8 @@ PF_STATIC void emit(int c)
 }
 
 // n copies of c; nothing when n is 0 or less.
-static void pad(int c, int n)
+static void
+pad(int c, int n)
 {
     while( n > 0 )
     {
@@ -143,9 +146,10 @@ static void pad(int c, int n)
 
 // The decimal digits of u into digitsP, least significant first.
 // Returns their count, at least 1.
-static int decimalDigits(int *digitsP, unsigned u)
+static int
+decimalDigits(int *digitsP, unsigned u)
 {
-    int count;
+int count;
 
     count = 0;
     do
@@ -160,9 +164,10 @@ static int decimalDigits(int *digitsP, unsigned u)
 // The 18 bits of raw as octal (shift 3) or hexadecimal (shift 4) digits
 // into digitsP, least significant first, leading zeros dropped.
 // Returns the count, at least 1.
-static int bitDigits(int *digitsP, int raw, int shift)
+static int
+bitDigits(int *digitsP, int raw, int shift)
 {
-    int count;
+int count;
 
     // A loop for each shift, so that neither tests the shift at each digit.
     if( shift == 3 )
@@ -196,12 +201,13 @@ static int bitDigits(int *digitsP, int raw, int shift)
 // The pointer pP by %p, its word address in six octal digits, then +1
 // when it is a byte address of a word's low half, padded to width with
 // spaces before, or after when left.
-static void fmtPtr(const char *pP, int left, int width)
+static void
+fmtPtr(const char *pP, int left, int width)
 {
-    int digits[6];
-    int raw;
-    int len;
-    int i;
+int digits[6];
+int raw;
+int len;
+int i;
 
     raw = (int)pP;
     len = ( (raw & 1)?8:6 );
@@ -234,12 +240,13 @@ static void fmtPtr(const char *pP, int left, int width)
 // The decimal digits of u into digitsP, least significant first, five at
 // a time.
 // Returns their count, at least 1.
-static int longDecimal(int *digitsP, unsigned long u)
+static int
+longDecimal(int *digitsP, unsigned long u)
 {
-    unsigned long q;
-    unsigned group;
-    int count;
-    int end;
+unsigned long q;
+unsigned group;
+int count;
+int end;
 
     count = 0;
     while( u >= GROUP )
@@ -265,9 +272,10 @@ static int longDecimal(int *digitsP, unsigned long u)
 // A long's 36 bits as octal (shift 3, 12 digits) or hexadecimal (shift 4,
 // 9 digits) into digitsP, least significant first, leading zeros dropped.
 // Returns the count, at least 1.
-static int longBitDigits(int *digitsP, long raw, int shift)
+static int
+longBitDigits(int *digitsP, long raw, int shift)
 {
-    int count;
+int count;
 
     // The shifts copy the sign in from the left, but each digit is masked
     // to bits the long holds.
@@ -314,12 +322,13 @@ static int gZeros;          // the places below R's, every one 0
 // R = |*xP| 10^p rounded half away from zero, as R' 10^(p-k) with R' =
 // |*xP| 10^k rounded, k = p held to PLACES_MAX and to 35 - e, past which
 // the binary value has no place that is not 0 (*xP below 2^e); *xP >= 0.
-static void roundAt(double *xP, int p)
+static void
+roundAt(double *xP, int p)
 {
-    int k;
-    int lim;
-    int count;
-    int c;
+int k;
+int lim;
+int count;
+int c;
 
     k = p;
     if( *xP != 0 )
@@ -364,7 +373,8 @@ static const int gPow10[5] = { 1, 10, 100, 1000, 10000 };
 
 // The digit at place j of R 10^gZeros, place 0 the units; 0 past its top.
 // A group is below 100000, within an int.
-static int digitAt(int j)
+static int
+digitAt(int j)
 {
     j = (j - gZeros);
     if( (j < 0) || (j >= gDigN) )
@@ -376,22 +386,23 @@ static int digitAt(int j)
 
 // x by %e, %f or %g (c, E and G in upper case), with its flags, width
 // and precision (-1 for none), to the current sink.
-static void fmtFloat(int c, double x, int prec, int left, int zero, int width, int plus, int space, int alt)
+static void
+fmtFloat(int c, double x, int prec, int left, int zero, int width, int plus, int space, int alt)
 {
-    int neg;
-    int upper;
-    int fixed;
-    int strip;
-    int p;
-    int x10;
-    int top;
-    int intLen;
-    int fracLen;
-    int ax;
-    int expLen;
-    int len;
-    int sign;
-    int i;
+int neg;
+int upper;
+int fixed;
+int strip;
+int p;
+int x10;
+int top;
+int intLen;
+int fracLen;
+int ax;
+int expLen;
+int len;
+int sign;
+int i;
 
     neg = (x < 0);
     if( neg )
@@ -461,9 +472,6 @@ static void fmtFloat(int c, double x, int prec, int left, int zero, int width, i
     {
         x10 = 0;
         top = prec;
-        // Not read in this form; set so c1's "may be used uninitialized",
-        // which does not follow that both tests are of fixed, stays quiet.
-        intLen = 0;
         gDigN = 0;
         gZeros = 0;
         if( x != 0 )
@@ -555,31 +563,32 @@ static void fmtFloat(int c, double x, int prec, int left, int zero, int width, i
 #ifndef __C1_PF_ENTRIES
 // Write fmtP to the current sink, taking the arguments from ap.
 // Returns the count of chars written.
-static int format(const char *fmtP, va_list ap)
+static int
+format(const char *fmtP, va_list ap)
 {
-    int digits[DIGITS];
-    const char *strP;
-    int c;
-    int left;
-    int zero;
-    int width;
-    int neg;
-    int len;
-    int letter;
-    int value;
-    int i;
+int digits[DIGITS];
+const char *strP;
+int c;
+int left;
+int zero;
+int width;
+int neg;
+int len;
+int letter;
+int value;
+int i;
 #ifdef __C1_LONG
-    int isLong;
-    long lvalue;
+int isLong;
+long lvalue;
 #endif
 #ifdef __C1_FLOAT
-    int plus;
-    int space;
-    int alt;
-    int prec;
+int plus;
+int space;
+int alt;
+int prec;
 #endif
 #ifdef __C1_PF_C99
-    int size;
+int size;
 #endif
 
     gCount = 0;
@@ -981,10 +990,11 @@ static int format(const char *fmtP, va_list ap)
 
 // Formatted output to the console.
 // Returns the count of chars written.
-int printf(const char *fmtP, ...)
+int
+printf(const char *fmtP, ...)
 {
-    va_list ap;
-    int count;
+va_list ap;
+int count;
 
     va_start(ap, fmtP);
     gBufP = NULL;
@@ -995,10 +1005,11 @@ int printf(const char *fmtP, ...)
 
 // Formatted output into bufP, with a terminating zero.
 // Returns the count of chars written, the zero not counted.
-int sprintf(char *bufP, const char *fmtP, ...)
+int
+sprintf(char *bufP, const char *fmtP, ...)
 {
-    va_list ap;
-    int count;
+va_list ap;
+int count;
 
     va_start(ap, fmtP);
     gBufP = bufP;
@@ -1015,10 +1026,11 @@ int sprintf(char *bufP, const char *fmtP, ...)
 #ifdef __C1_STREAMS
 // Formatted output to streamP.
 // Returns the count of chars written, or -1 when the stream refused one.
-int fprintf(FILE *streamP, const char *fmtP, ...)
+int
+fprintf(FILE *streamP, const char *fmtP, ...)
 {
-    va_list ap;
-    int count;
+va_list ap;
+int count;
 
     va_start(ap, fmtP);
     gBufP = NULL;
@@ -1031,9 +1043,10 @@ int fprintf(FILE *streamP, const char *fmtP, ...)
 }
 
 // fprintf with the arguments in ap.
-int vfprintf(FILE *streamP, const char *fmtP, va_list ap)
+int
+vfprintf(FILE *streamP, const char *fmtP, va_list ap)
 {
-    int count;
+int count;
 
     gBufP = NULL;
     gFileP = streamP;
@@ -1045,16 +1058,18 @@ int vfprintf(FILE *streamP, const char *fmtP, va_list ap)
 #endif
 
 // printf with the arguments in ap.
-int vprintf(const char *fmtP, va_list ap)
+int
+vprintf(const char *fmtP, va_list ap)
 {
     gBufP = NULL;
     return format(fmtP, ap);
 }
 
 // sprintf with the arguments in ap.
-int vsprintf(char *bufP, const char *fmtP, va_list ap)
+int
+vsprintf(char *bufP, const char *fmtP, va_list ap)
 {
-    int count;
+int count;
 
     gBufP = bufP;
 #ifdef __C1_PF_BOUND
@@ -1070,9 +1085,10 @@ int vsprintf(char *bufP, const char *fmtP, va_list ap)
 // sprintf into bufP's n chars at most, the terminating zero among them;
 // nothing is stored when n is 0, when bufP may be NULL.
 // Returns the count of chars the whole output has, stored or not.
-int vsnprintf(char *bufP, size_t n, const char *fmtP, va_list ap)
+int
+vsnprintf(char *bufP, size_t n, const char *fmtP, va_list ap)
 {
-    int count;
+int count;
 
     gBufP = ( n?bufP:&gSpill );
     gRoom = ( n?(n - 1):0 );
@@ -1086,10 +1102,11 @@ int vsnprintf(char *bufP, size_t n, const char *fmtP, va_list ap)
 }
 
 // vsnprintf with the arguments after fmtP.
-int snprintf(char *bufP, size_t n, const char *fmtP, ...)
+int
+snprintf(char *bufP, size_t n, const char *fmtP, ...)
 {
-    va_list ap;
-    int count;
+va_list ap;
+int count;
 
     va_start(ap, fmtP);
     count = vsnprintf(bufP, n, fmtP, ap);
@@ -1113,7 +1130,8 @@ int snprintf(char *bufP, size_t n, const char *fmtP, ...)
 static int gDigits[DIGITS]; // the conversion's digits, least significant first
 
 // Starts a split call's output to the console.
-void __pf_con(void)
+void
+__pf_con(void)
 {
     gBufP = NULL;
 #ifdef __C1_STREAMS
@@ -1123,7 +1141,8 @@ void __pf_con(void)
 }
 
 // Starts a split sprintf's output into bufP.
-void __pf_buf(char *bufP)
+void
+__pf_buf(char *bufP)
 {
     gBufP = bufP;
 #ifdef __C1_PF_BOUND
@@ -1134,7 +1153,8 @@ void __pf_buf(char *bufP)
 
 #ifdef __C1_STREAMS
 // Starts a split fprintf's output to streamP.
-void __pf_file(FILE *streamP)
+void
+__pf_file(FILE *streamP)
 {
     gBufP = NULL;
     gFileP = streamP;
@@ -1144,9 +1164,10 @@ void __pf_file(FILE *streamP)
 #endif
 
 // A run of the format's literal characters.
-void __pf_str(const char *textP)
+void
+__pf_str(const char *textP)
 {
-    int c;
+int c;
 
     while( (c = *textP) != '\0' )
     {
@@ -1158,13 +1179,14 @@ void __pf_str(const char *textP)
 // A converted value to the current sink, strP's len chars, or the char in
 // gDigits[0] for %c, or gDigits' len digits after a '-' when neg; padded
 // to width with spaces before or after, or zeros after the sign.
-static void put(const char *strP, int len, int neg, int how, int width)
+static void
+put(const char *strP, int len, int neg, int how, int width)
 {
-    int c;
-    int left;
-    int zero;
-    int letter;
-    int i;
+int c;
+int left;
+int zero;
+int letter;
+int i;
 
     c = (how & PF_CONV);
     left = ((how & PF_LEFT) != 0);
@@ -1214,11 +1236,12 @@ static void put(const char *strP, int len, int neg, int how, int width)
 }
 
 // value by %d %i %u %o %x %X or %c, as how says.
-void __pf_int(int value, int how, int width)
+void
+__pf_int(int value, int how, int width)
 {
-    int c;
-    int neg;
-    int len;
+int c;
+int neg;
+int len;
 
     c = (how & PF_CONV);
     neg = 0;
@@ -1254,9 +1277,10 @@ void __pf_int(int value, int how, int width)
 }
 
 // strP by %s, "(null)" for NULL.
-void __pf_s(const char *strP, int how, int width)
+void
+__pf_s(const char *strP, int how, int width)
 {
-    int len;
+int len;
 
     if( !strP )
     {
@@ -1272,11 +1296,12 @@ void __pf_s(const char *strP, int how, int width)
 
 #ifdef __C1_LONG
 // value by %ld %li %lu %lo %lx or %lX, as how says.
-void __pf_long(long value, int how, int width)
+void
+__pf_long(long value, int how, int width)
 {
-    int c;
-    int neg;
-    int len;
+int c;
+int neg;
+int len;
 
     c = (how & PF_CONV);
     neg = 0;
@@ -1311,7 +1336,8 @@ void __pf_long(long value, int how, int width)
 
 #ifdef __C1_FLOAT
 // x by %e %f %g %E or %G, as how says, prec -1 for none.
-void __pf_flt(double x, int how, int width, int prec)
+void
+__pf_flt(double x, int how, int width, int prec)
 {
     fmtFloat((how & PF_CONV), x, prec, ((how & PF_LEFT) != 0), ((how & PF_ZERO) != 0), width,
              ((how & PF_PLUS) != 0), ((how & PF_SPACE) != 0), ((how & PF_ALT) != 0));
@@ -1321,19 +1347,22 @@ void __pf_flt(double x, int how, int width, int prec)
 // The count of a printf; the count of a sprintf, with its terminating
 // zero written; the count of an fprintf, or -1 when the stream refused a
 // char.
-int __pf_cnt(void)
+int
+__pf_cnt(void)
 {
     return gCount;
 }
 
-int __pf_sz(void)
+int
+__pf_sz(void)
 {
     *gBufP = '\0';
     return gCount;
 }
 
 #ifdef __C1_STREAMS
-int __pf_fend(void)
+int
+__pf_fend(void)
 {
     return ( gFailed?-1:gCount );
 }
@@ -1343,17 +1372,18 @@ int __pf_fend(void)
 // arguments from ap.
 // Each conversion is read from the format, then written by the entry a
 // split call would call for it.
-static void format(const char *fmtP, va_list ap)
+static void
+format(const char *fmtP, va_list ap)
 {
-    int c;
-    int how;
-    int width;
+int c;
+int how;
+int width;
 #ifdef __C1_FLOAT
-    int prec;
+int prec;
 #endif
 #ifdef __C1_PF_C99
-    int size;
-    int value;
+int size;
+int value;
 #endif
 
     while( (c = *fmtP) != '\0' )
@@ -1596,9 +1626,10 @@ static void format(const char *fmtP, va_list ap)
 
 // Formatted output to the console.
 // Returns the count of chars written.
-int printf(const char *fmtP, ...)
+int
+printf(const char *fmtP, ...)
 {
-    va_list ap;
+va_list ap;
 
     va_start(ap, fmtP);
     __pf_con();
@@ -1609,9 +1640,10 @@ int printf(const char *fmtP, ...)
 
 // Formatted output into bufP, with a terminating zero.
 // Returns the count of chars written, the zero not counted.
-int sprintf(char *bufP, const char *fmtP, ...)
+int
+sprintf(char *bufP, const char *fmtP, ...)
 {
-    va_list ap;
+va_list ap;
 
     va_start(ap, fmtP);
     __pf_buf(bufP);
@@ -1623,9 +1655,10 @@ int sprintf(char *bufP, const char *fmtP, ...)
 #ifdef __C1_STREAMS
 // Formatted output to streamP.
 // Returns the count of chars written, or -1 when the stream refused one.
-int fprintf(FILE *streamP, const char *fmtP, ...)
+int
+fprintf(FILE *streamP, const char *fmtP, ...)
 {
-    va_list ap;
+va_list ap;
 
     va_start(ap, fmtP);
     __pf_file(streamP);
@@ -1635,7 +1668,8 @@ int fprintf(FILE *streamP, const char *fmtP, ...)
 }
 
 // fprintf with the arguments in ap.
-int vfprintf(FILE *streamP, const char *fmtP, va_list ap)
+int
+vfprintf(FILE *streamP, const char *fmtP, va_list ap)
 {
     __pf_file(streamP);
     format(fmtP, ap);
@@ -1644,7 +1678,8 @@ int vfprintf(FILE *streamP, const char *fmtP, va_list ap)
 #endif
 
 // printf with the arguments in ap.
-int vprintf(const char *fmtP, va_list ap)
+int
+vprintf(const char *fmtP, va_list ap)
 {
     __pf_con();
     format(fmtP, ap);
@@ -1652,7 +1687,8 @@ int vprintf(const char *fmtP, va_list ap)
 }
 
 // sprintf with the arguments in ap.
-int vsprintf(char *bufP, const char *fmtP, va_list ap)
+int
+vsprintf(char *bufP, const char *fmtP, va_list ap)
 {
     __pf_buf(bufP);
     format(fmtP, ap);
@@ -1663,7 +1699,8 @@ int vsprintf(char *bufP, const char *fmtP, va_list ap)
 // sprintf into bufP's n chars at most, the terminating zero among them;
 // nothing is stored when n is 0, when bufP may be NULL.
 // Returns the count of chars the whole output has, stored or not.
-int vsnprintf(char *bufP, size_t n, const char *fmtP, va_list ap)
+int
+vsnprintf(char *bufP, size_t n, const char *fmtP, va_list ap)
 {
     __pf_con();
     gBufP = ( n?bufP:&gSpill );
@@ -1678,10 +1715,11 @@ int vsnprintf(char *bufP, size_t n, const char *fmtP, va_list ap)
 }
 
 // vsnprintf with the arguments after fmtP.
-int snprintf(char *bufP, size_t n, const char *fmtP, ...)
+int
+snprintf(char *bufP, size_t n, const char *fmtP, ...)
 {
-    va_list ap;
-    int count;
+va_list ap;
+int count;
 
     va_start(ap, fmtP);
     count = vsnprintf(bufP, n, fmtP, ap);

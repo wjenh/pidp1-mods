@@ -26,6 +26,9 @@ extern int gLoopsInduction;
 extern int gLoopsIspNoGuard;
 extern int gLoopsIvNoLast;
 extern int gLoopsIvAcAfterStep;
+// A control tidying each induction trial over the whole function, not over
+// its loop's region (loops.c's IvRegion).
+extern int gLoopsIvWhole;
 // -fno-loopvar keeps a variable bound's end test, which the induction
 // variables would otherwise make a guarded isp count.
 // Its controls drop the guard, so a loop with no turn runs one, and take a
@@ -76,9 +79,17 @@ extern int gLoopsClaZeroMz;
 // A multiply by 2^m (2^n + 1) or 2^m (2^n - 1), m at least 1, as two shift
 // steps around an add or a subtract (-fno-mul-two-step clears it).
 extern int gLoopsMulTwoStep;
+// A jmp whose way on passes a test the range facts on the way in decide is
+// sent past it, in the last rounds only, after the range facts' rewrites
+// (-fno-thread-test clears it, and -fno-range turns it off with them).
+// Its control (-fcontrol-thread-live-reg) sends one on though a register
+// the walk writes is live past it and holds another value there.
+extern int gLoopsThread;
+extern int gLoopsThreadLiveReg;
 
 int loopsRanges(DfFunc *dP, long *countsP, int clears);
 int loopsIndirectCopy(DfFunc *dP, long *countsP);
+int loopsThread(DfFunc *dP, long *countsP);
 void loopsBegin(void);
 int loopsInduction(const char *nameP, int fn, Insn *codeP, long *countsP);
 int loopsInvariant(const char *nameP, int fn, Insn *codeP, long *countsP);

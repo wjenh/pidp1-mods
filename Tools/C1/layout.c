@@ -62,8 +62,12 @@ typedef struct StrEntry
     StrLit *strP;
     const char *labelP;
     int fiodec;
+    int index;                  // its place in the list, from 0
     struct StrEntry *rootP;     // NULL when it has its words
     int offset;
+    struct StrEntry *tailsP;    // the literals the merge made its tails,
+    struct StrEntry *lastTailP; // in the list's order; one given its words
+    struct StrEntry *nextTailP; // again stays, its rootP NULL
     struct StrEntry *nextP;
 } StrEntry;
 
@@ -76,6 +80,14 @@ static int gDataQuiet = 0;      // dataWords reports no error, for the
                                 // words made early for the string tails
 static StrEntry *gStringsP = NULL;
 static StrEntry *gStringTailP = NULL;
+// The list again, by index, and open addressed by literal and by label, so
+// a program of thousands of literals finds one without a walk.
+static StrEntry **gStrByIndexPP = NULL;
+static int gStrEntries = 0;
+static int gStrByIndexCap = 0;
+static StrEntry **gStrByLitPP = NULL;
+static StrEntry **gStrByLabelPP = NULL;
+static int gStrHashCap = 0;     // a power of two, or 0 with none
 
 static const char *stringEntry(StrLit *strP, int fiodec);
 static void writeStringText(FILE *outP, StrLit *strP);
@@ -83,9 +95,10 @@ static void writeStringEntry(FILE *outP, StrEntry *eP);
 static int stringWords(StrEntry *eP);
 
 // A name from a format and two numbers, in the compiler's memory.
-static const char *makeName(const char *fmtP, int a, int b)
+static const char *
+makeName(const char *fmtP, int a, int b)
 {
-    char *nameP;
+char *nameP;
 
     nameP = treeAlloc(48);
     snprintf(nameP, 48, fmtP, a, b);
@@ -94,9 +107,10 @@ static const char *makeName(const char *fmtP, int a, int b)
 
 // Nonzero when textP is a C identifier, not one of the phrases layoutBlock
 // is given for words with no C name ("a call's result").
-static int isCName(const char *textP)
+static int
+isCName(const char *textP)
 {
-    const char *pP;
+const char *pP;
 
     if( !textP || !(isalpha((unsigned char)textP[0]) || (textP[0] == '_')) )
     {
@@ -116,7 +130,8 @@ static int isCName(const char *textP)
 // the C name put after the number of a function's static (S1_a), a
 // parameter (F1p1_n) or an automatic (F1a1_textP).
 // Every test of such a label's shape reads its number and then asks this.
-int layoutNameTail(const char *pP)
+int
+layoutNameTail(const char *pP)
 {
     return ( (*pP == '\0') || ((*pP == '_') && isCName(pP + 1)) );
 }
@@ -126,10 +141,11 @@ int layoutNameTail(const char *pP)
 // used.
 // The number comes first, so every label is unique and every match on its
 // F<n> prefix holds.
-static const char *frameLabel(int number, char part, int index, const char *cNameP)
+static const char *
+frameLabel(int number, char part, int index, const char *cNameP)
 {
-    char *nameP;
-    size_t size;
+char *nameP;
+size_t size;
 
     if( !isCName(cNameP) )
     {
@@ -144,10 +160,11 @@ static const char *frameLabel(int number, char part, int index, const char *cNam
 // The label of parameter index of fnP's frame, F<n>p<k> and its C name.
 // Index 0, a struct result's address, and paramCount + 1, the variable
 // arguments' address, have no C name.
-const char *layoutParamWord(FuncInfo *fnP, int index)
+const char *
+layoutParamWord(FuncInfo *fnP, int index)
 {
-    Param *pP;
-    int i;
+Param *pP;
+int i;
 
     pP = ( fnP->defP?fnP->defP->typeP->paramsP:NULL );
     for( i = 1; pP && (i < index); i++ )
@@ -159,16 +176,18 @@ const char *layoutParamWord(FuncInfo *fnP, int index)
 
 // The label of automatic block index (from 1) of fnP's frame, F<n>a<k>,
 // with the C name when the block is a variable's.
-const char *layoutLocalWord(FuncInfo *fnP, int index)
+const char *
+layoutLocalWord(FuncInfo *fnP, int index)
 {
     return frameLabel(fnP->number, 'a', index, fnP->localNamesPP[index - 1]);
 }
 
 // The words an object of the type takes, its chars two to a word, at least
 // one.
-int layoutWords(Type *typeP)
+int
+layoutWords(Type *typeP)
 {
-    int size;
+int size;
 
     size = typeSize(typeP);
     if( size < 2 )
@@ -179,10 +198,11 @@ int layoutWords(Type *typeP)
 }
 
 // The am1 word of parameter index of fnP.
-const char *layoutParam(FuncInfo *fnP, int index)
+const char *
+layoutParam(FuncInfo *fnP, int index)
 {
-    char *nameP;
-    size_t size;
+char *nameP;
+size_t size;
 
     if( fnP->runtimeFileP )
     {
@@ -195,7 +215,8 @@ const char *layoutParam(FuncInfo *fnP, int index)
 }
 
 // The am1 word of temporary index of fnP; the frame grows to hold it.
-const char *layoutTemp(FuncInfo *fnP, int index)
+const char *
+layoutTemp(FuncInfo *fnP, int index)
 {
     if( index > fnP->tempCount )
     {
@@ -207,7 +228,8 @@ const char *layoutTemp(FuncInfo *fnP, int index)
 // A new automatic block of fnP's frame, F<n>a<k>, of words words.
 // commentP names it in the listing, and a variable's C name, given as
 // commentP, is also put on its label (layoutLocalWord).
-const char *layoutBlock(FuncInfo *fnP, int words, const char *commentP)
+const char *
+layoutBlock(FuncInfo *fnP, int words, const char *commentP)
 {
     if( fnP->localCount >= fnP->localCap )
     {
@@ -230,7 +252,8 @@ const char *layoutBlock(FuncInfo *fnP, int words, const char *commentP)
 // (or block, for an array or a struct) on first use, or the label of a
 // variable with linkage.
 // A static local must already have its S<k> (layoutStaticLocal).
-const char *layoutName(FuncInfo *fnP, Symbol *symP)
+const char *
+layoutName(FuncInfo *fnP, Symbol *symP)
 {
     if( symP->asmNameP )
     {
@@ -265,7 +288,8 @@ const char *layoutName(FuncInfo *fnP, Symbol *symP)
 // layoutResetFunction forgets it and layoutRestoreNames names it again.
 // symP is a variable of fnP, or a parameter of a callee inlined in fnP,
 // named by a word of fnP's frame.
-void layoutNameAs(FuncInfo *fnP, Symbol *symP, const char *wordP)
+void
+layoutNameAs(FuncInfo *fnP, Symbol *symP, const char *wordP)
 {
     symP->asmNameP = wordP;
     if( fnP->namedCount >= fnP->namedCap )
@@ -287,9 +311,10 @@ void layoutNameAs(FuncInfo *fnP, Symbol *symP, const char *wordP)
 
 // Mark fnP's names from from on as an inlined callee's, whose warnings fnP
 // leaves to the callee's code.
-void layoutMarkInlined(FuncInfo *fnP, int from)
+void
+layoutMarkInlined(FuncInfo *fnP, int from)
 {
-    int i;
+int i;
 
     for( i = from; i < fnP->namedCount; i++ )
     {
@@ -299,9 +324,10 @@ void layoutMarkInlined(FuncInfo *fnP, int from)
 
 // Forget fnP's frame, so its code can be generated again from the start
 // and name the same words in the same order.
-void layoutResetFunction(FuncInfo *fnP)
+void
+layoutResetFunction(FuncInfo *fnP)
 {
-    int i;
+int i;
 
     for( i = 0; i < fnP->namedCount; i++ )
     {
@@ -319,9 +345,10 @@ void layoutResetFunction(FuncInfo *fnP)
 // Forget the frame words fnP's symbols are named by, keeping its frame.
 // The twin generated from the same definition at the other level names its
 // words.
-void layoutForgetNames(FuncInfo *fnP)
+void
+layoutForgetNames(FuncInfo *fnP)
 {
-    int i;
+int i;
 
     for( i = 0; i < fnP->namedCount; i++ )
     {
@@ -333,9 +360,10 @@ void layoutForgetNames(FuncInfo *fnP)
 // named the twin's.
 // The passes on the IR read a variable's word from its symbol, and genAll
 // runs them after every function is generated.
-void layoutRestoreNames(FuncInfo *fnP)
+void
+layoutRestoreNames(FuncInfo *fnP)
 {
-    int i;
+int i;
 
     for( i = 0; i < fnP->namedCount; i++ )
     {
@@ -344,11 +372,12 @@ void layoutRestoreNames(FuncInfo *fnP)
 }
 
 // The words of fnP's frame, as layoutWriteFrame writes it.
-int layoutFrameWords(FuncInfo *fnP)
+int
+layoutFrameWords(FuncInfo *fnP)
 {
-    Param *pP;
-    int words;
-    int i;
+Param *pP;
+int words;
+int i;
 
     if( fnP->frameSlots > 0 )
     {
@@ -392,9 +421,10 @@ int layoutFrameWords(FuncInfo *fnP)
 // Nonzero when objects of the type are ones c1 lays out and generates.
 // They are an integer, a floating type, a pointer, and arrays, structs and
 // unions made of them.
-int layoutSupported(Type *typeP)
+int
+layoutSupported(Type *typeP)
 {
-    Member *mP;
+Member *mP;
 
     typeP = typeUnqualified(typeP);
     switch( typeP->kind )
@@ -424,30 +454,121 @@ int layoutSupported(Type *typeP)
 
 // The label of a string literal, Str<k>, the same for every use of one
 // literal.
-const char *layoutString(StrLit *strP)
+const char *
+layoutString(StrLit *strP)
 {
     return stringEntry(strP, 0);
 }
 
 // The label of a __fiodec literal, Fio<k>, the same for every use of one
 // text.
-const char *layoutFiodec(StrLit *strP)
+const char *
+layoutFiodec(StrLit *strP)
 {
     return stringEntry(strP, 1);
 }
 
+// The slot in gStrByLitPP holding a literal's entry, or the empty one it
+// would take.
+static unsigned
+litSlot(const StrLit *strP, int fiodec)
+{
+unsigned mask;
+unsigned i;
+StrEntry *eP;
+
+    mask = (unsigned)gStrHashCap - 1;
+    i = ( (((unsigned)((size_t)strP >> 3) * 2654435761u) ^ (unsigned)fiodec) & mask );
+    while( (eP = gStrByLitPP[i]) && !((eP->strP == strP) && (eP->fiodec == fiodec)) )
+    {
+        i = ((i + 1) & mask);
+    }
+    return i;
+}
+
+// The slot in gStrByLabelPP holding a label's entry, or the empty one it
+// would take.
+static unsigned
+labelSlot(const char *labelP)
+{
+unsigned mask;
+unsigned i;
+
+    mask = (unsigned)gStrHashCap - 1;
+    for( i = (progTextHash(labelP) & mask); gStrByLabelPP[i]; i = ((i + 1) & mask) )
+    {
+        if( strcmp(gStrByLabelPP[i]->labelP, labelP) == 0 )
+        {
+            break;
+        }
+    }
+    return i;
+}
+
+// The entry of a literal of either kind, or NULL before its first use.
+static StrEntry *
+entryOf(const StrLit *strP, int fiodec)
+{
+    return ( (gStrHashCap > 0)?gStrByLitPP[litSlot(strP, fiodec)]:NULL );
+}
+
+// The entry labeled labelP, or NULL.
+static StrEntry *
+entryLabeled(const char *labelP)
+{
+    return ( (gStrHashCap > 0)?gStrByLabelPP[labelSlot(labelP)]:NULL );
+}
+
+// Add a new entry to the index and the hashes, which grow at half full.
+static void
+entryIndex(StrEntry *eP)
+{
+int k;
+
+    if( gStrEntries >= gStrByIndexCap )
+    {
+        gStrByIndexCap = (gStrByIndexCap * 2) + 64;
+        gStrByIndexPP = realloc(gStrByIndexPP, (size_t)gStrByIndexCap * sizeof(StrEntry *));
+        if( !gStrByIndexPP )
+        {
+            diagFatal("out of memory");
+        }
+    }
+    eP->index = gStrEntries;
+    gStrByIndexPP[gStrEntries++] = eP;
+    if( (gStrEntries * 2) > gStrHashCap )
+    {
+        free(gStrByLitPP);
+        free(gStrByLabelPP);
+        gStrHashCap = ( (gStrHashCap > 0)?(gStrHashCap * 2):64 );
+        gStrByLitPP = calloc((size_t)gStrHashCap, sizeof(StrEntry *));
+        gStrByLabelPP = calloc((size_t)gStrHashCap, sizeof(StrEntry *));
+        if( !gStrByLitPP || !gStrByLabelPP )
+        {
+            diagFatal("out of memory");
+        }
+        for( k = 0; k < gStrEntries; k++ )
+        {
+            gStrByLitPP[litSlot(gStrByIndexPP[k]->strP, gStrByIndexPP[k]->fiodec)] = gStrByIndexPP[k];
+            gStrByLabelPP[labelSlot(gStrByIndexPP[k]->labelP)] = gStrByIndexPP[k];
+        }
+        return;
+    }
+    gStrByLitPP[litSlot(eP->strP, eP->fiodec)] = eP;
+    gStrByLabelPP[labelSlot(eP->labelP)] = eP;
+}
+
 // The label of a literal of either kind, added to the list at its first
 // use.
-static const char *stringEntry(StrLit *strP, int fiodec)
+static const char *
+stringEntry(StrLit *strP, int fiodec)
 {
-    StrEntry *eP;
+StrEntry *eP;
 
-    for( eP = gStringsP; eP; eP = eP->nextP )
+    eP = entryOf(strP, fiodec);
+    if( eP )
     {
-        if( (eP->strP == strP) && (eP->fiodec == fiodec) )
-        {
-            return eP->labelP;
-        }
+        return eP->labelP;
     }
     eP = treeAlloc(sizeof(StrEntry));
     eP->strP = strP;
@@ -471,38 +592,39 @@ static const char *stringEntry(StrLit *strP, int fiodec)
         gStringsP = eP;
     }
     gStringTailP = eP;
+    entryIndex(eP);
     return eP->labelP;
 }
 
 // A string literal's byte address as am1 text, Str<k>*2.
 // Once its words are another's tail (layoutStringsMerge), it is that one's
 // address and the chars before it.
-void layoutStringAddr(StrLit *strP, char *textP, size_t size)
+void
+layoutStringAddr(StrLit *strP, char *textP, size_t size)
 {
-    StrEntry *eP;
-    const char *labelP;
+StrEntry *eP;
+const char *labelP;
 
     labelP = layoutString(strP);
-    for( eP = gStringsP; eP; eP = eP->nextP )
+    eP = entryOf(strP, 0);
+    if( eP->rootP )
     {
-        if( (eP->labelP == labelP) && eP->rootP )
+        if( (eP->offset + gGenStrTailOffByOne) > 0 )
         {
-            if( (eP->offset + gGenStrTailOffByOne) > 0 )
-            {
-                snprintf(textP, size, "%s*2+0%o", eP->rootP->labelP, (eP->offset + gGenStrTailOffByOne));
-            }
-            else
-            {
-                snprintf(textP, size, "%s*2", eP->rootP->labelP);
-            }
-            return;
+            snprintf(textP, size, "%s*2+0%o", eP->rootP->labelP, (eP->offset + gGenStrTailOffByOne));
         }
+        else
+        {
+            snprintf(textP, size, "%s*2", eP->rootP->labelP);
+        }
+        return;
     }
     snprintf(textP, size, "%s*2", labelP);
 }
 
 // Nonzero when the chars of aP end those of bP, the zero ending both.
-static int textEnds(const StrLit *aP, const StrLit *bP)
+static int
+textEnds(const StrLit *aP, const StrLit *bP)
 {
     if( aP->len > bP->len )
     {
@@ -515,47 +637,42 @@ static int textEnds(const StrLit *aP, const StrLit *bP)
 // (layoutStringsMerge).
 // That one's label is then in *rootPP, the chars before it there in
 // *offsetP.
-int layoutStringTail(const char *labelP, const char **rootPP, int *offsetP)
+int
+layoutStringTail(const char *labelP, const char **rootPP, int *offsetP)
 {
-    StrEntry *eP;
+StrEntry *eP;
 
-    for( eP = gStringsP; eP; eP = eP->nextP )
+    eP = entryLabeled(labelP);
+    if( !eP || !eP->rootP )
     {
-        if( strcmp(eP->labelP, labelP) == 0 )
-        {
-            if( !eP->rootP )
-            {
-                return 0;
-            }
-            *rootPP = eP->rootP->labelP;
-            *offsetP = eP->offset;
-            return 1;
-        }
+        return 0;
     }
-    return 0;
+    *rootPP = eP->rootP->labelP;
+    *offsetP = eP->offset;
+    return 1;
 }
 
 // Give the literal labeled labelP separate words again, because the code
 // names it in a form the rewrite does not know.
-void layoutStringOwn(const char *labelP)
+void
+layoutStringOwn(const char *labelP)
 {
-    StrEntry *eP;
+StrEntry *eP;
 
-    for( eP = gStringsP; eP; eP = eP->nextP )
+    eP = entryLabeled(labelP);
+    if( eP )
     {
-        if( strcmp(eP->labelP, labelP) == 0 )
-        {
-            eP->rootP = NULL;
-            eP->offset = 0;
-        }
+        eP->rootP = NULL;
+        eP->offset = 0;
     }
 }
 
 // The words the tails save, their number in *tailsP.
-int layoutStringsSaved(int *tailsP)
+int
+layoutStringsSaved(int *tailsP)
 {
-    StrEntry *eP;
-    int words;
+StrEntry *eP;
+int words;
 
     words = 0;
     *tailsP = 0;
@@ -576,18 +693,19 @@ int layoutStringsSaved(int *tailsP)
 // "Str<r>*2+0m", m the sum of n and the chars before it in Str<r>.
 // Returns 1 when something changed, 0 when nothing did, -1 when a tail is
 // named in another form, its label in *badPP.
-int layoutTailText(const char *textP, char *outP, size_t size, const char **badPP)
+int
+layoutTailText(const char *textP, char *outP, size_t size, const char **badPP)
 {
-    char label[32];
-    const char *pP;
-    const char *rootP;
-    const char *startP;
-    size_t used;
-    long add;
-    long sign;
-    int offset;
-    int changed;
-    int len;
+char label[32];
+const char *pP;
+const char *rootP;
+const char *startP;
+size_t used;
+long add;
+long sign;
+int offset;
+int changed;
+int len;
 
     used = 0;
     changed = 0;
@@ -680,32 +798,141 @@ int layoutTailText(const char *textP, char *outP, size_t size, const char **badP
 }
 
 // Give every ASCII literal separate words again, undoing layoutStringsMerge.
-void layoutStringsUnmerge(void)
+void
+layoutStringsUnmerge(void)
 {
-    StrEntry *eP;
+StrEntry *eP;
 
     for( eP = gStringsP; eP; eP = eP->nextP )
     {
         eP->rootP = NULL;
         eP->offset = 0;
+        eP->tailsP = NULL;
+        eP->lastTailP = NULL;
+        eP->nextTailP = NULL;
     }
+}
+
+// The order of two ASCII literals' entries by their text read from its
+// end, the shorter first where one ends the other, then the list's order.
+// The literals a text ends are then together, just after it and its equals.
+static int
+endOrder(const void *aP, const void *bP)
+{
+const StrEntry *xP;
+const StrEntry *yP;
+int i;
+int cx;
+int cy;
+
+    xP = *(StrEntry * const *)aP;
+    yP = *(StrEntry * const *)bP;
+    for( i = 0; (i < xP->strP->len) && (i < yP->strP->len); i++ )
+    {
+        cx = xP->strP->charsP[xP->strP->len - 1 - i];
+        cy = yP->strP->charsP[yP->strP->len - 1 - i];
+        if( cx != cy )
+        {
+            return ( (cx < cy)?-1:1 );
+        }
+    }
+    if( xP->strP->len != yP->strP->len )
+    {
+        return ( (xP->strP->len < yP->strP->len)?-1:1 );
+    }
+    return ( (xP->index < yP->index)?-1:((xP->index > yP->index)?1:0) );
+}
+
+// Of two places in sortedPP, the one a literal ending both would take as
+// its root, the longer or else the first in the list.
+static int
+rootBetter(StrEntry **sortedPP, int a, int b)
+{
+const StrEntry *xP;
+const StrEntry *yP;
+
+    xP = sortedPP[a];
+    yP = sortedPP[b];
+    if( xP->strP->len != yP->strP->len )
+    {
+        return ( (xP->strP->len > yP->strP->len)?a:b );
+    }
+    return ( (xP->index < yP->index)?a:b );
 }
 
 // Make each ASCII literal whose text ends another's (the same text
 // included) a tail of the longest such literal, the first in the list of
-// equal ones.
+// equal ones, and return the number made tails.
 // That one is no literal's tail, since a longer one ending it would end the
 // first too, and an earlier equal one would have been chosen.
 // A FIODEC block keeps its words, since it starts with its shift.
-// Returns the number made tails.
-int layoutStringsMerge(void)
+// The ASCII literals are sorted by their text read from its end, so those
+// a literal ends are the run starting at its first equal, found by a
+// binary search.
+// The run's root is read from a table of the best root in each run of 2^k
+// places, so thousands of literals take no pairwise walk.
+int
+layoutStringsMerge(void)
 {
-    StrEntry *eP;
-    StrEntry *hP;
-    StrEntry *bestP;
-    int count;
+StrEntry **sortedPP;
+StrEntry *eP;
+StrEntry *bestP;
+int *posP;
+int *tableP;
+int levels;
+int count;
+int n;
+int i;
+int k;
+int lo;
+int hi;
+int mid;
+int pos;
 
     layoutStringsUnmerge();
+    n = 0;
+    for( eP = gStringsP; eP; eP = eP->nextP )
+    {
+        n += ( eP->fiodec?0:1 );
+    }
+    if( n == 0 )
+    {
+        return 0;
+    }
+    sortedPP = malloc((size_t)n * sizeof(StrEntry *));
+    posP = malloc((size_t)gStrEntries * sizeof(int));
+    levels = 1;
+    while( (1 << levels) <= n )
+    {
+        levels++;
+    }
+    tableP = malloc((size_t)levels * (size_t)n * sizeof(int));
+    if( !sortedPP || !posP || !tableP )
+    {
+        diagFatal("out of memory");
+    }
+    n = 0;
+    for( eP = gStringsP; eP; eP = eP->nextP )
+    {
+        if( !eP->fiodec )
+        {
+            sortedPP[n++] = eP;
+        }
+    }
+    qsort(sortedPP, (size_t)n, sizeof(StrEntry *), endOrder);
+    for( i = 0; i < n; i++ )
+    {
+        posP[sortedPP[i]->index] = i;
+        tableP[i] = i;
+    }
+    // tableP[k * n + i] is the best root among places i to i + 2^k - 1.
+    for( k = 1; k < levels; k++ )
+    {
+        for( i = 0; (i + (1 << k)) <= n; i++ )
+        {
+            tableP[(k * n) + i] = rootBetter(sortedPP, tableP[((k - 1) * n) + i], tableP[((k - 1) * n) + i + (1 << (k - 1))]);
+        }
+    }
     count = 0;
     for( eP = gStringsP; eP; eP = eP->nextP )
     {
@@ -713,31 +940,72 @@ int layoutStringsMerge(void)
         {
             continue;
         }
-        // The list's order, and only a strictly longer one replacing the
-        // best, choose the first of equal lengths; eP itself is one.
-        bestP = NULL;
-        for( hP = gStringsP; hP; hP = hP->nextP )
+        // Find the run of literals eP ends, its equals before it and those
+        // after it that it ends, together in the order.
+        pos = posP[eP->index];
+        lo = 0;
+        hi = pos;
+        while( lo < hi )
         {
-            if( !hP->fiodec && textEnds(eP->strP, hP->strP) && (!bestP || (hP->strP->len > bestP->strP->len)) )
+            mid = (lo + hi) / 2;
+            if( textEnds(eP->strP, sortedPP[mid]->strP) )
             {
-                bestP = hP;
+                hi = mid;
+            }
+            else
+            {
+                lo = mid + 1;
             }
         }
+        i = lo;
+        lo = pos;
+        hi = n - 1;
+        while( lo < hi )
+        {
+            mid = (lo + hi + 1) / 2;
+            if( textEnds(eP->strP, sortedPP[mid]->strP) )
+            {
+                lo = mid;
+            }
+            else
+            {
+                hi = mid - 1;
+            }
+        }
+        k = 0;
+        while( (1 << (k + 1)) <= ((lo - i) + 1) )
+        {
+            k++;
+        }
+        bestP = sortedPP[rootBetter(sortedPP, tableP[(k * n) + i], tableP[(k * n) + lo - (1 << k) + 1])];
         if( bestP != eP )
         {
             eP->rootP = bestP;
             eP->offset = bestP->strP->len - eP->strP->len;
+            if( bestP->lastTailP )
+            {
+                bestP->lastTailP->nextTailP = eP;
+            }
+            else
+            {
+                bestP->tailsP = eP;
+            }
+            bestP->lastTailP = eP;
             count++;
         }
     }
+    free(sortedPP);
+    free(posP);
+    free(tableP);
     return count;
 }
 
 // The element step of a pointer type, in chars for a byte address, in words
 // for a word address.
-static long pointerScale(Type *pointerP)
+static long
+pointerScale(Type *pointerP)
 {
-    int size;
+int size;
 
     size = typeSize(pointerP->baseP);
     if( size <= 0 )
@@ -755,7 +1023,8 @@ static long pointerScale(Type *pointerP)
 // in code, else the name its data has.
 // A variable with linkage is named as file fileIndex, the code's file,
 // names it, since a callee inlined in fnP may be another file's.
-static const char *labelOf(FuncInfo *fnP, int fileIndex, Symbol *symP)
+static const char *
+labelOf(FuncInfo *fnP, int fileIndex, Symbol *symP)
 {
     if( fnP && progIsStatic(symP) )
     {
@@ -779,12 +1048,13 @@ static const char *labelOf(FuncInfo *fnP, int fileIndex, Symbol *symP)
 // Write the address of the object lvalue nP names as am1 text, its word
 // address, or its byte address when byte is set.
 // Returns 0 when it is not a constant.
-static int objectAddress(FuncInfo *fnP, int fileIndex, Node *nP, int byte, char *textP, size_t size)
+static int
+objectAddress(FuncInfo *fnP, int fileIndex, Node *nP, int byte, char *textP, size_t size)
 {
-    const char *labelP;
-    Type *typeP;
-    char inner[256];
-    int offset;
+const char *labelP;
+Type *typeP;
+char inner[256];
+int offset;
 
     switch( nP->kind )
     {
@@ -859,7 +1129,8 @@ static int objectAddress(FuncInfo *fnP, int fileIndex, Node *nP, int byte, char 
 // Write the address of the object lvalue nP names as am1 text, its word
 // address, or its byte address when byte is set.
 // Returns 0 when it is not a constant.
-int layoutObjectAddr(FuncInfo *fnP, int fileIndex, Node *nP, int byte, char *textP, size_t size)
+int
+layoutObjectAddr(FuncInfo *fnP, int fileIndex, Node *nP, int byte, char *textP, size_t size)
 {
     return objectAddress(fnP, fileIndex, nP, byte, textP, size);
 }
@@ -867,9 +1138,10 @@ int layoutObjectAddr(FuncInfo *fnP, int fileIndex, Node *nP, int byte, char *tex
 // Write the address of function designator nP as am1 text, the label of
 // its pointer entry, or the value of the pointer *p names when constant.
 // Returns 0 when it is neither.
-static int functionAddress(FuncInfo *fnP, int fileIndex, Node *nP, char *textP, size_t size)
+static int
+functionAddress(FuncInfo *fnP, int fileIndex, Node *nP, char *textP, size_t size)
 {
-    const char *labelP;
+const char *labelP;
 
     if( (nP->kind == N_IDENT) && (nP->symP->kind == SYM_FUNC) )
     {
@@ -890,10 +1162,11 @@ static int functionAddress(FuncInfo *fnP, int fileIndex, Node *nP, char *textP, 
 // Write the address constant pointer expression nP is as am1 text, for the
 // code of fnP, or for a data initializer of file fileIndex when fnP is NULL.
 // Returns 0 when it is not one.
-int layoutAddrConst(FuncInfo *fnP, int fileIndex, Node *nP, char *textP, size_t size)
+int
+layoutAddrConst(FuncInfo *fnP, int fileIndex, Node *nP, char *textP, size_t size)
 {
-    char inner[256];
-    long long offset;
+char inner[256];
+long long offset;
 
     switch( nP->kind )
     {
@@ -965,11 +1238,12 @@ int layoutAddrConst(FuncInfo *fnP, int fileIndex, Node *nP, char *textP, size_t 
 // Give a static local its data object, initP its checked initializer or
 // NULL, fileIndex its file.
 // Returns the data record.
-DataInfo *layoutStaticLocal(Symbol *symP, Node *initP, int fileIndex)
+DataInfo *
+layoutStaticLocal(Symbol *symP, Node *initP, int fileIndex)
 {
-    DataInfo *dP;
-    char *labelP;
-    size_t size;
+DataInfo *dP;
+char *labelP;
+size_t size;
 
     gStaticCount++;
     dP = treeAlloc(sizeof(DataInfo));
@@ -997,7 +1271,8 @@ DataInfo *layoutStaticLocal(Symbol *symP, Node *initP, int fileIndex)
 }
 
 // Write a block of words under a label, as one word of 0 or a table.
-static void writeBlock(FILE *outP, const char *labelP, int words, const char *commentP)
+static void
+writeBlock(FILE *outP, const char *labelP, int words, const char *commentP)
 {
     if( words <= 1 )
     {
@@ -1014,19 +1289,20 @@ static void writeBlock(FILE *outP, const char *labelP, int words, const char *co
 // Write size slots (frames.c), each label on the line of its first slot.
 // The labels starting on one slot go on separate lines, the last one
 // holding the word, or a table up to the next slot a label starts on.
-void layoutWriteSlots(FILE *outP, const FrameSlot *slotsP, int count, int size, const char *movedP)
+void
+layoutWriteSlots(FILE *outP, const FrameSlot *slotsP, int count, int size, const char *movedP)
 {
-    const FrameSlot *sP;
-    const FrameSlot *aP;
-    const FrameSlot *bP;
-    int *orderP;
-    int named;
-    int next;
-    int last;
-    int run;
-    int i;
-    int j;
-    int k;
+const FrameSlot *sP;
+const FrameSlot *aP;
+const FrameSlot *bP;
+int *orderP;
+int named;
+int next;
+int last;
+int run;
+int i;
+int j;
+int k;
 
     orderP = malloc((size_t)(count + 1) * sizeof(int));
     if( !orderP )
@@ -1134,10 +1410,11 @@ void layoutWriteSlots(FILE *outP, const FrameSlot *slotsP, int count, int size, 
 // Write fnP's frame a word each.
 // The return word comes first, then F<n>p0 for a struct result's address,
 // the parameters, the variable arguments' address, automatics, temporaries.
-static void writeWords(FILE *outP, FuncInfo *fnP)
+static void
+writeWords(FILE *outP, FuncInfo *fnP)
 {
-    Param *pP;
-    int i;
+Param *pP;
+int i;
 
     fprintf(outP, "F%dr, 0\n", fnP->number);
     if( typeIsStructOrUnion(fnP->defP->typeP->baseP) )
@@ -1173,9 +1450,10 @@ static void writeWords(FILE *outP, FuncInfo *fnP)
 // Write the pointer entry's words of a recursive function whose address is
 // taken, which no save covers.
 // They hold its return address and a struct result's address and copy.
-void layoutWriteEntryWords(FILE *outP, FuncInfo *fnP)
+void
+layoutWriteEntryWords(FILE *outP, FuncInfo *fnP)
 {
-    char label[48];
+char label[48];
 
     if( !fnP->recursive || !fnP->addrTaken )
     {
@@ -1192,7 +1470,8 @@ void layoutWriteEntryWords(FILE *outP, FuncInfo *fnP)
 
 // Write fnP's frame, its slots when frames.c shares them, else a word each,
 // then for a recursive function F<n>z and the pointer entry's words.
-void layoutWriteFrame(FILE *outP, FuncInfo *fnP)
+void
+layoutWriteFrame(FILE *outP, FuncInfo *fnP)
 {
     // A function a signal handler can reach has F<n>f before it all and
     // F<n>e after, the run a handler's call pushes.
@@ -1227,11 +1506,12 @@ void layoutWriteFrame(FILE *outP, FuncInfo *fnP)
 
 // Write characters as words, two to a word with the first in the high
 // half, padded with zeros to total characters.
-static void writePacked(FILE *outP, const unsigned short *charsP, int count, int total)
+static void
+writePacked(FILE *outP, const unsigned short *charsP, int count, int total)
 {
-    unsigned int hi;
-    unsigned int lo;
-    int i;
+unsigned int hi;
+unsigned int lo;
+int i;
 
     for( i = 0; i < total; i += 2 )
     {
@@ -1243,7 +1523,8 @@ static void writePacked(FILE *outP, const unsigned short *charsP, int count, int
 
 // Write a string as an am1 comment, its printable ASCII as it is and a dot
 // for the rest.
-static void writeStringComment(FILE *outP, StrLit *strP)
+static void
+writeStringComment(FILE *outP, StrLit *strP)
 {
     fprintf(outP, "// ");
     writeStringText(outP, strP);
@@ -1251,10 +1532,11 @@ static void writeStringComment(FILE *outP, StrLit *strP)
 }
 
 // A string's text in quotes, as writeStringComment renders it.
-static void writeStringText(FILE *outP, StrLit *strP)
+static void
+writeStringText(FILE *outP, StrLit *strP)
 {
-    int i;
-    int c;
+int i;
+int c;
 
     fprintf(outP, "\"");
     for( i = 0; (i < strP->len) && (i < 60); i++ )
@@ -1266,7 +1548,8 @@ static void writeStringText(FILE *outP, StrLit *strP)
 }
 
 // The initializer with conversions that change no bits removed.
-static Node *initValue(Node *nP)
+static Node *
+initValue(Node *nP)
 {
     while( nP && ((nP->kind == N_CONV) || (nP->kind == N_CAST)) && ((nP->op == CV_INT) || (nP->op == CV_NONE)) && (nP->aP->kind == N_CONST) )
     {
@@ -1276,9 +1559,10 @@ static Node *initValue(Node *nP)
 }
 
 // Add one item to an initializer's list.
-static void addItem(InitItems *itemsP, int offset, Type *typeP, Node *valueP, TaBits bits)
+static void
+addItem(InitItems *itemsP, int offset, Type *typeP, Node *valueP, TaBits bits)
 {
-    InitItem *iP;
+InitItem *iP;
 
     if( itemsP->count >= itemsP->cap )
     {
@@ -1301,14 +1585,15 @@ static void addItem(InitItems *itemsP, int offset, Type *typeP, Node *valueP, Ta
 // Flatten the checked initializer of an object of typeP, at offset chars,
 // into its scalars.
 // What no item covers, a gap's subobject included, is zero.
-void layoutInitItems(InitItems *itemsP, Type *typeP, Node *initP, int offset)
+void
+layoutInitItems(InitItems *itemsP, Type *typeP, Node *initP, int offset)
 {
-    Type *tP;
-    Node *eP;
-    Member *mP;
-    int size;
-    int len;
-    int i;
+Type *tP;
+Node *eP;
+Member *mP;
+int size;
+int len;
+int i;
 
     if( !initP )
     {
@@ -1377,16 +1662,17 @@ void layoutInitItems(InitItems *itemsP, Type *typeP, Node *initP, int offset)
 // Put one initializer item into a data object's words, its am1 text in
 // textsPP for an address constant, its number in bitsP otherwise.
 // Returns 0 when the item is not one c1 can write.
-static int imagePut(DataInfo *dP, InitItem *iP, TaBits *bitsP, const char **textsPP)
+static int
+imagePut(DataInfo *dP, InitItem *iP, TaBits *bitsP, const char **textsPP)
 {
-    Node *nP;
-    char text[256];
-    TaBits bits;
-    unsigned long floatWords[3];
-    int word;
-    int count;
-    int k;
-    char *copyP;
+Node *nP;
+char text[256];
+TaBits bits;
+unsigned long floatWords[3];
+int word;
+int count;
+int k;
+char *copyP;
 
     word = (iP->offset / 2);
     nP = iP->valueP?initValue(iP->valueP):NULL;
@@ -1455,14 +1741,15 @@ static int imagePut(DataInfo *dP, InitItem *iP, TaBits *bitsP, const char **text
 // Make the am1 text of each word of an initialized data object, once, and
 // keep it on the object.
 // Returns 0, reporting an error, when c1 cannot write its initializer.
-static int dataWords(DataInfo *dP)
+static int
+dataWords(DataInfo *dP)
 {
-    InitItems items;
-    TaBits *bitsP;
-    const char **textsPP;
-    char text[32];
-    int words;
-    int i;
+InitItems items;
+TaBits *bitsP;
+const char **textsPP;
+char text[32];
+int words;
+int i;
 
     if( dP->wordsPP )
     {
@@ -1517,11 +1804,12 @@ static int dataWords(DataInfo *dP)
 // the string literals they name are in the list before layoutStringsMerge.
 // They are made in layoutWriteData's order, so the literals get the same
 // labels, and an initializer that cannot be written is reported there.
-void layoutStringsEnterData(void)
+void
+layoutStringsEnterData(void)
 {
-    DataInfo *listsPP[2];
-    DataInfo *dP;
-    int k;
+DataInfo *listsPP[2];
+DataInfo *dP;
+int k;
 
     listsPP[0] = gProgram.dataP;
     listsPP[1] = gStaticsP;
@@ -1543,15 +1831,16 @@ void layoutStringsEnterData(void)
 // With rewrite clear, a tail a word names in a form layoutTailText does not
 // know gets separate words again; with it set, each word naming a tail
 // names its root's address instead.
-void layoutStringsTailData(int rewrite)
+void
+layoutStringsTailData(int rewrite)
 {
-    char text[512];
-    DataInfo *listsPP[2];
-    DataInfo *dP;
-    const char *badP;
-    int r;
-    int k;
-    int i;
+char text[512];
+DataInfo *listsPP[2];
+DataInfo *dP;
+const char *badP;
+int r;
+int k;
+int i;
 
     listsPP[0] = gProgram.dataP;
     listsPP[1] = gStaticsP;
@@ -1577,10 +1866,11 @@ void layoutStringsTailData(int rewrite)
 
 // Write one initialized data object under its label, or unlabeled for the
 // copy -restartable restores it from.
-static void writeInitialized(FILE *outP, DataInfo *dP, int labeled)
+static void
+writeInitialized(FILE *outP, DataInfo *dP, int labeled)
 {
-    Node *nP;
-    int i;
+Node *nP;
+int i;
 
     if( !dataWords(dP) )
     {
@@ -1603,7 +1893,8 @@ static void writeInitialized(FILE *outP, DataInfo *dP, int labeled)
 
 // Write one pass over a list of data records, the initialized ones when
 // initialized is set (unlabeled when copy is set), else the rest.
-static void writeDataList(FILE *outP, DataInfo *dP, int initialized, int copy)
+static void
+writeDataList(FILE *outP, DataInfo *dP, int initialized, int copy)
 {
     for( ; dP; dP = dP->nextP )
     {
@@ -1634,7 +1925,8 @@ static void writeDataList(FILE *outP, DataInfo *dP, int initialized, int copy)
 // The initialized words lie between __idata and __eidata; with restartable
 // set a copy of them follows at __icopy, from which the start-up code
 // restores them.
-void layoutWriteData(FILE *outP, int restartable)
+void
+layoutWriteData(FILE *outP, int restartable)
 {
     fprintf(outP, "// initialized data: its values come from the tape\n");
     fprintf(outP, "__idata,\n");
@@ -1658,9 +1950,10 @@ void layoutWriteData(FILE *outP, int restartable)
 // Write every string literal used, an ASCII one zero-ended and packed as
 // am1's ascii directive packs it, a __fiodec one as fiodec.c packs it.
 // It runs after the data is written, whose initializers may name strings.
-void layoutWriteStrings(FILE *outP)
+void
+layoutWriteStrings(FILE *outP)
 {
-    StrEntry *eP;
+StrEntry *eP;
 
     if( gStringsP )
     {
@@ -1675,12 +1968,13 @@ void layoutWriteStrings(FILE *outP)
 // Write one literal's label, its text as a comment, each literal that is
 // its tail named in a comment, and its words.
 // A tail writes nothing, since the code names it by its root's address.
-static void writeStringEntry(FILE *outP, StrEntry *eP)
+static void
+writeStringEntry(FILE *outP, StrEntry *eP)
 {
-    unsigned int *wordsP;
-    StrEntry *tP;
-    int words;
-    int i;
+unsigned int *wordsP;
+StrEntry *tP;
+int words;
+int i;
 
     if( eP->rootP )
     {
@@ -1688,7 +1982,7 @@ static void writeStringEntry(FILE *outP, StrEntry *eP)
     }
     fprintf(outP, "%s,\n", eP->labelP);
     writeStringComment(outP, eP->strP);
-    for( tP = gStringsP; tP; tP = tP->nextP )
+    for( tP = eP->tailsP; tP; tP = tP->nextTailP )
     {
         if( tP->rootP == eP )
         {
@@ -1725,7 +2019,8 @@ static void writeStringEntry(FILE *outP, StrEntry *eP)
 
 // The words a literal takes, for an ASCII one its characters, zero and
 // padding, for a FIODEC block its codes and end word, none for a tail.
-static int stringWords(StrEntry *eP)
+static int
+stringWords(StrEntry *eP)
 {
     if( eP->rootP )
     {
@@ -1741,7 +2036,8 @@ static int stringWords(StrEntry *eP)
 // For the placement over several banks (banks.c).
 
 // The static locals, kept apart from the program's other data.
-DataInfo *layoutStatics(void)
+DataInfo *
+layoutStatics(void)
 {
     return gStaticsP;
 }
@@ -1749,7 +2045,8 @@ DataInfo *layoutStatics(void)
 // Nonzero when a data object is one the program's image holds, reached and
 // not the run-time's.
 // An unsupported type or an initializer c1 cannot write is reported.
-int layoutDataReady(DataInfo *dP)
+int
+layoutDataReady(DataInfo *dP)
 {
     if( !dP->reachable || dP->runtimeFileP )
     {
@@ -1768,55 +2065,43 @@ int layoutDataReady(DataInfo *dP)
 }
 
 // The am1 text of initialized word i of dP, made by layoutDataReady.
-const char *layoutDataWord(DataInfo *dP, int i)
+const char *
+layoutDataWord(DataInfo *dP, int i)
 {
     return dP->wordsPP[i];
 }
 
 // The number of string literals the program uses.
-int layoutStringCount(void)
+int
+layoutStringCount(void)
 {
-    StrEntry *eP;
-    int count;
-
-    count = 0;
-    for( eP = gStringsP; eP; eP = eP->nextP )
-    {
-        count++;
-    }
-    return count;
+    return gStrEntries;
 }
 
 // String literal index's label and its words, zero and padding included.
-void layoutStringInfo(int index, const char **labelPP, int *wordsP)
+void
+layoutStringInfo(int index, const char **labelPP, int *wordsP)
 {
-    StrEntry *eP;
+StrEntry *eP;
 
-    for( eP = gStringsP; (index > 0) && eP; eP = eP->nextP )
-    {
-        index--;
-    }
+    eP = gStrByIndexPP[index];
     *labelPP = eP->labelP;
     *wordsP = stringWords(eP);
 }
 
 // Write string literal index, as layoutWriteStrings writes each.
-void layoutWriteString(FILE *outP, int index)
+void
+layoutWriteString(FILE *outP, int index)
 {
-    StrEntry *eP;
-
-    for( eP = gStringsP; (index > 0) && eP; eP = eP->nextP )
-    {
-        index--;
-    }
-    writeStringEntry(outP, eP);
+    writeStringEntry(outP, gStrByIndexPP[index]);
 }
 
 // Write a data object's label, with its name and size as a comment.
-void layoutWriteDataLabel(FILE *outP, DataInfo *dP)
+void
+layoutWriteDataLabel(FILE *outP, DataInfo *dP)
 {
-    Node *nP;
-    int words;
+Node *nP;
+int words;
 
     words = layoutWords(dP->symP->typeP);
     fprintf(outP, "%s,%*s// %s, %d word%s\n", dP->labelP, 14, "", dP->nameP, words, (words == 1)?"":"s");

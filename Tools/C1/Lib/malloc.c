@@ -4,6 +4,8 @@
 // It is linked only when the program reaches one of them, and only then
 // is a heap set aside.
 //
+// 06-Dec-2026 claude - comments cleaned for the release.
+// 07-Dec-2026 claude - function definitions and locals laid out to the standard.
 
 #include <stdlib.h>
 #include <errno.h>
@@ -14,7 +16,9 @@
 // word after its last, in address order, then 0.
 // The banks' addresses are consecutive in extend mode, so a run may cross
 // a bank's end.
-extern int *__c1_hruns[];
+// Unsigned, so a run viewed as Blocks is no signed word viewed otherwise,
+// which would make every signed word read through a pointer a possible -0.
+extern unsigned *__c1_hruns[];
 
 // A block is a header word, its size in words with the header, then its
 // words; the pointer returned is the byte address of the first.
@@ -70,7 +74,8 @@ static int gReady;
 #endif
 
 // The block n words past bP.
-static Block *wordsPast(Block *bP, unsigned n)
+static Block *
+wordsPast(Block *bP, unsigned n)
 {
     return (Block *)((unsigned *)bP + n);
 }
@@ -78,9 +83,10 @@ static Block *wordsPast(Block *bP, unsigned n)
 // The words a request of n chars takes, its header's included, two chars
 // a word, rounded up, and never fewer than MIN_WORDS.
 // It is written so that n at UINT_MAX does not carry out of the word.
-static unsigned wordsFor(size_t n)
+static unsigned
+wordsFor(size_t n)
 {
-    unsigned words;
+unsigned words;
 
     words = ((n >> 1) + (n & 1u) + 1u);
     if( words < MIN_WORDS )
@@ -93,9 +99,10 @@ static unsigned wordsFor(size_t n)
 // The free block after which b belongs in address order.
 // It is the one below b with the next above it, or the list's highest
 // block when b is above them all or below them all.
-static Block *freeBefore(Block *bP)
+static Block *
+freeBefore(Block *bP)
 {
-    Block *pP;
+Block *pP;
 
     pP = gRoveP;
     while( !((bP > pP) && (bP < pP->nextP)) )
@@ -111,11 +118,12 @@ static Block *freeBefore(Block *bP)
 
 // Put block b, its size in its header, on the free list, joined with a
 // free block that ends where it starts or starts where it ends.
-static void release(Block *bP)
+static void
+release(Block *bP)
 {
-    Block *pP;
-    Block *nP;
-    unsigned words;
+Block *pP;
+Block *nP;
+unsigned words;
 
     words = (bP->size & SIZE_BITS);
 #ifdef __C1_HEAPCHECK
@@ -146,11 +154,12 @@ static void release(Block *bP)
 
 // Make the free list from the runs, each run of MIN_WORDS or more one free
 // block, put on the list as free puts a block back.
-static void heapStart(void)
+static void
+heapStart(void)
 {
-    Block *bP;
-    int k;
-    int words;
+Block *bP;
+int k;
+int words;
 
     gBase.size = FREE;
     gBase.nextP = &gBase;
@@ -174,13 +183,14 @@ static void heapStart(void)
 // A block of at least n chars, first fit from the roving start.
 // Returns its first char, or NULL with errno ENOMEM when no free block is
 // large enough.
-void *malloc(size_t n)
+void *
+malloc(size_t n)
 {
-    Block *prevP;
-    Block *pP;
-    Block *restP;
-    unsigned need;
-    unsigned words;
+Block *prevP;
+Block *pP;
+Block *restP;
+unsigned need;
+unsigned words;
 
     if( !gReady )
     {
@@ -229,12 +239,13 @@ void *malloc(size_t n)
 // inside that run.
 // Anything else stops the program in fault 7 at the call at, the return
 // word of free's or realloc's caller.
-static void heapCheck(void *ptrP, unsigned at)
+static void
+heapCheck(void *ptrP, unsigned at)
 {
-    Block *bP;
-    unsigned *endP;
-    unsigned size;
-    int k;
+Block *bP;
+unsigned *endP;
+unsigned size;
+int k;
 
     bP = (Block *)((unsigned *)ptrP - 1);
     if( !((unsigned)ptrP & 1u) && ((bP->size & (FREE | LIVE)) == LIVE) )
@@ -259,10 +270,11 @@ static void heapCheck(void *ptrP, unsigned at)
 
 // Give back the block at ptr, from malloc, calloc or realloc; a NULL ptr
 // is ignored.
-void free(void *ptrP)
+void
+free(void *ptrP)
 {
 #ifdef __C1_HEAPCHECK
-    unsigned at;
+unsigned at;
 
     at = __c1_caller();
 #endif
@@ -279,12 +291,13 @@ void free(void *ptrP)
 // A block of count objects of size chars, every word zeroed.
 // Returns its first char, or NULL with errno ENOMEM when the product
 // passes size_t or no free block is large enough.
-void *calloc(size_t count, size_t size)
+void *
+calloc(size_t count, size_t size)
 {
-    unsigned *wP;
-    unsigned *endP;
-    void *ptrP;
-    size_t n;
+unsigned *wP;
+unsigned *endP;
+void *ptrP;
+size_t n;
 
     if( (size != 0) && (count > (UINT_MAX / size)) )
     {
@@ -312,22 +325,23 @@ void *calloc(size_t count, size_t size)
 // ptr.
 // Returns the block's first char, or NULL for n 0, or NULL with errno
 // ENOMEM when it cannot grow, the block then unchanged.
-void *realloc(void *ptrP, size_t n)
+void *
+realloc(void *ptrP, size_t n)
 {
-    Block *bP;
-    Block *pP;
-    Block *nP;
-    Block *afterP;
-    Block *restP;
-    unsigned *fromP;
-    unsigned *toP;
-    unsigned *endP;
-    void *newP;
-    unsigned need;
-    unsigned words;
-    unsigned total;
+Block *bP;
+Block *pP;
+Block *nP;
+Block *afterP;
+Block *restP;
+unsigned *fromP;
+unsigned *toP;
+unsigned *endP;
+void *newP;
+unsigned need;
+unsigned words;
+unsigned total;
 #ifdef __C1_HEAPCHECK
-    unsigned at;
+unsigned at;
 
     at = __c1_caller();
 #endif
@@ -407,10 +421,11 @@ void *realloc(void *ptrP, size_t n)
 }
 
 // The words of the free blocks, their headers' included.
-unsigned heap_free(void)
+unsigned
+heap_free(void)
 {
-    Block *pP;
-    unsigned total;
+Block *pP;
+unsigned total;
 
     if( !gReady )
     {

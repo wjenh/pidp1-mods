@@ -11,7 +11,7 @@
 // It returns main's result, which the start-up code keeps as the
 // program's status.
 //
-// driver.c compiles the library with __C1_ARGS_MAIN (main's parameters,
+// main.c compiles the library with __C1_ARGS_MAIN (main's parameters,
 // 0 or 2) when the program needs this file, __C1_ARGS_READ under the
 // pragma, __C1_ARGS_NAME (argv[0]) and __C1_ARGS_PROMPT (the pragma's
 // prompt, when it names one) as C literals.
@@ -27,6 +27,8 @@
 // unended quote runs to the line's end.
 // The line and the pointers are uninitialized statics, so each start, a
 // restart without reloading included, reads and splits a separate line.
+//
+// 07-Dec-2026 claude - function definitions and locals laid out to the standard.
 
 #ifdef __C1_ARGS_MAIN
 
@@ -57,11 +59,12 @@ static char gArgsLine[ARGS_LINE];
 // newline, which is not kept.
 // Chars past the line's room, which the line editor never gives, are
 // dropped.
-static void argsRead(void)
+static void
+argsRead(void)
 {
-    const char *pP;
-    int c;
-    int len;
+const char *pP;
+int c;
+int len;
 
     for( pP = ARGS_PROMPT; *pP; pP++ )
     {
@@ -87,13 +90,14 @@ static void argsRead(void)
 // gArgsLine's words into gArgv from argv[1], each made in place, its
 // quotes and backslashes taken out (the shell's rules, above).
 // Returns argc, the words and argv[0].
-static int argsSplit(void)
+static int
+argsSplit(void)
 {
-    char *sP;
-    char *dP;
-    int argc;
-    int quote;
-    int c;
+char *sP;
+char *dP;
+int argc;
+int quote;
+int c;
 
     argc = 1;
     sP = gArgsLine;
@@ -164,9 +168,10 @@ static int argsSplit(void)
 // The start-up code's call of main (crt0.am1's C1_ARGS), with its
 // command line.
 // Returns main's result.
-int __c1_argsmain(void)
+int
+__c1_argsmain(void)
 {
-    int argc;
+int argc;
 
     gArgv[0] = __C1_ARGS_NAME;
     argc = 1;

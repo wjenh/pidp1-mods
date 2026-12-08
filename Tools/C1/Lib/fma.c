@@ -16,6 +16,7 @@
 // Built with __C1_HOSTTEST defined, which leaves out the functions over
 // c1's words, the core can be checked on the host.
 //
+// 07-Dec-2026 claude - function definitions and locals laid out to the standard.
 
 #ifndef __C1_HOSTTEST
 #include <math.h>
@@ -43,7 +44,8 @@ int __c1_fma(int bits, struct __c1_fmav *xP, struct __c1_fmav *yP,
 
 // M's three limbs at lP, the lowest first, 17 bits, 17 bits and the
 // leading one.
-static void toLimbs(struct __c1_fmav *vP, unsigned *lP)
+static void
+toLimbs(struct __c1_fmav *vP, unsigned *lP)
 {
     lP[0] = (vP->lo & LIMB_MASK);
     lP[1] = ((vP->lo >> 17) | ((vP->hi & 0177777) << 1));
@@ -55,13 +57,14 @@ static void toLimbs(struct __c1_fmav *vP, unsigned *lP)
 // What falls below the window is kept as its lowest bit, set when any of
 // it is not zero; the caller's sh leaves the top of the limbs below
 // WINDOW_TOP.
-static void place(unsigned *srcP, int n, int sh, unsigned *wP)
+static void
+place(unsigned *srcP, int n, int sh, unsigned *wP)
 {
-    unsigned long v;
-    int q;
-    int b;
-    int i;
-    int sticky;
+unsigned long v;
+int q;
+int b;
+int i;
+int sticky;
 
     for( i = 0; i < WINDOW; i++ )
     {
@@ -113,11 +116,12 @@ static void place(unsigned *srcP, int n, int sh, unsigned *wP)
 }
 
 // aP = aP + bP, the window's room above WINDOW_TOP taking the carry.
-static void addWindow(unsigned *aP, unsigned *bP)
+static void
+addWindow(unsigned *aP, unsigned *bP)
 {
-    unsigned t;
-    unsigned carry;
-    int i;
+unsigned t;
+unsigned carry;
+int i;
 
     carry = 0;
     for( i = 0; i < WINDOW; i++ )
@@ -129,10 +133,11 @@ static void addWindow(unsigned *aP, unsigned *bP)
 }
 
 // aP = aP - bP, aP not the smaller.
-static void subWindow(unsigned *aP, unsigned *bP)
+static void
+subWindow(unsigned *aP, unsigned *bP)
 {
-    unsigned borrow;
-    int i;
+unsigned borrow;
+int i;
 
     borrow = 0;
     for( i = 0; i < WINDOW; i++ )
@@ -151,9 +156,10 @@ static void subWindow(unsigned *aP, unsigned *bP)
 }
 
 // The sign of aP - bP, -1, 0 or 1.
-static int compareWindow(unsigned *aP, unsigned *bP)
+static int
+compareWindow(unsigned *aP, unsigned *bP)
 {
-    int i;
+int i;
 
     for( i = (WINDOW - 1); i >= 0; i-- )
     {
@@ -169,32 +175,33 @@ static int compareWindow(unsigned *aP, unsigned *bP)
 // when its hi is 0.
 // Returns 1 past the range (*rP the largest value with the sum's sign),
 // else 0 (*rP zero below the range).
-int __c1_fma(int bits, struct __c1_fmav *xP, struct __c1_fmav *yP,
+int
+__c1_fma(int bits, struct __c1_fmav *xP, struct __c1_fmav *yP,
              struct __c1_fmav *zP, struct __c1_fmav *rP)
 {
-    unsigned xl[3];
-    unsigned yl[3];
-    unsigned zl[3];
-    unsigned pl[6];
-    unsigned a[WINDOW];
-    unsigned b[WINDOW];
-    unsigned long acc;
-    unsigned long m;
-    unsigned top;
-    unsigned mask;
-    int sp;
-    int ep;
-    int high;
-    int w;
-    int s;
-    int c;
-    int t;
-    int bl;
-    int msb;
-    int e;
-    int i;
-    int j;
-    int k;
+unsigned xl[3];
+unsigned yl[3];
+unsigned zl[3];
+unsigned pl[6];
+unsigned a[WINDOW];
+unsigned b[WINDOW];
+unsigned long acc;
+unsigned long m;
+unsigned top;
+unsigned mask;
+int sp;
+int ep;
+int high;
+int w;
+int s;
+int c;
+int t;
+int bl;
+int msb;
+int e;
+int i;
+int j;
+int k;
 
     // P = Mx My exactly, 70 bits in five limbs; the value P 2^(ep - 70)
     toLimbs(xP, xl);
@@ -341,9 +348,10 @@ int __c1_fma(int bits, struct __c1_fmav *xP, struct __c1_fmav *yP,
 double __c1_fmabits(double x, double y, double z, int bits);
 
 // x's words unpacked, M's bit 34 set as the package's load sets it.
-static void unpack(double x, struct __c1_fmav *vP)
+static void
+unpack(double x, struct __c1_fmav *vP)
 {
-    unsigned *wP;
+unsigned *wP;
 
     wP = (unsigned *)&x;
     vP->e = *(int *)&x;
@@ -353,10 +361,11 @@ static void unpack(double x, struct __c1_fmav *vP)
 }
 
 // The double whose words *vP gives.
-static double packed(struct __c1_fmav *vP)
+static double
+packed(struct __c1_fmav *vP)
 {
-    double r;
-    unsigned *wP;
+double r;
+unsigned *wP;
 
     if( vP->hi == 0 )
     {
@@ -371,12 +380,13 @@ static double packed(struct __c1_fmav *vP)
 
 // x y + z rounded once to bits, 35 or 27 (mathfl.c's fmaf, which then
 // checks float's range); a zero product gives z as it is.
-double __c1_fmabits(double x, double y, double z, int bits)
+double
+__c1_fmabits(double x, double y, double z, int bits)
 {
-    struct __c1_fmav xv;
-    struct __c1_fmav yv;
-    struct __c1_fmav zv;
-    struct __c1_fmav rv;
+struct __c1_fmav xv;
+struct __c1_fmav yv;
+struct __c1_fmav zv;
+struct __c1_fmav rv;
 
     if( (x == 0) || (y == 0) )
     {
@@ -397,13 +407,15 @@ double __c1_fmabits(double x, double y, double z, int bits)
 }
 
 // x y + z rounded once.
-double fma(double x, double y, double z)
+double
+fma(double x, double y, double z)
 {
     return __c1_fmabits(x, y, z, 35);
 }
 
 // fma's, long double being double.
-long double fmal(long double x, long double y, long double z)
+long double
+fmal(long double x, long double y, long double z)
 {
     return __c1_fmabits(x, y, z, 35);
 }

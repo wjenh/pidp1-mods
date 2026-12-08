@@ -9,6 +9,8 @@
 // has room.
 // A data object of SPAN_WORDS or more goes after the code, from the start
 // of the lowest empty banks, crossing from one into the next.
+// A smaller one that #pragma bank pins above bank 0 has its words held in
+// its bank before the code is packed, and is written after the code.
 // Every placement takes the lowest banks it can, so a program needs only as
 // many banks as it uses.
 // Bank 0 keeps the start-up code, the run-time, and whatever is pinned
@@ -62,6 +64,12 @@
 // Placements with bank 0's room shrunk by what its tables grew, before the
 // fill gives way to the first placement (bankPlace).
 #define FILL_TRIES 4
+// The words by which the program generated again for several banks may be
+// smaller than the bank 0 generation it follows, which inlinedCannotFit
+// gives away.
+// The difference is a word or so from string tails known (genAgainForBanks);
+// in 1,059 measured builds it was never smaller, and up to 9 words larger.
+#define REGEN_MARGIN 64
 
 int gBankCount = MAX_BANKS;
 int gBankSpread = 0;
@@ -223,9 +231,10 @@ typedef struct FillEdge
 // The pragmas.
 
 // Record a #pragma bank(n), or bank(auto) as -1, read at loc.
-void bankPragma(SrcLoc loc, int bank)
+void
+bankPragma(SrcLoc loc, int bank)
 {
-    Pragma *pP;
+Pragma *pP;
 
     pP = treeAlloc(sizeof(Pragma));
     pP->fileP = loc.fileP;
@@ -250,7 +259,8 @@ void bankPragma(SrcLoc loc, int bank)
 // That is under -spread, a #pragma bank naming a bank, an overlay, the file
 // system's library, which bank 0 cannot spare, or a recursion stack
 // #pragma stack puts in a bank other than 0.
-int bankForced(void)
+int
+bankForced(void)
 {
     return ( gBankSpread || gAnyPin || ovlDeclared() || (gProgram.needDevio & RT_FSIO)
              || (gProgram.recursive && (gProgram.stackBank >= 1)) );
@@ -258,10 +268,11 @@ int bankForced(void)
 
 // The bank a definition at loc is pinned to by the last #pragma bank
 // before it in its file, or -1.
-static int pinOf(SrcLoc loc)
+static int
+pinOf(SrcLoc loc)
 {
-    Pragma *pP;
-    int bank;
+Pragma *pP;
+int bank;
 
     bank = -1;
     for( pP = gPragmasP; pP; pP = pP->nextP )
@@ -276,10 +287,11 @@ static int pinOf(SrcLoc loc)
 
 // The names.
 
-static unsigned hashName(const char *nameP, size_t len)
+static unsigned
+hashName(const char *nameP, size_t len)
 {
-    unsigned h;
-    size_t i;
+unsigned h;
+size_t i;
 
     h = 5381;
     for( i = 0; i < len; i++ )
@@ -289,10 +301,11 @@ static unsigned hashName(const char *nameP, size_t len)
     return ( h % NAME_HASH );
 }
 
-static void nameAdd(const char *nameP, NameKind kind, void *objP)
+static void
+nameAdd(const char *nameP, NameKind kind, void *objP)
 {
-    NameEntry *eP;
-    unsigned h;
+NameEntry *eP;
+unsigned h;
 
     h = hashName(nameP, strlen(nameP));
     eP = treeAlloc(sizeof(NameEntry));
@@ -303,9 +316,10 @@ static void nameAdd(const char *nameP, NameKind kind, void *objP)
     gNames[h] = eP;
 }
 
-static NameEntry *nameFind(const char *nameP, size_t len)
+static NameEntry *
+nameFind(const char *nameP, size_t len)
 {
-    NameEntry *eP;
+NameEntry *eP;
 
     for( eP = gNames[hashName(nameP, len)]; eP; eP = eP->nextP )
     {
@@ -318,7 +332,8 @@ static NameEntry *nameFind(const char *nameP, size_t len)
 }
 
 // Nonzero for a run-time name each code bank has its own copy of.
-static int isPerBank(const char *nameP, size_t len)
+static int
+isPerBank(const char *nameP, size_t len)
 {
     return ( ((len == 5) && (strncmp(nameP, "__ldb", 5) == 0)) || ((len == 5) && (strncmp(nameP, "__stb", 5) == 0)) );
 }
@@ -327,7 +342,8 @@ static int isPerBank(const char *nameP, size_t len)
 // uses, an entry, c___c1_fcv<name>, or a parameter word,
 // ____c1_fcv<name>_p<k>.
 // The break level's copy, __Bc_ and __B__, is bank 0's.
-static int isFcvName(const char *nameP, size_t len)
+static int
+isFcvName(const char *nameP, size_t len)
 {
     return ( ((len > 10) && (strncmp(nameP, "c___c1_fcv", 10) == 0))
              || ((len > 10) && (strncmp(nameP, "____c1_fcv", 10) == 0)) );
@@ -336,12 +352,13 @@ static int isFcvName(const char *nameP, size_t len)
 // A generated name's bank, seen from code in bank cur; *spanP is set for a
 // spanning object, which no direct reference may reach.
 // Returns -1, and reports, for a name banks.c does not know.
-static int bankOfName(const char *nameP, size_t len, int cur, int *spanP)
+static int
+bankOfName(const char *nameP, size_t len, int cur, int *spanP)
 {
-    NameEntry *eP;
-    FuncInfo *fnP;
-    size_t i;
-    int n;
+NameEntry *eP;
+FuncInfo *fnP;
+size_t i;
+int n;
 
     *spanP = 0;
     if( isPerBank(nameP, len) )
@@ -390,23 +407,26 @@ static int bankOfName(const char *nameP, size_t len, int cur, int *spanP)
 }
 
 // Nonzero when c may start an am1 name.
-static int nameStart(int c)
+static int
+nameStart(int c)
 {
     return ( ((c >= 'a') && (c <= 'z')) || ((c >= 'A') && (c <= 'Z')) || (c == '_') );
 }
 
 // Nonzero when c may continue an am1 name or a number.
-static int nameChar(int c)
+static int
+nameChar(int c)
 {
     return ( nameStart(c) || ((c >= '0') && (c <= '9')) );
 }
 
 // Call visit on each name in an am1 expression; stops and returns nonzero
 // when visit does.
-static int eachName(const char *textP, int (*visit)(const char *nameP, size_t len, void *argP), void *argP)
+static int
+eachName(const char *textP, int (*visit)(const char *nameP, size_t len, void *argP), void *argP)
 {
-    const char *pP;
-    const char *startP;
+const char *pP;
+const char *startP;
 
     pP = textP;
     while( *pP )
@@ -439,13 +459,15 @@ static int eachName(const char *textP, int (*visit)(const char *nameP, size_t le
     return 0;
 }
 
-static int visitAny(const char *nameP, size_t len, void *argP)
+static int
+visitAny(const char *nameP, size_t len, void *argP)
 {
     return 1;
 }
 
 // Nonzero when the text names a symbol.
-static int hasName(const char *textP)
+static int
+hasName(const char *textP)
 {
     return eachName(textP, visitAny, NULL);
 }
@@ -456,11 +478,12 @@ typedef struct LocalCheck
     int bank0;                  // asking whether every name is in bank 0
 } LocalCheck;
 
-static int visitNotLocal(const char *nameP, size_t len, void *argP)
+static int
+visitNotLocal(const char *nameP, size_t len, void *argP)
 {
-    LocalCheck *cP;
-    int span;
-    int bank;
+LocalCheck *cP;
+int span;
+int bank;
 
     cP = argP;
     bank = bankOfName(nameP, len, cP->cur, &span);
@@ -469,9 +492,10 @@ static int visitNotLocal(const char *nameP, size_t len, void *argP)
 
 // Nonzero when every name in the text is a direct reference from bank cur,
 // in that bank and not a spanning object.
-static int allLocal(const char *textP, int cur)
+static int
+allLocal(const char *textP, int cur)
 {
-    LocalCheck check;
+LocalCheck check;
 
     check.cur = cur;
     check.bank0 = 0;
@@ -480,9 +504,10 @@ static int allLocal(const char *textP, int cur)
 
 // Nonzero when every name in the text is in bank 0, so its value is its
 // 12-bit address.
-static int allBank0(const char *textP, int cur)
+static int
+allBank0(const char *textP, int cur)
 {
-    LocalCheck check;
+LocalCheck check;
 
     check.cur = cur;
     check.bank0 = 1;
@@ -494,15 +519,16 @@ static int allBank0(const char *textP, int cur)
 // so that its value is its full 16-bit address and am1 looks it up in its
 // bank.
 // A bank-0 name seen from bank 0 stays as it is.
-static const char *tagged(const char *textP, int cur)
+static const char *
+tagged(const char *textP, int cur)
 {
-    char *outP;
-    const char *pP;
-    const char *startP;
-    size_t size;
-    size_t n;
-    int bank;
-    int span;
+char *outP;
+const char *pP;
+const char *startP;
+size_t size;
+size_t n;
+int bank;
+int span;
 
     size = (strlen(textP) * 4) + 16;
     outP = treeAlloc(size);
@@ -547,11 +573,12 @@ static const char *tagged(const char *textP, int cur)
 
 // Rewrite an instruction as written in bank cur.
 // *opPP and *argPP may change; the word count never does.
-static void rewriteInsn(const char **opPP, const char **argPP, int cur)
+static void
+rewriteInsn(const char **opPP, const char **argPP, int cur)
 {
-    const char *argP;
-    char *textP;
-    size_t len;
+const char *argP;
+char *textP;
+size_t len;
 
     argP = *argPP;
     if( !argP || !hasName(argP) )
@@ -628,9 +655,10 @@ typedef struct TextSet
 } TextSet;
 
 // Add a text to a set unless it is there; returns nonzero when added.
-static int setAdd(TextSet *sP, const char *textP)
+static int
+setAdd(TextSet *sP, const char *textP)
 {
-    int i;
+int i;
 
     for( i = 0; i < sP->count; i++ )
     {
@@ -660,10 +688,11 @@ typedef struct HomeCheck
 
 // Nonzero for a name that is neither fnP's (its frame words and labels)
 // nor a per-bank one, so a reference to it may cross a bank.
-static int visitAway(const char *nameP, size_t len, void *argP)
+static int
+visitAway(const char *nameP, size_t len, void *argP)
 {
-    char own[24];
-    size_t ownLen;
+char own[24];
+size_t ownLen;
 
     if( isPerBank(nameP, len) )
     {
@@ -678,7 +707,8 @@ static int visitAway(const char *nameP, size_t len, void *argP)
 }
 
 // Nonzero for am1's %%ovcall, a call into an overlay through the manager.
-static int isOvlCall(Insn *iP)
+static int
+isOvlCall(Insn *iP)
 {
     return ( iP->opP && (strcmp(iP->opP, "%%ovcall") == 0) );
 }
@@ -689,10 +719,11 @@ static int isOvlCall(Insn *iP)
 // an %%ovcall when written.
 // A tail call's jmp (INSN_TAIL) is one too, written as the %%ovcall and a
 // jmp i through fnP's return word.
-static FuncInfo *autoCallee(FuncInfo *fnP, Insn *iP)
+static FuncInfo *
+autoCallee(FuncInfo *fnP, Insn *iP)
 {
-    NameEntry *eP;
-    FuncInfo *calleeP;
+NameEntry *eP;
+FuncInfo *calleeP;
 
     if( fnP->ovlP || fnP->copied || !iP->opP || !iP->argP )
     {
@@ -712,12 +743,13 @@ static FuncInfo *autoCallee(FuncInfo *fnP, Insn *iP)
 
 // Add each constant an __asm word writes ("[...]") to the pool set, at
 // most one pool word each, fewer when am1 shares them.
-static void measureRawPool(const char *textP, TextSet *poolP)
+static void
+measureRawPool(const char *textP, TextSet *poolP)
 {
-    const char *startP;
-    const char *endP;
-    char *itemP;
-    size_t len;
+const char *startP;
+const char *endP;
+char *itemP;
+size_t len;
 
     for( startP = strchr(textP, '['); startP; startP = strchr(endP, '[') )
     {
@@ -738,14 +770,15 @@ static void measureRawPool(const char *textP, TextSet *poolP)
 // Measure fnP's words (code, frame, tables), a bound on the pool words it
 // can add to its bank, and whether it reads or writes chars (*bytesP).
 // Returns the words and the pool bound together.
-static int measure(FuncInfo *fnP, int *bytesP)
+static int
+measure(FuncInfo *fnP, int *bytesP)
 {
-    TextSet pool;
-    HomeCheck home;
-    TextLine *lP;
-    Insn *iP;
-    int words;
-    size_t len;
+TextSet pool;
+HomeCheck home;
+TextLine *lP;
+Insn *iP;
+int words;
+size_t len;
 
     pool.itemsPP = NULL;
     pool.count = 0;
@@ -819,9 +852,10 @@ static int measure(FuncInfo *fnP, int *bytesP)
 }
 
 // Nonzero when fnP reads or writes a char through __ldb or __stb.
-static int usesBytes(FuncInfo *fnP)
+static int
+usesBytes(FuncInfo *fnP)
 {
-    Insn *iP;
+Insn *iP;
 
     for( iP = fnP->codeP; iP; iP = iP->nextP )
     {
@@ -840,10 +874,11 @@ typedef struct UseCount
     int bank;
 } UseCount;
 
-static int visitUse(const char *nameP, size_t len, void *argP)
+static int
+visitUse(const char *nameP, size_t len, void *argP)
 {
-    NameEntry *eP;
-    int bank;
+NameEntry *eP;
+int bank;
 
     bank = ((UseCount *)argP)->bank;
     if( (bank < 0) || (bank >= MAX_BANKS) || !(eP = nameFind(nameP, len)) )
@@ -865,10 +900,11 @@ static int visitUse(const char *nameP, size_t len, void *argP)
 // address there.
 // The first such word's bank is the object's, if it has room (writeFunc
 // refuses a word whose object is elsewhere).
-static int visitAsmUse(const char *nameP, size_t len, void *argP)
+static int
+visitAsmUse(const char *nameP, size_t len, void *argP)
 {
-    NameEntry *eP;
-    int bank;
+NameEntry *eP;
+int bank;
 
     visitUse(nameP, len, argP);
     bank = ((UseCount *)argP)->bank;
@@ -885,9 +921,10 @@ static int visitAsmUse(const char *nameP, size_t len, void *argP)
 // Put fnP and every function it calls, not yet ordered, in gOrderP.
 // Callers and callees then sit near each other, and first-fit packing tends
 // to put them in one bank, where their calls are direct.
-static void orderFrom(FuncInfo *fnP)
+static void
+orderFrom(FuncInfo *fnP)
 {
-    CallEdge *eP;
+CallEdge *eP;
 
     if( !fnP || !fnP->reachable || !fnP->defP || (fnP->order != -1) )
     {
@@ -913,13 +950,15 @@ static void orderFrom(FuncInfo *fnP)
 
 // Nonzero when a #pragma bank pins fnP's definition to a bank, where an
 // inlined body of it would not be.
-int bankPinned(FuncInfo *fnP)
+int
+bankPinned(FuncInfo *fnP)
 {
     return ( fnP->defP && (pinOf(fnP->defP->loc) >= 0) );
 }
 
 // The words a bank still has for root words.
-static int roomIn(int b)
+static int
+roomIn(int b)
 {
     return ( gBanks[b].limit - gBanks[b].used );
 }
@@ -927,15 +966,16 @@ static int roomIn(int b)
 // Give each bank its root region, the whole bank, or in a bank with
 // windows the largest run of words outside them, since the root's words
 // are written in one run from its origin.
-static void rootRegions(void)
+static void
+rootRegions(void)
 {
-    Window *wP;
-    int start;
-    int end;
-    int best;
-    int bestStart;
-    int b;
-    int next;
+Window *wP;
+int start;
+int end;
+int best;
+int bestStart;
+int b;
+int next;
 
     for( b = 0; b < MAX_BANKS; b++ )
     {
@@ -973,9 +1013,10 @@ static void rootRegions(void)
 }
 
 // Nonzero when bank b has a window.
-static int hasWindow(int b)
+static int
+hasWindow(int b)
 {
-    Window *wP;
+Window *wP;
 
     for( wP = ovlWindows(); wP; wP = wP->nextP )
     {
@@ -988,19 +1029,22 @@ static int hasWindow(int b)
 }
 
 // The words an overlay's window holds.
-static int windowWords(Window *wP)
+static int
+windowWords(Window *wP)
 {
     return ( wP->last - wP->first + 1 );
 }
 
 // The words a function of words, reading chars when bytes is set, takes in
 // bank b, with the bank's copy of bytes.am1 if it is the first to need it.
-static int costIn(int b, int words, int bytes)
+static int
+costIn(int b, int words, int bytes)
 {
     return ( words + ((bytes && !gBanks[b].bytes)?gBytesWords:0) );
 }
 
-static void placeFunc(FuncInfo *fnP, int b, int words, int bytes)
+static void
+placeFunc(FuncInfo *fnP, int b, int words, int bytes)
 {
     gBanks[b].used += costIn(b, words, bytes);
     if( bytes )
@@ -1013,13 +1057,14 @@ static void placeFunc(FuncInfo *fnP, int b, int words, int bytes)
 // Place a data object of SPAN_WORDS or more at the start of as many empty
 // banks as it needs, from its pinned bank, else the lowest free ones.
 // Returns 0 when there are none.
-static int placeSpan(DataObj *oP)
+static int
+placeSpan(DataObj *oP)
 {
-    DataInfo *dP;
-    int count;
-    int first;
-    int b;
-    int j;
+DataInfo *dP;
+int count;
+int first;
+int b;
+int j;
 
     dP = oP->dataP;
     count = ((oP->stream + BANK_WORDS - 1) / BANK_WORDS);
@@ -1062,12 +1107,13 @@ static int placeSpan(DataObj *oP)
 // Place the spanning data pinned to a bank, when pinned is set, else the
 // rest.
 // Returns nonzero on a failure, reported unless a trial's "no room".
-static int placeSpans(int pinned)
+static int
+placeSpans(int pinned)
 {
-    DataObj *oP;
-    int failed;
-    int count;
-    int k;
+DataObj *oP;
+int failed;
+int count;
+int k;
 
     // An object that needs more banks than 1 to N-1, or a pinned one whose
     // banks are taken, is a separate error.
@@ -1107,11 +1153,12 @@ static int placeSpans(int pinned)
 
 // The bank with most uses, among banks 1 and up, or 0 when none is used.
 // Under the fill bank 0 is among them, and none used is -1.
-static int favorite(const int *usersP)
+static int
+favorite(const int *usersP)
 {
-    int best;
-    int most;
-    int b;
+int best;
+int most;
+int b;
 
     best = (gZeroRoom >= 0)?-1:0;
     most = 0;
@@ -1130,10 +1177,11 @@ static int favorite(const int *usersP)
 // none), the bank of most of its uses when it has room, else the first
 // with room.
 // Returns -1 when none has room.
-static int dataBank(const int *usersP, int pin, int words)
+static int
+dataBank(const int *usersP, int pin, int words)
 {
-    int b;
-    int k;
+int b;
+int k;
 
     if( pin >= 0 )
     {
@@ -1168,7 +1216,8 @@ static int dataBank(const int *usersP, int pin, int words)
 
 // Report a #pragma bank naming a bank the program may not use.
 // Returns nonzero when it did.
-static int badPin(int pin, const char *nameP)
+static int
+badPin(int pin, const char *nameP)
 {
     if( pin < gBankCount )
     {
@@ -1184,10 +1233,11 @@ static int badPin(int pin, const char *nameP)
 // the overlay's eviction.
 // That bank also takes its copy of bytes.am1 when the function reads chars,
 // since an overlay's jda __ldb finds its bank's root copy.
-static void placeOverlayFunc(FuncInfo *fnP, int bytes)
+static void
+placeOverlayFunc(FuncInfo *fnP, int bytes)
 {
-    int frame;
-    int b;
+int frame;
+int b;
 
     frame = layoutFrameWords(fnP);
     b = fnP->ovlP->windowP->bank;
@@ -1205,12 +1255,13 @@ static void placeOverlayFunc(FuncInfo *fnP, int bytes)
 // It is written after that bank's overlays, since am1 wants %%ovtable after
 // every overlay.
 // It holds a stamp word, a word for each window and four for each overlay.
-static void reserveTable(void)
+static void
+reserveTable(void)
 {
-    Overlay *oP;
-    Window *wP;
-    int words;
-    int b;
+Overlay *oP;
+Window *wP;
+int words;
+int b;
 
     words = 1;
     b = -1;
@@ -1241,11 +1292,12 @@ static void reserveTable(void)
 // Check that each overlay used fits in its window, header included, and
 // each window bank's root in its region.
 // Returns nonzero, reported, when not.
-static int checkOverlays(void)
+static int
+checkOverlays(void)
 {
-    Overlay *oP;
-    int failed;
-    int b;
+Overlay *oP;
+int failed;
+int b;
 
     failed = 0;
     for( oP = ovlOverlays(); oP; oP = oP->nextP )
@@ -1273,9 +1325,10 @@ static int checkOverlays(void)
 // whose root region has room for them, once the program's code, data and
 // strings are placed.
 // Returns 0 when none has.
-static int reserveFsLib(void)
+static int
+reserveFsLib(void)
 {
-    int b;
+int b;
 
     for( b = 1; b < gBankCount; b++ )
     {
@@ -1292,10 +1345,11 @@ static int reserveFsLib(void)
 // Give the decimal conversions their words in the lowest bank, from 1 up,
 // whose root region has room for them once the program is placed.
 // Returns 0 when it fails.
-static int reserveFconv(void)
+static int
+reserveFconv(void)
 {
-    FuncInfo *fnP;
-    int b;
+FuncInfo *fnP;
+int b;
 
     // With no room above bank 0, a first placement keeps them in bank 0; a
     // fill placement then fails and gives way to the first.
@@ -1329,7 +1383,8 @@ static int reserveFconv(void)
 
 // The recursion stack's words, #pragma stack's, else STACK_LEAST, and in a
 // program with signals the words a handler's call pushes.
-static int stackNeed(void)
+static int
+stackNeed(void)
 {
     return ( (gProgram.stackWords?gProgram.stackWords:STACK_LEAST) + genSigSaveWords() );
 }
@@ -1337,12 +1392,13 @@ static int stackNeed(void)
 // Place the recursion stack, once the code, data and strings are placed, at
 // the top of the root region of its bank.
 // Returns nonzero, reported unless a trial, when there is no room.
-static int placeStack(void)
+static int
+placeStack(void)
 {
-    int need;
-    int last;
-    int size;
-    int b;
+int need;
+int last;
+int size;
+int b;
 
     // The bank is #pragma stack's, else the last bank the layout fills, or
     // the first above it with room when that has too few words.
@@ -1423,7 +1479,8 @@ static int placeStack(void)
 }
 
 // Nonzero when bank b holds nothing and no window, so every word is free.
-static int bankEmpty(int b)
+static int
+bankEmpty(int b)
 {
     return ( (gBanks[b].used == 0) && (gBanks[b].stack == 0) && !hasWindow(b) && (gBanks[b].origin == 0)
              && (gBanks[b].limit == BANK_WORDS) );
@@ -1435,10 +1492,11 @@ static int bankEmpty(int b)
 // *lastP is the last bank they reach; a bank with a window has none.
 // c1's count of a bank's words is at most what am1 places, so am1 may find
 // more.
-static int heapRoom(int b, int cross, int *lastP)
+static int
+heapRoom(int b, int cross, int *lastP)
 {
-    int words;
-    int k;
+int words;
+int k;
 
     *lastP = b;
     if( hasWindow(b) )
@@ -1460,9 +1518,10 @@ static int heapRoom(int b, int cross, int *lastP)
 
 // Add a run of the heap starting in bank b (b >= 1), of words when sized
 // is set, else every free word to the end of bank last's root region.
-static void heapAdd(int b, int sized, int words, int last)
+static void
+heapAdd(int b, int sized, int words, int last)
 {
-    HeapRun *rP;
+HeapRun *rP;
 
     rP = &gHeapRuns[gHeapRunCount++];
     rP->bank = b;
@@ -1484,9 +1543,10 @@ static void heapAdd(int b, int sized, int words, int last)
 // am1 knows.
 // It is words long when sized is set, else every word to the read-in
 // loader, or to the recursion stack when it is in bank 0.
-static void heapAddZero(int sized, int words)
+static void
+heapAddZero(int sized, int words)
 {
-    HeapRun *rP;
+HeapRun *rP;
 
     rP = &gHeapRuns[gHeapRunCount++];
     rP->bank = 0;
@@ -1498,7 +1558,8 @@ static void heapAddZero(int sized, int words)
 }
 
 // The heap's words, #pragma heap's or the default.
-static int heapNeed(void)
+static int
+heapNeed(void)
 {
     return ( gProgram.heapWords?gProgram.heapWords:HEAP_WORDS );
 }
@@ -1507,15 +1568,16 @@ static int heapNeed(void)
 // overlays' windows included.
 // Returns nonzero, reported unless a trial, when there is no room, a "no
 // room" the automatic overlays answer as the stack's.
-static int placeHeap(void)
+static int
+placeHeap(void)
 {
-    int named;
-    int need;
-    int room;
-    int best;
-    int bestBank;
-    int last;
-    int b;
+int named;
+int need;
+int room;
+int best;
+int bestBank;
+int last;
+int b;
 
     // Under #pragma heap(all) it is every free run, only bank B's with
     // heap(all, B).
@@ -1598,9 +1660,10 @@ static int placeHeap(void)
 }
 
 // The run of the heap that starts in bank b, or NULL.
-static HeapRun *heapRunIn(int b)
+static HeapRun *
+heapRunIn(int b)
 {
-    int k;
+int k;
 
     for( k = 0; k < gHeapRunCount; k++ )
     {
@@ -1615,7 +1678,8 @@ static HeapRun *heapRunIn(int b)
 // Place the heap of a program wholly in bank 0 (gen.c), banks 1 up being
 // empty; its recursion stack, if any, is in bank 0.
 // Returns nonzero, reported, when the heap has no room.
-int bankZeroPlace(void)
+int
+bankZeroPlace(void)
 {
     memset(gBanks, 0, sizeof(gBanks));
     rootRegions();
@@ -1628,10 +1692,11 @@ int bankZeroPlace(void)
 // Write the table of the heap's runs, in bank 0, when the program reaches
 // the heap, with each run's first word and the word after its last, full
 // addresses, then 0; malloc.c reads it as __c1_hruns.
-void bankWriteHeapTable(FILE *outP)
+void
+bankWriteHeapTable(FILE *outP)
 {
-    HeapRun *rP;
-    int k;
+HeapRun *rP;
+int k;
 
     if( !gProgram.needHeap )
     {
@@ -1672,9 +1737,10 @@ void bankWriteHeapTable(FILE *outP)
 // Write what follows bank 0's constants, the heap's run there, the
 // recursion stack when it is there, and the check against the read-in
 // loader.
-void bankWriteZeroTail(FILE *outP)
+void
+bankWriteZeroTail(FILE *outP)
 {
-    HeapRun *rP;
+HeapRun *rP;
 
     // A sized run is reserved by moving the location, so no heap word is on
     // the tape; under heap(all) the stack takes the top.
@@ -1709,10 +1775,11 @@ void bankWriteZeroTail(FILE *outP)
 // Write the label of the heap's run that starts after bank b's other words
 // (b >= 1), after the bank's constants, with am1's check of a sized run's
 // room.
-static void writeHeapLabel(FILE *outP, int b)
+static void
+writeHeapLabel(FILE *outP, int b)
 {
-    HeapRun *rP;
-    int bound;
+HeapRun *rP;
+int bound;
 
     rP = heapRunIn(b);
     if( !rP || !rP->label )
@@ -1729,10 +1796,11 @@ static void writeHeapLabel(FILE *outP, int b)
 }
 
 // Write the heap's lines of -map.
-void bankHeapMap(FILE *outP)
+void
+bankHeapMap(FILE *outP)
 {
-    HeapRun *rP;
-    int k;
+HeapRun *rP;
+int k;
 
     if( gHeapRunCount == 0 )
     {
@@ -1772,14 +1840,16 @@ static int hasRun(int b, int init);
 // Nonzero when bank 0's free room may be filled, for a program over several
 // banks, not under -spread, which exists to make references cross, nor
 // -fno-bank0-fill, nor with overlays declared.
-int bankFillMay(void)
+int
+bankFillMay(void)
 {
     return ( gBankFill && !gBankSpread && !ovlDeclared() && (gBankCount >= 2) );
 }
 
 // Nonzero when the first placement, once made, is one the fill takes, c1
 // having made no automatic overlays either.
-int bankFillWanted(void)
+int
+bankFillWanted(void)
 {
     return ( bankFillMay() && !ovlUsed() );
 }
@@ -1787,12 +1857,13 @@ int bankFillWanted(void)
 // The words of the tables bank 0 holds for every bank, as writeRuns and
 // bankWriteHeapTable write them.
 // A placement that gives a bank a run it did not have grows them.
-static int zeroTableWords(void)
+static int
+zeroTableWords(void)
 {
-    DataInfo *dP;
-    int words;
-    int b;
-    int k;
+DataInfo *dP;
+int words;
+int b;
+int k;
 
     words = 1;
     for( b = 0; b < gBankCount; b++ )
@@ -1826,10 +1897,11 @@ static int zeroTableWords(void)
 }
 
 // The words of data the placement put in bank 0.
-static int zeroDataWords(void)
+static int
+zeroDataWords(void)
 {
-    int words;
-    int k;
+int words;
+int k;
 
     words = 0;
     for( k = 0; k < gObjCount; k++ )
@@ -1844,9 +1916,10 @@ static int zeroDataWords(void)
 
 // Nonzero when fnP holds an __asm line, whose objects must be in its bank,
 // so the fill leaves it where it is.
-static int hasAsm(FuncInfo *fnP)
+static int
+hasAsm(FuncInfo *fnP)
 {
-    Insn *iP;
+Insn *iP;
 
     for( iP = fnP->codeP; iP; iP = iP->nextP )
     {
@@ -1862,12 +1935,13 @@ static int hasAsm(FuncInfo *fnP)
 // Returns the order index of the function it is the entry or a frame word
 // of, or -1, *zeroP then set for a word or routine of bank 0's, the
 // run-time's; a data object, a string or a per-bank routine is neither.
-static int fillTarget(const char *nameP, size_t len, int *zeroP)
+static int
+fillTarget(const char *nameP, size_t len, int *zeroP)
 {
-    NameEntry *eP;
-    FuncInfo *fnP;
-    size_t i;
-    int n;
+NameEntry *eP;
+FuncInfo *fnP;
+size_t i;
+int n;
 
     *zeroP = 0;
     if( isPerBank(nameP, len) )
@@ -1928,9 +2002,10 @@ typedef struct FillScan
     FillEdge **adjPP;           // by order index, the references to and from it
 } FillScan;
 
-static void fillAddEdge(FillEdge **adjPP, int from, int to, long weight)
+static void
+fillAddEdge(FillEdge **adjPP, int from, int to, long weight)
 {
-    FillEdge *eP;
+FillEdge *eP;
 
     eP = treeAlloc(sizeof(FillEdge));
     eP->other = to;
@@ -1944,11 +2019,12 @@ static void fillAddEdge(FillEdge **adjPP, int from, int to, long weight)
     adjPP[to] = eP;
 }
 
-static int visitFill(const char *nameP, size_t len, void *argP)
+static int
+visitFill(const char *nameP, size_t len, void *argP)
 {
-    FillScan *sP;
-    int zero;
-    int to;
+FillScan *sP;
+int zero;
+int to;
 
     sP = argP;
     to = fillTarget(nameP, len, &zero);
@@ -1963,13 +2039,56 @@ static int visitFill(const char *nameP, size_t len, void *argP)
     return 0;
 }
 
+// Make each function's edges to one other function a single edge of their
+// summed weight, the first of them kept in place.
+// A function referenced from thousands of places (puts, by every message)
+// would otherwise have thousands of edges, each walked at every step of
+// the fill.
+// Every use sums the weights or takes the lowest index on a tie, so the
+// merge changes no choice.
+static void
+fillMergeEdges(FillEdge **adjPP, int n)
+{
+FillEdge **firstPP;
+int *stampP;
+FillEdge *eP;
+FillEdge *prevP;
+int k;
+
+    firstPP = malloc((size_t)(n + 1) * sizeof(FillEdge *));
+    stampP = calloc((size_t)(n + 1), sizeof(int));
+    if( !firstPP || !stampP )
+    {
+        diagFatal("out of memory");
+    }
+    for( k = 0; k < n; k++ )
+    {
+        prevP = NULL;
+        for( eP = adjPP[k]; eP; eP = eP->nextP )
+        {
+            if( stampP[eP->other] == (k + 1) )
+            {
+                firstPP[eP->other]->weight += eP->weight;
+                prevP->nextP = eP->nextP;
+                continue;
+            }
+            stampP[eP->other] = k + 1;
+            firstPP[eP->other] = eP;
+            prevP = eP;
+        }
+    }
+    free(firstPP);
+    free(stampP);
+}
+
 // Function k's gain in bank 0, the weight of its references to bank 0's
 // words and of those between it and a function in bank 0, less those
 // between it and a function in banks 1 and up, which then cross a bank.
-static long fillGain(int k, const long *zeroP, FillEdge *const *adjPP, const char *inP)
+static long
+fillGain(int k, const long *zeroP, FillEdge *const *adjPP, const char *inP)
 {
-    FillEdge *eP;
-    long gain;
+FillEdge *eP;
+long gain;
 
     gain = zeroP[k];
     for( eP = adjPP[k]; eP; eP = eP->nextP )
@@ -1985,13 +2104,14 @@ static long fillGain(int k, const long *zeroP, FillEdge *const *adjPP, const cha
 // put there, the unpinned data below SPAN_WORDS outside an overlay.
 // It may count an object that stays above with a function that is no
 // candidate, never too few.
-static long fillAll(const char *candP, const char *bytesP)
+static long
+fillAll(const char *candP, const char *bytesP)
 {
-    FuncInfo *fnP;
-    DataInfo *dP;
-    long words;
-    int bytes;
-    int k;
+FuncInfo *fnP;
+DataInfo *dP;
+long words;
+int bytes;
+int k;
 
     words = 0;
     bytes = 0;
@@ -2045,7 +2165,8 @@ typedef struct FillGroup
 } FillGroup;
 
 // Nonzero when gain a for cost ca is more per word than gain b for cost b.
-static int fillBetter(long a, int ca, long b, int cb)
+static int
+fillBetter(long a, int ca, long b, int cb)
 {
     return ( ((long long)a * cb) > ((long long)b * ca) );
 }
@@ -2053,20 +2174,21 @@ static int fillBetter(long a, int ca, long b, int cb)
 // Grow from candidate root, not in bank 0 and fitting avail alone, the
 // group of functions that gain once it is in bank 0, into *gP.
 // memP is scratch of n chars, left marking bank 0 and the members.
-static void fillGroup(const FillState *sP, int root, int avail, char *memP, FillGroup *gP)
+static void
+fillGroup(const FillState *sP, int root, int avail, char *memP, FillGroup *gP)
 {
-    FillEdge *eP;
-    FuncInfo *fnP;
-    long g;
-    long bestG;
-    int bestC;
-    int best;
-    int words;
-    int bytes;
-    int cost;
-    int c;
-    int i;
-    int o;
+FillEdge *eP;
+FuncInfo *fnP;
+long g;
+long bestG;
+int bestC;
+int best;
+int words;
+int bytes;
+int cost;
+int c;
+int i;
+int o;
 
     memcpy(memP, sP->inP, (size_t)sP->n);
     memP[root] = 1;
@@ -2147,30 +2269,31 @@ static void fillGroup(const FillState *sP, int root, int avail, char *memP, Fill
 // Fill bank 0's free room, once the pinned functions are placed, with the
 // whole program when it fits, else with the functions that gain most.
 // The room is what the data the first placement put in bank 0 leaves.
-static void fillZero(void)
+static void
+fillZero(void)
 {
-    FillScan scan;
-    FillState state;
-    FillGroup group;
-    FillGroup bestGroup;
-    FuncInfo *fnP;
-    Insn *iP;
-    long *zeroP;
-    FillEdge **adjPP;
-    char *inP;
-    char *candP;
-    char *bytesP;
-    char *memP;
-    long gain;
-    long bestGain;
-    int bestCost;
-    int cost;
-    int avail;
-    int whole;
-    int best;
-    int i;
-    int n;
-    int k;
+FillScan scan;
+FillState state;
+FillGroup group;
+FillGroup bestGroup;
+FuncInfo *fnP;
+Insn *iP;
+long *zeroP;
+FillEdge **adjPP;
+char *inP;
+char *candP;
+char *bytesP;
+char *memP;
+long gain;
+long bestGain;
+int bestCost;
+int cost;
+int avail;
+int whole;
+int best;
+int i;
+int n;
+int k;
 
     n = gOrderCount;
     zeroP = treeAlloc((size_t)(n + 1) * sizeof(long));
@@ -2208,6 +2331,7 @@ static void fillZero(void)
             eachName(iP->argP, visitFill, &scan);
         }
     }
+    fillMergeEdges(adjPP, n);
     avail = roomIn(0) - gZeroHeld;
     whole = 1;
     for( k = 0; k < n; k++ )
@@ -2330,12 +2454,13 @@ typedef struct DataRank
 
 // Order data ranks, the fixed first, in declaration order, then most uses
 // per word first, ties in declaration order.
-static int byDataRank(const void *aP, const void *bP)
+static int
+byDataRank(const void *aP, const void *bP)
 {
-    const DataRank *xP;
-    const DataRank *yP;
-    long long lhs;
-    long long rhs;
+const DataRank *xP;
+const DataRank *yP;
+long long lhs;
+long long rhs;
 
     xP = aP;
     yP = bP;
@@ -2357,12 +2482,13 @@ static int byDataRank(const void *aP, const void *bP)
 
 // The order the data objects take their banks' room in, as indexes into
 // gObjsP, declaration order unless bank 0 is being filled.
-static int *dataOrder(void)
+static int *
+dataOrder(void)
 {
-    DataRank *rP;
-    int *orderP;
-    int fav;
-    int k;
+DataRank *rP;
+int *orderP;
+int fav;
+int k;
 
     // Under the fill, the room it frees in a bank would go to whichever
     // object is declared first, a large one pushing smaller, busier ones to
@@ -2400,23 +2526,24 @@ static int autoWindows(void);
 
 // Gather, measure and place everything, once.
 // Returns nonzero on an error, reported unless a quiet "no room".
-static int placeOnce(void)
+static int
+placeOnce(void)
 {
-    FuncInfo *fnP;
-    DataInfo *dP;
-    UseCount use;
-    TextLine *lP;
-    Insn *iP;
-    AsmUse *uP;
-    int *dataOrderP;
-    int bytes;
-    int words;
-    int failed;
-    int count;
-    int next;
-    int i;
-    int b;
-    int k;
+FuncInfo *fnP;
+DataInfo *dP;
+UseCount use;
+TextLine *lP;
+Insn *iP;
+AsmUse *uP;
+int *dataOrderP;
+int bytes;
+int words;
+int failed;
+int count;
+int next;
+int i;
+int b;
+int k;
 
     failed = 0;
     gNoRoom = 0;
@@ -2554,6 +2681,18 @@ static int placeOnce(void)
     if( gBankSpread || gSpanFirst )
     {
         failed |= placeSpans(0);
+    }
+
+    // Hold the words of the rest of the data pinned to a bank above 0 there
+    // before code can take them, such as curses340's pool in bank 1; it is
+    // still written after the code, by the data's pass below.
+    for( k = 0; k < gObjCount; k++ )
+    {
+        dP = gObjsP[k].dataP;
+        if( (gObjsP[k].words >= 0) && !dP->span && !dP->inOverlayP && (dP->pin >= 1) )
+        {
+            gBanks[dP->pin].used += gObjsP[k].stream;
+        }
     }
 
     // The functions, pinned ones first, then the rest in order.
@@ -2727,7 +2866,11 @@ static int placeOnce(void)
             continue;
         }
         dP->bank = b;
-        gBanks[b].used += gObjsP[k].stream;
+        if( dP->pin < 1 )
+        {
+            // Data pinned above bank 0 was counted before the code.
+            gBanks[b].used += gObjsP[k].stream;
+        }
         if( (b > 0) && (gBanks[b].used > gBanks[b].limit) )
         {
             fprintf(stderr, "c1: bank %d cannot hold what #pragma bank puts in it: '%s' brings it to %d words\n",
@@ -2809,9 +2952,10 @@ static int placeOnce(void)
 }
 
 // Nonzero when the program has spanning data no pragma pins to a bank.
-static int anyFreeSpan(void)
+static int
+anyFreeSpan(void)
 {
-    int k;
+int k;
 
     for( k = 0; k < gObjCount; k++ )
     {
@@ -2826,10 +2970,11 @@ static int anyFreeSpan(void)
 
 // Place everything, the spanning data after the code.
 // Returns nonzero on an error, reported unless the caller's trial is quiet.
-static int place(void)
+static int
+place(void)
 {
-    int quiet;
-    int failed;
+int quiet;
+int failed;
 
     // The first try is quiet.
     // When the program does not fit that way, the spanning data goes first,
@@ -2855,10 +3000,11 @@ static int place(void)
 }
 
 // The largest window's words.
-static int largestWindow(void)
+static int
+largestWindow(void)
 {
-    Window *wP;
-    int most;
+Window *wP;
+int most;
 
     most = 0;
     for( wP = ovlWindows(); wP; wP = wP->nextP )
@@ -2874,18 +3020,19 @@ static int largestWindow(void)
 // Choose the windows of a partition's overlays once its root is placed, a
 // partition being the root and its overlays.
 // Returns nonzero on an error, reported, or a split.
-static int autoWindows(void)
+static int
+autoWindows(void)
 {
-    Window *windowsP[2];
-    FuncInfo *fnP;
-    Overlay *oP;
-    int bank[2];
-    int count;
-    int words;
-    int mixed;
-    int i;
-    int b;
-    int k;
+Window *windowsP[2];
+FuncInfo *fnP;
+Overlay *oP;
+int bank[2];
+int count;
+int words;
+int mixed;
+int i;
+int b;
+int k;
 
     // The first window goes in the bank with the most room left, a second
     // in the bank with the next most when a loop may load two overlays.
@@ -3024,15 +3171,16 @@ static int autoWindows(void)
 // Place the program with automatic overlays, after a trial placement found
 // no room.
 // Returns nonzero on an error, reported.
-static int autoPlace(void)
+static int
+autoPlace(void)
 {
-    FuncInfo *fnP;
-    Overlay *oP;
-    Window *wP;
-    int failed;
-    int round;
-    int overlays;
-    int windows;
+FuncInfo *fnP;
+Overlay *oP;
+Window *wP;
+int failed;
+int round;
+int overlays;
+int windows;
 
     // A function #pragma bank pins stays in the root.
     for( fnP = gProgram.funcsP; fnP; fnP = fnP->nextP )
@@ -3095,15 +3243,16 @@ static int autoPlace(void)
 // Write fnP's code, rewritten for its bank, then its frame and its jump
 // tables; a function in an overlay without its frame, which is a root
 // word.
-static void writeFunc(FILE *outP, FuncInfo *fnP)
+static void
+writeFunc(FILE *outP, FuncInfo *fnP)
 {
-    const char *opP;
-    const char *argP;
-    TextLine *lP;
-    FuncInfo *calleeP;
-    Insn *iP;
-    AsmUse *uP;
-    int prevSkips;
+const char *opP;
+const char *argP;
+TextLine *lP;
+FuncInfo *calleeP;
+Insn *iP;
+AsmUse *uP;
+int prevSkips;
 
     fprintf(outP, "\n// %s%s\n", fnP->nameP, fnP->copied?", a copy in this overlay":"");
     prevSkips = 0;
@@ -3194,10 +3343,11 @@ static void writeFunc(FILE *outP, FuncInfo *fnP)
 
 // Write words [from, from + count) of a data object's stream in bank b,
 // the object and then, under -restartable, its copy, its label at word 0.
-static void writeStream(FILE *outP, DataObj *oP, int from, int count, int b)
+static void
+writeStream(FILE *outP, DataObj *oP, int from, int count, int b)
 {
-    DataInfo *dP;
-    int p;
+DataInfo *dP;
+int p;
 
     dP = oP->dataP;
     if( from == 0 )
@@ -3221,9 +3371,10 @@ static void writeStream(FILE *outP, DataObj *oP, int from, int count, int b)
 
 // Nonzero when data object k is of bank b's run of initialized (init set)
 // or uninitialized data.
-static int inRun(int k, int b, int init)
+static int
+inRun(int k, int b, int init)
 {
-    DataInfo *dP;
+DataInfo *dP;
 
     dP = gObjsP[k].dataP;
     return ( (gObjsP[k].words >= 0) && !dP->span && !dP->inOverlayP && (dP->bank == b) && ((dP->initP != NULL) == init) );
@@ -3232,11 +3383,12 @@ static int inRun(int k, int b, int init)
 // Write the overlays whose windows are in bank b, each its functions' code
 // and jump tables, and a persistent one its static locals, between
 // %%overlay and %%endoverlay.
-static void writeOverlays(FILE *outP, int b)
+static void
+writeOverlays(FILE *outP, int b)
 {
-    Overlay *oP;
-    FuncInfo *fnP;
-    int k;
+Overlay *oP;
+FuncInfo *fnP;
+int k;
 
     // Every function is exported, so the root's %%ovcall may name it.
     for( oP = ovlOverlays(); oP; oP = oP->nextP )
@@ -3280,9 +3432,10 @@ static void writeOverlays(FILE *outP, int b)
 }
 
 // Write bank b's %%window lines, before anything is placed in it.
-static void writeWindows(FILE *outP, int b)
+static void
+writeWindows(FILE *outP, int b)
 {
-    Window *wP;
+Window *wP;
 
     for( wP = ovlWindows(); wP; wP = wP->nextP )
     {
@@ -3296,11 +3449,12 @@ static void writeWindows(FILE *outP, int b)
 // Write bank b's contents, the piece of a spanning object that starts it,
 // its copy of bytes.am1, its functions, its data and its strings.
 // Returns nonzero when a run-time file cannot be read.
-static int writeBank(FILE *outP, int b, const char *runtimeDirP)
+static int
+writeBank(FILE *outP, int b, const char *runtimeDirP)
 {
-    int failed;
-    int any;
-    int k;
+int failed;
+int any;
+int k;
 
     failed = 0;
     if( gBanks[b].spanP )
@@ -3405,9 +3559,10 @@ static int writeBank(FILE *outP, int b, const char *runtimeDirP)
 
 // Nonzero when bank b has a run of initialized (init set) or
 // uninitialized data.
-static int hasRun(int b, int init)
+static int
+hasRun(int b, int init)
 {
-    int k;
+int k;
 
     for( k = 0; k < gObjCount; k++ )
     {
@@ -3419,23 +3574,48 @@ static int hasRun(int b, int init)
     return 0;
 }
 
+// The words of bank b's run of initialized (init set) or uninitialized
+// data, its objects written one after another.
+static int
+runWords(int b, int init)
+{
+int words;
+int k;
+
+    words = 0;
+    for( k = 0; k < gObjCount; k++ )
+    {
+        if( inRun(k, b, init) )
+        {
+            words += gObjsP[k].words;
+        }
+    }
+    return words;
+}
+
 // Write the start-up code's tables of runs in bank 0, __zruns and, under
 // -restartable, __rruns.
 // Each ends in 0, which no run starts at.
-static void writeRuns(FILE *outP)
+static void
+writeRuns(FILE *outP)
 {
-    DataInfo *dP;
-    int b;
-    int k;
+DataInfo *dP;
+int b;
+int k;
 
     // __zruns holds each uninitialized run's first word and the word after
     // it.
+    // The word after is the first word plus the run's length, not __ebs:b.
+    // A run that ends at its bank's end puts __ebs at offset 0 of the next
+    // bank, and :b then reads it as offset 0 of bank b, an end the start-up
+    // code never reaches.
+    // __rruns' __eid:b cannot end its bank, since the run's copy follows it.
     fprintf(outP, "\n// the runs of data the start-up code zeroes: first, after\n__zruns,\n");
     for( b = 0; b < gBankCount; b++ )
     {
         if( hasRun(b, 0) )
         {
-            fprintf(outP, "    __bs:%o\n    __ebs:%o\n", b, b);
+            fprintf(outP, "    __bs:%o\n    __bs:%o+0%o\n", b, b, runWords(b, 0));
         }
     }
     for( k = 0; k < gObjCount; k++ )
@@ -3474,17 +3654,19 @@ static void writeRuns(FILE *outP)
 }
 
 // Nonzero when bank b holds anything of the program's.
-static int bankUsed(int b)
+static int
+bankUsed(int b)
 {
     return ( (gBanks[b].used > 0) || gBanks[b].bytes || hasWindow(b) || (gBanks[b].stack > 0) );
 }
 
 // Nonzero when fnP's code calls into overlay oP.
-static int callsOverlay(FuncInfo *fnP, Overlay *oP)
+static int
+callsOverlay(FuncInfo *fnP, Overlay *oP)
 {
-    FuncInfo *calleeP;
-    Insn *iP;
-    size_t len;
+FuncInfo *calleeP;
+Insn *iP;
+size_t len;
 
     len = strlen(oP->nameP);
     for( iP = fnP->codeP; iP; iP = iP->nextP )
@@ -3508,12 +3690,13 @@ static int callsOverlay(FuncInfo *fnP, Overlay *oP)
 // The -map lines for the windows and the overlays, each overlay's window,
 // its words against the window's, its functions, and the functions whose
 // calls may load it.
-static void writeOverlayMap(void)
+static void
+writeOverlayMap(void)
 {
-    Window *wP;
-    Overlay *oP;
-    int n;
-    int k;
+Window *wP;
+Overlay *oP;
+int n;
+int k;
 
     // The drum tracks are am1's, reported by the driver.
     for( wP = ovlWindows(); wP; wP = wP->nextP )
@@ -3581,11 +3764,12 @@ static void writeOverlayMap(void)
 // Report each bank's contents on stdout (-map).
 // bank0Words is the words am1 placed in bank 0, or below 0 when not
 // measured, and then bank 0 gets no count.
-static void writeMap(int bank0Words)
+static void
+writeMap(int bank0Words)
 {
-    int b;
-    int k;
-    int n;
+int b;
+int k;
+int n;
 
     // The words given out, constant pool bounds included, so at most what
     // am1 will use.
@@ -3696,13 +3880,14 @@ static void writeMap(int bank0Words)
 
 // Write where the overlays' entries are in am1's table, for the drum
 // driver, which refuses their tracks.
-static void writeTableDefines(FILE *outP)
+static void
+writeTableDefines(FILE *outP)
 {
-    Overlay *oP;
-    Window *wP;
-    int windows;
-    int count;
-    int b;
+Overlay *oP;
+Window *wP;
+int windows;
+int count;
+int b;
 
     // C1_OVTABLE is the table's full address, C1_OVFIRST the first entry's
     // offset (after the stamp and a word for each %%window written), and
@@ -3736,7 +3921,8 @@ static void writeTableDefines(FILE *outP)
 
 // Report each bank's contents on stdout (-map), for a placement written
 // while the map was held back.
-void bankMap(int bank0Words)
+void
+bankMap(int bank0Words)
 {
     // The driver holds the map until the written program is measured, bank
     // 0's words among the measures.
@@ -3745,9 +3931,10 @@ void bankMap(int bank0Words)
 
 // The words bank 0 must keep free besides its tape's, for the recursion
 // stack and a sized heap that their pragmas put there.
-static int zeroReserve(void)
+static int
+zeroReserve(void)
 {
-    int words;
+int words;
 
     // These take no word of the tape, so am1's measure of bank 0's end
     // leaves them out.
@@ -3766,12 +3953,13 @@ static int zeroReserve(void)
 // Place the program with bank 0's free room filled, room words beyond what
 // the first placement put there.
 // Returns nonzero on an error, reported.
-static int placeFilled(int room)
+static int
+placeFilled(int room)
 {
-    int failed;
-    int excess;
-    int share;
-    int tries;
+int failed;
+int excess;
+int share;
+int tries;
 
     // The words the fill adds to bank 0 and the growth of bank 0's tables
     // (bank 0's runs, a bank given a run it did not have) must fit the room.
@@ -3808,11 +3996,82 @@ static int placeFilled(int room)
     return failed;
 }
 
+// Nonzero when the bank 0 generation's inlined code proves the first
+// placement over banks would fail for want of room alone, so the program is
+// generated for banks without inlining at once, not after that failure.
+static int
+inlinedCannotFit(void)
+{
+FuncInfo *fnP;
+DataInfo *dP;
+const char *labelP;
+long total;
+int bytes;
+int words;
+int i;
+
+    // The first placement puts every function, data object and string
+    // pinned nowhere in banks 1 to N-1 (bank 0 takes them only under the
+    // fill), so more words than those banks hold cannot fit.
+    // It is skipped only when that placement could fail for no other
+    // reason: no pin, no declared overlay, no function near a bank's
+    // size, no spanning object longer than banks 1 to N-1.
+    if( !inlineMade() || ovlDeclared() || (gBankCount < 2) || (gErrorCount > 0) )
+    {
+        return 0;
+    }
+    total = 0;
+    for( fnP = gProgram.funcsP; fnP; fnP = fnP->nextP )
+    {
+        if( !fnP->reachable || !fnP->defP || fnP->dropped )
+        {
+            continue;
+        }
+        if( fnP->ovlP || fnP->copied || (pinOf(fnP->defP->loc) >= 0) )
+        {
+            return 0;
+        }
+        words = measure(fnP, &bytes);
+        if( (words + (bytes?gBytesWords:0) + REGEN_MARGIN) > BANK_WORDS )
+        {
+            return 0;
+        }
+        total += fnP->words;
+    }
+    for( i = 0; i < 2; i++ )
+    {
+        for( dP = (i == 0)?gProgram.dataP:layoutStatics(); dP; dP = dP->nextP )
+        {
+            if( dP->runtimeFileP || !layoutDataReady(dP) )
+            {
+                continue;
+            }
+            if( (dP->ownerP && dP->ownerP->ovlP) || (pinOf(dP->symP->defLoc.fileP?dP->symP->defLoc:dP->symP->loc) >= 0) )
+            {
+                return 0;
+            }
+            words = layoutWords(dP->symP->typeP) * ((dP->initP && gGenRestartable)?2:1);
+            if( (words >= SPAN_WORDS) && (((words + BANK_WORDS - 1) / BANK_WORDS) > (gBankCount - 1)) )
+            {
+                return 0;
+            }
+            total += words;
+        }
+    }
+    for( i = 0; i < layoutStringCount(); i++ )
+    {
+        layoutStringInfo(i, &labelP, &words);
+        total += words;
+    }
+    return ( (total - REGEN_MARGIN) > ((long)(gBankCount - 1) * BANK_WORDS) );
+}
+
 // Place the program over several banks, for bankWrite.
 // Returns nonzero on any error, reported.
-int bankPlace(int bytesWords, int fsWords, int fcvWords, int zeroHighest)
+int
+bankPlace(int bytesWords, int fsWords, int fcvWords, int zeroHighest)
 {
-    int failed;
+int failed;
 
     // bytesWords is the size of a copy of bytes.am1 with its constants.
     // fsWords is that of the file system's library with its constants, 0
@@ -3831,11 +4090,17 @@ int bankPlace(int bytesWords, int fsWords, int fcvWords, int zeroHighest)
         fprintf(stderr, "c1: -spread needs at least 2 banks (-banks)\n");
         return 1;
     }
+    gBytesWords = bytesWords;
+    // A program its inlined code cannot fit is generated for banks without
+    // inlining at once, as the retry below would after a failed placement.
+    if( (zeroHighest < 0) && inlinedCannotFit() )
+    {
+        inlineAllow(0);
+    }
     if( (zeroHighest < 0) && genAgainForBanks() )
     {
         return 1;
     }
-    gBytesWords = bytesWords;
     gFsWords = fsWords;
     // -banks 1 keeps them in bank 0, as a program that fits.
     gFcvWords = ( (gBankCount > 1)?fcvWords:0 );
@@ -3894,11 +4159,12 @@ int bankPlace(int bytesWords, int fsWords, int fcvWords, int zeroHighest)
 // Run the passes on the placed program, then write it as one am1 file,
 // bank 0's start-up code, run-time and tables of runs, then each bank used.
 // Returns nonzero on any error, reported.
-int bankWrite(FILE *outP, const char *titleP, const char *runtimeDirP)
+int
+bankWrite(FILE *outP, const char *titleP, const char *runtimeDirP)
 {
-    FuncInfo *mainP;
-    int failed;
-    int b;
+FuncInfo *mainP;
+int failed;
+int b;
 
     // Each bank's frames share one area, placed on each frame's size, so the
     // area only leaves words free.

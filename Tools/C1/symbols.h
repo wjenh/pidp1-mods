@@ -56,6 +56,7 @@ struct Symbol
     int paramIndex;         // a parameter's position, from 1
     const char *asmNameP;   // the am1 symbol the code generator gave it
     int mayNegZero;         // the -0 pass: a local may hold -0 (negzero.c)
+    int onesMay;            // ... an unsigned local's word may be all ones
     SrcLoc defLoc;          // a file-scope object's defining declaration,
                             // where #pragma bank pins it; fileP NULL if none
     int isInline;           // a function some declaration calls inline

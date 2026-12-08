@@ -24,6 +24,8 @@
 
 int gIrNoRecognize = 0;
 int gIrNoSetjmpEdges = 0;
+struct Insn *const *gIrEntriesPP = NULL;
+int gIrEntries = 0;
 int gIrDump = 0;
 Node *gIrNodeP = NULL;
 
@@ -133,9 +135,10 @@ static const OpInfo gOps[] =
 #undef M
 
 // The table's row for a mnemonic, or NULL.
-const OpInfo *irOpInfo(const char *opP)
+const OpInfo *
+irOpInfo(const char *opP)
 {
-    int i;
+int i;
 
     for( i = 0; gOps[i].nameP; i++ )
     {
@@ -160,21 +163,24 @@ typedef struct NameInfo
 } NameInfo;
 
 // Nonzero for a char an am1 name may start with, or hold.
-static int nameStart(int c)
+static int
+nameStart(int c)
 {
     return ( ((c >= 'A') && (c <= 'Z')) || ((c >= 'a') && (c <= 'z')) || (c == '_') );
 }
 
-static int nameChar(int c)
+static int
+nameChar(int c)
 {
     return ( nameStart(c) || ((c >= '0') && (c <= '9')) );
 }
 
 // The digits at *pPP, read in decimal, advancing past them; -1 for none.
-static int decimalAt(const char **pPP)
+static int
+decimalAt(const char **pPP)
 {
-    const char *pP;
-    int value;
+const char *pP;
+int value;
 
     pP = *pPP;
     if( (*pP < '0') || (*pP > '9') )
@@ -190,10 +196,11 @@ static int decimalAt(const char **pPP)
 }
 
 // Nonzero when textP is prefixP followed by decimal digits and nothing.
-static int prefixDigits(const char *textP, const char *prefixP)
+static int
+prefixDigits(const char *textP, const char *prefixP)
 {
-    size_t len;
-    const char *pP;
+size_t len;
+const char *pP;
 
     len = strlen(prefixP);
     if( strncmp(textP, prefixP, len) != 0 )
@@ -206,12 +213,13 @@ static int prefixDigits(const char *textP, const char *prefixP)
 
 // Classify one of the names c1 writes (layout.c's, gen.c's, the
 // run-time's); NAME_NONE for one it does not know.
-static void classifyName(const char *nameP, NameInfo *infoP)
+static void
+classifyName(const char *nameP, NameInfo *infoP)
 {
-    const char *pP;
-    const char *tailP;
-    int fn;
-    int index;
+const char *pP;
+const char *tailP;
+int fn;
+int index;
 
     infoP->nameClass = NAME_NONE;
     infoP->fn = -1;
@@ -350,10 +358,11 @@ static int parseSum(const char **pPP, Linear *lP);
 
 // A number (octal, am1's default), a name, a parenthesized sum, or a
 // negated factor.
-static int parseFactor(const char **pPP, Linear *lP)
+static int
+parseFactor(const char **pPP, Linear *lP)
 {
-    const char *pP;
-    char *endP;
+const char *pP;
+char *endP;
 
     pP = *pPP;
     if( *pP == '(' )
@@ -408,10 +417,11 @@ static int parseFactor(const char **pPP, Linear *lP)
 }
 
 // Factors joined by * and /, each product or quotient by a number.
-static int parseProduct(const char **pPP, Linear *lP)
+static int
+parseProduct(const char **pPP, Linear *lP)
 {
-    Linear r;
-    char op;
+Linear r;
+char op;
 
     if( !parseFactor(pPP, lP) )
     {
@@ -459,10 +469,11 @@ static int parseProduct(const char **pPP, Linear *lP)
 }
 
 // Products joined by + and -, in one name at most.
-static int parseSum(const char **pPP, Linear *lP)
+static int
+parseSum(const char **pPP, Linear *lP)
 {
-    Linear r;
-    char op;
+Linear r;
+char op;
 
     if( !parseProduct(pPP, lP) )
     {
@@ -500,9 +511,10 @@ static int parseSum(const char **pPP, Linear *lP)
 }
 
 // Parse the whole of textP as a linear address expression.
-static int parseLinear(const char *textP, Linear *lP)
+static int
+parseLinear(const char *textP, Linear *lP)
 {
-    const char *pP;
+const char *pP;
 
     pP = textP;
     if( !parseSum(&pP, lP) || (*pP != '\0') )
@@ -518,7 +530,8 @@ static int parseLinear(const char *textP, Linear *lP)
 }
 
 // 18 bits of a value, a negative one as its magnitude's complement.
-static unsigned long wordBits(long value)
+static unsigned long
+wordBits(long value)
 {
     if( value < 0 )
     {
@@ -545,9 +558,10 @@ static IrTables *gTablesP = &gFirstTables;
 static Operand **gNotesPP = gFirstTables.notesPP;
 static Operand **gInternPP = gFirstTables.internPP;
 
-static unsigned hashText(const char *textP, int role)
+static unsigned
+hashText(const char *textP, int role)
 {
-    unsigned h;
+unsigned h;
 
     h = 5381u + (unsigned)role;
     while( *textP )
@@ -558,9 +572,10 @@ static unsigned hashText(const char *textP, int role)
     return ( h % IR_BUCKETS );
 }
 
-static Operand *findIn(Operand **tablePP, const char *textP, int role)
+static Operand *
+findIn(Operand **tablePP, const char *textP, int role)
 {
-    Operand *oP;
+Operand *oP;
 
     for( oP = tablePP[hashText(textP, role)]; oP; oP = oP->nextP )
     {
@@ -572,18 +587,20 @@ static Operand *findIn(Operand **tablePP, const char *textP, int role)
     return NULL;
 }
 
-static void addTo(Operand **tablePP, Operand *oP)
+static void
+addTo(Operand **tablePP, Operand *oP)
 {
-    unsigned h;
+unsigned h;
 
     h = hashText(oP->textP, (int)oP->role);
     oP->nextP = tablePP[h];
     tablePP[h] = oP;
 }
 
-static Operand *newOperand(const char *textP, OpRole role, OperandKind kind)
+static Operand *
+newOperand(const char *textP, OpRole role, OperandKind kind)
 {
-    Operand *oP;
+Operand *oP;
 
     oP = treeAlloc(sizeof(Operand));
     oP->textP = treeStrdup(textP);
@@ -594,19 +611,22 @@ static Operand *newOperand(const char *textP, OpRole role, OperandKind kind)
 }
 
 // Start a new function's records, empty.
-void irBeginFunction(void)
+void
+irBeginFunction(void)
 {
     irUseTables(treeAlloc(sizeof(IrTables)));
 }
 
 // The current function's records, to keep on it.
-IrTables *irTables(void)
+IrTables *
+irTables(void)
 {
     return gTablesP;
 }
 
 // Decode with tP's records again.
-void irUseTables(IrTables *tP)
+void
+irUseTables(IrTables *tP)
 {
     gTablesP = tP;
     gNotesPP = tP->notesPP;
@@ -614,7 +634,8 @@ void irUseTables(IrTables *tP)
 }
 
 // The C object's properties on a word's record.
-static void noteObject(Operand *oP, Symbol *symP)
+static void
+noteObject(Operand *oP, Symbol *symP)
 {
     oP->symP = symP;
     if( symP )
@@ -629,10 +650,11 @@ static void noteObject(Operand *oP, Symbol *symP)
 }
 
 // Fill a word's kind and name from the name it is built on.
-static void wordFromName(Operand *oP, const char *nameP, size_t len)
+static void
+wordFromName(Operand *oP, const char *nameP, size_t len)
 {
-    NameInfo info;
-    char *baseP;
+NameInfo info;
+char *baseP;
 
     baseP = treeAlloc(len + 1);
     memcpy(baseP, nameP, len);
@@ -664,9 +686,10 @@ static void wordFromName(Operand *oP, const char *nameP, size_t len)
 
 // Record that textP is a word of a frame, a static object or the run-time,
 // named by a name alone, symP its C object or NULL.
-void irNoteWord(const char *textP, Symbol *symP)
+void
+irNoteWord(const char *textP, Symbol *symP)
 {
-    Operand *oP;
+Operand *oP;
 
     if( !textP )
     {
@@ -690,9 +713,10 @@ void irNoteWord(const char *textP, Symbol *symP)
 }
 
 // Record that textP is a pool literal holding bits.
-void irNoteConst(const char *textP, unsigned long bits)
+void
+irNoteConst(const char *textP, unsigned long bits)
 {
-    Operand *oP;
+Operand *oP;
 
     if( !textP || findIn(gNotesPP, textP, ROLE_MEM) )
     {
@@ -707,9 +731,10 @@ void irNoteConst(const char *textP, unsigned long bits)
 // Put in *opPP and argP the form that loads bits into AC with no memory
 // reference, cla, law n, or law i n (n's complement, so -0 is law i 0).
 // Returns 0 when none does, the pattern needing a pool word.
-int irLoadForm(unsigned long bits, const char **opPP, char *argP, size_t size)
+int
+irLoadForm(unsigned long bits, const char **opPP, char *argP, size_t size)
 {
-    unsigned long n;
+unsigned long n;
 
     bits &= 0777777UL;
     n = ( (~bits) & 0777777UL );
@@ -736,10 +761,11 @@ int irLoadForm(unsigned long bits, const char **opPP, char *argP, size_t size)
 }
 
 // Record that textP is the word `words` past the recorded word baseP.
-void irNoteOffset(const char *textP, const char *baseP, int words)
+void
+irNoteOffset(const char *textP, const char *baseP, int words)
 {
-    Operand *bP;
-    Operand *oP;
+Operand *bP;
+Operand *oP;
 
     if( !textP || !baseP || findIn(gNotesPP, textP, ROLE_MEM) || !(bP = findIn(gNotesPP, baseP, ROLE_MEM)) || (bP->kind == OPND_CONST) || bP->indirect )
     {
@@ -758,10 +784,11 @@ void irNoteOffset(const char *textP, const char *baseP, int words)
 
 // Record that textP, "i W", reads or writes through the recorded word
 // wordP.
-void irNoteIndirect(const char *textP, const char *wordP)
+void
+irNoteIndirect(const char *textP, const char *wordP)
 {
-    Operand *bP;
-    Operand *oP;
+Operand *bP;
+Operand *oP;
 
     if( !textP || !wordP || findIn(gNotesPP, textP, ROLE_MEM) || !(bP = findIn(gNotesPP, wordP, ROLE_MEM)) || (bP->kind == OPND_CONST) || bP->indirect )
     {
@@ -777,9 +804,10 @@ void irNoteIndirect(const char *textP, const char *wordP)
 // The recognizer.
 
 // The C object a recorded word gives a name used in an address.
-static void addressObject(Operand *oP)
+static void
+addressObject(Operand *oP)
 {
-    Operand *nP;
+Operand *nP;
 
     if( oP->baseP && (nP = findIn(gNotesPP, oP->baseP, ROLE_MEM)) && !nP->indirect && (nP->offset == 0) )
     {
@@ -790,10 +818,11 @@ static void addressObject(Operand *oP)
 }
 
 // An address constant, coef * name + konst, as an OPND_ADDR or a number.
-static void addressOf(Operand *oP, const Linear *lP)
+static void
+addressOf(Operand *oP, const Linear *lP)
 {
-    NameInfo info;
-    char *baseP;
+NameInfo info;
+char *baseP;
 
     if( lP->coef == 0 )
     {
@@ -826,11 +855,12 @@ static void addressOf(Operand *oP, const Linear *lP)
 
 // Recognize a memory operand, a pool literal or a word, at times through
 // "i ".
-static void recognizeMem(Operand *oP, const char *textP)
+static void
+recognizeMem(Operand *oP, const char *textP)
 {
-    Linear lin;
-    char inner[256];
-    size_t len;
+Linear lin;
+char inner[256];
+size_t len;
 
     if( (textP[0] == 'i') && (textP[1] == ' ') )
     {
@@ -885,9 +915,10 @@ static void recognizeMem(Operand *oP, const char *textP)
 
 // Recognize a transfer's target, a label of the function, a function's
 // entry, or a run-time routine.
-static void recognizeTarget(Operand *oP, const char *textP)
+static void
+recognizeTarget(Operand *oP, const char *textP)
 {
-    NameInfo info;
+NameInfo info;
 
     classifyName(textP, &info);
     switch( info.nameClass )
@@ -912,9 +943,10 @@ static void recognizeTarget(Operand *oP, const char *textP)
 }
 
 // Nonzero when textP is an octal number alone; its value in *valueP.
-static int octalNumber(const char *textP, long *valueP)
+static int
+octalNumber(const char *textP, long *valueP)
 {
-    char *endP;
+char *endP;
 
     if( (*textP < '0') || (*textP > '7') )
     {
@@ -926,15 +958,16 @@ static int octalNumber(const char *textP, long *valueP)
 
 // Recognize a word of data after a call, a number, an address, or a count
 // of words, "A-B" or "A-(B)".
-static void recognizeData(Operand *oP, const char *textP)
+static void
+recognizeData(Operand *oP, const char *textP)
 {
-    Linear lin;
-    Linear lo;
-    char left[256];
-    const char *minusP;
-    const char *rightP;
-    size_t len;
-    long value;
+Linear lin;
+Linear lo;
+char left[256];
+const char *minusP;
+const char *rightP;
+size_t len;
+long value;
 
     if( octalNumber(textP, &value) )
     {
@@ -968,11 +1001,12 @@ static void recognizeData(Operand *oP, const char *textP)
 }
 
 // What an operand is, by the recognizer.
-static void recognize(Operand *oP, const char *textP)
+static void
+recognize(Operand *oP, const char *textP)
 {
-    Linear lin;
-    long value;
-    const char *commaP;
+Linear lin;
+long value;
+const char *commaP;
 
     switch( oP->role )
     {
@@ -1045,9 +1079,10 @@ static void recognize(Operand *oP, const char *textP)
 
 // The record for an operand of role, from the helpers' records, else the
 // recognizer, else opaque; interned.
-static const Operand *operandFor(const char *textP, OpRole role)
+static const Operand *
+operandFor(const char *textP, OpRole role)
 {
-    Operand *oP;
+Operand *oP;
 
     if( !textP )
     {
@@ -1073,7 +1108,8 @@ static const Operand *operandFor(const char *textP, OpRole role)
 // Decode an instruction just appended or changed into its row of the table
 // and its operand's record.
 // A label, a comment and an __asm line have neither.
-void irDecode(Insn *iP)
+void
+irDecode(Insn *iP)
 {
     if( !iP->opP || iP->raw || iP->commentP )
     {
@@ -1092,9 +1128,10 @@ void irDecode(Insn *iP)
 
 // A record like oP for its operand renamed to textP, its name to baseP.
 // It is the break level's rename, which changes no kind.
-const Operand *irRenamed(const Operand *oP, const char *textP, const char *baseP)
+const Operand *
+irRenamed(const Operand *oP, const char *textP, const char *baseP)
 {
-    Operand *nP;
+Operand *nP;
 
     nP = treeAlloc(sizeof(Operand));
     *nP = *oP;
@@ -1130,7 +1167,8 @@ typedef struct LabelAt
 } LabelAt;
 
 // Grow a malloc'ed array of count items of size to hold one more.
-static void *growArray(void *arrayP, size_t *capP, size_t count, size_t size)
+static void *
+growArray(void *arrayP, size_t *capP, size_t count, size_t size)
 {
     if( count < *capP )
     {
@@ -1147,32 +1185,36 @@ static void *growArray(void *arrayP, size_t *capP, size_t count, size_t size)
 
 // Nonzero when the unit may skip the next instruction, as a skip, an
 // instruction gen.c wrote as one (jsp __ldiv) or an __asm statement may.
-static int unitSkips(const Unit *uP)
+static int
+unitSkips(const Unit *uP)
 {
     return ( uP->insnP && (uP->isAsm || uP->insnP->isSkip || (uP->insnP->infoP->flags & OPF_SKIP)) );
 }
 
 // Nonzero when nothing after the unit runs unless it is a label, as after
 // a jump, a return, a tail call or a halt.
-static int unitJumps(const Unit *uP)
+static int
+unitJumps(const Unit *uP)
 {
     return ( uP->insnP && !uP->isAsm && (uP->insnP->infoP->flags & OPF_JUMP) );
 }
 
 // Nonzero when the unit is one machine word, so a skip before it lands on
 // the unit after it.
-static int unitOneWord(const Unit *uP)
+static int
+unitOneWord(const Unit *uP)
 {
     return ( uP->insnP && !uP->isAsm && (uP->lastP == uP->insnP) && (uP->insnP->infoP->words == 1) );
 }
 
 // Nonzero when the unit is a call whose target's name is nameP, directly
 // or through a pool word ("jsp i [c___setjmp:0]").
-static int unitCallsName(const Unit *uP, const char *nameP)
+static int
+unitCallsName(const Unit *uP, const char *nameP)
 {
-    const char *argP;
-    const char *atP;
-    size_t len;
+const char *argP;
+const char *atP;
+size_t len;
 
     if( !uP->insnP || uP->isAsm || !(uP->insnP->infoP->flags & OPF_CALL) || !(argP = uP->insnP->argP) )
     {
@@ -1192,11 +1234,12 @@ static int unitCallsName(const Unit *uP, const char *nameP)
 // Nonzero when the unit is a direct call of a function that never returns
 // (callgraph.c), "jsp NAME", "jda NAME" or "jsp i [NAME:0]" through a pool
 // word; nothing after it is reached from it.
-static int unitNoReturn(const Unit *uP)
+static int
+unitNoReturn(const Unit *uP)
 {
-    char label[128];
-    const char *argP;
-    size_t len;
+char label[128];
+const char *argP;
+size_t len;
 
     if( !uP->insnP || uP->isAsm || !(uP->insnP->infoP->flags & OPF_CALL) || (uP->insnP->flags & INSN_TAIL) || !(argP = uP->insnP->argP) )
     {
@@ -1219,7 +1262,8 @@ static int unitNoReturn(const Unit *uP)
 }
 
 // Nonzero when the unit calls <setjmp.h>'s __setjmp.
-static int unitIsSetjmp(const Unit *uP)
+static int
+unitIsSetjmp(const Unit *uP)
 {
     return unitCallsName(uP, "c___setjmp");
 }
@@ -1227,14 +1271,15 @@ static int unitIsSetjmp(const Unit *uP)
 // Nonzero when a longjmp may be made during the unit, a call, which may
 // reach one or raise SIGFPE (jsp __fdiv, the floating and long routines)
 // whose handler may.
-static int unitMayLongjmp(const Unit *uP)
+static int
+unitMayLongjmp(const Unit *uP)
 {
-    // Not a call of setjmp itself, nor of the routines that call nothing
-    // and raise nothing (the bytes', the stack's and the block copy's),
-    // each by its name or its break-level copy's.
-    static const char *const quietPP[] = { "__ldb", "__stb", "__push", "__pop", "__popx", "__schk", "__stag", "__mcpy", "__mclr", NULL };
-    char name[16];
-    int k;
+// Not a call of setjmp itself, nor of the routines that call nothing
+// and raise nothing (the bytes', the stack's and the block copy's),
+// each by its name or its break-level copy's.
+static const char *const quietPP[] = { "__ldb", "__stb", "__push", "__pop", "__popx", "__schk", "__stag", "__mcpy", "__mclr", NULL };
+char name[16];
+int k;
 
     if( !uP->insnP || uP->isAsm || !(uP->insnP->infoP->flags & OPF_CALL) || unitIsSetjmp(uP) )
     {
@@ -1252,9 +1297,10 @@ static int unitMayLongjmp(const Unit *uP)
 }
 
 // The unit a label is on, or -1.
-static int labelUnit(const LabelAt *labelsP, size_t count, const char *labelP)
+static int
+labelUnit(const LabelAt *labelsP, size_t count, const char *labelP)
 {
-    size_t i;
+size_t i;
 
     for( i = 0; i < count; i++ )
     {
@@ -1267,9 +1313,10 @@ static int labelUnit(const LabelAt *labelsP, size_t count, const char *labelP)
 }
 
 // Add sP to the successors being gathered in succPP, once.
-static void addSucc(Block **succPP, int *countP, Block *sP)
+static void
+addSucc(Block **succPP, int *countP, Block *sP)
 {
-    int i;
+int i;
 
     for( i = 0; i < *countP; i++ )
     {
@@ -1281,17 +1328,19 @@ static void addSucc(Block **succPP, int *countP, Block *sP)
     succPP[(*countP)++] = sP;
 }
 
-static int byBlockId(const void *aP, const void *bP)
+static int
+byBlockId(const void *aP, const void *bP)
 {
     return ( (*(Block *const *)aP)->id - (*(Block *const *)bP)->id );
 }
 
 // Add to bP's successors each of the rets blocks a setjmp returns to, once.
-static void addSetjmpSuccs(Block *bP, Block **retsPP, int rets)
+static void
+addSetjmpSuccs(Block *bP, Block **retsPP, int rets)
 {
-    Block **succPP;
-    int count;
-    int i;
+Block **succPP;
+int count;
+int i;
 
     succPP = treeAlloc((size_t)(bP->succCount + rets + 1) * sizeof(Block *));
     memcpy(succPP, bP->succPP, (size_t)bP->succCount * sizeof(Block *));
@@ -1306,7 +1355,8 @@ static void addSetjmpSuccs(Block *bP, Block **retsPP, int rets)
 }
 
 // The successor through unit k of units, or the exit past the list's end.
-static void addUnitSucc(Block *bP, Block **succPP, int *countP, const Unit *unitsP, size_t units, size_t k)
+static void
+addUnitSucc(Block *bP, Block **succPP, int *countP, const Unit *unitsP, size_t units, size_t k)
 {
     if( k < units )
     {
@@ -1319,14 +1369,15 @@ static void addUnitSucc(Block *bP, Block **succPP, int *countP, const Unit *unit
 }
 
 // The successors of block bP, whose last unit is k.
-static void blockSuccs(const char *nameP, Block *bP, Unit *unitsP, size_t units, size_t k, const LabelAt *labelsP, size_t labels)
+static void
+blockSuccs(const char *nameP, Block *bP, Unit *unitsP, size_t units, size_t k, const LabelAt *labelsP, size_t labels)
 {
-    Block **succPP;
-    const Operand *oP;
-    Insn *iP;
-    int count;
-    int u;
-    int i;
+Block **succPP;
+const Operand *oP;
+Insn *iP;
+int count;
+int u;
+int i;
 
     iP = unitsP[k].insnP;
     count = 0;
@@ -1420,20 +1471,21 @@ static void blockSuccs(const char *nameP, Block *bP, Unit *unitsP, size_t units,
 // data words or an __asm statement's lines, with the labels before it.
 // Returns the units; *unitCountP their count, *labelsPP the labels and the
 // unit each is on, *labelCountP their count.
-static Unit *flowUnits(const char *nameP, Insn *firstP, size_t *unitCountP, LabelAt **labelsPP, size_t *labelCountP)
+static Unit *
+flowUnits(const char *nameP, Insn *firstP, size_t *unitCountP, LabelAt **labelsPP, size_t *labelCountP)
 {
-    Unit *unitsP;
-    LabelAt *labelsP;
-    size_t units;
-    size_t unitCap;
-    size_t labels;
-    size_t labelCap;
-    Insn *iP;
-    Insn *jP;
-    Insn *pendingP;
-    Insn *lastLabelP;
-    Insn *lastRawP;
-    Unit *uP;
+Unit *unitsP;
+LabelAt *labelsP;
+size_t units;
+size_t unitCap;
+size_t labels;
+size_t labelCap;
+Insn *iP;
+Insn *jP;
+Insn *pendingP;
+Insn *lastLabelP;
+Insn *lastRawP;
+Unit *uP;
 
     unitsP = NULL;
     labelsP = NULL;
@@ -1531,24 +1583,26 @@ static Unit *flowUnits(const char *nameP, Insn *firstP, size_t *unitCountP, Labe
 
 // Build the flow graph of a function's list, as gen.c wrote it or as a pass
 // has changed it, its deleted entries left out.
-Flow *irBuildFlow(const char *nameP, int fn, Insn *firstP)
+Flow *
+irBuildFlow(const char *nameP, int fn, Insn *firstP)
 {
-    Flow *flowP;
-    Unit *unitsP;
-    LabelAt *labelsP;
-    Block **retsPP;
-    Block **workPP;
-    char *reachedP;
-    int work;
-    size_t units;
-    size_t labels;
-    size_t k;
-    Block *bP;
-    Block *sP;
-    int count;
-    int rets;
-    int i;
-    int u;
+Flow *flowP;
+Unit *unitsP;
+LabelAt *labelsP;
+Block **retsPP;
+Block **workPP;
+char *reachedP;
+int work;
+size_t units;
+size_t labels;
+size_t k;
+Block *bP;
+Block *sP;
+Insn *iP;
+int count;
+int rets;
+int i;
+int u;
 
     unitsP = flowUnits(nameP, firstP, &units, &labelsP, &labels);
     count = 0;
@@ -1636,6 +1690,22 @@ Flow *irBuildFlow(const char *nameP, int fn, Insn *firstP)
         if( (u = labelUnit(labelsP, labels, nameP)) >= 0 )
         {
             unitsP[u].blockP->isEntry = 1;
+        }
+        // A cut list's other ways in mark the unit holding each entry; an
+        // entry deleted or a comment between units marks the next unit.
+        for( k = 0, iP = firstP; (gIrEntries > 0) && iP && (k < units); iP = iP->nextP )
+        {
+            for( i = 0; i < gIrEntries; i++ )
+            {
+                if( gIrEntriesPP[i] == iP )
+                {
+                    unitsP[k].blockP->isEntry = 1;
+                }
+            }
+            if( iP == unitsP[k].lastP )
+            {
+                k++;
+            }
         }
     }
     for( k = 0; k < units; k++ )
@@ -1735,13 +1805,14 @@ Flow *irBuildFlow(const char *nameP, int fn, Insn *firstP)
 // -dump-ir.
 
 // The dump's name for an operand kind.
-const char *irKindName(OperandKind kind)
+const char *
+irKindName(OperandKind kind)
 {
-    static const char *const namesPP[] =
-    {
-        "none", "frame", "static", "runtime", "abs", "const", "imm", "addr",
-        "label", "entry", "routine", "shift", "count", "field", "opaque"
-    };
+static const char *const namesPP[] =
+{
+    "none", "frame", "static", "runtime", "abs", "const", "imm", "addr",
+    "label", "entry", "routine", "shift", "count", "field", "opaque"
+};
 
     return namesPP[kind];
 }
@@ -1759,7 +1830,8 @@ static IrDump *gDumpsP = NULL;
 static IrDump *gDumpsTailP = NULL;
 
 // Write an operand's description, its kind and what the kind knows.
-static void dumpOperand(FILE *outP, const Operand *oP)
+static void
+dumpOperand(FILE *outP, const Operand *oP)
 {
     fprintf(outP, "  [%s", irKindName(oP->kind));
     if( oP->indirect )
@@ -1820,9 +1892,10 @@ static void dumpOperand(FILE *outP, const Operand *oP)
 // Write a block's line, "block NAME.N", entry, asm, its predecessors after
 // "<-", its successors after "->" ("exit" when it may leave the function,
 // "none" for no successor at all).
-static void dumpBlock(FILE *outP, const char *nameP, const Block *bP)
+static void
+dumpBlock(FILE *outP, const char *nameP, const Block *bP)
 {
-    int i;
+int i;
 
     fprintf(outP, "block %s.%d", nameP, bP->id);
     if( bP->isEntry )
@@ -1860,15 +1933,16 @@ static void dumpBlock(FILE *outP, const char *nameP, const Block *bP)
 // Record the dump of a function's code as gen.c wrote it, before the
 // peephole pass, with its blocks (and their live and reaching sets when dfP
 // has them), each instruction, its operand's record and its tree node.
-void irDumpFunction(const Flow *flowP, const DfFunc *dfP)
+void
+irDumpFunction(const Flow *flowP, const DfFunc *dfP)
 {
-    IrDump *dP;
-    FILE *outP;
-    const char *nameP;
-    char *textP;
-    size_t size;
-    Insn *iP;
-    int b;
+IrDump *dP;
+FILE *outP;
+const char *nameP;
+char *textP;
+size_t size;
+Insn *iP;
+int b;
 
     nameP = flowP->nameP;
     textP = NULL;
@@ -1952,9 +2026,10 @@ void irDumpFunction(const Flow *flowP, const DfFunc *dfP)
 }
 
 // Write every function's dump, in the order first generated.
-void irDumpWrite(FILE *outP)
+void
+irDumpWrite(FILE *outP)
 {
-    IrDump *dP;
+IrDump *dP;
 
     for( dP = gDumpsP; dP; dP = dP->nextP )
     {

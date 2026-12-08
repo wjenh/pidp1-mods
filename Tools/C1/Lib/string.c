@@ -15,6 +15,7 @@
 //
 // The locale is always "C", so strcoll is strcmp and strxfrm a copy.
 //
+// 07-Dec-2026 claude - function definitions and locals laid out to the standard.
 
 #include <errno.h>
 #include <string.h>
@@ -28,11 +29,12 @@ static char *gTokNextP;
 // It is found a word at a time, the high half tested before the low, since
 // a byte load is a call and a word load one instruction.
 // An odd start's low half is tested alone first.
-size_t strlen(const char *sP)
+size_t
+strlen(const char *sP)
 {
-    const char *pP;
-    const unsigned *wP;
-    unsigned w;
+const char *pP;
+const unsigned *wP;
+unsigned w;
 
     pP = sP;
     if( ((unsigned)pP & 1u) != 0 )
@@ -59,14 +61,18 @@ size_t strlen(const char *sP)
         }
         wP++;
     }
-    return (pP - sP);
+    // A count is below 0400000; the mask lets c1 see the result is never
+    // all ones, so a caller's int or short of it is never -0 and its tests
+    // need no add [0].
+    return ((pP - sP) & 0377777);
 }
 
 // Copy src, its terminator included, to dst.
 // Returns dst.
-char *strcpy(char *dstP, const char *srcP)
+char *
+strcpy(char *dstP, const char *srcP)
 {
-    char *dP;
+char *dP;
 
     dP = dstP;
     while( (*dP = *srcP) != '\0' )
@@ -80,10 +86,11 @@ char *strcpy(char *dstP, const char *srcP)
 // Copy at most n chars of src to dst, padding with zeros to n; dst is
 // not terminated when src is n chars or longer.
 // Returns dst.
-char *strncpy(char *dstP, const char *srcP, size_t n)
+char *
+strncpy(char *dstP, const char *srcP, size_t n)
 {
-    char *dP;
-    char *endP;
+char *dP;
+char *endP;
 
     dP = dstP;
     endP = dP + n;
@@ -103,9 +110,10 @@ char *strncpy(char *dstP, const char *srcP, size_t n)
 
 // Append src, its terminator included, to the string in dst.
 // Returns dst.
-char *strcat(char *dstP, const char *srcP)
+char *
+strcat(char *dstP, const char *srcP)
 {
-    char *dP;
+char *dP;
 
     dP = dstP;
     while( *dP )
@@ -123,10 +131,11 @@ char *strcat(char *dstP, const char *srcP)
 // Compare two strings.
 // Returns less than, equal to or greater than 0 as a is below, equal to
 // or above b.
-int strcmp(const char *aP, const char *bP)
+int
+strcmp(const char *aP, const char *bP)
 {
-    int a;
-    int b;
+int a;
+int b;
 
     // Each char loaded once, since a byte load is a call.
     for( ;; )
@@ -144,11 +153,12 @@ int strcmp(const char *aP, const char *bP)
 
 // Compare at most n chars of two strings.
 // Returns as strcmp does.
-int strncmp(const char *aP, const char *bP, size_t n)
+int
+strncmp(const char *aP, const char *bP, size_t n)
 {
-    const char *lastP;
-    int a;
-    int b;
+const char *lastP;
+int a;
+int b;
 
     if( n == 0 )
     {
@@ -173,9 +183,10 @@ int strncmp(const char *aP, const char *bP, size_t n)
 
 // The first c in s, its terminator included, so c of 0 finds the end.
 // Returns a pointer to it, or NULL when there is none.
-char *strchr(const char *sP, int c)
+char *
+strchr(const char *sP, int c)
 {
-    char ch;
+char ch;
 
     ch = c;
     while( *sP != ch )
@@ -191,11 +202,12 @@ char *strchr(const char *sP, int c)
 
 // Copy the chars from src up to dst's end, the first char first, for
 // memcpy and memmove.
-static void copyUp(char *dP, const char *sP, char *endP)
+static void
+copyUp(char *dP, const char *sP, char *endP)
 {
-    unsigned *wP;
-    unsigned *wEndP;
-    const unsigned *vP;
+unsigned *wP;
+unsigned *wEndP;
+const unsigned *vP;
 
     // When the two start in the same half of a word, the words between an
     // odd first char and an odd last one are copied whole, a word load and
@@ -233,7 +245,8 @@ static void copyUp(char *dP, const char *sP, char *endP)
 
 // Copy n chars from src to dst; the two must not overlap.
 // Returns dst.
-void *memcpy(void *dstP, const void *srcP, size_t n)
+void *
+memcpy(void *dstP, const void *srcP, size_t n)
 {
     copyUp(dstP, srcP, ((char *)dstP + n));
     return dstP;
@@ -242,14 +255,15 @@ void *memcpy(void *dstP, const void *srcP, size_t n)
 // Set n chars of dst to c, made a char, the words between an odd first
 // char and an odd last one stored whole, the char in both halves.
 // Returns dst.
-void *memset(void *dstP, int c, size_t n)
+void *
+memset(void *dstP, int c, size_t n)
 {
-    char *dP;
-    char *endP;
-    unsigned *wP;
-    unsigned *wEndP;
-    unsigned ch;
-    unsigned w;
+char *dP;
+char *endP;
+unsigned *wP;
+unsigned *wEndP;
+unsigned ch;
+unsigned w;
 
     dP = dstP;
     endP = dP + n;
@@ -282,16 +296,17 @@ void *memset(void *dstP, int c, size_t n)
 
 // Compare n chars of a and b.
 // Returns as strcmp does; 0 when n is 0.
-int memcmp(const void *aP, const void *bP, size_t n)
+int
+memcmp(const void *aP, const void *bP, size_t n)
 {
-    const char *pP;
-    const char *endP;
-    const char *qP;
-    const unsigned *wP;
-    const unsigned *wEndP;
-    const unsigned *vP;
-    unsigned a;
-    unsigned b;
+const char *pP;
+const char *endP;
+const char *qP;
+const unsigned *wP;
+const unsigned *wEndP;
+const unsigned *vP;
+unsigned a;
+unsigned b;
 
     pP = aP;
     endP = pP + n;
@@ -344,14 +359,15 @@ int memcmp(const void *aP, const void *bP, size_t n)
 
 // Copy n chars from src to dst, which may overlap.
 // Returns dst.
-void *memmove(void *dstP, const void *srcP, size_t n)
+void *
+memmove(void *dstP, const void *srcP, size_t n)
 {
-    char *dP;
-    char *startP;
-    const char *sP;
-    unsigned *wP;
-    unsigned *wEndP;
-    const unsigned *vP;
+char *dP;
+char *startP;
+const char *sP;
+unsigned *wP;
+unsigned *wEndP;
+const unsigned *vP;
 
     // The copy goes forward when dst is below src, else from the end back,
     // so no char is overwritten before it is read.
@@ -400,11 +416,12 @@ void *memmove(void *dstP, const void *srcP, size_t n)
 
 // The first c, made a char, in the n chars at s.
 // Returns a pointer to it, or NULL when there is none.
-void *memchr(const void *sP, int c, size_t n)
+void *
+memchr(const void *sP, int c, size_t n)
 {
-    const char *pP;
-    const char *endP;
-    char ch;
+const char *pP;
+const char *endP;
+char ch;
 
     ch = c;
     pP = sP;
@@ -423,10 +440,11 @@ void *memchr(const void *sP, int c, size_t n)
 // Append at most n chars of src to the string in dst, then a terminator,
 // which strncat always writes.
 // Returns dst.
-char *strncat(char *dstP, const char *srcP, size_t n)
+char *
+strncat(char *dstP, const char *srcP, size_t n)
 {
-    char *dP;
-    const char *endP;
+char *dP;
+const char *endP;
 
     dP = dstP;
     while( *dP )
@@ -446,10 +464,11 @@ char *strncat(char *dstP, const char *srcP, size_t n)
 
 // The last c in s, its terminator included, so c of 0 finds the end.
 // Returns a pointer to it, or NULL when there is none.
-char *strrchr(const char *sP, int c)
+char *
+strrchr(const char *sP, int c)
 {
-    const char *lastP;
-    char ch;
+const char *lastP;
+char ch;
 
     ch = c;
     lastP = NULL;
@@ -471,13 +490,14 @@ char *strrchr(const char *sP, int c)
 // The first place in s where sub's chars appear in order.
 // Returns a pointer to it, s itself when sub is empty, or NULL when there
 // is none.
-char *strstr(const char *sP, const char *subP)
+char *
+strstr(const char *sP, const char *subP)
 {
-    const char *pP;
-    const char *qP;
-    int first;
-    int c;
-    int q;
+const char *pP;
+const char *qP;
+int first;
+int c;
+int q;
 
     // Each char loaded once, sub's first char once for the whole search,
     // since a byte load is a call.
@@ -517,7 +537,8 @@ char *strstr(const char *sP, const char *subP)
 }
 
 // Nonzero when c is one of the chars of set, its terminator not counted.
-static int inSet(char c, const char *setP)
+static int
+inSet(char c, const char *setP)
 {
     while( *setP )
     {
@@ -531,9 +552,10 @@ static int inSet(char c, const char *setP)
 }
 
 // The length of s's first stretch made only of chars in accept.
-size_t strspn(const char *sP, const char *acceptP)
+size_t
+strspn(const char *sP, const char *acceptP)
 {
-    const char *pP;
+const char *pP;
 
     pP = sP;
     while( *pP && inSet(*pP, acceptP) )
@@ -544,9 +566,10 @@ size_t strspn(const char *sP, const char *acceptP)
 }
 
 // The length of s's first stretch made only of chars not in reject.
-size_t strcspn(const char *sP, const char *rejectP)
+size_t
+strcspn(const char *sP, const char *rejectP)
 {
-    const char *pP;
+const char *pP;
 
     pP = sP;
     while( *pP && !inSet(*pP, rejectP) )
@@ -558,7 +581,8 @@ size_t strcspn(const char *sP, const char *rejectP)
 
 // The first char of s that is in accept.
 // Returns a pointer to it, or NULL when there is none.
-char *strpbrk(const char *sP, const char *acceptP)
+char *
+strpbrk(const char *sP, const char *acceptP)
 {
     while( *sP )
     {
@@ -574,10 +598,11 @@ char *strpbrk(const char *sP, const char *acceptP)
 // The next token of s, a stretch of chars not in delim, its end written
 // over with a terminator; a NULL s goes on from the last call's string.
 // Returns the token, or NULL when only delimiters, or nothing, are left.
-char *strtok(char *sP, const char *delimP)
+char *
+strtok(char *sP, const char *delimP)
 {
-    char *tokP;
-    char *endP;
+char *tokP;
+char *endP;
 
     if( !sP )
     {
@@ -608,7 +633,8 @@ char *strtok(char *sP, const char *delimP)
 
 // Compare two strings in the locale's order, which in "C" is strcmp's.
 // Returns as strcmp does.
-int strcoll(const char *aP, const char *bP)
+int
+strcoll(const char *aP, const char *bP)
 {
     return strcmp(aP, bP);
 }
@@ -616,9 +642,10 @@ int strcoll(const char *aP, const char *bP)
 // Transform src for strcmp to give strcoll's order, in "C" a copy, made
 // only when it fits in n chars with its terminator.
 // Returns src's length; dst holds the copy only when that is below n.
-size_t strxfrm(char *dstP, const char *srcP, size_t n)
+size_t
+strxfrm(char *dstP, const char *srcP, size_t n)
 {
-    size_t len;
+size_t len;
 
     len = strlen(srcP);
     if( len < n )
@@ -632,7 +659,8 @@ size_t strxfrm(char *dstP, const char *srcP, size_t n)
 // <errno.h> defines, glibc's where it is short; the strings are in the
 // program's data only when it reaches strerror or perror.
 // Returns the text, which the program must not change.
-char *strerror(int errnum)
+char *
+strerror(int errnum)
 {
     switch( errnum )
     {

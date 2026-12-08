@@ -50,12 +50,45 @@ int gDfFliveFloatNone = 0;
 int gDfFliveStackThrough = 0;
 int (*gDfRunWordP)(int fn, const DfLoc *lP) = NULL;
 int gDfDomEntryOnly = 0;
+const DfRegion *gDfRegionP = NULL;
+
+// The index of nameP in a region's sorted names, or -1.
+static int
+regionNamed(const char *const *namesPP, int count, const char *nameP)
+{
+int lo;
+int hi;
+int mid;
+int c;
+
+    lo = 0;
+    hi = count - 1;
+    while( lo <= hi )
+    {
+        mid = ( (lo + hi) / 2 );
+        c = strcmp(namesPP[mid], nameP);
+        if( c == 0 )
+        {
+            return mid;
+        }
+        if( c < 0 )
+        {
+            lo = mid + 1;
+        }
+        else
+        {
+            hi = mid - 1;
+        }
+    }
+    return -1;
+}
 
 // Sets.
 
-static void *dfAlloc(size_t size)
+static void *
+dfAlloc(size_t size)
 {
-    void *p;
+void *p;
 
     p = calloc(1, ( (size > 0)?size:1 ));
     if( !p )
@@ -65,17 +98,20 @@ static void *dfAlloc(size_t size)
     return p;
 }
 
-static DfWord *setNew(int words)
+static DfWord *
+setNew(int words)
 {
     return dfAlloc((size_t)words * sizeof(DfWord));
 }
 
-static void setAdd(DfWord *sP, int bit)
+static void
+setAdd(DfWord *sP, int bit)
 {
     sP[bit / DF_WORD_BITS] |= ( (DfWord)1 << (bit % DF_WORD_BITS) );
 }
 
-static int setHas(const DfWord *sP, int bit)
+static int
+setHas(const DfWord *sP, int bit)
 {
     return ( (sP[bit / DF_WORD_BITS] >> (bit % DF_WORD_BITS)) & 1 );
 }
@@ -83,11 +119,12 @@ static int setHas(const DfWord *sP, int bit)
 // The first bit of the set at from or after it and below bits, or -1.
 // It goes a word at a time, zero words skipped, so a sparse set costs its
 // words, not its bits.
-static int setNext(const DfWord *sP, int bits, int from)
+static int
+setNext(const DfWord *sP, int bits, int from)
 {
-    DfWord word;
-    int w;
-    int last;
+DfWord word;
+int w;
+int last;
 
     if( from >= bits )
     {
@@ -108,9 +145,10 @@ static int setNext(const DfWord *sP, int bits, int from)
     return ( (from < bits)?from:-1 );
 }
 
-static void setOr(DfWord *aP, const DfWord *bP, int words)
+static void
+setOr(DfWord *aP, const DfWord *bP, int words)
 {
-    int i;
+int i;
 
     for( i = 0; i < words; i++ )
     {
@@ -118,9 +156,10 @@ static void setOr(DfWord *aP, const DfWord *bP, int words)
     }
 }
 
-static void setAnd(DfWord *aP, const DfWord *bP, int words)
+static void
+setAnd(DfWord *aP, const DfWord *bP, int words)
 {
-    int i;
+int i;
 
     for( i = 0; i < words; i++ )
     {
@@ -128,9 +167,10 @@ static void setAnd(DfWord *aP, const DfWord *bP, int words)
     }
 }
 
-static void setAndNot(DfWord *aP, const DfWord *bP, int words)
+static void
+setAndNot(DfWord *aP, const DfWord *bP, int words)
 {
-    int i;
+int i;
 
     for( i = 0; i < words; i++ )
     {
@@ -138,25 +178,29 @@ static void setAndNot(DfWord *aP, const DfWord *bP, int words)
     }
 }
 
-static void setCopy(DfWord *aP, const DfWord *bP, int words)
+static void
+setCopy(DfWord *aP, const DfWord *bP, int words)
 {
     memcpy(aP, bP, (size_t)words * sizeof(DfWord));
 }
 
-static void setClear(DfWord *aP, int words)
+static void
+setClear(DfWord *aP, int words)
 {
     memset(aP, 0, (size_t)words * sizeof(DfWord));
 }
 
-static int setEqual(const DfWord *aP, const DfWord *bP, int words)
+static int
+setEqual(const DfWord *aP, const DfWord *bP, int words)
 {
     return ( memcmp(aP, bP, (size_t)words * sizeof(DfWord)) == 0 );
 }
 
 // Every one of bits, a word at a time.
-static void setFill(DfWord *aP, int bits, int words)
+static void
+setFill(DfWord *aP, int bits, int words)
 {
-    int full;
+int full;
 
     setClear(aP, words);
     full = ( bits / DF_WORD_BITS );
@@ -172,24 +216,25 @@ static void setFill(DfWord *aP, int bits, int words)
 // Solve a problem over a function's graph by round-robin iteration until
 // nothing changes, visiting the blocks in the list's order forward and in
 // its reverse backward.
-DfResult *dfSolve(const Flow *flowP, const DfProblem *pP)
+DfResult *
+dfSolve(const Flow *flowP, const DfProblem *pP)
 {
-    DfResult *rP;
-    DfWord *meetP;
-    DfWord *nextP;
-    DfWord *sideP;
-    DfWord *otherP;
-    char *doneP;
-    const Block *bP;
-    const Block *const *inputsPP;
-    int inputs;
-    int boundary;
-    int changed;
-    int count;
-    int n;
-    int k;
-    int b;
-    int i;
+DfResult *rP;
+DfWord *meetP;
+DfWord *nextP;
+DfWord *sideP;
+DfWord *otherP;
+char *doneP;
+const Block *bP;
+const Block *const *inputsPP;
+int inputs;
+int boundary;
+int changed;
+int count;
+int n;
+int k;
+int b;
+int i;
 
     count = flowP->count;
     rP = dfAlloc(sizeof(DfResult));
@@ -323,9 +368,10 @@ typedef struct LocTable
     int heads[DF_BUCKETS];
 } LocTable;
 
-static unsigned hashLoc(const char *baseP, long offset)
+static unsigned
+hashLoc(const char *baseP, long offset)
 {
-    unsigned h;
+unsigned h;
 
     h = 5381u + (unsigned)offset;
     if( baseP )
@@ -339,7 +385,8 @@ static unsigned hashLoc(const char *baseP, long offset)
     return ( h % DF_BUCKETS );
 }
 
-static int sameBase(const char *aP, const char *bP)
+static int
+sameBase(const char *aP, const char *bP)
 {
     if( !aP || !bP )
     {
@@ -348,9 +395,10 @@ static int sameBase(const char *aP, const char *bP)
     return ( strcmp(aP, bP) == 0 );
 }
 
-static int tableFind(const LocTable *tP, const char *baseP, long offset)
+static int
+tableFind(const LocTable *tP, const char *baseP, long offset)
 {
-    int l;
+int l;
 
     for( l = tP->heads[hashLoc(baseP, offset)]; l >= 0; l = tP->nextP[l] )
     {
@@ -362,11 +410,12 @@ static int tableFind(const LocTable *tP, const char *baseP, long offset)
     return -1;
 }
 
-static int tableAdd(LocTable *tP, const char *nameP, DfClass cls, const char *baseP, long offset)
+static int
+tableAdd(LocTable *tP, const char *nameP, DfClass cls, const char *baseP, long offset)
 {
-    DfLoc *lP;
-    unsigned h;
-    int l;
+DfLoc *lP;
+unsigned h;
+int l;
 
     if( tP->count >= tP->cap )
     {
@@ -395,14 +444,16 @@ static int tableAdd(LocTable *tP, const char *nameP, DfClass cls, const char *ba
 // Nonzero when the operand names a word, a frame's, a static object's, the
 // run-time's, or one at a number.
 // Through "i W" it names W.
-static int namesWord(const Operand *oP)
+static int
+namesWord(const Operand *oP)
 {
     return ( oP && ((oP->kind == OPND_FRAME) || (oP->kind == OPND_STATIC) || (oP->kind == OPND_RUNTIME) || (oP->kind == OPND_ABS)) );
 }
 
 // The word's base and offset; an absolute word has no base, its address
 // the offset.
-static void wordKey(const Operand *oP, const char **basePP, long *offsetP)
+static void
+wordKey(const Operand *oP, const char **basePP, long *offsetP)
 {
     if( oP->kind == OPND_ABS )
     {
@@ -417,7 +468,8 @@ static void wordKey(const Operand *oP, const char **basePP, long *offsetP)
 // The values a scalar C object of the type may hold in its word, for the
 // range facts, or zero for a type that bounds nothing.
 // An 18-bit unsigned bounds nothing, since 0777777 is one of its values.
-static int typeBound(Type *typeP, long *loP, long *hiP, int *mzP)
+static int
+typeBound(Type *typeP, long *loP, long *hiP, int *mzP)
 {
     if( !typeP )
     {
@@ -455,10 +507,11 @@ static int typeBound(Type *typeP, long *loP, long *hiP, int *mzP)
 
 // Nonzero when the variable is an int, short or enum that negzero.c finds
 // never holds -0 in the function being generated.
-static int mayNegZeroKnown(Symbol *symP)
+static int
+mayNegZeroKnown(Symbol *symP)
 {
-    FuncInfo *fnP;
-    Type *typeP;
+FuncInfo *fnP;
+Type *typeP;
 
     if( !(fnP = genCurrent()) || !symP->typeP )
     {
@@ -475,11 +528,12 @@ static int mayNegZeroKnown(Symbol *symP)
 // Record the bound the operand's C object gives its word, only for the
 // object's first word (offset 0) of a scalar type.
 // Two operands that disagree leave the word unbounded.
-static void noteBound(DfLoc *lP, const Operand *oP)
+static void
+noteBound(DfLoc *lP, const Operand *oP)
 {
-    long lo;
-    long hi;
-    int mz;
+long lo;
+long hi;
+int mz;
 
     if( lP->boundClash || !oP->symP || (oP->offset != 0) || oP->indirect )
     {
@@ -512,9 +566,10 @@ static void noteBound(DfLoc *lP, const Operand *oP)
 }
 
 // A location's name in the dump, such as "F3p1", "c_a+03" or "0100".
-static char *locName(const char *baseP, long offset)
+static char *
+locName(const char *baseP, long offset)
 {
-    char *nameP;
+char *nameP;
 
     nameP = dfAlloc(( baseP?strlen(baseP):0 ) + 32);
     if( !baseP )
@@ -537,13 +592,14 @@ static char *locName(const char *baseP, long offset)
 }
 
 // The location of a word an operand names, adding it the first time.
-static int wordLoc(LocTable *tP, const Operand *oP, int fn)
+static int
+wordLoc(LocTable *tP, const Operand *oP, int fn)
 {
-    const char *baseP;
-    char *nameP;
-    DfClass cls;
-    long offset;
-    int l;
+const char *baseP;
+char *nameP;
+DfClass cls;
+long offset;
+int l;
 
     wordKey(oP, &baseP, &offset);
     if( (l = tableFind(tP, baseP, offset)) < 0 )
@@ -586,9 +642,10 @@ static int wordLoc(LocTable *tP, const Operand *oP, int fn)
 }
 
 // The location of the word offset words past baseP (NULL a number), or -1.
-static int locAt(const DfFunc *dP, const char *baseP, long offset)
+static int
+locAt(const DfFunc *dP, const char *baseP, long offset)
 {
-    int l;
+int l;
 
     for( l = dP->locHeadsP[hashLoc(baseP, offset)]; l >= 0; l = dP->locNextP[l] )
     {
@@ -603,10 +660,11 @@ static int locAt(const DfFunc *dP, const char *baseP, long offset)
 // The location of the word an operand names, or -1.
 // AC, IO and the flag are not operands, and an operand naming no word (a
 // constant, an address, a label) has none.
-int dfLocOf(const DfFunc *dP, const Operand *oP)
+int
+dfLocOf(const DfFunc *dP, const Operand *oP)
 {
-    const char *baseP;
-    long offset;
+const char *baseP;
+long offset;
 
     if( !namesWord(oP) )
     {
@@ -618,7 +676,8 @@ int dfLocOf(const DfFunc *dP, const Operand *oP)
 
 // Nonzero for a call of the recursion stack's push or pop (stack.am1),
 // whose data words name the run of a frame it saves or restores.
-static int stackRoutine(const Operand *oP, int *popP, int *firstP)
+static int
+stackRoutine(const Operand *oP, int *popP, int *firstP)
 {
     if( !oP || (oP->kind != OPND_ROUTINE) || !oP->baseP )
     {
@@ -647,10 +706,11 @@ static int stackRoutine(const Operand *oP, int *popP, int *firstP)
 }
 
 // The data words after a call, up to max; returns their count.
-static int dataWords(Insn *iP, Insn **dataPP, int max)
+static int
+dataWords(Insn *iP, Insn **dataPP, int max)
 {
-    Insn *jP;
-    int n;
+Insn *jP;
+int n;
 
     n = 0;
     for( jP = iP->nextP; jP; jP = jP->nextP )
@@ -703,11 +763,12 @@ static const struct FloatRoutine
 
 // Nonzero for a call of one of the routines above, by its name or its
 // break-level copy's (__B...), with its words and its role.
-static int floatRoutine(const Insn *iP, int *wordsP, int *roleP)
+static int
+floatRoutine(const Insn *iP, int *wordsP, int *roleP)
 {
-    const Operand *oP;
-    const char *nameP;
-    int k;
+const Operand *oP;
+const char *nameP;
+int k;
 
     oP = iP->operandP;
     if( !iP->infoP || !(iP->infoP->flags & OPF_CALL) || !oP || (oP->kind != OPND_ROUTINE) || !oP->baseP )
@@ -737,13 +798,14 @@ enum { ADDR_NONE, ADDR_PLAIN, ADDR_FLOAT };
 // The ADDR_ use of an instruction or data word iP, with callP the last
 // instruction before it and index its place among callP's data words (-1
 // for an instruction itself).
-static int addrUse(const Insn *iP, const Insn *callP, int index)
+static int
+addrUse(const Insn *iP, const Insn *callP, int index)
 {
-    const Operand *oP;
-    int isPop;
-    int first;
-    int words;
-    int role;
+const Operand *oP;
+int isPop;
+int first;
+int words;
+int role;
 
     oP = iP->operandP;
     if( !oP || (oP->kind != OPND_ADDR) || (oP->nameClass != NAME_FRAME) )
@@ -766,7 +828,8 @@ static int addrUse(const Insn *iP, const Insn *callP, int index)
 
 // The word offset of the frame word an address operand names; zero for a
 // byte address before its base, which names no word of it.
-static int addrWord(const Operand *oP, long *offsetP)
+static int
+addrWord(const Operand *oP, long *offsetP)
 {
     if( oP->byte )
     {
@@ -783,9 +846,10 @@ static int addrWord(const Operand *oP, long *offsetP)
 
 // The location of the frame word offset words past an address operand's
 // base, adding it the first time.
-static int frameAddrLoc(LocTable *tP, const Operand *oP, long offset, int fn)
+static int
+frameAddrLoc(LocTable *tP, const Operand *oP, long offset, int fn)
 {
-    int l;
+int l;
 
     if( (l = tableFind(tP, oP->baseP, offset)) < 0 )
     {
@@ -798,7 +862,8 @@ static int frameAddrLoc(LocTable *tP, const Operand *oP, long offset, int fn)
 
 // Nonzero for an instruction that starts a site of its block, which is not
 // a label, a comment, a call's data word or an instruction a pass deleted.
-static int isSite(const Insn *iP)
+static int
+isSite(const Insn *iP)
 {
     return ( iP->opP && !iP->commentP && !iP->deleted && (iP->raw || (iP->opP[0] != '\0')) );
 }
@@ -806,21 +871,22 @@ static int isSite(const Insn *iP)
 // Find every word the function's operands name, in the order first named,
 // then the frame words only address operands name, with which of them
 // escape and which no value fact may name.
-static void buildLocations(DfFunc *dP)
+static void
+buildLocations(DfFunc *dP)
 {
-    LocTable table;
-    Insn *iP;
-    const Insn *callP;
-    const Operand *oP;
-    long offset;
-    int index;
-    int pass;
-    int use;
-    int span;
-    int words;
-    int role;
-    int k;
-    int l;
+LocTable table;
+Insn *iP;
+const Insn *callP;
+const Operand *oP;
+long offset;
+int index;
+int pass;
+int use;
+int span;
+int words;
+int role;
+int k;
+int l;
 
     memset(&table, 0, sizeof(table));
     memset(table.heads, -1, sizeof(table.heads));
@@ -907,6 +973,28 @@ static void buildLocations(DfFunc *dP)
             }
         }
     }
+    // A region's words escape, and a KEEP instruction names them, as in the
+    // whole function, since the address taken or the KEEP may be in code the
+    // region does not hold.
+    for( l = DFL_WORDS; gDfRegionP && (l < table.count); l++ )
+    {
+        if( (k = regionNamed(gDfRegionP->wordNamesPP, gDfRegionP->wordNames, table.locsP[l].nameP)) >= 0 )
+        {
+            if( gDfRegionP->wordFlagsP[k] & DF_REGION_ESCAPED )
+            {
+                table.locsP[l].escaped = 1;
+            }
+            if( gDfRegionP->wordFlagsP[k] & DF_REGION_FESCAPED )
+            {
+                table.locsP[l].fescaped = 1;
+            }
+            if( gDfRegionP->wordFlagsP[k] & DF_REGION_KEEP_NAMED )
+            {
+                table.locsP[l].keepNamed = 1;
+                table.locsP[l].noFact = 1;
+            }
+        }
+    }
     // Other is no word a fact can name; a word at a number may be a named
     // word too.
     table.locsP[DFL_OTHER].noFact = 1;
@@ -941,7 +1029,8 @@ typedef struct Sets
 // Nonzero when the location is a word of frame fn's run that a push or a
 // full pop names, F<fn>r up to F<fn>z, which is its return word, its
 // parameters, automatics and temporaries.
-static int inFrameRun(const DfLoc *lP, int fn)
+static int
+inFrameRun(const DfLoc *lP, int fn)
 {
     return ( ((lP->cls == DFC_OWN) || (lP->cls == DFC_FRAME)) && (lP->fn == fn) && (fn >= 0) && lP->part && strchr("rpat", lP->part) );
 }
@@ -955,12 +1044,13 @@ static int inFrameRun(const DfLoc *lP, int fn)
 // which a pop only may write.
 enum { RUN_WHOLE, RUN_ONE, RUN_PART };
 
-static int popRun(const Operand *firstP, const Operand *countP, int fn)
+static int
+popRun(const Operand *firstP, const Operand *countP, int fn)
 {
-    char endText[64];
-    char oneText[600];
-    size_t len;
-    const char *endP;
+char endText[64];
+char oneText[600];
+size_t len;
+const char *endP;
 
     len = strlen(firstP->textP);
     if( !countP || (strncmp(countP->textP, firstP->textP, len) != 0) || (countP->textP[len] != '-') )
@@ -989,15 +1079,16 @@ static int popRun(const Operand *firstP, const Operand *countP, int fn)
 // A push or a pop of the recursion stack, which reads AC, IO, the flag and
 // the run-time's words and writes AC; the push reads the frame's run and
 // the pop writes it back, surely when it restores the whole run.
-static void stackEffect(DfFunc *dP, const Sets *setsP, DfSite *sP, int isPop, Insn **dataPP, int dataCount, int first)
+static void
+stackEffect(DfFunc *dP, const Sets *setsP, DfSite *sP, int isPop, Insn **dataPP, int dataCount, int first)
 {
-    const Operand *firstP;
-    const Operand *countP;
-    DfWord *runP;
-    int words;
-    int kind;
-    int fn;
-    int l;
+const Operand *firstP;
+const Operand *countP;
+DfWord *runP;
+int words;
+int kind;
+int fn;
+int l;
 
     words = dP->words;
     setOr(sP->readsP, setsP->regsP, words);
@@ -1051,13 +1142,14 @@ static void stackEffect(DfFunc *dP, const Sets *setsP, DfSite *sP, int isPop, In
 // A direct call of a function whose write summary is made, the words it may
 // write narrowed to the summary's, AC, IO and the flag still written.
 // Returns 0, with nothing added, when the call is not narrowed.
-static int callNarrowed(DfFunc *dP, const Sets *setsP, DfSite *sP, const Operand *oP)
+static int
+callNarrowed(DfFunc *dP, const Sets *setsP, DfSite *sP, const Operand *oP)
 {
-    const WriteSummary *sumP;
-    const DfLoc *lP;
-    int words;
-    int memory;
-    int l;
+const WriteSummary *sumP;
+const DfLoc *lP;
+int words;
+int memory;
+int l;
 
     if( !gProgSummaries || (gGenOpt == OPT_O0) || !oP || (oP->kind != OPND_ENTRY) || !oP->baseP )
     {
@@ -1116,13 +1208,14 @@ static int callNarrowed(DfFunc *dP, const Sets *setsP, DfSite *sP, const Operand
 // A call (jsp, jsp i, jda, %%ovcall, a tail call's jmp), which may read and
 // write AC, IO, the flag, the run-time's words and what a pointer may reach,
 // or only what its callee's summary says.
-static void callEffect(DfFunc *dP, const Sets *setsP, DfSite *sP, Insn *iP)
+static void
+callEffect(DfFunc *dP, const Sets *setsP, DfSite *sP, Insn *iP)
 {
-    const Operand *oP;
-    int words;
-    int isSelf;
-    int viaPointer;
-    int l;
+const Operand *oP;
+int words;
+int isSelf;
+int viaPointer;
+int l;
 
     words = dP->words;
     oP = iP->operandP;
@@ -1167,17 +1260,18 @@ static void callEffect(DfFunc *dP, const Sets *setsP, DfSite *sP, Insn *iP)
 // What one instruction does, by its row of the opcode table and its
 // operand, with the effects above for the calls.
 // An __asm statement reads and may write everything.
-static void siteEffect(DfFunc *dP, const Sets *setsP, DfSite *sP)
+static void
+siteEffect(DfFunc *dP, const Sets *setsP, DfSite *sP)
 {
-    Insn *iP;
-    Insn *dataPP[3];
-    const OpInfo *infoP;
-    const Operand *oP;
-    int words;
-    int dataCount;
-    int isPop;
-    int first;
-    int l;
+Insn *iP;
+Insn *dataPP[3];
+const OpInfo *infoP;
+const Operand *oP;
+int words;
+int dataCount;
+int isPop;
+int first;
+int l;
 
     iP = sP->insnP;
     words = dP->words;
@@ -1274,21 +1368,22 @@ static void siteEffect(DfFunc *dP, const Sets *setsP, DfSite *sP)
 // Build the sets, the sites block by block, and each site's effect.
 // The volatile and shared words are read at every site and never surely
 // written.
-static void buildSites(DfFunc *dP)
+static void
+buildSites(DfFunc *dP)
 {
-    const Flow *flowP;
-    const Block *bP;
-    const DfLoc *lP;
-    Sets sets;
-    DfSite *sP;
-    Insn *iP;
-    DfWord *unreadP;
-    int words;
-    int count;
-    int cap;
-    int ordinal;
-    int b;
-    int l;
+const Flow *flowP;
+const Block *bP;
+const DfLoc *lP;
+Sets sets;
+DfSite *sP;
+Insn *iP;
+DfWord *unreadP;
+int words;
+int count;
+int cap;
+int ordinal;
+int b;
+int l;
 
     flowP = dP->flowP;
     words = dP->words;
@@ -1332,7 +1427,16 @@ static void buildSites(DfFunc *dP)
     setCopy(dP->exitLiveP, sets.allP, words);
     for( l = DFL_WORDS; l < dP->locCount; l++ )
     {
-        if( (dP->locsP[l].cls == DFC_OWN) && !dP->locsP[l].escaped )
+        if( (dP->locsP[l].cls == DFC_OWN) && !dP->locsP[l].escaped && !(gDfRegionP && (regionNamed(gDfRegionP->liveNamesPP, gDfRegionP->liveNames, dP->locsP[l].nameP) >= 0)) )
+        {
+            dP->exitLiveP[l / DF_WORD_BITS] &= ~( (DfWord)1 << (l % DF_WORD_BITS) );
+        }
+    }
+    // A region is left into the rest of its function, which reads the
+    // function's own words and the registers that are live there.
+    for( l = DFL_AC; gDfRegionP && (l <= DFL_OV); l++ )
+    {
+        if( !(gDfRegionP->regsLive & (1 << l)) )
         {
             dP->exitLiveP[l / DF_WORD_BITS] &= ~( (DfWord)1 << (l % DF_WORD_BITS) );
         }
@@ -1413,11 +1517,12 @@ static void buildSites(DfFunc *dP)
 
 // Backward through a block, what is live before a site is what it reads,
 // and what is live after it that it does not surely write.
-static void liveTransfer(void *ctxP, const Block *bP, const DfWord *afterP, DfWord *beforeP)
+static void
+liveTransfer(void *ctxP, const Block *bP, const DfWord *afterP, DfWord *beforeP)
 {
-    DfFunc *dP;
-    DfSite *sP;
-    int s;
+DfFunc *dP;
+DfSite *sP;
+int s;
 
     dP = ctxP;
     setCopy(beforeP, afterP, dP->words);
@@ -1431,10 +1536,11 @@ static void liveTransfer(void *ctxP, const Block *bP, const DfWord *afterP, DfWo
 
 // What is live just after a site, its block's live set at its end taken
 // back through the sites after it.
-void dfLiveAfter(const DfFunc *dP, int site, DfWord *liveP)
+void
+dfLiveAfter(const DfFunc *dP, int site, DfWord *liveP)
 {
-    const DfSite *sP;
-    int s;
+const DfSite *sP;
+int s;
 
     sP = &dP->sitesP[site];
     setCopy(liveP, dP->liveP->outPP[sP->blockP->id], dP->words);
@@ -1476,7 +1582,8 @@ void dfLiveAfter(const DfFunc *dP, int site, DfWord *liveP)
 // Nonzero for a frame word, a C function's F<n> word, this function's or
 // another's.
 // A run-time function's parameter (__name_p<k>) is the run-time's.
-static int isFrameLoc(const DfLoc *lP)
+static int
+isFrameLoc(const DfLoc *lP)
 {
     return ( ((lP->cls == DFC_OWN) || (lP->cls == DFC_FRAME)) && (lP->fn >= 0) );
 }
@@ -1484,33 +1591,29 @@ static int isFrameLoc(const DfLoc *lP)
 // The frame number of the C function a call's operand enters (a jsp's, a
 // tail call's jmp, an overlay call's), or -1 for a call through a pointer, a
 // run-time routine or a run-time function in am1, none with C frame words.
-static int calleeFrame(const Operand *oP)
+static int
+calleeFrame(const Operand *oP)
 {
-    FuncInfo *fnP;
+FuncInfo *fnP;
 
     if( !oP || (oP->kind != OPND_ENTRY) || !oP->baseP || oP->indirect )
     {
         return -1;
     }
-    for( fnP = gProgram.funcsP; fnP; fnP = fnP->nextP )
-    {
-        if( !fnP->runtimeFileP && (strcmp(fnP->labelP, oP->baseP) == 0) )
-        {
-            return fnP->number;
-        }
-    }
-    return -1;
+    fnP = progFuncInC(oP->baseP);
+    return ( fnP?fnP->number:-1 );
 }
 
 // A floating routine's site, a load reading its operand's words and a store
 // surely writing them, and no other frame word touched.
-static void floatEffect(DfFunc *dP, const DfWord *frameP, const DfWord *escP, DfSite *sP, int words, int role)
+static void
+floatEffect(DfFunc *dP, const DfWord *frameP, const DfWord *escP, DfSite *sP, int words, int role)
 {
-    Insn *dataPP[1];
-    const Operand *oP;
-    long offset;
-    int k;
-    int l;
+Insn *dataPP[1];
+const Operand *oP;
+long offset;
+int k;
+int l;
 
     if( dataWords(sP->insnP, dataPP, 1) < 1 )
     {
@@ -1548,19 +1651,20 @@ static void floatEffect(DfFunc *dP, const DfWord *frameP, const DfWord *escP, Df
 
 // What one site does to the frame words, by the rules above; frameP is
 // every frame word, escP the function's escaped ones.
-static void frameEffect(DfFunc *dP, const DfWord *frameP, const DfWord *escP, DfSite *sP)
+static void
+frameEffect(DfFunc *dP, const DfWord *frameP, const DfWord *escP, DfSite *sP)
 {
-    Insn *iP;
-    const OpInfo *infoP;
-    const Operand *oP;
-    const DfLoc *lP;
-    int words;
-    int isPop;
-    int first;
-    int callee;
-    int fwords;
-    int role;
-    int l;
+Insn *iP;
+const OpInfo *infoP;
+const Operand *oP;
+const DfLoc *lP;
+int words;
+int isPop;
+int first;
+int callee;
+int fwords;
+int role;
+int l;
 
     iP = sP->insnP;
     words = dP->words;
@@ -1649,11 +1753,12 @@ static void frameEffect(DfFunc *dP, const DfWord *frameP, const DfWord *escP, Df
 }
 
 // Backward through a block, as liveTransfer, by the frame effects.
-static void fliveTransfer(void *ctxP, const Block *bP, const DfWord *afterP, DfWord *beforeP)
+static void
+fliveTransfer(void *ctxP, const Block *bP, const DfWord *afterP, DfWord *beforeP)
 {
-    DfFunc *dP;
-    DfSite *sP;
-    int s;
+DfFunc *dP;
+DfSite *sP;
+int s;
 
     dP = ctxP;
     setCopy(beforeP, afterP, dP->words);
@@ -1666,16 +1771,17 @@ static void fliveTransfer(void *ctxP, const Block *bP, const DfWord *afterP, DfW
 }
 
 // The frame liveness, on the locations and sites dfBuild made.
-void dfFrameLiveness(DfFunc *dP)
+void
+dfFrameLiveness(DfFunc *dP)
 {
-    DfProblem problem;
-    const DfLoc *lP;
-    DfWord *escP;
-    DfWord *keepP;
-    DfSite *sP;
-    int words;
-    int s;
-    int l;
+DfProblem problem;
+const DfLoc *lP;
+DfWord *escP;
+DfWord *keepP;
+DfSite *sP;
+int words;
+int s;
+int l;
 
     words = dP->words;
     dP->frameP = setNew(words);
@@ -1708,7 +1814,19 @@ void dfFrameLiveness(DfFunc *dP)
         setOr(sP->freadsP, keepP, words);
         setAndNot(sP->fmustP, keepP, words);
     }
-    // Left, only the words live everywhere are live.
+    // Left, only the words live everywhere are live; a region's exits go on
+    // into the rest of its function, so there every frame word the
+    // liveness keeps live at them is live too.
+    if( gDfRegionP )
+    {
+        for( l = 0; l < dP->locCount; l++ )
+        {
+            if( setHas(dP->frameP, l) && setHas(dP->exitLiveP, l) )
+            {
+                setAdd(keepP, l);
+            }
+        }
+    }
     problem.forward = 0;
     problem.meet = DF_UNION;
     problem.bits = dP->locCount;
@@ -1732,14 +1850,15 @@ typedef struct ReachCtx
 
 // Forward through a block, a site kills every definition of what it surely
 // writes, then adds its definitions, one for each location it may write.
-static void reachTransfer(void *ctxP, const Block *bP, const DfWord *beforeP, DfWord *afterP)
+static void
+reachTransfer(void *ctxP, const Block *bP, const DfWord *beforeP, DfWord *afterP)
 {
-    ReachCtx *cP;
-    DfFunc *dP;
-    DfSite *sP;
-    int s;
-    int l;
-    int k;
+ReachCtx *cP;
+DfFunc *dP;
+DfSite *sP;
+int s;
+int l;
+int k;
 
     cP = ctxP;
     dP = cP->dP;
@@ -1765,15 +1884,16 @@ static void reachTransfer(void *ctxP, const Block *bP, const DfWord *beforeP, Df
     }
 }
 
-static void reaching(DfFunc *dP)
+static void
+reaching(DfFunc *dP)
 {
-    ReachCtx ctx;
-    DfProblem problem;
-    DfWord *entryP;
-    DfSite *sP;
-    int defs;
-    int s;
-    int l;
+ReachCtx ctx;
+DfProblem problem;
+DfWord *entryP;
+DfSite *sP;
+int defs;
+int s;
+int l;
 
     defs = dP->locCount;
     for( s = 0; s < dP->siteCount; s++ )
@@ -1921,9 +2041,10 @@ struct DfState
 
 static void resultFree(DfResult *rP, int count);
 
-static DfState *stateNew(int count)
+static DfState *
+stateNew(int count)
 {
-    DfState *stP;
+DfState *stP;
 
     stP = dfAlloc(sizeof(DfState));
     stP->vnP = dfAlloc((size_t)count * sizeof(int));
@@ -1933,7 +2054,8 @@ static DfState *stateNew(int count)
     return stP;
 }
 
-static void stateFree(DfState *stP)
+static void
+stateFree(DfState *stP)
 {
     if( stP )
     {
@@ -1944,18 +2066,21 @@ static void stateFree(DfState *stP)
     }
 }
 
-static int freshVn(DfState *stP)
+static int
+freshVn(DfState *stP)
 {
     return ++stP->next;
 }
 
 // Location l's value number.
-static int vnOf(const DfState *stP, int l)
+static int
+vnOf(const DfState *stP, int l)
 {
     return ( (stP->stampP[l] == stP->stamp)?stP->vnP[l]:(l + 1) );
 }
 
-static void vnSet(DfState *stP, int l, int vn)
+static void
+vnSet(DfState *stP, int l, int vn)
 {
     if( stP->stampP[l] != stP->stamp )
     {
@@ -1966,7 +2091,8 @@ static void vnSet(DfState *stP, int l, int vn)
 }
 
 // Every location its own value, the fresh numbers after them.
-static void stateReset(DfState *stP)
+static void
+stateReset(DfState *stP)
 {
     stP->stamp++;
     if( stP->stamp == INT_MAX )
@@ -1979,10 +2105,11 @@ static void stateReset(DfState *stP)
 }
 
 // The number of the value keyed keyP, added the first time.
-static int valueVn(DfFacts *fP, const char *keyP, int isBits, unsigned long bits)
+static int
+valueVn(DfFacts *fP, const char *keyP, int isBits, unsigned long bits)
 {
-    unsigned h;
-    int v;
+unsigned h;
+int v;
 
     h = hashLoc(keyP, 0);
     for( v = fP->valueHeads[h]; v >= 0; v = fP->valueNextP[v] )
@@ -2013,9 +2140,10 @@ static int valueVn(DfFacts *fP, const char *keyP, int isBits, unsigned long bits
 
 // The number of an 18-bit pattern.
 // Under -fcontrol-fold-negzero -0 is taken for +0.
-int dfFactsBitsVn(DfFunc *dP, unsigned long bits)
+int
+dfFactsBitsVn(DfFunc *dP, unsigned long bits)
 {
-    char key[24];
+char key[24];
 
     bits &= 0777777UL;
     if( gOptFoldNegZero && (bits == 0777777UL) )
@@ -2027,10 +2155,11 @@ int dfFactsBitsVn(DfFunc *dP, unsigned long bits)
 }
 
 // The number of an address constant, law sym or a pool literal [sym].
-static int addrVn(DfFunc *dP, const Operand *oP)
+static int
+addrVn(DfFunc *dP, const Operand *oP)
 {
-    char *keyP;
-    int vn;
+char *keyP;
+int vn;
 
     keyP = dfAlloc(strlen(oP->baseP) + 40);
     sprintf(keyP, "@%s%+ld%s", oP->baseP, oP->offset, oP->byte?"*2":"");
@@ -2040,9 +2169,10 @@ static int addrVn(DfFunc *dP, const Operand *oP)
 }
 
 // Nonzero when vn is a known pattern, with its bits in *bitsP.
-int dfFactsBits(const DfFunc *dP, int vn, unsigned long *bitsP)
+int
+dfFactsBits(const DfFunc *dP, int vn, unsigned long *bitsP)
 {
-    const DfValue *vP;
+const DfValue *vP;
 
     if( vn >= 0 )
     {
@@ -2059,10 +2189,11 @@ int dfFactsBits(const DfFunc *dP, int vn, unsigned long *bitsP)
 
 // The fact's number in the universe, added when add is set and there is
 // room; -1 when it is not there.
-static int factFind(DfFacts *fP, int kind, int a, int b, int add)
+static int
+factFind(DfFacts *fP, int kind, int a, int b, int add)
 {
-    unsigned h;
-    int f;
+unsigned h;
+int f;
 
     h = ( ((unsigned)kind * 31u) + ((unsigned)a * 131u) + ((unsigned)b * 7u) ) % DF_FACT_BUCKETS;
     for( f = fP->factHeads[h]; f >= 0; f = fP->factNextP[f] )
@@ -2098,9 +2229,10 @@ static int factFind(DfFacts *fP, int kind, int a, int b, int add)
 }
 
 // The root of location l's class, l entered alone the first time.
-static int ufFind(DfFacts *fP, int l)
+static int
+ufFind(DfFacts *fP, int l)
 {
-    int *parentP;
+int *parentP;
 
     if( fP->ufStampP[l] != fP->ufStamp )
     {
@@ -2122,15 +2254,16 @@ static int ufFind(DfFacts *fP, int l)
 // The state the facts of setP (its first bits facts) describe, every
 // location not in one of them a value of its own.
 // Returns zero when the set gives one location two values (unreached).
-static int stateFromSet(DfFunc *dP, const DfWord *setP, int bits, DfState *stP)
+static int
+stateFromSet(DfFunc *dP, const DfWord *setP, int bits, DfState *stP)
 {
-    DfFacts *fP;
-    int vn;
-    int f;
-    int i;
-    int l;
-    int r;
-    int s;
+DfFacts *fP;
+int vn;
+int f;
+int i;
+int l;
+int r;
+int s;
 
     fP = dP->factsP;
     stateReset(stP);
@@ -2183,17 +2316,19 @@ static int stateFromSet(DfFunc *dP, const DfWord *setP, int bits, DfState *stP)
 }
 
 // Every location a value of its own, nothing known.
-static void stateNothing(const DfFunc *dP, DfState *stP)
+static void
+stateNothing(const DfFunc *dP, DfState *stP)
 {
     stateReset(stP);
 }
 
 // The parameter number k of a frame word F<n>p<k>, or 0.
 // It is read from the front, since the C name after k may hold a 'p'.
-static int paramNumber(const DfLoc *lP)
+static int
+paramNumber(const DfLoc *lP)
 {
-    const char *cP;
-    int k;
+const char *cP;
+int k;
 
     if( (lP->part != 'p') || (lP->offset != 0) || !lP->baseP || (lP->baseP[0] != 'F') )
     {
@@ -2216,15 +2351,18 @@ static int paramNumber(const DfLoc *lP)
 
 // Entered, nothing is known but the function's parameters every call stores
 // one constant in, which hold its bits.
-static void stateEntry(DfFunc *dP, DfState *stP)
+static void
+stateEntry(DfFunc *dP, DfState *stP)
 {
-    const DfLoc *lP;
-    unsigned long bits;
-    int k;
-    int l;
+const DfLoc *lP;
+unsigned long bits;
+int k;
+int l;
 
     stateNothing(dP, stP);
-    for( l = DFL_WORDS; l < dP->locCount; l++ )
+    // A region's entry comes from code before it, which may have written a
+    // parameter.
+    for( l = DFL_WORDS; !gDfRegionP && (l < dP->locCount); l++ )
     {
         lP = &dP->locsP[l];
         if( (lP->cls != DFC_OWN) || lP->noFact || lP->isVolatile || lP->shared || ((k = paramNumber(lP)) == 0) )
@@ -2238,13 +2376,15 @@ static void stateEntry(DfFunc *dP, DfState *stP)
     }
 }
 
-static int compareInts(const void *aP, const void *bP)
+static int
+compareInts(const void *aP, const void *bP)
 {
     return ( *(const int *)aP - *(const int *)bP );
 }
 
 // Into setP, a fact found with add (stateToSet).
-static void factInSet(DfFacts *fP, DfWord *setP, int f)
+static void
+factInSet(DfFacts *fP, DfWord *setP, int f)
 {
     if( setP && (f >= 0) && (f < fP->solvedBits) )
     {
@@ -2255,16 +2395,17 @@ static void factInSet(DfFacts *fP, DfWord *setP, int f)
 // The facts of the state, into setP (its universe's words, NULL for none)
 // those in the universe and, with add, those not yet in it added.
 // Returns the count added.
-static int stateToSet(DfFunc *dP, DfState *stP, DfWord *setP, int add)
+static int
+stateToSet(DfFunc *dP, DfState *stP, DfWord *setP, int add)
 {
-    DfFacts *fP;
-    int before;
-    int regs[2];
-    int own;
-    int vn;
-    int r;
-    int i;
-    int l;
+DfFacts *fP;
+int before;
+int regs[2];
+int own;
+int vn;
+int r;
+int i;
+int l;
 
     fP = dP->factsP;
     before = fP->factCount;
@@ -2334,7 +2475,8 @@ static int stateToSet(DfFunc *dP, DfState *stP, DfWord *setP, int add)
 
 // The value a read of location l gives, its number, or one of its own for a
 // location no fact may name (it may change between any two reads).
-static int readVn(DfFunc *dP, DfState *stP, int l)
+static int
+readVn(DfFunc *dP, DfState *stP, int l)
 {
     if( (l < 0) || dP->locsP[l].noFact )
     {
@@ -2345,9 +2487,10 @@ static int readVn(DfFunc *dP, DfState *stP, int l)
 
 // The value a memory operand gives, a pool literal's or its word's, and a
 // value of its own through a pointer.
-static int memValue(DfFunc *dP, DfState *stP, const DfSite *sP)
+static int
+memValue(DfFunc *dP, DfState *stP, const DfSite *sP)
 {
-    const Operand *oP;
+const Operand *oP;
 
     oP = sP->insnP->operandP;
     if( !oP || oP->indirect )
@@ -2366,7 +2509,8 @@ static int memValue(DfFunc *dP, DfState *stP, const DfSite *sP)
 }
 
 // The value law loads, a number, its complement under "i", or an address.
-static int lawValue(DfFunc *dP, DfState *stP, const Operand *oP)
+static int
+lawValue(DfFunc *dP, DfState *stP, const Operand *oP)
 {
     if( oP && (oP->kind == OPND_IMM) )
     {
@@ -2382,10 +2526,11 @@ static int lawValue(DfFunc *dP, DfState *stP, const Operand *oP)
 // The value the instruction at site takes from its operand, a word or a
 // constant, as a fact; 0 when it is none (through a pointer, a word no fact
 // names, no operand).
-int dfFactsOperand(DfFunc *dP, DfState *stP, int site)
+int
+dfFactsOperand(DfFunc *dP, DfState *stP, int site)
 {
-    const DfSite *sP;
-    const Operand *oP;
+const DfSite *sP;
+const Operand *oP;
 
     sP = &dP->sitesP[site];
     if( sP->insnP->raw || !sP->insnP->infoP )
@@ -2416,7 +2561,8 @@ int dfFactsOperand(DfFunc *dP, DfState *stP, int site)
     return vnOf(stP, sP->memLoc);
 }
 
-static void put(int *countP, int *locsP, int *vnsP, int l, int vn)
+static void
+put(int *countP, int *locsP, int *vnsP, int l, int vn)
 {
     locsP[*countP] = l;
     vnsP[*countP] = vn;
@@ -2424,11 +2570,12 @@ static void put(int *countP, int *locsP, int *vnsP, int l, int vn)
 }
 
 // The shift of AC a shift of IO is, so optShift works one register.
-static const char *acShift(const char *opP)
+static const char *
+acShift(const char *opP)
 {
-    static const char *const ioPP[] = { "ril", "rir", "sil", "sir", NULL };
-    static const char *const acPP[] = { "ral", "rar", "sal", "sar", NULL };
-    int i;
+static const char *const ioPP[] = { "ril", "rir", "sil", "sir", NULL };
+static const char *const acPP[] = { "ral", "rar", "sal", "sar", NULL };
+int i;
 
     for( i = 0; ioPP[i]; i++ )
     {
@@ -2444,21 +2591,22 @@ static const char *acShift(const char *opP)
 // as it was) with what the instruction at sP writes that the facts model.
 // Returns its length; 0, an instruction not modeled, makes every possible
 // write a new value.
-static int modeled(DfFunc *dP, DfState *stP, const DfSite *sP, int *wlP, int *wvP)
+static int
+modeled(DfFunc *dP, DfState *stP, const DfSite *sP, int *wlP, int *wvP)
 {
-    const Insn *iP;
-    const Operand *oP;
-    const char *opP;
-    unsigned long a;
-    unsigned long b;
-    unsigned long r;
-    int direct;
-    int ml;
-    int ok;
-    int ovf;
-    int reg;
-    int vn;
-    int n;
+const Insn *iP;
+const Operand *oP;
+const char *opP;
+unsigned long a;
+unsigned long b;
+unsigned long r;
+int direct;
+int ml;
+int ok;
+int ovf;
+int reg;
+int vn;
+int n;
 
     iP = sP->insnP;
     oP = iP->operandP;
@@ -2600,17 +2748,18 @@ static int modeled(DfFunc *dP, DfState *stP, const DfSite *sP, int *wlP, int *wv
 
 // Run the state past the instruction at site, with what it models and a
 // new value for each other location it may write.
-void dfFactsStep(DfFunc *dP, DfState *stP, int site)
+void
+dfFactsStep(DfFunc *dP, DfState *stP, int site)
 {
-    const DfSite *sP;
-    const Insn *iP;
-    unsigned long bits;
-    int wl[4];
-    int wv[4];
-    int isCall;
-    int n;
-    int l;
-    int i;
+const DfSite *sP;
+const Insn *iP;
+unsigned long bits;
+int wl[4];
+int wv[4];
+int isCall;
+int n;
+int l;
+int i;
 
     sP = &dP->sitesP[site];
     iP = sP->insnP;
@@ -2657,11 +2806,12 @@ void dfFactsStep(DfFunc *dP, DfState *stP, int site)
 }
 
 // Forward through a block, from the facts into it to those out of it.
-static void factsTransfer(void *ctxP, const Block *bP, const DfWord *inP, DfWord *outP)
+static void
+factsTransfer(void *ctxP, const Block *bP, const DfWord *inP, DfWord *outP)
 {
-    DfFunc *dP;
-    DfFacts *fP;
-    int s;
+DfFunc *dP;
+DfFacts *fP;
+int s;
 
     dP = ctxP;
     fP = dP->factsP;
@@ -2677,11 +2827,12 @@ static void factsTransfer(void *ctxP, const Block *bP, const DfWord *inP, DfWord
     stateToSet(dP, fP->scratchP, outP, 0);
 }
 
-static void factsSolve(DfFunc *dP)
+static void
+factsSolve(DfFunc *dP)
 {
-    DfFacts *fP;
-    DfProblem problem;
-    DfWord *entryP;
+DfFacts *fP;
+DfProblem problem;
+DfWord *entryP;
 
     fP = dP->factsP;
     resultFree(fP->resultP, dP->flowP->count);
@@ -2707,15 +2858,16 @@ static void factsSolve(DfFunc *dP)
 
 // The value facts, the universe found round by round and solved each time
 // it grows.
-void dfFacts(DfFunc *dP)
+void
+dfFacts(DfFunc *dP)
 {
-    DfFacts *fP;
-    DfState *stP;
-    const Block *bP;
-    int added;
-    int round;
-    int b;
-    int s;
+DfFacts *fP;
+DfState *stP;
+const Block *bP;
+int added;
+int round;
+int b;
+int s;
 
     fP = dfAlloc(sizeof(DfFacts));
     memset(fP->valueHeads, -1, sizeof(fP->valueHeads));
@@ -2763,9 +2915,10 @@ void dfFacts(DfFunc *dP)
 
 // The state where block bP starts, or NULL when the facts say no path
 // reaches it.
-DfState *dfFactsEnter(DfFunc *dP, const Block *bP)
+DfState *
+dfFactsEnter(DfFunc *dP, const Block *bP)
 {
-    DfState *stP;
+DfState *stP;
 
     stP = stateNew(dP->locCount);
     if( !stateFromSet(dP, dP->factsP->resultP->inPP[bP->id], dP->factsP->solvedBits, stP) )
@@ -2776,19 +2929,22 @@ DfState *dfFactsEnter(DfFunc *dP, const Block *bP)
     return stP;
 }
 
-void dfFactsLeave(DfState *stP)
+void
+dfFactsLeave(DfState *stP)
 {
     stateFree(stP);
 }
 
-int dfFactsLoc(const DfState *stP, int loc)
+int
+dfFactsLoc(const DfState *stP, int loc)
 {
     return vnOf(stP, loc);
 }
 
-static void factsFree(DfFacts *fP, int count)
+static void
+factsFree(DfFacts *fP, int count)
 {
-    int v;
+int v;
 
     if( !fP )
     {
@@ -2834,7 +2990,9 @@ static void factsFree(DfFacts *fP, int count)
 //
 // A natural loop's head (or, for a cycle no back edge closes, a block of
 // no loop entered from later in the list) widens a bound that is still
-// moving after DF_RANGE_WIDEN changes to the type's limit.
+// moving after DF_RANGE_WIDEN changes to DF_RANGE_WIDEN_FIRST (or its
+// negative), then, should it move again, to the word's limit, then within
+// the type's values.
 // Once nothing moves, DF_RANGE_NARROW more rounds without widening take
 // back what the loop's test bounds.
 // A function that does not settle in DF_RANGE_ROUNDS rounds gets no range
@@ -2853,8 +3011,10 @@ int gDfRangeTrustMul = 0;
 int gDfRangeMulSign = 0;
 int gDfRangeKeep = 1;
 int gDfRangeKeepWritten = 0;
+int gDfRangeWidenMax = 0;
 
 #define DF_RANGE_WIDEN 2
+#define DF_RANGE_WIDEN_FIRST 0177777L
 #define DF_RANGE_NARROW 2
 #define DF_RANGE_ROUNDS 200
 
@@ -2867,7 +3027,8 @@ typedef struct DfRanges
 } DfRanges;
 
 // An interval, with nothing known of whether its bits are +0.
-static void rangeSet(DfRange *rP, long lo, long hi, int mz)
+static void
+rangeSet(DfRange *rP, long lo, long hi, int mz)
 {
     rP->lo = lo;
     rP->hi = hi;
@@ -2875,29 +3036,34 @@ static void rangeSet(DfRange *rP, long lo, long hi, int mz)
     rP->nz = 0;
 }
 
-static void rangeFull(DfRange *rP)
+static void
+rangeFull(DfRange *rP)
 {
     rangeSet(rP, -DF_RANGE_MAX, DF_RANGE_MAX, 1);
 }
 
-static int rangeEmpty(const DfRange *rP)
+static int
+rangeEmpty(const DfRange *rP)
 {
     return ( rP->lo > rP->hi );
 }
 
-static long longMax(long a, long b)
+static long
+longMax(long a, long b)
 {
     return ( (a > b)?a:b );
 }
 
-static long longMin(long a, long b)
+static long
+longMin(long a, long b)
 {
     return ( (a < b)?a:b );
 }
 
 // A word's value by ones' complement, its sign and 17-bit magnitude, with
 // *mzP set for -0, whose value is 0.
-long dfRangeValue(unsigned long bits, int *mzP)
+long
+dfRangeValue(unsigned long bits, int *mzP)
 {
     bits &= 0777777UL;
     *mzP = ( bits == 0777777UL );
@@ -2910,21 +3076,24 @@ long dfRangeValue(unsigned long bits, int *mzP)
 
 // Nonzero when lo to hi fits the word, since a value outside -0377777 to
 // 0377777 cannot be held.
-static int rangeFits(long long lo, long long hi)
+static int
+rangeFits(long long lo, long long hi)
 {
     return ( (lo >= -DF_RANGE_MAX) && (hi <= DF_RANGE_MAX) );
 }
 
-static DfRangeState *rangeStateNew(const DfFunc *dP)
+static DfRangeState *
+rangeStateNew(const DfFunc *dP)
 {
-    DfRangeState *stP;
+DfRangeState *stP;
 
     stP = dfAlloc(sizeof(DfRangeState));
     stP->rP = dfAlloc((size_t)dP->locCount * sizeof(DfRange));
     return stP;
 }
 
-void dfRangesLeave(DfRangeState *stP)
+void
+dfRangesLeave(DfRangeState *stP)
 {
     if( stP )
     {
@@ -2933,9 +3102,10 @@ void dfRangesLeave(DfRangeState *stP)
     }
 }
 
-static void rangeCopy(const DfFunc *dP, DfRangeState *toP, const DfRangeState *fromP)
+static void
+rangeCopy(const DfFunc *dP, DfRangeState *toP, const DfRangeState *fromP)
 {
-    DfRange *rP;
+DfRange *rP;
 
     rP = toP->rP;
     *toP = *fromP;
@@ -2946,9 +3116,10 @@ static void rangeCopy(const DfFunc *dP, DfRangeState *toP, const DfRangeState *f
 // What a location holds when nothing is known, a register anything (the
 // flag clear or set), a word its type's values when it has a bound, other
 // and a word no fact may name anything.
-static void rangeForget(const DfFunc *dP, DfRangeState *stP, int l)
+static void
+rangeForget(const DfFunc *dP, DfRangeState *stP, int l)
 {
-    const DfLoc *lP;
+const DfLoc *lP;
 
     lP = &dP->locsP[l];
     if( l == DFL_OV )
@@ -2967,10 +3138,11 @@ static void rangeForget(const DfFunc *dP, DfRangeState *stP, int l)
 
 // Keep a word's interval within its type's values; one that leaves none
 // (a path that cannot run) is left at its type's.
-static void rangeClamp(const DfFunc *dP, DfRange *rP, int l)
+static void
+rangeClamp(const DfFunc *dP, DfRange *rP, int l)
 {
-    const DfLoc *lP;
-    DfRange r;
+const DfLoc *lP;
+DfRange r;
 
     if( l < DFL_WORDS )
     {
@@ -2997,7 +3169,8 @@ static void rangeClamp(const DfFunc *dP, DfRange *rP, int l)
     *rP = r;
 }
 
-static void rangeRelNone(DfRangeState *stP)
+static void
+rangeRelNone(DfRangeState *stP)
 {
     stP->rel = DFR_NONE;
     stP->relA = -1;
@@ -3007,10 +3180,13 @@ static void rangeRelNone(DfRangeState *stP)
     stP->relSign = 0;
 }
 
-// Where the function is entered nothing is known, but the flag is clear.
-static void rangeEntry(const DfFunc *dP, DfRangeState *stP)
+// Where the function is entered, at block bP, nothing is known, but the
+// flag is clear.
+static void
+rangeEntry(const DfFunc *dP, const Block *bP, DfRangeState *stP)
 {
-    int l;
+int l;
+int k;
 
     memset(stP->rP, 0, (size_t)dP->locCount * sizeof(DfRange));
     stP->reached = 1;
@@ -3018,13 +3194,38 @@ static void rangeEntry(const DfFunc *dP, DfRangeState *stP)
     {
         rangeForget(dP, stP, l);
     }
-    rangeSet(&stP->rP[DFL_OV], 0, 0, 0);
+    if( gDfRegionP && (bP->id == 0) )
+    {
+        // A region's first block, its preheader, takes the ranges the whole
+        // function's facts give at its start; any other way into the
+        // region (an exit's block the rest of the function also reaches)
+        // knows nothing.
+        for( l = 0; l < DFL_WORDS; l++ )
+        {
+            if( gDfRegionP->regRangedBits & (1 << l) )
+            {
+                stP->rP[l] = gDfRegionP->regRanges[l];
+            }
+        }
+        for( l = DFL_WORDS; l < dP->locCount; l++ )
+        {
+            if( (k = regionNamed(gDfRegionP->rangeNamesPP, gDfRegionP->ranges, dP->locsP[l].nameP)) >= 0 )
+            {
+                stP->rP[l] = gDfRegionP->rangesP[k];
+            }
+        }
+    }
+    else if( !gDfRegionP )
+    {
+        rangeSet(&stP->rP[DFL_OV], 0, 0, 0);
+    }
     rangeRelNone(stP);
     stP->mulStage = 0;
     stP->fromProduct = 0;
 }
 
-static void rangeUnreached(const DfFunc *dP, DfRangeState *stP)
+static void
+rangeUnreached(const DfFunc *dP, DfRangeState *stP)
 {
     memset(stP->rP, 0, (size_t)dP->locCount * sizeof(DfRange));
     stP->reached = 0;
@@ -3035,14 +3236,16 @@ static void rangeUnreached(const DfFunc *dP, DfRangeState *stP)
     memset(&stP->prod, 0, sizeof(stP->prod));
 }
 
-static int rangeRelSame(const DfRangeState *aP, const DfRangeState *bP)
+static int
+rangeRelSame(const DfRangeState *aP, const DfRangeState *bP)
 {
     return ( (aP->rel == bP->rel) && (aP->relA == bP->relA) && (aP->relB == bP->relB) && (aP->relAc == bP->relAc) && (aP->relBc == bP->relBc) && (aP->relSign == bP->relSign) );
 }
 
-static int rangeStateEqual(const DfFunc *dP, const DfRangeState *aP, const DfRangeState *bP)
+static int
+rangeStateEqual(const DfFunc *dP, const DfRangeState *aP, const DfRangeState *bP)
 {
-    int l;
+int l;
 
     if( aP->reached != bP->reached )
     {
@@ -3067,9 +3270,10 @@ static int rangeStateEqual(const DfFunc *dP, const DfRangeState *aP, const DfRan
 }
 
 // The hull of two states into *toP, what either may hold.
-static void rangeJoin(const DfFunc *dP, DfRangeState *toP, const DfRangeState *fromP)
+static void
+rangeJoin(const DfFunc *dP, DfRangeState *toP, const DfRangeState *fromP)
 {
-    int l;
+int l;
 
     if( !fromP->reached )
     {
@@ -3098,12 +3302,31 @@ static void rangeJoin(const DfFunc *dP, DfRangeState *toP, const DfRangeState *f
     toP->fromProduct = ( toP->fromProduct && fromP->fromProduct );
 }
 
-// Widen *newP against the block's last state *oldP, a bound still moving
-// out going to the word's limit, then back within the type's values.
-// A word of keepP, which the loop never writes, is left as its ways in give.
-static void rangeWiden(const DfFunc *dP, DfRangeState *newP, const DfRangeState *oldP, const DfWord *keepP)
+// The bound a word's rising bound hi widens to from old, half the word's
+// limit first and the limit only when it rises past that.
+// A counter widened to half cannot wrap at the steps taken before a test
+// (a loop rotated to test at its bottom, or unrolled by up to 4), where
+// those steps total under 0200000, so that test still bounds it.
+static long
+rangeWidenHi(long hi, long old)
 {
-    int l;
+    if( !gDfRangeWidenMax && (old < DF_RANGE_WIDEN_FIRST) && (hi <= DF_RANGE_WIDEN_FIRST) )
+    {
+        return DF_RANGE_WIDEN_FIRST;
+    }
+    return DF_RANGE_MAX;
+}
+
+// Widen *newP against the block's last state *oldP, a bound still moving
+// out going to half the word's limit, then to the limit (rangeWidenHi), then
+// back within the type's values.
+// Each bound widens at most twice and the rounds run until nothing moves,
+// so the steps stay sound.
+// A word of keepP, which the loop never writes, is left as its ways in give.
+static void
+rangeWiden(const DfFunc *dP, DfRangeState *newP, const DfRangeState *oldP, const DfWord *keepP)
+{
+int l;
 
     if( !newP->reached || !oldP->reached )
     {
@@ -3123,7 +3346,7 @@ static void rangeWiden(const DfFunc *dP, DfRangeState *newP, const DfRangeState 
         // follow take back what the loop's test bounds.
         if( newP->rP[l].lo < oldP->rP[l].lo )
         {
-            newP->rP[l].lo = ( (l == DFL_OV)?0:-DF_RANGE_MAX );
+            newP->rP[l].lo = ( (l == DFL_OV)?0:-rangeWidenHi(-newP->rP[l].lo, -oldP->rP[l].lo) );
         }
         else
         {
@@ -3131,7 +3354,7 @@ static void rangeWiden(const DfFunc *dP, DfRangeState *newP, const DfRangeState 
         }
         if( newP->rP[l].hi > oldP->rP[l].hi )
         {
-            newP->rP[l].hi = ( (l == DFL_OV)?1:DF_RANGE_MAX );
+            newP->rP[l].hi = ( (l == DFL_OV)?1:rangeWidenHi(newP->rP[l].hi, oldP->rP[l].hi) );
         }
         else
         {
@@ -3146,12 +3369,13 @@ static void rangeWiden(const DfFunc *dP, DfRangeState *newP, const DfRangeState 
 // The interval of the value the instruction at site takes from its operand,
 // a constant's, an address's (0 or more) or a word's, and anything through a
 // pointer or from a word no fact may name.
-void dfRangeOperand(const DfFunc *dP, const DfRangeState *stP, int site, DfRange *rP)
+void
+dfRangeOperand(const DfFunc *dP, const DfRangeState *stP, int site, DfRange *rP)
 {
-    const DfSite *sP;
-    const Operand *oP;
-    long v;
-    int mz;
+const DfSite *sP;
+const Operand *oP;
+long v;
+int mz;
 
     sP = &dP->sitesP[site];
     oP = sP->insnP->operandP;
@@ -3178,9 +3402,10 @@ void dfRangeOperand(const DfFunc *dP, const DfRangeState *stP, int site, DfRange
 
 // The direct word the instruction at site names, one a fact may name; -1
 // none.
-static int rangeWord(const DfFunc *dP, int site)
+static int
+rangeWord(const DfFunc *dP, int site)
 {
-    const DfSite *sP;
+const DfSite *sP;
 
     sP = &dP->sitesP[site];
     if( !sP->insnP->operandP || sP->insnP->operandP->indirect || (sP->memLoc < 0) || dP->locsP[sP->memLoc].noFact )
@@ -3191,12 +3416,13 @@ static int rangeWord(const DfFunc *dP, int site)
 }
 
 // The product's interval from the operands' corners.
-static void rangeProduct(const DfRange *aP, const DfRange *bP, DfRange *rP)
+static void
+rangeProduct(const DfRange *aP, const DfRange *bP, DfRange *rP)
 {
-    long long c[4];
-    long long lo;
-    long long hi;
-    int i;
+long long c[4];
+long long lo;
+long long hi;
+int i;
 
     c[0] = (long long)aP->lo * bP->lo;
     c[1] = (long long)aP->lo * bP->hi;
@@ -3219,12 +3445,13 @@ static void rangeProduct(const DfRange *aP, const DfRange *bP, DfRange *rP)
 
 // AC's interval after mul, the product's sign and its magnitude over 2^17,
 // the product truncated toward 0 by 2^17, which grows with it.
-static void rangeHigh(const DfRange *aP, const DfRange *bP, DfRange *rP)
+static void
+rangeHigh(const DfRange *aP, const DfRange *bP, DfRange *rP)
 {
-    long long c[4];
-    long long lo;
-    long long hi;
-    int i;
+long long c[4];
+long long lo;
+long long hi;
+int i;
 
     c[0] = (long long)aP->lo * bP->lo;
     c[1] = (long long)aP->lo * bP->hi;
@@ -3244,10 +3471,11 @@ static void rangeHigh(const DfRange *aP, const DfRange *bP, DfRange *rP)
 
 // A shift of one register's interval by count places; sal multiplies, sar
 // divides truncating toward 0 (so -1 becomes -0), and a rotate is anything.
-static void rangeShift(DfRange *rP, const char *opP, int count)
+static void
+rangeShift(DfRange *rP, const char *opP, int count)
 {
-    long long lo;
-    long long hi;
+long long lo;
+long long hi;
 
     if( (opP[0] == 's') && (opP[2] == 'l') && (count < 18) )
     {
@@ -3270,12 +3498,13 @@ static void rangeShift(DfRange *rP, const char *opP, int count)
 // The interval of and, ior or xor.
 // A mask 0 or more bounds an and; two values 0 or more give one 0 or more
 // below the next power of two.
-static void rangeLogic(const char *opP, const DfRange *aP, const DfRange *bP, DfRange *rP)
+static void
+rangeLogic(const char *opP, const DfRange *aP, const DfRange *bP, DfRange *rP)
 {
-    long top;
-    long bits;
-    int aPos;
-    int bPos;
+long top;
+long bits;
+int aPos;
+int bPos;
 
     aPos = ( (aP->lo >= 0) && !aP->mz );
     bPos = ( (bP->lo >= 0) && !bP->mz );
@@ -3315,7 +3544,8 @@ typedef struct RangeWrite
     DfRange r;
 } RangeWrite;
 
-static void rangePut(RangeWrite *wP, int *nP, int l, const DfRange *rP)
+static void
+rangePut(RangeWrite *wP, int *nP, int l, const DfRange *rP)
 {
     wP[*nP].loc = l;
     wP[*nP].r = *rP;
@@ -3324,7 +3554,8 @@ static void rangePut(RangeWrite *wP, int *nP, int l, const DfRange *rP)
 
 // Nonzero for an instruction that is a call, which returns with the flag
 // clear.
-static int rangeIsCall(const Insn *iP)
+static int
+rangeIsCall(const Insn *iP)
 {
     return ( !iP->raw && ((iP->infoP->flags & OPF_CALL) || (iP->flags & INSN_TAIL)) );
 }
@@ -3332,24 +3563,25 @@ static int rangeIsCall(const Insn *iP)
 // Fill the write list with what the instruction at site writes that the
 // range facts model, and set AC's relation and the product's stage after it.
 // Returns the list's length; every other location it may write is forgotten.
-static int rangeModel(DfFunc *dP, DfRangeState *stP, int site, RangeWrite *wP)
+static int
+rangeModel(DfFunc *dP, DfRangeState *stP, int site, RangeWrite *wP)
 {
-    const DfSite *sP;
-    const Insn *iP;
-    const Operand *oP;
-    const char *opP;
-    DfRange ac;
-    DfRange io;
-    DfRange m;
-    DfRange r;
-    long long lo;
-    long long hi;
-    int keepRel;
-    int stage;
-    int count;
-    int ovf;
-    int ml;
-    int n;
+const DfSite *sP;
+const Insn *iP;
+const Operand *oP;
+const char *opP;
+DfRange ac;
+DfRange io;
+DfRange m;
+DfRange r;
+long long lo;
+long long hi;
+int keepRel;
+int stage;
+int count;
+int ovf;
+int ml;
+int n;
 
     sP = &dP->sitesP[site];
     iP = sP->insnP;
@@ -3662,15 +3894,16 @@ static int rangeModel(DfFunc *dP, DfRangeState *stP, int site, RangeWrite *wP)
 
 // Run the state past the instruction at site, with what it models, every
 // other location it may write forgotten.
-void dfRangesStep(DfFunc *dP, DfRangeState *stP, int site)
+void
+dfRangesStep(DfFunc *dP, DfRangeState *stP, int site)
 {
-    const DfSite *sP;
-    const Insn *iP;
-    RangeWrite w[4];
-    int isCall;
-    int n;
-    int l;
-    int i;
+const DfSite *sP;
+const Insn *iP;
+RangeWrite w[4];
+int isCall;
+int n;
+int l;
+int i;
 
     if( !stP->reached )
     {
@@ -3735,7 +3968,8 @@ void dfRangesStep(DfFunc *dP, DfRangeState *stP, int site)
 }
 
 // The interval of a side of AC's difference, its word's or its constant.
-static void relSide(const DfRangeState *stP, int l, long c, DfRange *rP)
+static void
+relSide(const DfRangeState *stP, int l, long c, DfRange *rP)
 {
     if( l >= 0 )
     {
@@ -3750,13 +3984,14 @@ static void relSide(const DfRangeState *stP, int l, long c, DfRange *rP)
 // Narrow the state, and the words of AC's relation, by what a skip found of
 // AC on one way out of it.
 // Returns zero when no value can take this way.
-static int narrowAc(DfRangeState *stP, int how)
+static int
+narrowAc(DfRangeState *stP, int how)
 {
-    DfRange *acP;
-    DfRange *xP;
-    DfRange a;
-    DfRange b;
-    int mz;
+DfRange *acP;
+DfRange *xP;
+DfRange a;
+DfRange b;
+int mz;
 
     acP = &stP->rP[DFL_AC];
     mz = acP->mz;
@@ -3903,15 +4138,16 @@ static int narrowAc(DfRangeState *stP, int how)
 // Narrow the state on one way out of the skip that ends block bP, skipped
 // when the way is past the instruction after the skip.
 // Returns zero when no value can take this way.
-static int narrowEdge(DfFunc *dP, const Block *bP, DfRangeState *stP, int skipped)
+static int
+narrowEdge(DfFunc *dP, const Block *bP, DfRangeState *stP, int skipped)
 {
-    const Insn *iP;
-    const char *opP;
-    DfRange m;
-    DfRange *rP;
-    int site;
-    int cond;
-    int l;
+const Insn *iP;
+const char *opP;
+DfRange m;
+DfRange *rP;
+int site;
+int cond;
+int l;
 
     if( dP->blockSiteP[bP->id + 1] <= dP->blockSiteP[bP->id] )
     {
@@ -4050,11 +4286,12 @@ static int narrowEdge(DfFunc *dP, const Block *bP, DfRangeState *stP, int skippe
 
 // The state on the edge from block bP to block toP, from the state after
 // bP's last site, into *stP.
-static void rangeEdge(DfFunc *dP, const Block *bP, const Block *toP, const DfRangeState *outP, DfRangeState *stP)
+static void
+rangeEdge(DfFunc *dP, const Block *bP, const Block *toP, const DfRangeState *outP, DfRangeState *stP)
 {
-    const Flow *flowP;
-    int notSkipped;
-    int skipped;
+const Flow *flowP;
+int notSkipped;
+int skipped;
 
     rangeCopy(dP, stP, outP);
     if( !stP->reached )
@@ -4076,9 +4313,10 @@ static void rangeEdge(DfFunc *dP, const Block *bP, const Block *toP, const DfRan
     }
 }
 
-static void rangesFree(DfRanges *rsP)
+static void
+rangesFree(DfRanges *rsP)
 {
-    int b;
+int b;
 
     if( !rsP )
     {
@@ -4096,16 +4334,17 @@ static void rangesFree(DfRanges *rsP)
 
 // At the head bP of loop lP, each word of keepP takes what the ways in
 // from outside the loop give it, *wayP and *edgeP the room to join them.
-static void rangeWayIn(DfFunc *dP, const DfRanges *rsP, const Block *bP, const DfLoop *lP, const DfWord *keepP, DfRangeState *newP, DfRangeState *wayP, DfRangeState *edgeP)
+static void
+rangeWayIn(DfFunc *dP, const DfRanges *rsP, const Block *bP, const DfLoop *lP, const DfWord *keepP, DfRangeState *newP, DfRangeState *wayP, DfRangeState *edgeP)
 {
-    const Block *predP;
-    int i;
-    int l;
+const Block *predP;
+int i;
+int l;
 
     rangeUnreached(dP, wayP);
     if( bP->isEntry )
     {
-        rangeEntry(dP, edgeP);
+        rangeEntry(dP, bP, edgeP);
         rangeJoin(dP, wayP, edgeP);
     }
     for( i = 0; i < bP->predCount; i++ )
@@ -4130,14 +4369,15 @@ static void rangeWayIn(DfFunc *dP, const DfRanges *rsP, const Block *bP, const D
 // One round over the blocks in the list's order, widening at a block of
 // widenAtP once it has changed DF_RANGE_WIDEN times.
 // Returns nonzero when a state changed.
-static int rangeRound(DfFunc *dP, DfRanges *rsP, int *updatesP, const char *widenAtP, DfWord **keepPP, const int *headLoopP, int widen, DfRangeState *newP, DfRangeState *edgeP, DfRangeState *wayP, char *doneP)
+static int
+rangeRound(DfFunc *dP, DfRanges *rsP, int *updatesP, const char *widenAtP, DfWord **keepPP, const int *headLoopP, int widen, DfRangeState *newP, DfRangeState *edgeP, DfRangeState *wayP, char *doneP)
 {
-    const Flow *flowP;
-    const Block *bP;
-    int changed;
-    int b;
-    int i;
-    int s;
+const Flow *flowP;
+const Block *bP;
+int changed;
+int b;
+int i;
+int s;
 
     flowP = dP->flowP;
     changed = 0;
@@ -4147,7 +4387,7 @@ static int rangeRound(DfFunc *dP, DfRanges *rsP, int *updatesP, const char *wide
         rangeUnreached(dP, newP);
         if( bP->isEntry )
         {
-            rangeEntry(dP, edgeP);
+            rangeEntry(dP, bP, edgeP);
             rangeJoin(dP, newP, edgeP);
         }
         for( i = 0; i < bP->predCount; i++ )
@@ -4195,14 +4435,15 @@ static int rangeRound(DfFunc *dP, DfRanges *rsP, int *updatesP, const char *wide
 // The words the loop's head takes from its ways in alone, each word a fact
 // may name that no site of the loop may write (loops.c's loopInvariant asks
 // the same).
-static DfWord *rangeKeepSet(const DfFunc *dP, const DfLoop *lP)
+static DfWord *
+rangeKeepSet(const DfFunc *dP, const DfLoop *lP)
 {
-    DfWord *keepP;
-    DfWord *writtenP;
-    DfWord *exitReadsP;
-    int i;
-    int s;
-    int l;
+DfWord *keepP;
+DfWord *writtenP;
+DfWord *exitReadsP;
+int i;
+int s;
+int l;
 
     writtenP = setNew(dP->words);
     for( i = 0; i < lP->blockCount; i++ )
@@ -4245,21 +4486,22 @@ static DfWord *rangeKeepSet(const DfFunc *dP, const DfLoop *lP)
 
 // The range facts of the function into dP->rangesP, NULL when they do not
 // settle.
-void dfRanges(DfFunc *dP)
+void
+dfRanges(DfFunc *dP)
 {
-    const Flow *flowP;
-    DfRanges *rsP;
-    DfRangeState *newP;
-    DfRangeState *edgeP;
-    DfRangeState *wayP;
-    DfWord **keepPP;
-    int *headLoopP;
-    int *updatesP;
-    char *widenAtP;
-    char *doneP;
-    int round;
-    int b;
-    int i;
+const Flow *flowP;
+DfRanges *rsP;
+DfRangeState *newP;
+DfRangeState *edgeP;
+DfRangeState *wayP;
+DfWord **keepPP;
+int *headLoopP;
+int *updatesP;
+char *widenAtP;
+char *doneP;
+int round;
+int b;
+int i;
 
     flowP = dP->flowP;
     rsP = dfAlloc(sizeof(DfRanges));
@@ -4344,9 +4586,10 @@ void dfRanges(DfFunc *dP)
 
 // A copy of the state where block bP starts, or NULL when no path reaches
 // it or there are no range facts.
-DfRangeState *dfRangesEnter(DfFunc *dP, const Block *bP)
+DfRangeState *
+dfRangesEnter(DfFunc *dP, const Block *bP)
 {
-    DfRangeState *stP;
+DfRangeState *stP;
 
     if( !dP->rangesP || !dP->rangesP->inPP[bP->id]->reached )
     {
@@ -4357,16 +4600,58 @@ DfRangeState *dfRangesEnter(DfFunc *dP, const Block *bP)
     return stP;
 }
 
+// A state no path reaches, room for dfRangesAt and dfRangesEdge to fill.
+DfRangeState *
+dfRangesNew(DfFunc *dP)
+{
+DfRangeState *stP;
+
+    stP = rangeStateNew(dP);
+    rangeUnreached(dP, stP);
+    return stP;
+}
+
+// Into *stP, the state where block bP starts on every path, or, with no
+// range facts or none reaching it, a state where nothing is known.
+// A caller following one path may narrow it further (frames.c's warning).
+void
+dfRangesAt(DfFunc *dP, const Block *bP, DfRangeState *stP)
+{
+int l;
+
+    if( dP->rangesP && dP->rangesP->inPP[bP->id]->reached )
+    {
+        rangeCopy(dP, stP, dP->rangesP->inPP[bP->id]);
+        return;
+    }
+    rangeUnreached(dP, stP);
+    stP->reached = 1;
+    for( l = 0; l < dP->locCount; l++ )
+    {
+        rangeForget(dP, stP, l);
+    }
+}
+
+// Into *stP, the state on the edge from block bP to block toP, *outP being
+// the state after bP's last site; returns zero when no value can take it.
+int
+dfRangesEdge(DfFunc *dP, const Block *bP, const Block *toP, const DfRangeState *outP, DfRangeState *stP)
+{
+    rangeEdge(dP, bP, toP, outP, stP);
+    return stP->reached;
+}
+
 // The available expressions.
 
 static void resultFree(DfResult *rP, int count);
 
 // An empty table of count classes, for opt.c to fill with each class's
 // reads and each site's ends.
-DfAvail *dfAvailNew(const DfFunc *dP, int count)
+DfAvail *
+dfAvailNew(const DfFunc *dP, int count)
 {
-    DfAvail *aP;
-    int i;
+DfAvail *aP;
+int i;
 
     aP = dfAlloc(sizeof(DfAvail));
     aP->count = count;
@@ -4389,9 +4674,10 @@ DfAvail *dfAvailNew(const DfFunc *dP, int count)
     return aP;
 }
 
-static void availFree(DfAvail *aP, const DfFunc *dP)
+static void
+availFree(DfAvail *aP, const DfFunc *dP)
 {
-    int i;
+int i;
 
     if( !aP )
     {
@@ -4414,11 +4700,12 @@ static void availFree(DfAvail *aP, const DfFunc *dP)
 
 // Nonzero when the site may write a location class cls reads, which ends
 // its availability; under -fcontrol-cse-no-kill none does.
-int dfAvailKills(const DfFunc *dP, const DfAvail *aP, int site, int cls)
+int
+dfAvailKills(const DfFunc *dP, const DfAvail *aP, int site, int cls)
 {
-    const DfWord *mayP;
-    const DfWord *readsP;
-    int w;
+const DfWord *mayP;
+const DfWord *readsP;
+int w;
 
     if( gDfAvailNoKill )
     {
@@ -4438,9 +4725,10 @@ int dfAvailKills(const DfFunc *dP, const DfAvail *aP, int site, int cls)
 
 // Forward through one site, the classes it may write a read of ending, then
 // those a run of which ends at it beginning.
-void dfAvailStep(const DfFunc *dP, const DfAvail *aP, int site, DfWord *setP)
+void
+dfAvailStep(const DfFunc *dP, const DfAvail *aP, int site, DfWord *setP)
 {
-    int c;
+int c;
 
     for( c = 0; c < aP->count; c++ )
     {
@@ -4458,10 +4746,11 @@ typedef struct AvailCtx
     const DfAvail *aP;
 } AvailCtx;
 
-static void availTransfer(void *ctxP, const Block *bP, const DfWord *inP, DfWord *outP)
+static void
+availTransfer(void *ctxP, const Block *bP, const DfWord *inP, DfWord *outP)
 {
-    const AvailCtx *cP;
-    int s;
+const AvailCtx *cP;
+int s;
 
     cP = ctxP;
     setCopy(outP, inP, cP->aP->words);
@@ -4474,11 +4763,12 @@ static void availTransfer(void *ctxP, const Block *bP, const DfWord *inP, DfWord
 // Solve the available expressions of aP's classes, forward, intersection,
 // nothing available where the function is entered.
 // The function keeps aP.
-void dfAvailable(DfFunc *dP, DfAvail *aP)
+void
+dfAvailable(DfFunc *dP, DfAvail *aP)
 {
-    DfProblem problem;
-    AvailCtx ctx;
-    DfWord *noneP;
+DfProblem problem;
+AvailCtx ctx;
+DfWord *noneP;
 
     noneP = setNew(aP->words);
     ctx.dP = dP;
@@ -4501,9 +4791,10 @@ typedef struct PdomCtx
     const char *endsP;          // by block id, some path from it ends
 } PdomCtx;
 
-static void pdomTransfer(void *ctxP, const Block *bP, const DfWord *afterP, DfWord *beforeP)
+static void
+pdomTransfer(void *ctxP, const Block *bP, const DfWord *afterP, DfWord *beforeP)
 {
-    const PdomCtx *cP;
+const PdomCtx *cP;
 
     cP = ctxP;
     if( cP->endsP[bP->id] )
@@ -4520,16 +4811,17 @@ static void pdomTransfer(void *ctxP, const Block *bP, const DfWord *afterP, DfWo
 // The postdominators, by block id, inPP holding the blocks every path from
 // the block's start passes through to the exit, itself included, and outPP
 // those from its end (its strict postdominators).
-DfResult *dfPostdominators(const Flow *flowP)
+DfResult *
+dfPostdominators(const Flow *flowP)
 {
-    DfProblem problem;
-    PdomCtx ctx;
-    DfWord *noneP;
-    DfResult *rP;
-    char *endsP;
-    int changed;
-    int b;
-    int i;
+DfProblem problem;
+PdomCtx ctx;
+DfWord *noneP;
+DfResult *rP;
+char *endsP;
+int changed;
+int b;
+int i;
 
     ctx.words = ( (flowP->count + DF_WORD_BITS - 1) / DF_WORD_BITS );
     if( ctx.words == 0 )
@@ -4587,7 +4879,8 @@ DfResult *dfPostdominators(const Flow *flowP)
     return rP;
 }
 
-void dfResultFree(DfResult *rP, int count)
+void
+dfResultFree(DfResult *rP, int count)
 {
     resultFree(rP, count);
 }
@@ -4602,14 +4895,15 @@ typedef struct DomCtx
 } DomCtx;
 
 // The blocks some path from an entry reaches, by block id.
-static char *reachedBlocks(const Flow *flowP)
+static char *
+reachedBlocks(const Flow *flowP)
 {
-    const Block **stackPP;
-    const Block *bP;
-    char *seenP;
-    int top;
-    int b;
-    int i;
+const Block **stackPP;
+const Block *bP;
+char *seenP;
+int top;
+int b;
+int i;
 
     seenP = dfAlloc((size_t)flowP->count + 1);
     stackPP = dfAlloc(((size_t)flowP->count + 1) * sizeof(Block *));
@@ -4641,9 +4935,10 @@ static char *reachedBlocks(const Flow *flowP)
 // A block's dominators after it, those before it and itself.
 // A block no entry reaches gives every block, so as a predecessor it takes
 // nothing from the intersection.
-static void domTransfer(void *ctxP, const Block *bP, const DfWord *beforeP, DfWord *afterP)
+static void
+domTransfer(void *ctxP, const Block *bP, const DfWord *beforeP, DfWord *afterP)
 {
-    const DomCtx *cP;
+const DomCtx *cP;
 
     cP = ctxP;
     if( !cP->seenP[bP->id] )
@@ -4658,15 +4953,16 @@ static void domTransfer(void *ctxP, const Block *bP, const DfWord *beforeP, DfWo
 // The dominators, by block id, outPP holding the blocks every path from an
 // entry to the block passes through, itself included, and inPP its strict
 // dominators.
-DfResult *dfDominators(const Flow *flowP)
+DfResult *
+dfDominators(const Flow *flowP)
 {
-    DfProblem problem;
-    DomCtx ctx;
-    DfWord *noneP;
-    DfResult *rP;
-    char *seenP;
-    int b;
-    int e;
+DfProblem problem;
+DomCtx ctx;
+DfWord *noneP;
+DfResult *rP;
+char *seenP;
+int b;
+int e;
 
     ctx.words = ( (flowP->count + DF_WORD_BITS - 1) / DF_WORD_BITS );
     if( ctx.words == 0 )
@@ -4713,20 +5009,22 @@ DfResult *dfDominators(const Flow *flowP)
 }
 
 // Nonzero when block a dominates block b (a block dominates itself).
-int dfDominates(const DfResult *domP, int a, int b)
+int
+dfDominates(const DfResult *domP, int a, int b)
 {
     return setHas(domP->outPP[b], a);
 }
 
 // Block b's immediate dominator, the strict dominator every other one
 // dominates (the one with the most dominators), or -1 for none.
-int dfIdom(const Flow *flowP, const DfResult *domP, int b)
+int
+dfIdom(const Flow *flowP, const DfResult *domP, int b)
 {
-    int best;
-    int bestCount;
-    int count;
-    int a;
-    int k;
+int best;
+int bestCount;
+int count;
+int a;
+int k;
 
     best = -1;
     bestCount = -1;
@@ -4752,11 +5050,12 @@ int dfIdom(const Flow *flowP, const DfResult *domP, int b)
 
 // The loop statement whose head label begins block bP (a while's or a
 // for's test, a do's body), or NULL.
-static const GenLoop *loopStatement(const Block *bP)
+static const GenLoop *
+loopStatement(const Block *bP)
 {
-    const GenLoop *gP;
-    const Insn *iP;
-    const char *wantP;
+const GenLoop *gP;
+const Insn *iP;
+const char *wantP;
 
     for( iP = bP->firstP; iP; iP = iP->nextP )
     {
@@ -4779,7 +5078,8 @@ static const GenLoop *loopStatement(const Block *bP)
     return NULL;
 }
 
-static int *intsAppend(int *listP, int count, int value)
+static int *
+intsAppend(int *listP, int count, int value)
 {
     listP = realloc(listP, ((size_t)count + 1) * sizeof(int));
     if( !listP )
@@ -4792,15 +5092,16 @@ static int *intsAppend(int *listP, int count, int value)
 
 // One head's natural loop, from its back edges' sources, the blocks that
 // reach a source without passing the head, the head included.
-static void loopBuild(const Flow *flowP, const char *seenP, int words, DfLoop *lP, const int *sourcesP, int sources)
+static void
+loopBuild(const Flow *flowP, const char *seenP, int words, DfLoop *lP, const int *sourcesP, int sources)
 {
-    const Block **stackPP;
-    const Block *bP;
-    const Block *hP;
-    int outside;
-    int top;
-    int b;
-    int i;
+const Block **stackPP;
+const Block *bP;
+const Block *hP;
+int outside;
+int top;
+int b;
+int i;
 
     hP = flowP->blocksPP[lP->head];
     lP->inP = setNew(words);
@@ -4872,20 +5173,25 @@ static void loopBuild(const Flow *flowP, const char *seenP, int words, DfLoop *l
 // A function's natural loops from its dominators, by their heads' ids.
 // An edge from a block a path from an entry reaches to a block that
 // dominates it is a back edge.
-DfLoops *dfLoops(const Flow *flowP, const DfResult *domP)
+DfLoops *
+dfLoops(const Flow *flowP, const DfResult *domP)
 {
-    DfLoops *lsP;
-    DfLoop *lP;
-    const Block *bP;
-    char *seenP;
-    int *sourcesP;
-    int sources;
-    int words;
-    int h;
-    int b;
-    int i;
-    int j;
+DfLoops *lsP;
+DfLoop *lP;
+const Block *bP;
+char *seenP;
+int *sourcesP;
+int *firstP;
+int *backP;
+int sources;
+int words;
+int pass;
+int h;
+int b;
+int i;
+int j;
 
+    backP = NULL;
     words = ( (flowP->count + DF_WORD_BITS - 1) / DF_WORD_BITS );
     if( words == 0 )
     {
@@ -4894,28 +5200,58 @@ DfLoops *dfLoops(const Flow *flowP, const DfResult *domP)
     seenP = reachedBlocks(flowP);
     lsP = dfAlloc(sizeof(DfLoops));
     lsP->innermostP = dfAlloc(((size_t)flowP->count + 1) * sizeof(int));
-    sourcesP = dfAlloc(((size_t)flowP->count + 1) * sizeof(int));
     // A cycle no back edge closes (a goto into a loop's middle) is no
     // natural loop.
-    for( h = 0; h < flowP->count; h++ )
+    // The back edges are found from each block's successors, once each,
+    // not by trying every block against every head, which grows with a
+    // function's blocks squared.
+    // Once both passes are done, firstP[h] to firstP[h + 1] in backP are the
+    // blocks whose edge returns to head h, in their order.
+    firstP = dfAlloc(((size_t)flowP->count + 2) * sizeof(int));
+    for( pass = 0; pass < 2; pass++ )
     {
-        sources = 0;
         for( b = 0; b < flowP->count; b++ )
         {
             bP = flowP->blocksPP[b];
-            if( !seenP[b] || !dfDominates(domP, h, b) )
+            if( !seenP[b] )
             {
                 continue;
             }
             for( i = 0; i < bP->succCount; i++ )
             {
-                if( bP->succPP[i]->id == h )
+                h = bP->succPP[i]->id;
+                for( j = 0; (j < i) && (bP->succPP[j]->id != h); j++ )
                 {
-                    sourcesP[sources++] = b;
-                    break;
+                }
+                if( (j < i) || !dfDominates(domP, h, b) )
+                {
+                    continue;
+                }
+                if( pass == 0 )
+                {
+                    firstP[h + 2]++;
+                }
+                else
+                {
+                    backP[firstP[h + 1]++] = b;
                 }
             }
         }
+        if( pass == 0 )
+        {
+            // firstP[h + 2] counts head h's; summed, firstP[h + 1] is where
+            // its blocks start, moved on as they are written.
+            for( h = 0; h < flowP->count; h++ )
+            {
+                firstP[h + 2] += firstP[h + 1];
+            }
+            backP = dfAlloc(((size_t)firstP[flowP->count + 1] + 1) * sizeof(int));
+        }
+    }
+    for( h = 0; h < flowP->count; h++ )
+    {
+        sources = firstP[h + 1] - firstP[h];
+        sourcesP = backP + firstP[h];
         if( sources == 0 )
         {
             continue;
@@ -4930,7 +5266,8 @@ DfLoops *dfLoops(const Flow *flowP, const DfResult *domP)
         lP->head = h;
         loopBuild(flowP, seenP, words, lP, sourcesP, sources);
     }
-    free(sourcesP);
+    free(backP);
+    free(firstP);
     free(seenP);
     // Each loop's parent is the smallest other loop holding its head.
     for( i = 0; i < lsP->count; i++ )
@@ -4971,9 +5308,10 @@ DfLoops *dfLoops(const Flow *flowP, const DfResult *domP)
     return lsP;
 }
 
-void dfLoopsFree(DfLoops *lsP)
+void
+dfLoopsFree(DfLoops *lsP)
 {
-    int i;
+int i;
 
     if( !lsP )
     {
@@ -4992,7 +5330,8 @@ void dfLoopsFree(DfLoops *lsP)
 }
 
 // The dominators and the loops of a function's analyses, once.
-void dfLoopsTake(DfFunc *dP)
+void
+dfLoopsTake(DfFunc *dP)
 {
     if( !dP->domP )
     {
@@ -5005,9 +5344,10 @@ void dfLoopsTake(DfFunc *dP)
 
 // A function's locations and its sites' effects, which every analysis
 // rests on.
-DfFunc *dfBuild(const Flow *flowP)
+DfFunc *
+dfBuild(const Flow *flowP)
 {
-    DfFunc *dP;
+DfFunc *dP;
 
     dP = dfAlloc(sizeof(DfFunc));
     dP->flowP = flowP;
@@ -5017,9 +5357,10 @@ DfFunc *dfBuild(const Flow *flowP)
     return dP;
 }
 
-void dfLiveness(DfFunc *dP)
+void
+dfLiveness(DfFunc *dP)
 {
-    DfProblem problem;
+DfProblem problem;
 
     problem.forward = 0;
     problem.meet = DF_UNION;
@@ -5032,9 +5373,10 @@ void dfLiveness(DfFunc *dP)
 
 // A function's locations, its sites' effects, and every analysis, for
 // -dump-ir.
-DfFunc *dfAnalyze(const Flow *flowP)
+DfFunc *
+dfAnalyze(const Flow *flowP)
 {
-    DfFunc *dP;
+DfFunc *dP;
 
     dP = dfBuild(flowP);
     dfLiveness(dP);
@@ -5046,9 +5388,10 @@ DfFunc *dfAnalyze(const Flow *flowP)
     return dP;
 }
 
-static void resultFree(DfResult *rP, int count)
+static void
+resultFree(DfResult *rP, int count)
 {
-    int b;
+int b;
 
     if( !rP )
     {
@@ -5065,9 +5408,10 @@ static void resultFree(DfResult *rP, int count)
 }
 
 // Free what dfBuild and the analyses allocated; the graph is the tree's.
-void dfFree(DfFunc *dP)
+void
+dfFree(DfFunc *dP)
 {
-    int s;
+int s;
 
     for( s = 0; s < dP->siteCount; s++ )
     {
@@ -5098,7 +5442,8 @@ void dfFree(DfFunc *dP)
 
 // The location at place i of the dump's order, AC, IO, the flag, the words
 // as first named, then other.
-static int dumpOrder(const DfFunc *dP, int i)
+static int
+dumpOrder(const DfFunc *dP, int i)
 {
     if( i < DFL_OTHER )
     {
@@ -5111,11 +5456,12 @@ static int dumpOrder(const DfFunc *dP, int i)
     return ( i + 1 );
 }
 
-static void dumpLive(FILE *outP, const DfFunc *dP, const Block *bP, const char *sideP, const DfWord *setP)
+static void
+dumpLive(FILE *outP, const DfFunc *dP, const Block *bP, const char *sideP, const DfWord *setP)
 {
-    int any;
-    int i;
-    int l;
+int any;
+int i;
+int l;
 
     fprintf(outP, "  live %s.%d %s:", dP->flowP->nameP, bP->id, sideP);
     any = 0;
@@ -5132,11 +5478,12 @@ static void dumpLive(FILE *outP, const DfFunc *dP, const Block *bP, const char *
 }
 
 // The frame words live, in the same order, as "flive NAME.N in: F3r F3p1".
-static void dumpFlive(FILE *outP, const DfFunc *dP, const Block *bP, const char *sideP, const DfWord *setP)
+static void
+dumpFlive(FILE *outP, const DfFunc *dP, const Block *bP, const char *sideP, const DfWord *setP)
 {
-    int any;
-    int i;
-    int l;
+int any;
+int i;
+int l;
 
     fprintf(outP, "  flive %s.%d %s:", dP->flowP->nameP, bP->id, sideP);
     any = 0;
@@ -5154,14 +5501,15 @@ static void dumpFlive(FILE *outP, const DfFunc *dP, const Block *bP, const char 
 
 // A location's definitions in the set, entry's first, as "c_g{entry 1.2}".
 // A location only the entry's reaches is left out.
-static void dumpReach(FILE *outP, const DfFunc *dP, const Block *bP, const char *sideP, const DfWord *setP)
+static void
+dumpReach(FILE *outP, const DfFunc *dP, const Block *bP, const char *sideP, const DfWord *setP)
 {
-    const DfSite *sP;
-    int any;
-    int own;
-    int i;
-    int l;
-    int d;
+const DfSite *sP;
+int any;
+int own;
+int i;
+int l;
+int d;
 
     fprintf(outP, "  reach %s.%d %s:", dP->flowP->nameP, bP->id, sideP);
     any = 0;
@@ -5203,7 +5551,8 @@ static void dumpReach(FILE *outP, const DfFunc *dP, const Block *bP, const char 
 }
 
 // A location's place in the dump's order.
-static int dumpRank(const DfFunc *dP, int l)
+static int
+dumpRank(const DfFunc *dP, int l)
 {
     if( l < DFL_OTHER )
     {
@@ -5218,9 +5567,10 @@ static int dumpRank(const DfFunc *dP, int l)
 
 // A fact's place in a facts line, by its first location, a value before a
 // copy, then by its value or its other location.
-static long factRank(const DfFunc *dP, int f)
+static long
+factRank(const DfFunc *dP, int f)
 {
-    const DfFacts *fP;
+const DfFacts *fP;
 
     fP = dP->factsP;
     if( fP->kindP[f] == FACT_CONST )
@@ -5232,16 +5582,17 @@ static long factRank(const DfFunc *dP, int f)
 
 // The facts in a set, "AC=05" a value, "AC=@F3a1+0" an address, "AC=F2a3"
 // a copy, or "unreached" for a set no path from the entry can hold.
-static void dumpFacts(FILE *outP, DfFunc *dP, const Block *bP, const char *sideP, const DfWord *setP)
+static void
+dumpFacts(FILE *outP, DfFunc *dP, const Block *bP, const char *sideP, const DfWord *setP)
 {
-    DfFacts *fP;
-    const DfValue *vP;
-    int *listP;
-    int count;
-    int f;
-    int i;
-    int j;
-    int t;
+DfFacts *fP;
+const DfValue *vP;
+int *listP;
+int count;
+int f;
+int i;
+int j;
+int t;
 
     fP = dP->factsP;
     fprintf(outP, "  facts %s.%d %s:", dP->flowP->nameP, bP->id, sideP);
@@ -5291,10 +5642,11 @@ static void dumpFacts(FILE *outP, DfFunc *dP, const Block *bP, const char *sideP
 
 // The available classes in a set, by their names, in class order (the
 // order their first runs come in the code).
-static void dumpAvail(FILE *outP, const DfFunc *dP, const Block *bP, const char *sideP, const DfWord *setP)
+static void
+dumpAvail(FILE *outP, const DfFunc *dP, const Block *bP, const char *sideP, const DfWord *setP)
 {
-    int count;
-    int c;
+int count;
+int c;
 
     fprintf(outP, "  avail %s.%d %s:", dP->flowP->nameP, bP->id, sideP);
     count = 0;
@@ -5310,7 +5662,8 @@ static void dumpAvail(FILE *outP, const DfFunc *dP, const Block *bP, const char 
 }
 
 // One side of a difference, its word's name or its constant, in decimal.
-static void dumpRelSide(FILE *outP, const DfFunc *dP, int l, long c)
+static void
+dumpRelSide(FILE *outP, const DfFunc *dP, int l, long c)
 {
     if( l >= 0 )
     {
@@ -5325,13 +5678,14 @@ static void dumpRelSide(FILE *outP, const DfFunc *dP, int l, long c)
 // The range facts of a state, each location narrower than nothing known
 // (its type's values for a bounded word), then AC's relation, or
 // "unreached" for a state no path reaches.
-static void dumpRanges(FILE *outP, const DfFunc *dP, const Block *bP, const char *sideP, const DfRangeState *stP)
+static void
+dumpRanges(FILE *outP, const DfFunc *dP, const Block *bP, const char *sideP, const DfRangeState *stP)
 {
-    DfRangeState *nothingP;
-    const DfRange *rP;
-    int any;
-    int i;
-    int l;
+DfRangeState *nothingP;
+const DfRange *rP;
+int any;
+int i;
+int l;
 
     fprintf(outP, "  range %s.%d %s:", dP->flowP->nameP, bP->id, sideP);
     if( !stP->reached )
@@ -5385,13 +5739,14 @@ static void dumpRanges(FILE *outP, const DfFunc *dP, const Block *bP, const char
 // The block's dominator line, "dom NAME.N: D" ("-" none), and at a loop's
 // head "loop NAME.K head H blocks ... exits A->B ... pre P in J stmt
 // KIND:LINE", "-" for a part it lacks.
-static void dumpDom(FILE *outP, const DfFunc *dP, const Block *bP)
+static void
+dumpDom(FILE *outP, const DfFunc *dP, const Block *bP)
 {
-    const char *nameP;
-    const DfLoop *lP;
-    int idom;
-    int k;
-    int i;
+const char *nameP;
+const DfLoop *lP;
+int idom;
+int k;
+int i;
 
     nameP = dP->flowP->nameP;
     idom = dfIdom(dP->flowP, dP->domP, bP->id);
@@ -5454,7 +5809,8 @@ static void dumpDom(FILE *outP, const DfFunc *dP, const Block *bP)
 // Dump a block's sets after its line, at its start and at its end (live
 // words, live frame words, reaching definitions, facts, available
 // expressions, range facts), then its dominator and loop lines.
-void dfDumpBlock(FILE *outP, const DfFunc *dP, const Block *bP)
+void
+dfDumpBlock(FILE *outP, const DfFunc *dP, const Block *bP)
 {
     dumpLive(outP, dP, bP, "in", dP->liveP->inPP[bP->id]);
     dumpLive(outP, dP, bP, "out", dP->liveP->outPP[bP->id]);

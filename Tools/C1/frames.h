@@ -43,6 +43,10 @@ extern int gFramesPushShort;
 extern int gFramesCoalesce;
 extern int gFramesCoalesceInterfering;
 
+// A control (-fcontrol-uninit-no-paths) warning "may be used uninitialized"
+// from the single set alone, with no path's constants followed.
+extern int gFramesUninitNoPaths;
+
 void framesWarnUninit(FuncInfo *fnP);
 void framesColor(FuncInfo *fnP);
 void framesDumpReserve(const FuncInfo *fnP);

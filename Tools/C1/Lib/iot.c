@@ -6,11 +6,13 @@
 // Being C with __asm, it is placed in any bank, as the drivers that call
 // it are.
 //
+// 07-Dec-2026 claude - function definitions and locals laid out to the standard.
 
 // Run the IOT 0720000 + bits, bits being its wait bit (010000), pulses and
 // device, with io in IO.
 // Returns IO as the IOT leaves it.
-int __c1_iot(int bits, int io)
+int
+__c1_iot(int bits, int io)
 {
     __asm("lac %bits\n"
           "ior [0720000]\n"
@@ -25,9 +27,10 @@ int __c1_iot(int bits, int io)
 // IOT 40's seek gives its position's low 18 bits there, and an unsigned
 // holds them as they are, where an int would read a sign.
 // Returns IO as the IOT leaves it.
-int __c1_iotac(int bits, int io, unsigned *acP)
+int
+__c1_iotac(int bits, int io, unsigned *acP)
 {
-    unsigned ac;
+unsigned ac;
 
     __asm("lac %bits\n"
           "ior [0720000]\n"

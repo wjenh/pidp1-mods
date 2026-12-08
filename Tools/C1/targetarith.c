@@ -17,7 +17,8 @@
 #define MASK(n) ((((TaBits)1) << (n)) - 1)
 
 // The number of bits a constant of this kind occupies.
-int taWidth(TaKind kind)
+int
+taWidth(TaKind kind)
 {
     switch( kind )
     {
@@ -33,7 +34,8 @@ int taWidth(TaKind kind)
 }
 
 // Nonzero for the ones' complement kinds.
-int taIsSigned(TaKind kind)
+int
+taIsSigned(TaKind kind)
 {
     return ( (kind == TA_S18) || (kind == TA_S9) || (kind == TA_S36) );
 }
@@ -41,7 +43,8 @@ int taIsSigned(TaKind kind)
 // The number of value bits of a kind.
 // They are the magnitude bits of a signed kind, all the bits an unsigned
 // kind may use.
-static int taValueBits(TaKind kind)
+static int
+taValueBits(TaKind kind)
 {
     switch( kind )
     {
@@ -65,13 +68,15 @@ static int taValueBits(TaKind kind)
 }
 
 // The largest value of the kind.
-long long taMaxValue(TaKind kind)
+long long
+taMaxValue(TaKind kind)
 {
     return (long long)MASK(taValueBits(kind));
 }
 
 // The pattern of the signed kind whose value is v, v in range.
-static TaBits taSignedPattern(TaKind kind, long long v)
+static TaBits
+taSignedPattern(TaKind kind, long long v)
 {
     if( v >= 0 )
     {
@@ -83,9 +88,10 @@ static TaBits taSignedPattern(TaKind kind, long long v)
 // Store in *bitsP the pattern holding value exactly.
 // Returns 1 when the value is representable in the kind, 0 when it is not
 // (and *bitsP is then left unchanged).
-int taFromValue(TaKind kind, long long value, TaBits *bitsP)
+int
+taFromValue(TaKind kind, long long value, TaBits *bitsP)
 {
-    long long max;
+long long max;
 
     max = taMaxValue(kind);
     if( taIsSigned(kind) )
@@ -107,10 +113,11 @@ int taFromValue(TaKind kind, long long value, TaBits *bitsP)
 
 // The value a pattern holds; -0 is 0.
 // A __word reads as unsigned.
-long long taToValue(TaKind kind, TaBits bits)
+long long
+taToValue(TaKind kind, TaBits bits)
 {
-    int width;
-    TaBits full;
+int width;
+TaBits full;
 
     width = taWidth(kind);
     full = MASK(width);
@@ -127,16 +134,18 @@ long long taToValue(TaKind kind, TaBits bits)
 }
 
 // Nonzero when the pattern is a signed kind's -0, every bit set.
-int taIsNegZero(TaKind kind, TaBits bits)
+int
+taIsNegZero(TaKind kind, TaBits bits)
 {
-    TaBits full;
+TaBits full;
 
     full = MASK(taWidth(kind));
     return ( taIsSigned(kind) && ((bits & full) == full) );
 }
 
 // The pattern with -0 made +0, as a store or a test does it.
-TaBits taNormalize(TaKind kind, TaBits bits)
+TaBits
+taNormalize(TaKind kind, TaBits bits)
 {
     if( taIsNegZero(kind, bits) )
     {
@@ -147,9 +156,10 @@ TaBits taNormalize(TaKind kind, TaBits bits)
 
 // A signed pattern widened to 36 bits by copying its sign, which is how the
 // machine keeps a ones' complement value when it widens one.
-static TaBits taSignExtend(TaKind kind, TaBits bits)
+static TaBits
+taSignExtend(TaKind kind, TaBits bits)
 {
-    int width;
+int width;
 
     width = taWidth(kind);
     bits = (bits & MASK(width));
@@ -161,10 +171,11 @@ static TaBits taSignExtend(TaKind kind, TaBits bits)
 }
 
 // The value v reduced modulo 2^bits, as a conversion to an unsigned kind does.
-static TaBits taModulo(long long v, int bits)
+static TaBits
+taModulo(long long v, int bits)
 {
-    long long modulus;
-    long long r;
+long long modulus;
+long long r;
 
     modulus = ((long long)1 << bits);
     r = (v % modulus);
@@ -176,11 +187,12 @@ static TaBits taModulo(long long v, int bits)
 }
 
 // Convert a pattern from one kind to another, as the C conversion does.
-TaBits taConvert(TaKind fromKind, TaBits bits, TaKind toKind)
+TaBits
+taConvert(TaKind fromKind, TaBits bits, TaKind toKind)
 {
-    long long value;
-    TaBits result;
-    int toWidth;
+long long value;
+TaBits result;
+int toWidth;
 
     toWidth = taWidth(toKind);
     // To and from __word, the bits.
@@ -234,10 +246,11 @@ TaBits taConvert(TaKind fromKind, TaBits bits, TaKind toKind)
 }
 
 // A unary operator: TA_NEG or TA_COMPL.
-TaBits taUnary(TaOp op, TaKind kind, TaBits bits)
+TaBits
+taUnary(TaOp op, TaKind kind, TaBits bits)
 {
-    TaBits full;
-    long long value;
+TaBits full;
+long long value;
 
     full = MASK(taWidth(kind));
     if( taIsSigned(kind) || (kind == TA_W18) )
@@ -254,10 +267,11 @@ TaBits taUnary(TaOp op, TaKind kind, TaBits bits)
 }
 
 // The ones' complement sum with the end-around carry, -0 left as it falls.
-static TaBits taAddRaw(TaBits a, TaBits b, int width)
+static TaBits
+taAddRaw(TaBits a, TaBits b, int width)
 {
-    TaBits sum;
-    TaBits full;
+TaBits sum;
+TaBits full;
 
     full = MASK(width);
     sum = ((a & full) + (b & full));
@@ -269,11 +283,12 @@ static TaBits taAddRaw(TaBits a, TaBits b, int width)
 }
 
 // A signed kind's value v, wrapped to its magnitude bits when out of range.
-static TaBits taSignedWrap(TaKind kind, long long v, TaStatus *statusP)
+static TaBits
+taSignedWrap(TaKind kind, long long v, TaStatus *statusP)
 {
-    long long max;
-    long long magnitude;
-    TaBits bits;
+long long max;
+long long magnitude;
+TaBits bits;
 
     max = taMaxValue(kind);
     if( (v > max) || (v < -max) )
@@ -293,14 +308,15 @@ static TaBits taSignedWrap(TaKind kind, long long v, TaStatus *statusP)
 // A binary operator other than a shift.
 // *statusP says whether the result overflowed or divided by zero (TA_OK
 // otherwise).
-TaBits taBinary(TaOp op, TaKind kind, TaBits a, TaBits b, TaStatus *statusP)
+TaBits
+taBinary(TaOp op, TaKind kind, TaBits a, TaBits b, TaStatus *statusP)
 {
-    int width;
-    TaBits full;
-    TaBits result;
-    long long va;
-    long long vb;
-    long long sum;
+int width;
+TaBits full;
+TaBits result;
+long long va;
+long long vb;
+long long sum;
 
     *statusP = TA_OK;
     width = taWidth(kind);
@@ -396,14 +412,15 @@ TaBits taBinary(TaOp op, TaKind kind, TaBits a, TaBits b, TaStatus *statusP)
 }
 
 // A shift of a by count places, count already checked by the caller.
-TaBits taShift(TaOp op, TaKind kind, TaBits a, long long count)
+TaBits
+taShift(TaOp op, TaKind kind, TaBits a, long long count)
 {
-    int width;
-    int valueBits;
-    TaBits full;
-    TaBits magMask;
-    TaBits mag;
-    int negative;
+int width;
+int valueBits;
+TaBits full;
+TaBits magMask;
+TaBits mag;
+int negative;
 
     width = taWidth(kind);
     full = MASK(width);
@@ -453,10 +470,11 @@ TaBits taShift(TaOp op, TaKind kind, TaBits a, long long count)
 
 // Compare two patterns of one kind by value (-0 equals +0).
 // Returns -1, 0 or 1 as a is less than, equal to or greater than b.
-int taCompare(TaKind kind, TaBits a, TaBits b)
+int
+taCompare(TaKind kind, TaBits a, TaBits b)
 {
-    long long va;
-    long long vb;
+long long va;
+long long vb;
 
     va = taToValue(kind, a);
     vb = taToValue(kind, b);

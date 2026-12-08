@@ -16,7 +16,9 @@
    is anything but whole blocks of 512 chars from a block's start.
 
    With #pragma device(fs), "drum:F-L:NAME" and "microtape:U:NAME" are
-   file NAME (1 to 9 chars) on the volume of those tracks or that tape.
+   file NAME (1 to 9 chars) on the volume of those tracks or that tape,
+   and "drum:F:NAME" file NAME on the volume whose first track is F, at
+   the size its directory records.
    In text mode '\n' is stored as CR, as the volume's text files are.
    A file O_CREAT makes gets the volume's largest gap ("blocks=N" in
    fopen's options gives N) and is trimmed to its length at close.

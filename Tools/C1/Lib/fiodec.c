@@ -4,6 +4,7 @@
 // A block is laid out as c1 lays out a __fiodec literal (the compiler's
 // fiodec.c).
 //
+// 07-Dec-2026 claude - function definitions and locals laid out to the standard.
 
 #include <pdp1/console.h>
 #include <pdp1/fiodec.h>
@@ -76,7 +77,8 @@ static int gFpMax;          // the words dst has
 // fills while dst has room.
 // __word's << is logical, so the first code's top bit reaches the word's
 // top bit.
-static void fpPut(int code)
+static void
+fpPut(int code)
 {
     gFpWord = ((gFpWord << 6) | code);
     gFpCodes++;
@@ -95,11 +97,12 @@ static void fpPut(int code)
 // Pack src into the block dst of nwords words, dropping characters with no
 // code.
 // Returns the words written, or -1 when the block does not fit.
-int fiodec_pack(__word *dst, const char *src, int nwords)
+int
+fiodec_pack(__word *dst, const char *src, int nwords)
 {
-    int entry;
-    int caseBits;
-    int current;
+int entry;
+int caseBits;
+int current;
 
     gFpP = dst;
     gFpWord = 0;
@@ -142,14 +145,15 @@ int fiodec_pack(__word *dst, const char *src, int nwords)
 // With FW_COUNT, the characters are copied to dst while fewer than
 // size - 1 are there.
 // Returns the characters the block holds.
-static int fioWalk(const __word *src, int how, char *dst, int size)
+static int
+fioWalk(const __word *src, int how, char *dst, int size)
 {
-    __word w;
-    int count;
-    int upper;
-    int code;
-    int i;
-    int c;
+__word w;
+int count;
+int upper;
+int code;
+int i;
+int c;
 
     count = 0;
     upper = 0;
@@ -208,9 +212,10 @@ static int fioWalk(const __word *src, int how, char *dst, int size)
 
 // The block src as a C string in dst, cut to size - 1 characters.
 // Returns the characters the block holds, which may be more than dst got.
-int fiodec_unpack(char *dst, const __word *src, int size)
+int
+fiodec_unpack(char *dst, const __word *src, int size)
 {
-    int count;
+int count;
 
     count = fioWalk(src, FW_COUNT, dst, size);
     if( size > 0 )
@@ -221,16 +226,18 @@ int fiodec_unpack(char *dst, const __word *src, int size)
 }
 
 // The characters the block src holds.
-int fiodec_len(const __word *src)
+int
+fiodec_len(const __word *src)
 {
     return fioWalk(src, FW_COUNT, NULL, 0);
 }
 
 // Write the block src to the console, as codes on the typewriter and the
 // punch, as ASCII on any other.
-void fiodec_puts(const __word *src)
+void
+fiodec_puts(const __word *src)
 {
-    int which;
+int which;
 
     which = console_which();
     if( which == CONSOLE_TTY )

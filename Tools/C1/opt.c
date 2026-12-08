@@ -29,6 +29,8 @@
 //
 // The IO parking runs once the rest are done, after the loop passes, which
 // move code.
+// Last, an add [0] just before an add or a mul is deleted (add0Next), since
+// either of them makes a -0 operand +0 itself.
 //
 // The arithmetic is the machine's, from the F15D handbook, written here
 // apart from interp.c's, so the interpreter stays a second check on it.
@@ -77,6 +79,7 @@ int gOptSymOffset = 1;
 int gOptAddrHeld = 1;
 int gOptAddrHeldStale = 0;
 int gOptJmpNext = 1;
+int gOptAdd0Next = 1;
 
 #define WORD_MASK 0777777UL
 #define WORD_SIGN 0400000UL
@@ -99,7 +102,8 @@ int gOptJmpNext = 1;
 // The machine's arithmetic.
 
 // A sum's end-around carry, a carry out of the sign bit added back in.
-static unsigned long endAround(unsigned long s)
+static unsigned long
+endAround(unsigned long s)
 {
     if( s > WORD_MASK )
     {
@@ -112,10 +116,11 @@ static unsigned long endAround(unsigned long s)
 // like-signed operands give the other sign.
 // The sum -0 + -0 gives -0 made +0, where the handbook does not say whether
 // the flag is set, so it gives no result.
-int optAdd(unsigned long a, unsigned long b, unsigned long *resultP, int *overflowP)
+int
+optAdd(unsigned long a, unsigned long b, unsigned long *resultP, int *overflowP)
 {
-    unsigned long s;
-    int same;
+unsigned long s;
+int same;
 
     a &= WORD_MASK;
     b &= WORD_MASK;
@@ -139,9 +144,10 @@ int optAdd(unsigned long a, unsigned long b, unsigned long *resultP, int *overfl
 // has it.
 // The flag is set when unlike-signed operands give a result whose sign is
 // not AC's.
-int optSub(unsigned long a, unsigned long b, unsigned long *resultP, int *overflowP)
+int
+optSub(unsigned long a, unsigned long b, unsigned long *resultP, int *overflowP)
 {
-    unsigned long s;
+unsigned long s;
 
     a &= WORD_MASK;
     b &= WORD_MASK;
@@ -152,9 +158,10 @@ int optSub(unsigned long a, unsigned long b, unsigned long *resultP, int *overfl
 }
 
 // idx and isp, the word plus 1, -1 made +0, with no flag.
-unsigned long optIndex(unsigned long a)
+unsigned long
+optIndex(unsigned long a)
 {
-    unsigned long s;
+unsigned long s;
 
     s = endAround((a & WORD_MASK) + 1);
     return ( (s == WORD_MASK)?0:s );
@@ -163,11 +170,12 @@ unsigned long optIndex(unsigned long a)
 // A shift or rotate of one register by count places.
 // A rotate turns all 18 bits; a shift keeps the sign and fills the bits it
 // empties with it.
-int optShift(const char *opP, unsigned long a, int count, unsigned long *resultP)
+int
+optShift(const char *opP, unsigned long a, int count, unsigned long *resultP)
 {
-    unsigned long sign;
-    unsigned long mag;
-    int i;
+unsigned long sign;
+unsigned long mag;
+int i;
 
     a &= WORD_MASK;
     sign = ( a & WORD_SIGN );
@@ -204,7 +212,8 @@ int optShift(const char *opP, unsigned long a, int count, unsigned long *resultP
 }
 
 // and, ior, xor on the bits.
-int optLogic(const char *opP, unsigned long a, unsigned long b, unsigned long *resultP)
+int
+optLogic(const char *opP, unsigned long a, unsigned long b, unsigned long *resultP)
 {
     if( strcmp(opP, "and") == 0 )
     {
@@ -238,14 +247,42 @@ typedef struct FnCounts
 
 static FnCounts *gCountsP = NULL;
 static long gFnCounts[OPT_RULE_COUNT];
+// gCountsP again, open addressed by name, so a program of thousands of
+// functions finds a function's counts without a walk.
+static FnCounts **gCountsByNamePP = NULL;
+static unsigned gCountsCap = 0;  // a power of two, or 0 with none
+static unsigned gCountsCount = 0;
 
-static FnCounts *countsOf(const char *nameP)
+// The slot of nameP in gCountsByNamePP, the one holding its counts or the
+// empty one they would take.
+static unsigned
+countsSlot(const char *nameP)
 {
-    FnCounts *cP;
+unsigned mask;
+unsigned i;
 
-    for( cP = gCountsP; cP; cP = cP->nextP )
+    mask = gCountsCap - 1;
+    for( i = (progTextHash(nameP) & mask); gCountsByNamePP[i]; i = ((i + 1) & mask) )
     {
-        if( strcmp(cP->nameP, nameP) == 0 )
+        if( strcmp(gCountsByNamePP[i]->nameP, nameP) == 0 )
+        {
+            break;
+        }
+    }
+    return i;
+}
+
+// A function's counts, made at its first use.
+static FnCounts *
+countsOf(const char *nameP)
+{
+FnCounts *cP;
+unsigned i;
+
+    if( gCountsCap > 0 )
+    {
+        cP = gCountsByNamePP[countsSlot(nameP)];
+        if( cP )
         {
             return cP;
         }
@@ -254,10 +291,29 @@ static FnCounts *countsOf(const char *nameP)
     cP->nameP = treeStrdup(nameP);
     cP->nextP = gCountsP;
     gCountsP = cP;
+    gCountsCount++;
+    if( (gCountsCount * 2) > gCountsCap )
+    {
+        free(gCountsByNamePP);
+        gCountsCap = ( (gCountsCap > 0)?(gCountsCap * 2):256 );
+        gCountsByNamePP = calloc(gCountsCap, sizeof(FnCounts *));
+        if( !gCountsByNamePP )
+        {
+            diagFatal("out of memory");
+        }
+        for( cP = gCountsP; cP; cP = cP->nextP )
+        {
+            gCountsByNamePP[countsSlot(cP->nameP)] = cP;
+        }
+        return gCountsP;
+    }
+    i = countsSlot(nameP);
+    gCountsByNamePP[i] = cP;
     return cP;
 }
 
-static void countsRecord(const char *nameP)
+static void
+countsRecord(const char *nameP)
 {
     memcpy(countsOf(nameP)->counts, gFnCounts, sizeof(gFnCounts));
 }
@@ -265,58 +321,62 @@ static void countsRecord(const char *nameP)
 // Set one rule's count for a function, for a rule counted after its passes
 // (frames.c, once the peephole is done); the next generation of the
 // function sets it again.
-void optCountsSet(const char *nameP, int rule, long value)
+void
+optCountsSet(const char *nameP, int rule, long value)
 {
     countsOf(nameP)->counts[rule] = value;
 }
 
 // Add to one rule's count for a function, for a rule a later pass adds to
 // (the IO parking's late pass, once the frames are shared).
-void optCountsAdd(const char *nameP, int rule, long value)
+void
+optCountsAdd(const char *nameP, int rule, long value)
 {
     countsOf(nameP)->counts[rule] += value;
 }
 
 // Write -opt-counts, each rule's count over the program, one line a rule.
-void optCountsWrite(FILE *outP)
+void
+optCountsWrite(FILE *outP)
 {
-    static const char *const namesPP[OPT_RULE_COUNT] =
-    {
-        "propagate-load-deleted", "propagate-store-deleted",
-        "propagate-load-constant", "propagate-folded",
-        "propagate-skip-never", "propagate-skip-always",
-        "propagate-unreached", "dead-code-deleted",
-        "add-swapped", "zero-dzm", "const-pair-folded",
-        "cma-cancelled", "propagate-copy-deleted",
-        "cse-reused", "cse-stored",
-        "range-mul-normalize-deleted", "range-normalize-deleted",
-        "range-mul-shifted", "range-compare-fixed",
-        "range-unsigned-wrap-deleted", "range-unsigned-short",
-        "range-mod-pow2-and", "range-div-const-mul",
-        "range-cla-zero-deleted", "range-skip-decided",
-        "loop-pointer-stepped", "loop-end-sas", "loop-end-isp",
-        "loop-indirect-copy", "loop-invariant-hoisted",
-        "loop-unrolled", "share-words-saved", "share-gap-words",
-        "push-words-dropped", "cycle-tail-call", "io-parked",
-        "copy-coalesced", "const-param", "jda-functions", "jda-calls",
-        "park-coalesced", "inline-once", "inline-small", "inline-hint",
-        "inline-speed", "inline-funcs-dropped", "printf-split",
-        "printf-engine-dropped", "string-tails", "string-words-saved",
-        "tail-merged", "tail-words-saved", "factor-routines",
-        "factor-calls", "factor-words-saved", "factor-steps",
-        "noreturn-functions", "loop-end-guarded", "loop-word-stepped",
-        "loop-end-pointer", "compare-skip-combined",
-        "compare-normalize-dropped", "compare-operand-swapped",
-        "operand-element-direct", "range-mul-two-step",
-        "propagate-operand-constant", "propagate-load-io",
-        "const-offset-folded", "cse-held-reused", "loop-body-entered",
-        "loop-trade-taken", "negzero-static-own", "loop-invariant-load",
-        "and-pair-folded", "byte-address-reused", "byte-reloaded",
-        "round-dropped", "byte-reload-temp", "skip-jmp-next-deleted"
-    };
-    FnCounts *cP;
-    long total;
-    int r;
+static const char *const namesPP[OPT_RULE_COUNT] =
+{
+    "propagate-load-deleted", "propagate-store-deleted",
+    "propagate-load-constant", "propagate-folded",
+    "propagate-skip-never", "propagate-skip-always",
+    "propagate-unreached", "dead-code-deleted",
+    "add-swapped", "zero-dzm", "const-pair-folded",
+    "cma-cancelled", "propagate-copy-deleted",
+    "cse-reused", "cse-stored",
+    "range-mul-normalize-deleted", "range-normalize-deleted",
+    "range-mul-shifted", "range-compare-fixed",
+    "range-unsigned-wrap-deleted", "range-unsigned-short",
+    "range-mod-pow2-and", "range-div-const-mul",
+    "range-cla-zero-deleted", "range-skip-decided",
+    "loop-pointer-stepped", "loop-end-sas", "loop-end-isp",
+    "loop-indirect-copy", "loop-invariant-hoisted",
+    "loop-unrolled", "share-words-saved", "share-gap-words",
+    "push-words-dropped", "cycle-tail-call", "io-parked",
+    "copy-coalesced", "const-param", "jda-functions", "jda-calls",
+    "park-coalesced", "inline-once", "inline-small", "inline-hint",
+    "inline-speed", "inline-funcs-dropped", "printf-split",
+    "printf-engine-dropped", "string-tails", "string-words-saved",
+    "tail-merged", "tail-words-saved", "factor-routines",
+    "factor-calls", "factor-words-saved", "factor-steps",
+    "noreturn-functions", "loop-end-guarded", "loop-word-stepped",
+    "loop-end-pointer", "compare-skip-combined",
+    "compare-normalize-dropped", "compare-operand-swapped",
+    "operand-element-direct", "range-mul-two-step",
+    "propagate-operand-constant", "propagate-load-io",
+    "const-offset-folded", "cse-held-reused", "loop-body-entered",
+    "loop-trade-taken", "negzero-static-own", "loop-invariant-load",
+    "and-pair-folded", "byte-address-reused", "byte-reloaded",
+    "round-dropped", "byte-reload-temp", "skip-jmp-next-deleted",
+    "test-threaded", "add0-next-deleted"
+};
+FnCounts *cP;
+long total;
+int r;
 
     for( r = 0; r < OPT_RULE_COUNT; r++ )
     {
@@ -334,10 +394,11 @@ void optCountsWrite(FILE *outP)
 // Mark each instruction the word before it may skip, one after a skip, an
 // instruction gen.c wrote as one (jsp __ldiv) or an __asm word.
 // A call's data words are the call's, and labels move no word.
-static void markSkipped(Insn *codeP)
+static void
+markSkipped(Insn *codeP)
 {
-    Insn *iP;
-    int prevSkips;
+Insn *iP;
+int prevSkips;
 
     prevSkips = 0;
     for( iP = codeP; iP; iP = iP->nextP )
@@ -360,7 +421,8 @@ static void markSkipped(Insn *codeP)
 }
 
 // The next entry not deleted or a comment.
-static Insn *nextEntry(Insn *iP)
+static Insn *
+nextEntry(Insn *iP)
 {
     for( iP = iP->nextP; iP && (iP->deleted || iP->commentP); iP = iP->nextP )
     {
@@ -371,9 +433,10 @@ static Insn *nextEntry(Insn *iP)
 // The unreached blocks.
 
 // Nonzero when nameP is one of the count names in namesPP.
-static int nameIn(const char *const *namesPP, int count, const char *nameP)
+static int
+nameIn(const char *const *namesPP, int count, const char *nameP)
 {
-    int i;
+int i;
 
     for( i = 0; i < count; i++ )
     {
@@ -388,20 +451,21 @@ static int nameIn(const char *const *namesPP, int count, const char *nameP)
 // Delete the instructions of every block no edge reaches from an entry,
 // keeping the labels so every name still assembles; returns the
 // instructions deleted.
-static int deleteUnreached(const Flow *flowP)
+static int
+deleteUnreached(const Flow *flowP)
 {
-    const char **namedPP;
-    const Block *bP;
-    Block **stackPP;
-    char *reachedP;
-    Insn *iP;
-    int named;
-    int namedCap;
-    int depth;
-    int deleted;
-    int keep;
-    int b;
-    int i;
+const char **namedPP;
+const Block *bP;
+Block **stackPP;
+char *reachedP;
+Insn *iP;
+int named;
+int namedCap;
+int depth;
+int deleted;
+int keep;
+int b;
+int i;
 
     // A block whose label an operand holds as an address, and the block
     // after a halt (the console's continue runs it), count as reached; a
@@ -538,15 +602,16 @@ typedef enum Action
 // A skip on the overflow flag is decided only with the flag known clear,
 // since either way szo clears it, and only then does deleting it leave the
 // flag as it was.
-static int skipDecided(DfFunc *dP, DfState *stP, int site, int *skipsP)
+static int
+skipDecided(DfFunc *dP, DfState *stP, int site, int *skipsP)
 {
-    const char *opP;
-    unsigned long a;
-    unsigned long b;
-    int invert;
-    int cond;
-    int v;
-    int ac;
+const char *opP;
+unsigned long a;
+unsigned long b;
+int invert;
+int cond;
+int v;
+int ac;
 
     opP = dP->sitesP[site].insnP->infoP->nameP;
     invert = ( strstr(opP, " i") != NULL );
@@ -634,10 +699,11 @@ static int skipDecided(DfFunc *dP, DfState *stP, int site, int *skipsP)
 // Nonzero when the instruction a skip at iP would pass over may be deleted
 // with it, being one word with no label before it, no data words after it
 // and no KEEP.
-static int skippedDeletable(Insn *iP)
+static int
+skippedDeletable(Insn *iP)
 {
-    Insn *jP;
-    Insn *kP;
+Insn *jP;
+Insn *kP;
 
     jP = nextEntry(iP);
     if( !jP || !jP->opP || jP->raw || (jP->opP[0] == '\0') || (jP->flags & (INSN_KEEP | INSN_TAIL)) || (jP->infoP->words != 1) )
@@ -651,11 +717,12 @@ static int skippedDeletable(Insn *iP)
 // Fold add, sub, and, ior or xor of the known bits b on AC's known value
 // into the result's load, cla or law, where one serves and an add or a
 // subtract does not overflow; nonzero when it does.
-static int foldKnown(const char *opP, DfFunc *dP, int ac, unsigned long b, const char **opPP, char *argP, size_t size)
+static int
+foldKnown(const char *opP, DfFunc *dP, int ac, unsigned long b, const char **opPP, char *argP, size_t size)
 {
-    unsigned long a;
-    unsigned long r;
-    int ovf;
+unsigned long a;
+unsigned long r;
+int ovf;
 
     if( !dfFactsBits(dP, ac, &a) )
     {
@@ -685,7 +752,8 @@ static int foldKnown(const char *opP, DfFunc *dP, int ac, unsigned long b, const
 // Rewrite an operation whose operand is a word known to hold the bits b,
 // AC's value not known, its operand made b's pool literal, so the constant
 // rules see it and the word's store may die.
-static Action operandConst(Insn *iP, const char *opP, int word, int canDelete, unsigned long b, const char **opPP, char *argP, size_t size, OptRule *ruleP)
+static Action
+operandConst(Insn *iP, const char *opP, int word, int canDelete, unsigned long b, const char **opPP, char *argP, size_t size, OptRule *ruleP)
 {
     if( !gOptOperandConst || !word )
     {
@@ -713,22 +781,23 @@ static Action operandConst(Insn *iP, const char *opP, int word, int canDelete, u
 
 // What to do with the instruction at site, from the state before it; a
 // rewrite's mnemonic in *opPP and operand in argP, the rule in *ruleP.
-static Action decide(DfFunc *dP, DfState *stP, int site, const char **opPP, char *argP, size_t size, OptRule *ruleP)
+static Action
+decide(DfFunc *dP, DfState *stP, int site, const char **opPP, char *argP, size_t size, OptRule *ruleP)
 {
-    const DfSite *sP;
-    Insn *iP;
-    const Operand *oP;
-    const char *opP;
-    unsigned long a;
-    unsigned long b;
-    unsigned long r;
-    int canDelete;
-    int direct;
-    int word;
-    int skips;
-    int v;
-    int ac;
-    int io;
+const DfSite *sP;
+Insn *iP;
+const Operand *oP;
+const char *opP;
+unsigned long a;
+unsigned long b;
+unsigned long r;
+int canDelete;
+int direct;
+int word;
+int skips;
+int v;
+int ac;
+int io;
 
     sP = &dP->sitesP[site];
     iP = sP->insnP;
@@ -883,19 +952,20 @@ static Action decide(DfFunc *dP, DfState *stP, int site, const char **opPP, char
 
 // One round of the propagation over the function's reached blocks.
 // Returns the instructions changed.
-static int propagate(DfFunc *dP)
+static int
+propagate(DfFunc *dP)
 {
-    const Flow *flowP;
-    const Block *bP;
-    DfState *stP;
-    Insn *iP;
-    const char *opP;
-    char arg[32];
-    OptRule rule;
-    Action action;
-    int changed;
-    int b;
-    int s;
+const Flow *flowP;
+const Block *bP;
+DfState *stP;
+Insn *iP;
+const char *opP;
+char arg[32];
+OptRule rule;
+Action action;
+int changed;
+int b;
+int s;
 
     flowP = dP->flowP;
     changed = 0;
@@ -944,7 +1014,8 @@ static int propagate(DfFunc *dP)
 
 // The dead code.
 
-static void setDrop(DfWord *sP, int l)
+static void
+setDrop(DfWord *sP, int l)
 {
     sP[l / DF_WORD_BITS] &= ~( (DfWord)1 << (l % DF_WORD_BITS) );
 }
@@ -952,11 +1023,12 @@ static void setDrop(DfWord *sP, int l)
 // Nonzero when the instruction at sP does nothing but write AC, IO, the
 // overflow flag or the one word its operand names directly, so it may go
 // when none of them is live after it; a flag clear only when clears is set.
-static int deadCandidate(const DfFunc *dP, const DfSite *sP, int clears)
+static int
+deadCandidate(const DfFunc *dP, const DfSite *sP, int clears)
 {
-    const Insn *iP;
-    const OpInfo *infoP;
-    const Operand *oP;
+const Insn *iP;
+const OpInfo *infoP;
+const Operand *oP;
 
     iP = sP->insnP;
     infoP = iP->infoP;
@@ -997,10 +1069,11 @@ static int deadCandidate(const DfFunc *dP, const DfSite *sP, int clears)
 // Control: a word of the function's frame whose address is taken is judged
 // by its direct loads alone, so a read through a pointer, a call's read and
 // the function's exit do not keep a store to it.
-static void ignoreEscapes(DfFunc *dP)
+static void
+ignoreEscapes(DfFunc *dP)
 {
-    int l;
-    int s;
+int l;
+int s;
 
     for( l = DFL_WORDS; l < dP->locCount; l++ )
     {
@@ -1023,19 +1096,20 @@ static void ignoreEscapes(DfFunc *dP)
 // its end, an instruction none of whose writes is live deleted and left
 // out of the walk, so what fed it in the block may go in the same walk.
 // Returns the instructions deleted; clears is as deadCandidate's.
-static int deleteDead(DfFunc *dP, int clears)
+static int
+deleteDead(DfFunc *dP, int clears)
 {
-    const Flow *flowP;
-    const DfSite *sP;
-    DfWord *liveP;
-    DfWord live;
-    int ignoreOv;
-    int deleted;
-    int words;
-    int dead;
-    int b;
-    int s;
-    int w;
+const Flow *flowP;
+const DfSite *sP;
+DfWord *liveP;
+DfWord live;
+int ignoreOv;
+int deleted;
+int words;
+int dead;
+int b;
+int s;
+int w;
 
     flowP = dP->flowP;
     words = dP->words;
@@ -1105,7 +1179,8 @@ static int deleteDead(DfFunc *dP, int clears)
 // store made lia and each load lai, 5 us saved at each, and the word, when
 // no other value uses it, is left to share its slot.
 
-static int setHas(const DfWord *sP, int l)
+static int
+setHas(const DfWord *sP, int l)
 {
     return ( (sP[l / DF_WORD_BITS] >> (l % DF_WORD_BITS)) & 1 );
 }
@@ -1113,9 +1188,10 @@ static int setHas(const DfWord *sP, int l)
 // Nonzero when the instruction at sP is a plain direct one of mnemonic
 // opP naming location l, with no KEEP, no skip before it, and not an __asm
 // line.
-static int plainOn(const DfFunc *dP, const DfSite *sP, const char *opP, int l)
+static int
+plainOn(const DfFunc *dP, const DfSite *sP, const char *opP, int l)
 {
-    const Insn *iP;
+const Insn *iP;
 
     iP = sP->insnP;
     if( iP->deleted || iP->raw || !iP->infoP || !iP->opP || (strcmp(iP->opP, opP) != 0) )
@@ -1134,11 +1210,12 @@ static int plainOn(const DfFunc *dP, const DfSite *sP, const char *opP, int l)
 }
 
 // The frame words live after site (dfFrameLiveness), into liveP.
-static void fliveAfter(const DfFunc *dP, int site, DfWord *liveP)
+static void
+fliveAfter(const DfFunc *dP, int site, DfWord *liveP)
 {
-    const DfSite *sP;
-    int s;
-    int w;
+const DfSite *sP;
+int s;
+int w;
 
     sP = &dP->sitesP[site];
     memcpy(liveP, dP->fliveP->outPP[sP->blockP->id], (size_t)dP->words * sizeof(DfWord));
@@ -1153,7 +1230,8 @@ static void fliveAfter(const DfFunc *dP, int site, DfWord *liveP)
 
 // Nonzero for a word the parking may take, an automatic or a temporary of
 // the function's frame that no pointer, device, break or KEEP may reach.
-static int parkable(const DfLoc *lP)
+static int
+parkable(const DfLoc *lP)
 {
     return ( (lP->cls == DFC_OWN) && ((lP->part == 'a') || (lP->part == 't')) && !lP->escaped && !lP->fescaped && !lP->noFact && !lP->keepNamed && !lP->isVolatile && !lP->shared );
 }
@@ -1162,13 +1240,14 @@ static int parkable(const DfLoc *lP)
 // by its one load at site load, is copied by the next instruction, a plain
 // dac, into a parameter b of another function that no site from the store
 // to the load reads, writes or holds live.
-static int parkCopies(DfFunc *dP, int s, int load, int last, int l, DfWord *liveP)
+static int
+parkCopies(DfFunc *dP, int s, int load, int last, int l, DfWord *liveP)
 {
-    const DfSite *cP;
-    const DfLoc *lP;
-    char firstName[32];
-    int w;
-    int k;
+const DfSite *cP;
+const DfLoc *lP;
+char firstName[32];
+int w;
+int k;
 
     // Such a copy lac t / dac b is one coalescing may take once the bank's
     // frames are placed (frames.c's coalesceBank), since t and b then meet
@@ -1222,22 +1301,23 @@ static int parkCopies(DfFunc *dP, int s, int load, int last, int l, DfWord *live
 // Park one value in IO, the store dac t made lia and each lac t after it in
 // its block that reads its value made lai, 5 us saved at each; returns
 // nonzero when one was parked.
-static int parkOne(DfFunc *dP, int late, const FuncInfo *fnP, int *mergedP)
+static int
+parkOne(DfFunc *dP, int late, const FuncInfo *fnP, int *mergedP)
 {
-    const DfSite *sP;
-    const DfSite *tP;
-    const Insn *iP;
-    DfWord *liveP;
-    DfWord *scratchP;
-    int loads[64];
-    int defer;
-    int count;
-    int last;
-    int b;
-    int s;
-    int t;
-    int l;
-    int k;
+const DfSite *sP;
+const DfSite *tP;
+const Insn *iP;
+DfWord *liveP;
+DfWord *scratchP;
+int loads[64];
+int defer;
+int count;
+int last;
+int b;
+int s;
+int t;
+int l;
+int k;
 
     // IO must be dead after the store, with nothing from the store to the
     // last load writing or reading IO, naming t otherwise, or being a call,
@@ -1367,10 +1447,11 @@ static int parkOne(DfFunc *dP, int late, const FuncInfo *fnP, int *mergedP)
 // Nonzero for a run-time routine that never touches IO, the recursion
 // stack's (stack.am1) and the block copy and clear (block.am1), each by its
 // name or its break-level copy's.
-static int ioFreeRoutine(const char *nameP)
+static int
+ioFreeRoutine(const char *nameP)
 {
-    static const char *const namesPP[] = { "__push", "__pop", "__popx", "__mcpy", "__mclr", NULL };
-    int k;
+static const char *const namesPP[] = { "__push", "__pop", "__popx", "__mcpy", "__mclr", NULL };
+int k;
 
     for( k = 0; namesPP[k]; k++ )
     {
@@ -1385,11 +1466,12 @@ static int ioFreeRoutine(const char *nameP)
 
 // IO's liveness as the parking needs it, sharper than the liveness's rule
 // that every call reads both registers.
-static void parkIoLiveness(DfFunc *dP)
+static void
+parkIoLiveness(DfFunc *dP)
 {
-    const Insn *iP;
-    const Operand *oP;
-    int s;
+const Insn *iP;
+const Operand *oP;
+int s;
 
     // A direct call of a C function reads neither register (its arguments
     // are in its frame's words), and a function whose result is in AC alone
@@ -1422,12 +1504,13 @@ static void parkIoLiveness(DfFunc *dP)
 // Park every value the rule finds, the list's graph and liveness built
 // again after each.
 // Returns the values parked.
-static int ioPark(const char *nameP, int fn, Insn *codeP)
+static int
+ioPark(const char *nameP, int fn, Insn *codeP)
 {
-    const Flow *flowP;
-    DfFunc *dP;
-    int parked;
-    int found;
+const Flow *flowP;
+DfFunc *dP;
+int parked;
+int found;
 
     parked = 0;
     do
@@ -1445,9 +1528,10 @@ static int ioPark(const char *nameP, int fn, Insn *codeP)
 }
 
 // Nonzero when the list holds a store the IO parking left to coalescing.
-int optParkMarked(const Insn *codeP)
+int
+optParkMarked(const Insn *codeP)
 {
-    const Insn *iP;
+const Insn *iP;
 
     for( iP = codeP; iP; iP = iP->nextP )
     {
@@ -1461,14 +1545,15 @@ int optParkMarked(const Insn *codeP)
 
 // The IO parking's late pass, once the bank's frames are placed and their
 // copies coalesced (gen.c's genParkLate); returns the values parked.
-int optParkLate(const char *nameP, int fn, Insn *codeP, const FuncInfo *fnP)
+int
+optParkLate(const char *nameP, int fn, Insn *codeP, const FuncInfo *fnP)
 {
-    const Flow *flowP;
-    DfFunc *dP;
-    Insn *iP;
-    int parked;
-    int merged;
-    int found;
+const Flow *flowP;
+DfFunc *dP;
+Insn *iP;
+int parked;
+int merged;
+int found;
 
     // Each value the parking left to coalescing whose word coalescing did
     // not merge is parked as it would have been, on the code as it will be
@@ -1505,11 +1590,12 @@ int optParkLate(const char *nameP, int fn, Insn *codeP, const FuncInfo *fnP)
 
 // Nonzero when an unsigned group (loops.c) names iP apart from its run of
 // instructions, as B's operation, the lio naming A or the compare's parts.
-static int groupNamesApart(const Insn *codeP, const Insn *iP)
+static int
+groupNamesApart(const Insn *codeP, const Insn *iP)
 {
-    const UnsGroup *uP;
-    const Insn *gP;
-    int k;
+const UnsGroup *uP;
+const Insn *gP;
+int k;
 
     for( gP = codeP; gP; gP = gP->nextP )
     {
@@ -1537,11 +1623,12 @@ static int groupNamesApart(const Insn *codeP, const Insn *iP)
 // its first to its last entry or one it names apart (groupNamesApart).
 // The short forms read the code by those records, so no instruction of
 // one is rewritten here.
-static int groupNames(const Insn *codeP, const Insn *iP)
+static int
+groupNames(const Insn *codeP, const Insn *iP)
 {
-    const UnsGroup *uP;
-    const Insn *gP;
-    const Insn *xP;
+const UnsGroup *uP;
+const Insn *gP;
+const Insn *xP;
 
     if( groupNamesApart(codeP, iP) )
     {
@@ -1572,18 +1659,19 @@ static int groupNames(const Insn *codeP, const Insn *iP)
 // Rewrite a value stored only to be added to a load, dac a; lac b; add a,
 // the three one after another in a block, as add b, a store and a load
 // fewer (2 words, 20 us); returns the adds rewritten.
-static int addSwap(DfFunc *dP, const Insn *codeP)
+static int
+addSwap(DfFunc *dP, const Insn *codeP)
 {
-    const DfSite *sP;
-    const DfSite *tP;
-    const DfSite *aP;
-    const Insn *iP;
-    DfWord *liveP;
-    int swapped;
-    int last;
-    int b;
-    int s;
-    int l;
+const DfSite *sP;
+const DfSite *tP;
+const DfSite *aP;
+const Insn *iP;
+DfWord *liveP;
+int swapped;
+int last;
+int b;
+int s;
+int l;
 
     // The add is the machine's ones' complement sum, the same with its
     // operands either way round, the overflow flag included (optAdd), so AC
@@ -1670,7 +1758,8 @@ static int addSwap(DfFunc *dP, const Insn *codeP)
 // Nonzero when iP is a word the zero rewrite may take or delete, an
 // instruction of opcode opP with no skip before it and none itself, no KEEP,
 // TAIL or PARK, not an __asm line and not named by an unsigned group.
-static int zeroPlain(const Insn *codeP, const Insn *iP, const char *opP)
+static int
+zeroPlain(const Insn *codeP, const Insn *iP, const char *opP)
 {
     if( iP->deleted || iP->raw || !iP->infoP || !iP->opP || (strcmp(iP->opP, opP) != 0) )
     {
@@ -1686,18 +1775,19 @@ static int zeroPlain(const Insn *codeP, const Insn *iP, const char *opP)
 // Rewrite a zero stored where AC is not read after it, cla then one or more
 // dac one after another in a block, AC dead after the last, as a dzm for
 // each dac, the cla deleted, a word and 5 us fewer; returns the cla deleted.
-static int zeroDzm(DfFunc *dP, const Insn *codeP)
+static int
+zeroDzm(DfFunc *dP, const Insn *codeP)
 {
-    const Flow *flowP;
-    DfWord *liveP;
-    char *acAfterP;
-    int rewritten;
-    int last;
-    int b;
-    int s;
-    int t;
-    int k;
-    int w;
+const Flow *flowP;
+DfWord *liveP;
+char *acAfterP;
+int rewritten;
+int last;
+int b;
+int s;
+int t;
+int k;
+int w;
 
     // dzm stores +0, as cla's AC did, through the same operand, direct or
     // not; neither touches IO or the overflow flag.
@@ -1770,7 +1860,8 @@ static int zeroDzm(DfFunc *dP, const Insn *codeP)
 // The caller asks groupNamesApart last, once the pair's opcodes match,
 // since it walks the whole list, and asking it of every pair makes a large
 // function's compile at -O several times as long.
-static int smallPlain(const Insn *iP)
+static int
+smallPlain(const Insn *iP)
 {
     if( iP->deleted || iP->raw || !iP->infoP || !iP->opP || (iP->opP[0] == '\0') )
     {
@@ -1781,7 +1872,8 @@ static int smallPlain(const Insn *iP)
 
 // Nonzero when neither of a matched pair is one an unsigned group names
 // apart.
-static int pairFree(const Insn *codeP, const Insn *iP, const Insn *jP)
+static int
+pairFree(const Insn *codeP, const Insn *iP, const Insn *jP)
 {
     // Inside a group's run either may go, since each fold leaves AC as it
     // was, which is all a short form needs of the instructions it replaces
@@ -1791,9 +1883,10 @@ static int pairFree(const Insn *codeP, const Insn *iP, const Insn *jP)
 }
 
 // The bits of iP's operand when it is a pool literal, direct.
-static int poolBits(const Insn *iP, unsigned long *bitsP)
+static int
+poolBits(const Insn *iP, unsigned long *bitsP)
 {
-    const Operand *oP;
+const Operand *oP;
 
     oP = iP->operandP;
     if( !oP || oP->indirect || (oP->kind != OPND_CONST) )
@@ -1807,15 +1900,16 @@ static int poolBits(const Insn *iP, unsigned long *bitsP)
 // Fold lac [k] and an and, ior or xor of a pool literal [m], or an add or
 // a subtract of one that does not overflow (the flag left as it was), into
 // one load of the result, cla or law where one serves; nonzero when folded.
-static int constPair(const Insn *codeP, Insn *iP, Insn *jP)
+static int
+constPair(const Insn *codeP, Insn *iP, Insn *jP)
 {
-    const char *opP;
-    const char *formP;
-    char form[32];
-    unsigned long a;
-    unsigned long b;
-    unsigned long r;
-    int ovf;
+const char *opP;
+const char *formP;
+char form[32];
+unsigned long a;
+unsigned long b;
+unsigned long r;
+int ovf;
 
     if( !smallPlain(iP) || !smallPlain(jP) || (strcmp(iP->opP, "lac") != 0) || !poolBits(iP, &a) || !poolBits(jP, &b) )
     {
@@ -1864,12 +1958,13 @@ static int constPair(const Insn *codeP, Insn *iP, Insn *jP)
 // Fold and [a]; and [b], both pool literals, into one and of a & b, or cla
 // where a & b is 0; with jP NULL, make an and [0] alone cla.
 // Nonzero when folded.
-static int andPair(const Insn *codeP, Insn *iP, Insn *jP)
+static int
+andPair(const Insn *codeP, Insn *iP, Insn *jP)
 {
-    unsigned long a;
-    unsigned long b;
-    unsigned long r;
-    char form[32];
+unsigned long a;
+unsigned long b;
+unsigned long r;
+char form[32];
 
     // cla clears AC as the pair did, and neither and nor cla touches IO or
     // the flag.
@@ -1908,9 +2003,10 @@ static int andPair(const Insn *codeP, Insn *iP, Insn *jP)
 }
 
 // Nonzero when the run (gen.c's GenRun) holds xP.
-static int inRun(const GenRun *gP, const Insn *xP)
+static int
+inRun(const GenRun *gP, const Insn *xP)
 {
-    const Insn *iP;
+const Insn *iP;
 
     for( iP = gP->beforeP->nextP; iP; iP = iP->nextP )
     {
@@ -1929,9 +2025,10 @@ static int inRun(const GenRun *gP, const Insn *xP)
 // Mark changed each run that holds one of iP and jP and not the other,
 // since a fold of the two into one changes what that run computes, and the
 // common subexpressions would still take it for its expression.
-static void runsSplit(const Insn *iP, const Insn *jP)
+static void
+runsSplit(const Insn *iP, const Insn *jP)
 {
-    const GenRun *gP;
+const GenRun *gP;
 
     // gS[i].b's address, add [c_gS] the last of the run gS + 3i and add [01]
     // after it, folded to add [c_gS+01], would be reused as gS[i].a's.
@@ -1949,12 +2046,13 @@ static void runsSplit(const Insn *iP, const Insn *jP)
 // Fold lac or add of an address literal [base+j], then add of a pool
 // literal [k], k small and positive, into one literal [base+j+k], the add
 // deleted; nonzero when folded.
-static int symOffset(const Insn *codeP, Insn *iP, Insn *jP)
+static int
+symOffset(const Insn *codeP, Insn *iP, Insn *jP)
 {
-    const Operand *oP;
-    unsigned long k;
-    long offset;
-    char form[256];
+const Operand *oP;
+unsigned long k;
+long offset;
+char form[256];
 
     // An address and a member's offset never wrap, so the flag stays as it
     // was; a run the fold splits is no run (runsSplit).
@@ -1996,7 +2094,8 @@ static int symOffset(const Insn *codeP, Insn *iP, Insn *jP)
 
 // Nonzero for cma; cma, which leaves AC as it was and IO and the flag
 // untouched, so both go.
-static int cmaPair(const Insn *codeP, const Insn *iP, const Insn *jP)
+static int
+cmaPair(const Insn *codeP, const Insn *iP, const Insn *jP)
 {
     return ( smallPlain(iP) && smallPlain(jP) && (strcmp(iP->opP, "cma") == 0) && (strcmp(jP->opP, "cma") == 0) && !iP->argP && !jP->argP
              && pairFree(codeP, iP, jP) );
@@ -2004,9 +2103,10 @@ static int cmaPair(const Insn *codeP, const Insn *iP, const Insn *jP)
 
 // Nonzero for a jsp to float.am1's routine named by nameP without its
 // leading "__", or to its break-level copy (__B...).
-static int floatJsp(const Insn *iP, const char *nameP)
+static int
+floatJsp(const Insn *iP, const char *nameP)
 {
-    const Operand *oP;
+const Operand *oP;
 
     oP = iP->operandP;
     if( (strcmp(iP->opP, "jsp") != 0) || !oP || (oP->kind != OPND_ROUTINE) || oP->indirect || !oP->baseP )
@@ -2020,9 +2120,10 @@ static int floatJsp(const Insn *iP, const char *nameP)
 // Nonzero for jsp __frnd, then a jsp to __frnd, __ffst or __ffsti, each
 // rounding FA to a float as __frnd does, so the first changes nothing, as at
 // an inlined float function's return before its caller's rounding or store.
-static int roundPair(const Insn *codeP, const Insn *iP, const Insn *jP)
+static int
+roundPair(const Insn *codeP, const Insn *iP, const Insn *jP)
 {
-    int rounds;
+int rounds;
 
     // Under -fpcheck the second stops where the first would have.
     // -fcontrol-round-pair-any takes a jsp to any of float.am1's routines as
@@ -2043,14 +2144,15 @@ static int roundPair(const Insn *codeP, const Insn *iP, const Insn *jP)
 // Fold the pairs one after another in a block; with offsets set, only an
 // address and a member's offset (gOptSymOffset).
 // Returns the pairs rewritten.
-static int smallFolds(DfFunc *dP, const Insn *codeP, int offsets)
+static int
+smallFolds(DfFunc *dP, const Insn *codeP, int offsets)
 {
-    Insn *iP;
-    Insn *jP;
-    int changed;
-    int last;
-    int b;
-    int s;
+Insn *iP;
+Insn *jP;
+int changed;
+int last;
+int b;
+int s;
 
     // The pairs are a constant load and an operation on a constant
     // (gOptConstPair), two ands of constants and an and [0] alone
@@ -2127,12 +2229,13 @@ static int smallFolds(DfFunc *dP, const Insn *codeP, int offsets)
 // spi, combined, either sense) and sad or sas.
 // szo clears the flag and isp writes its word, so deleting either would
 // change what follows.
-static int skipReadsOnly(const char *nameP)
+static int
+skipReadsOnly(const char *nameP)
 {
-    static const char *const testsPP[] = { "sza", "spa", "sma", "spi", "i", NULL };
-    char word[8];
-    size_t n;
-    int t;
+static const char *const testsPP[] = { "sza", "spa", "sma", "spi", "i", NULL };
+char word[8];
+size_t n;
+int t;
 
     if( (strcmp(nameP, "sad") == 0) || (strcmp(nameP, "sas") == 0) )
     {
@@ -2161,9 +2264,10 @@ static int skipReadsOnly(const char *nameP)
 }
 
 // Nonzero when jP is a plain jmp to one of the labels just after it.
-static int jumpsToNext(Insn *jP)
+static int
+jumpsToNext(Insn *jP)
 {
-    Insn *lP;
+Insn *lP;
 
     if( (strcmp(jP->opP, "jmp") != 0) || !jP->argP || (jP->flags & (INSN_KEEP | INSN_TAIL)) )
     {
@@ -2182,11 +2286,12 @@ static int jumpsToNext(Insn *jP)
 // Delete a skip and the jmp it passes over to a label of the word just
 // after that jmp, since both paths reach that word, and a jmp to the next
 // word that no skip passes over; returns the instructions deleted.
-static int skipJumpNext(Insn *codeP)
+static int
+skipJumpNext(Insn *codeP)
 {
-    Insn *iP;
-    Insn *jP;
-    int changed;
+Insn *iP;
+Insn *jP;
+int changed;
 
     // A test whose arms the dead code emptied leaves such a pair, inlined
     // with constant arguments or not: sza i; jmp L1; jmp L2; L1, L2, once
@@ -2253,7 +2358,8 @@ static int gCseTemps = 0;
 
 // A temporary a loop pass took (loops.c), given back at the end when
 // nothing names it, as the common subexpressions' are.
-void optNoteTemp(const char *nameP)
+void
+optNoteTemp(const char *nameP)
 {
     if( gCseTemps < OPT_TEMPS_MAX )
     {
@@ -2264,10 +2370,11 @@ void optNoteTemp(const char *nameP)
 // Give back each temporary the rewrites took that no code names (the
 // propagation found AC holding it and the dead code took its store), the
 // last first, while it is the frame's last.
-static void cseDropTemps(const Insn *codeP)
+static void
+cseDropTemps(const Insn *codeP)
 {
-    const Insn *iP;
-    int used;
+const Insn *iP;
+int used;
 
     while( gCseTemps > 0 )
     {
@@ -2288,16 +2395,18 @@ static void cseDropTemps(const Insn *codeP)
     gCseTemps = 0;
 }
 
-static unsigned long ptrHash(const void *p)
+static unsigned long
+ptrHash(const void *p)
 {
     return ( ((unsigned long)(size_t)p >> 4) * 2654435761UL );
 }
 
 // The instructions' sites, hashed by the instruction.
-static void siteMapBuild(Cse *cP)
+static void
+siteMapBuild(Cse *cP)
 {
-    unsigned long h;
-    int s;
+unsigned long h;
+int s;
 
     cP->keySize = 64;
     while( cP->keySize < (cP->dP->siteCount * 2) )
@@ -2324,9 +2433,10 @@ static void siteMapBuild(Cse *cP)
 
 // The instruction's site, or -1 for one that is none (a label, a comment,
 // a data word, a deleted instruction).
-static int siteOf(const Cse *cP, const Insn *iP)
+static int
+siteOf(const Cse *cP, const Insn *iP)
 {
-    unsigned long h;
+unsigned long h;
 
     h = ( ptrHash(iP) & (unsigned long)(cP->keySize - 1) );
     while( cP->keysPP[h] )
@@ -2345,7 +2455,8 @@ static int siteOf(const Cse *cP, const Insn *iP)
 // addresses, over constants and variables, with nothing volatile.
 // Every one computes the same bits from the same objects, wherever it
 // stands.
-static int exprOk(const Node *nP)
+static int
+exprOk(const Node *nP)
 {
     if( !nP )
     {
@@ -2387,9 +2498,10 @@ static int exprOk(const Node *nP)
 
 // The words variable symP names in run gP's expression, those it had in
 // gP's inlined body (GenRun's namesPP), else its assembly name.
-static const char *runName(const GenRun *gP, const Symbol *symP)
+static const char *
+runName(const GenRun *gP, const Symbol *symP)
 {
-    int i;
+int i;
 
     for( i = 0; i < gP->names; i++ )
     {
@@ -2404,10 +2516,11 @@ static const char *runName(const GenRun *gP, const Symbol *symP)
 // Nonzero when two expressions exprOk accepts, of runs aRunP and bRunP,
 // are the same in kinds, types, conversions, and the constants and objects
 // at the leaves, compared on the tree, not on the code written for them.
-static int sameExpr(const GenRun *aRunP, const Node *aP, const GenRun *bRunP, const Node *bP)
+static int
+sameExpr(const GenRun *aRunP, const Node *aP, const GenRun *bRunP, const Node *bP)
 {
-    const char *aNameP;
-    const char *bNameP;
+const char *aNameP;
+const char *bNameP;
 
     if( !aP || !bP )
     {
@@ -2452,12 +2565,13 @@ static int sameExpr(const GenRun *aRunP, const Node *aP, const GenRun *bRunP, co
 }
 
 // Write an expression as C, for the dump, as "(i*i)" or "*(p+1)".
-static void exprText(const Node *nP, char *bufP, size_t size)
+static void
+exprText(const Node *nP, char *bufP, size_t size)
 {
-    static const char *const opsPP[] = { "*", "/", "%", "+", "-", "<<", ">>" };
-    char a[200];
-    char b[200];
-    const char *opP;
+static const char *const opsPP[] = { "*", "/", "%", "+", "-", "<<", ">>" };
+char a[200];
+char b[200];
+const char *opP;
 
     a[0] = '\0';
     b[0] = '\0';
@@ -2518,24 +2632,26 @@ static void exprText(const Node *nP, char *bufP, size_t size)
 }
 
 // Nonzero when location l is one of the function's temporaries.
-static int ownTemp(const DfFunc *dP, int l)
+static int
+ownTemp(const DfFunc *dP, int l)
 {
     return ( (l >= DFL_WORDS) && (dP->locsP[l].cls == DFC_OWN) && (dP->locsP[l].part == 't') );
 }
 
 // Find the run's sites and what they cost, and set ok when it may take
 // part.
-static void cseRunOk(Cse *cP, Run *rP)
+static void
+cseRunOk(Cse *cP, Run *rP)
 {
-    const DfFunc *dP;
-    const DfSite *sP;
-    const Block *blockP;
-    const Insn *iP;
-    DfWord *writtenP;
-    int sites;
-    int s;
-    int l;
-    int w;
+const DfFunc *dP;
+const DfSite *sP;
+const Block *blockP;
+const Insn *iP;
+DfWord *writtenP;
+int sites;
+int s;
+int l;
+int w;
 
     // A run that takes part has at least two instructions, all in one
     // block, none a call, IOT, jump, skip, __asm line or data word, none
@@ -2634,11 +2750,12 @@ static void cseRunOk(Cse *cP, Run *rP)
 // Add to setP the words of every variable run gP's expression nP names,
 // since a run whose load of one the propagation made a constant does not
 // read it, but its value still rests on it.
-static void leafReads(const DfFunc *dP, const GenRun *gP, const Node *nP, DfWord *setP)
+static void
+leafReads(const DfFunc *dP, const GenRun *gP, const Node *nP, DfWord *setP)
 {
-    const char *nameP;
-    int found;
-    int l;
+const char *nameP;
+int found;
+int l;
 
     if( !nP )
     {
@@ -2672,11 +2789,12 @@ static void leafReads(const DfFunc *dP, const GenRun *gP, const Node *nP, DfWord
 // reads for its value, not for its address (addressed when nP is &'s
 // operand); returns the number of such variables no word of the function
 // names, whose value the run can only have taken from a register.
-static int valueLeaves(const DfFunc *dP, const GenRun *gP, const Node *nP, int addressed, DfWord *setP)
+static int
+valueLeaves(const DfFunc *dP, const GenRun *gP, const Node *nP, int addressed, DfWord *setP)
 {
-    const char *nameP;
-    int found;
-    int l;
+const char *nameP;
+int found;
+int l;
 
     if( !nP )
     {
@@ -2705,9 +2823,10 @@ static int valueLeaves(const DfFunc *dP, const GenRun *gP, const Node *nP, int a
 
 // Nonzero when run rP reads a word (cseRunOk's readsP) whose value, in
 // state stP, is value v.
-static int readsValue(const DfFunc *dP, const DfState *stP, const Run *rP, int v)
+static int
+readsValue(const DfFunc *dP, const DfState *stP, const Run *rP, int v)
 {
-    int l;
+int l;
 
     for( l = DFL_WORDS; l < dP->locCount; l++ )
     {
@@ -2721,23 +2840,24 @@ static int readsValue(const DfFunc *dP, const DfState *stP, const Run *rP, int v
 
 // Nonzero when run rP may take part in the common subexpressions, its
 // value ended by a write of what it reads.
-static int runLoadsHold(Cse *cP, Run *rP)
+static int
+runLoadsHold(Cse *cP, Run *rP)
 {
-    DfFunc *dP;
-    DfState *stP;
-    const Block *bP;
-    const Insn *iP;
-    DfWord *leftP;
-    int hold;
-    int loose;
-    int reg;
-    int loc;
-    int ac;
-    int io;
-    int v;
-    int s;
-    int w;
-    int l;
+DfFunc *dP;
+DfState *stP;
+const Block *bP;
+const Insn *iP;
+DfWord *leftP;
+int hold;
+int loose;
+int reg;
+int loc;
+int ac;
+int io;
+int v;
+int s;
+int w;
+int l;
 
     // Each scalar variable its expression reads for its value must be loaded
     // by a site of the run, or stood for by a load deleted in it that still
@@ -2839,10 +2959,11 @@ static int runLoadsHold(Cse *cP, Run *rP)
 // Nonzero when runs aP and bP are the same code, their live instructions
 // alike, operation and operand, one for one, as an exact run needs, whose
 // code holds a constant or another word for a variable of its tree.
-static int runSameCode(const Run *aP, const Run *bP)
+static int
+runSameCode(const Run *aP, const Run *bP)
 {
-    const Insn *iP;
-    const Insn *jP;
+const Insn *iP;
+const Insn *jP;
 
     iP = aP->genP->beforeP->nextP;
     jP = bP->genP->beforeP->nextP;
@@ -2881,7 +3002,8 @@ static int runSameCode(const Run *aP, const Run *bP)
     }
 }
 
-static int byFirstSite(const void *aP, const void *bP)
+static int
+byFirstSite(const void *aP, const void *bP)
 {
     return ( ((const Run *)aP)->first - ((const Run *)bP)->first );
 }
@@ -2890,19 +3012,20 @@ static int byFirstSite(const void *aP, const void *bP)
 // runs that may take part grouped by sameExpr, a class only when it has two
 // runs or more; then the available expressions over the classes, which the
 // function keeps (dP->availP).
-static void cseBuild(Cse *cP, DfFunc *dP)
+static void
+cseBuild(Cse *cP, DfFunc *dP)
 {
-    const GenRun *gP;
-    DfAvail *aP;
-    Run *rP;
-    int *repP;
-    int *sizeP;
-    int *mapP;
-    char text[200];
-    int classes;
-    int i;
-    int c;
-    int w;
+const GenRun *gP;
+DfAvail *aP;
+Run *rP;
+int *repP;
+int *sizeP;
+int *mapP;
+char text[200];
+int classes;
+int i;
+int c;
+int w;
 
     memset(cP, 0, sizeof(Cse));
     cP->dP = dP;
@@ -3003,9 +3126,10 @@ static void cseBuild(Cse *cP, DfFunc *dP)
     dfAvailable(dP, aP);
 }
 
-static void cseFree(Cse *cP)
+static void
+cseFree(Cse *cP)
 {
-    int i;
+int i;
 
     for( i = 0; i < cP->count; i++ )
     {
@@ -3019,11 +3143,12 @@ static void cseFree(Cse *cP)
 
 // The function's runs in the code's order, each judged as cseRunOk judges
 // it, for the loop passes; optRunsFree frees them.
-OptRun *optRuns(DfFunc *dP, int *countP)
+OptRun *
+optRuns(DfFunc *dP, int *countP)
 {
-    const GenRun *gP;
-    Cse cse;
-    int i;
+const GenRun *gP;
+Cse cse;
+int i;
 
     memset(&cse, 0, sizeof(Cse));
     cse.dP = dP;
@@ -3052,9 +3177,10 @@ OptRun *optRuns(DfFunc *dP, int *countP)
     return cse.runsP;
 }
 
-void optRunsFree(OptRun *runsP, int count)
+void
+optRunsFree(OptRun *runsP, int count)
 {
-    int i;
+int i;
 
     for( i = 0; i < count; i++ )
     {
@@ -3068,16 +3194,18 @@ void optRunsFree(OptRun *runsP, int count)
 // class them, both of the kinds exprOk accepts, neither changed since gen.c
 // wrote it (a fold across its edge, runsSplit, leaves its expression not
 // the one it computes), and sameExpr.
-int optSameRun(const struct GenRun *aP, const struct GenRun *bP)
+int
+optSameRun(const struct GenRun *aP, const struct GenRun *bP)
 {
     return ( exprOk(aP->nodeP) && exprOk(bP->nodeP) && !aP->changed && !bP->changed && sameExpr(aP, aP->nodeP, bP, bP->nodeP) );
 }
 
 // Build the available expressions of gen.c's code, for -dump-ir's avail
 // lines.
-void optAvailForDump(DfFunc *dP)
+void
+optAvailForDump(DfFunc *dP)
 {
-    Cse cse;
+Cse cse;
 
     cseBuild(&cse, dP);
     cseFree(&cse);
@@ -3085,14 +3213,15 @@ void optAvailForDump(DfFunc *dP)
 
 // Nonzero when class cls is available just before site, what holds into
 // its block run through the sites before it.
-static int availAt(const Cse *cP, int site, int cls)
+static int
+availAt(const Cse *cP, int site, int cls)
 {
-    const DfFunc *dP;
-    const DfAvail *aP;
-    DfWord *setP;
-    int block;
-    int s;
-    int has;
+const DfFunc *dP;
+const DfAvail *aP;
+DfWord *setP;
+int block;
+int s;
+int has;
 
     dP = cP->dP;
     aP = dP->availP;
@@ -3125,9 +3254,10 @@ typedef struct ReachRuns
                                 // or -1
 } ReachRuns;
 
-static void reachRunsStep(const ReachRuns *xP, int site, DfWord *setP, int words)
+static void
+reachRunsStep(const ReachRuns *xP, int site, DfWord *setP, int words)
 {
-    int r;
+int r;
 
     if( dfAvailKills(xP->cseP->dP, xP->cseP->dP->availP, site, xP->cls) )
     {
@@ -3141,11 +3271,12 @@ static void reachRunsStep(const ReachRuns *xP, int site, DfWord *setP, int words
     }
 }
 
-static void reachRunsTransfer(void *ctxP, const Block *bP, const DfWord *inP, DfWord *outP)
+static void
+reachRunsTransfer(void *ctxP, const Block *bP, const DfWord *inP, DfWord *outP)
 {
-    const ReachRuns *xP;
-    int words;
-    int s;
+const ReachRuns *xP;
+int words;
+int s;
 
     xP = ctxP;
     words = ( (xP->cseP->count + DF_WORD_BITS - 1) / DF_WORD_BITS );
@@ -3163,10 +3294,11 @@ static void reachRunsTransfer(void *ctxP, const Block *bP, const DfWord *inP, Df
 // Nonzero when every path from the end of run e1 passes the start of run
 // e2, e2 being later in the same block, or e2's block among the strict
 // postdominators of e1's.
-static int postdominates(const Cse *cP, const DfResult *pdomP, const Run *e2P, const Run *e1P)
+static int
+postdominates(const Cse *cP, const DfResult *pdomP, const Run *e2P, const Run *e1P)
 {
-    int b1;
-    int b2;
+int b1;
+int b2;
 
     b1 = cP->dP->sitesP[e1P->last].blockP->id;
     b2 = cP->dP->sitesP[e2P->first].blockP->id;
@@ -3190,7 +3322,8 @@ typedef struct HeldTemp
                                 // the class
 } HeldTemp;
 
-static void heldStep(const HeldTemp *hP, int site, DfWord *setP)
+static void
+heldStep(const HeldTemp *hP, int site, DfWord *setP)
 {
     if( hP->storeP[site] )
     {
@@ -3202,10 +3335,11 @@ static void heldStep(const HeldTemp *hP, int site, DfWord *setP)
     }
 }
 
-static void heldTransfer(void *ctxP, const Block *bP, const DfWord *inP, DfWord *outP)
+static void
+heldTransfer(void *ctxP, const Block *bP, const DfWord *inP, DfWord *outP)
 {
-    const HeldTemp *hP;
-    int s;
+const HeldTemp *hP;
+int s;
 
     hP = ctxP;
     outP[0] = inP[0];
@@ -3217,11 +3351,12 @@ static void heldTransfer(void *ctxP, const Block *bP, const DfWord *inP, DfWord 
 
 // The site of the store to one of the function's temporaries that follows
 // run rP in its block, the next instruction left; -1 when there is none.
-static int runStore(const DfFunc *dP, const Run *rP)
+static int
+runStore(const DfFunc *dP, const Run *rP)
 {
-    const Insn *iP;
-    int end;
-    int s;
+const Insn *iP;
+int end;
+int s;
 
     end = dP->blockSiteP[dP->sitesP[rP->last].blockP->id + 1];
     for( s = rP->last + 1; s < end; s++ )
@@ -3242,14 +3377,15 @@ static int runStore(const DfFunc *dP, const Run *rP)
 
 // Nonzero when a loop holding run rP may write a word it reads, so that its
 // value changes from turn to turn.
-static int runVaries(DfFunc *dP, const Run *rP)
+static int
+runVaries(DfFunc *dP, const Run *rP)
 {
-    const DfLoop *lP;
-    const DfSite *sP;
-    int l;
-    int i;
-    int s;
-    int w;
+const DfLoop *lP;
+const DfSite *sP;
+int l;
+int i;
+int s;
+int w;
 
     dfLoopsTake(dP);
     if( !dP->loopsP )
@@ -3280,22 +3416,23 @@ static int runVaries(DfFunc *dP, const Run *rP)
 // The temporary the class's computing runs e1sP store their value in, when
 // one temporary holds it at every reuse (roleP 2), the reuses then reading
 // it with no store added and no temporary of the pass's; NULL otherwise.
-static const char *heldTemp(Cse *cP, const DfWord *e1sP, const char *roleP)
+static const char *
+heldTemp(Cse *cP, const DfWord *e1sP, const char *roleP)
 {
-    const DfFunc *dP;
-    HeldTemp h;
-    DfProblem problem;
-    DfResult *resP;
-    DfWord none;
-    DfWord set;
-    const Run *rP;
-    char *storeP;
-    int block;
-    int held;
-    int t;
-    int e;
-    int d;
-    int s;
+const DfFunc *dP;
+HeldTemp h;
+DfProblem problem;
+DfResult *resP;
+DfWord none;
+DfWord set;
+const Run *rP;
+char *storeP;
+int block;
+int held;
+int t;
+int e;
+int d;
+int s;
 
     // A value that changes from turn to turn of a loop around a run of the
     // class (runVaries) is the induction variables' (loops.c), which step
@@ -3381,34 +3518,35 @@ static const char *heldTemp(Cse *cP, const DfWord *e1sP, const char *roleP)
 // Try one class, its runs where it is available being the reuses (E2), each
 // to become lac t, and the computing runs that reach a reuse (E1) each
 // storing t after them; returns nonzero when taken.
-static int cseClass(Cse *cP, int cls, const DfResult *pdomP)
+static int
+cseClass(Cse *cP, int cls, const DfResult *pdomP)
 {
-    const DfFunc *dP;
-    ReachRuns x;
-    DfProblem problem;
-    DfResult *reachP;
-    DfWord *noneP;
-    DfWord *setP;
-    DfWord *liveP;
-    DfWord *e1sP;
-    char *roleP;
-    int *endRunP;
-    Run *rP;
-    const char *tP;
-    const char *heldP;
-    int words;
-    int reuses;
-    int stores;
-    int saved;
-    int allPdom;
-    int minTime;
-    int take;
-    int block;
-    int r;
-    int e;
-    int s;
-    int w;
-    int l;
+const DfFunc *dP;
+ReachRuns x;
+DfProblem problem;
+DfResult *reachP;
+DfWord *noneP;
+DfWord *setP;
+DfWord *liveP;
+DfWord *e1sP;
+char *roleP;
+int *endRunP;
+Run *rP;
+const char *tP;
+const char *heldP;
+int words;
+int reuses;
+int stores;
+int saved;
+int allPdom;
+int minTime;
+int take;
+int block;
+int r;
+int e;
+int s;
+int w;
+int l;
 
     // A run is a reuse only when what it leaves in IO and its temporaries is
     // dead after it.
@@ -3602,21 +3740,24 @@ static int cseClass(Cse *cP, int cls, const DfResult *pdomP)
 // code's order, that its rules take.
 // One class a round, since a class's reuses may hold another's runs; the
 // next round finds the rest afresh.
-static int cseRound(DfFunc *dP)
+static int
+cseRound(DfFunc *dP)
 {
-    Cse cse;
-    DfResult *pdomP;
-    int changed;
-    int c;
+Cse cse;
+DfResult *pdomP;
+int changed;
+int c;
 
     cseBuild(&cse, dP);
     changed = 0;
     pdomP = NULL;
     if( cse.classes > 0 )
     {
-        // A reuse leaves IO as it was, not as the run left it; no caller
-        // reads IO after a function whose result is in AC alone.
-        if( genResultInAc() )
+        // A reuse leaves IO as it was, not as the run left it.
+        // No caller reads IO after a function whose result is in AC alone,
+        // but a region's exits (dataflow.c's gDfRegionP) go on into its
+        // function, which may read it, so the region says (cseIoDead).
+        if( gDfRegionP?gDfRegionP->cseIoDead:genResultInAc() )
         {
             dP->exitLiveP[DFL_IO / DF_WORD_BITS] &= ~( (DfWord)1 << (DFL_IO % DF_WORD_BITS) );
         }
@@ -3665,9 +3806,10 @@ typedef struct SplitHeld
 
 // Nonzero when the site is an instruction of opcode opP the reuse may
 // read or rewrite, plain as the small folds take it and its operand direct.
-static int splitPlain(const DfFunc *dP, int s, const char *opP)
+static int
+splitPlain(const DfFunc *dP, int s, const char *opP)
 {
-    const Insn *iP;
+const Insn *iP;
 
     iP = dP->sitesP[s].insnP;
     if( !smallPlain(iP) || (strcmp(iP->opP, opP) != 0) )
@@ -3678,10 +3820,11 @@ static int splitPlain(const DfFunc *dP, int s, const char *opP)
 }
 
 // Fill *sP when a split starts at site s, before last.
-static int byteSplitAt(const DfFunc *dP, int s, int last, ByteSplit *sP)
+static int
+byteSplitAt(const DfFunc *dP, int s, int last, ByteSplit *sP)
 {
-    const Insn *iP;
-    int k;
+const Insn *iP;
+int k;
 
     if( !splitPlain(dP, s, "lac") || !dP->sitesP[s].insnP->argP )
     {
@@ -3714,11 +3857,12 @@ static int byteSplitAt(const DfFunc *dP, int s, int last, ByteSplit *sP)
 
 // Fill *sP when a split with no lac (cli, rcr 1s, dac T) starts at site s,
 // before last, *stP holding the value facts before s.
-static int byteSplitBare(const DfFunc *dP, const DfState *stP, int s, int last, ByteSplit *sP)
+static int
+byteSplitBare(const DfFunc *dP, const DfState *stP, int s, int last, ByteSplit *sP)
 {
-    const Insn *iP;
-    int vn;
-    int l;
+const Insn *iP;
+int vn;
+int l;
 
     // The propagation took the lac A where AC already held A's value (a
     // loop's test entered with the word just stored or stepped); A is a
@@ -3754,7 +3898,8 @@ static int byteSplitBare(const DfFunc *dP, const DfState *stP, int s, int last, 
 // Nonzero when two splits work out the same byte address, by the same A
 // and the same B, or neither having one.
 // A split with no lac matches by A's location, with no B on either side.
-static int splitSame(const DfFunc *dP, const ByteSplit *aP, const ByteSplit *bP)
+static int
+splitSame(const DfFunc *dP, const ByteSplit *aP, const ByteSplit *bP)
 {
     if( aP->bare || bP->bare )
     {
@@ -3771,10 +3916,11 @@ static int splitSame(const DfFunc *dP, const ByteSplit *aP, const ByteSplit *bP)
     return ( strcmp(dP->sitesP[aP->add].insnP->argP, dP->sitesP[bP->add].insnP->argP) == 0 );
 }
 
-static void splitStep(const SplitHeld *hP, int site, DfWord *setP)
+static void
+splitStep(const SplitHeld *hP, int site, DfWord *setP)
 {
-    const DfWord *mayP;
-    const ByteSplit *sP;
+const DfWord *mayP;
+const ByteSplit *sP;
 
     sP = hP->sP;
     if( site == sP->store )
@@ -3790,10 +3936,11 @@ static void splitStep(const SplitHeld *hP, int site, DfWord *setP)
     }
 }
 
-static void splitTransfer(void *ctxP, const Block *bP, const DfWord *inP, DfWord *outP)
+static void
+splitTransfer(void *ctxP, const Block *bP, const DfWord *inP, DfWord *outP)
 {
-    const SplitHeld *hP;
-    int s;
+const SplitHeld *hP;
+int s;
 
     hP = ctxP;
     outP[0] = inP[0];
@@ -3805,9 +3952,10 @@ static void splitTransfer(void *ctxP, const Block *bP, const DfWord *inP, DfWord
 
 // Mark changed each of gen.c's runs that holds the instruction, since its
 // code computes another value once rewritten.
-static void runsHolding(const Insn *iP)
+static void
+runsHolding(const Insn *iP)
 {
-    const GenRun *gP;
+const GenRun *gP;
 
     for( gP = genRuns(); gP; gP = gP->nextP )
     {
@@ -3829,9 +3977,10 @@ typedef struct CopyHeld
     int t2;
 } CopyHeld;
 
-static void copyStep(const CopyHeld *hP, int site, DfWord *setP)
+static void
+copyStep(const CopyHeld *hP, int site, DfWord *setP)
 {
-    const DfWord *mayP;
+const DfWord *mayP;
 
     if( site == hP->store )
     {
@@ -3845,10 +3994,11 @@ static void copyStep(const CopyHeld *hP, int site, DfWord *setP)
     }
 }
 
-static void copyTransfer(void *ctxP, const Block *bP, const DfWord *inP, DfWord *outP)
+static void
+copyTransfer(void *ctxP, const Block *bP, const DfWord *inP, DfWord *outP)
 {
-    const CopyHeld *hP;
-    int s;
+const CopyHeld *hP;
+int s;
 
     hP = ctxP;
     outP[0] = inP[0];
@@ -3862,19 +4012,20 @@ static void copyTransfer(void *ctxP, const Block *bP, const DfWord *inP, DfWord 
 // reads T2 without writing it, plainly or as the address of an indirection,
 // read T1 where every path to it has passed the store with nothing since
 // that may write T1 or T2; returns the sites rewritten.
-static int copyRename(DfFunc *dP, int store, int t1, int t2)
+static int
+copyRename(DfFunc *dP, int store, int t1, int t2)
 {
-    CopyHeld h;
-    DfProblem problem;
-    DfResult *resP;
-    DfWord none;
-    DfWord set;
-    const Operand *oP;
-    Insn *iP;
-    char text[128];
-    int changed;
-    int b;
-    int s;
+CopyHeld h;
+DfProblem problem;
+DfResult *resP;
+DfWord none;
+DfWord set;
+const Operand *oP;
+Insn *iP;
+char text[128];
+int changed;
+int b;
+int s;
 
     // The skips the inline access writes end its blocks, so loops.c's
     // indirection through a copy, within a block, would leave the store
@@ -3921,27 +4072,28 @@ static int copyRename(DfFunc *dP, int store, int t1, int t2)
 // Under -O, rewrite a byte address split again, where every path to it has
 // passed a split of the same address with nothing since that may write its
 // operands, its T or IO, as lac T1; dac T2; returns the splits rewritten.
-static int byteReuse(DfFunc *dP)
+static int
+byteReuse(DfFunc *dP)
 {
-    ByteSplit *splitsP;
-    SplitHeld h;
-    DfProblem problem;
-    DfResult *resP;
-    DfWord none;
-    DfWord set;
-    ByteSplit *aP;
-    ByteSplit *bP;
-    DfState *stP;
-    Insn *iP;
-    int count;
-    int changed;
-    int block;
-    int last;
-    int next;
-    int b;
-    int s;
-    int i;
-    int j;
+ByteSplit *splitsP;
+SplitHeld h;
+DfProblem problem;
+DfResult *resP;
+DfWord none;
+DfWord set;
+ByteSplit *aP;
+ByteSplit *bP;
+DfState *stP;
+Insn *iP;
+int count;
+int changed;
+int block;
+int last;
+int next;
+int b;
+int s;
+int i;
+int j;
 
     // The first split may be byteSplitAt's or byteSplitBare's, one whose lac
     // the propagation took; the second loses its add, cli and rcr.
@@ -4109,10 +4261,11 @@ enum
 };
 
 // Nonzero when the site is a direct call of __ldb.
-static int ldbCall(const DfFunc *dP, int s)
+static int
+ldbCall(const DfFunc *dP, int s)
 {
-    const Insn *iP;
-    const Operand *oP;
+const Insn *iP;
+const Operand *oP;
 
     iP = dP->sitesP[s].insnP;
     oP = iP->operandP;
@@ -4122,10 +4275,11 @@ static int ldbCall(const DfFunc *dP, int s)
 // Nonzero when every instruction of a load from first to last is one the
 // pass may read and rewrite, none KEEP (a volatile read), a tail or parked,
 // nor an __asm line, and the first not one a skip passes over.
-static int loadPlain(const DfFunc *dP, int first, int last)
+static int
+loadPlain(const DfFunc *dP, int first, int last)
 {
-    const Insn *iP;
-    int s;
+const Insn *iP;
+int s;
 
     for( s = first; s <= last; s++ )
     {
@@ -4140,9 +4294,10 @@ static int loadPlain(const DfFunc *dP, int first, int last)
 
 // Nonzero when the site's instruction is opP with the operand text argP
 // (NULL for none).
-static int siteIs(const DfFunc *dP, int s, const char *opP, const char *argP)
+static int
+siteIs(const DfFunc *dP, int s, const char *opP, const char *argP)
 {
-    const Insn *iP;
+const Insn *iP;
 
     iP = dP->sitesP[s].insnP;
     if( iP->raw || !iP->opP || (strcmp(iP->opP, opP) != 0) )
@@ -4157,7 +4312,8 @@ static int siteIs(const DfFunc *dP, int s, const char *opP, const char *argP)
 }
 
 // Add a load to the list, growing it.
-static void loadAdd(ByteLoad **listPP, int *countP, int *capP, const ByteLoad *lP)
+static void
+loadAdd(ByteLoad **listPP, int *countP, int *capP, const ByteLoad *lP)
 {
     if( *countP >= *capP )
     {
@@ -4174,13 +4330,14 @@ static void loadAdd(ByteLoad **listPP, int *countP, int *capP, const ByteLoad *l
 // Add the loads that start at site s of a block whose sites end before end,
 // stP holding the value facts before s (NULL when they are not known);
 // returns the site after the load, or s + 1 when none starts there.
-static int loadsAt(const DfFunc *dP, const DfState *stP, int s, int end, ByteLoad **listPP, int *countP, int *capP)
+static int
+loadsAt(const DfFunc *dP, const DfState *stP, int s, int end, ByteLoad **listPP, int *countP, int *capP)
 {
-    const Insn *iP;
-    const Operand *oP;
-    ByteLoad load;
-    int vn;
-    int l;
+const Insn *iP;
+const Operand *oP;
+ByteLoad load;
+int vn;
+int l;
 
     load.isInline = 0;
     load.loc = -1;
@@ -4241,7 +4398,8 @@ static int loadsAt(const DfFunc *dP, const DfState *stP, int s, int end, ByteLoa
 }
 
 // Nonzero when two loads read through the same key.
-static int loadSame(const ByteLoad *aP, const ByteLoad *bP)
+static int
+loadSame(const ByteLoad *aP, const ByteLoad *bP)
 {
     if( aP->isInline != bP->isInline )
     {
@@ -4257,11 +4415,12 @@ static int loadSame(const ByteLoad *aP, const ByteLoad *bP)
 // Nonzero when a site other than a jda __ldb may change the class's char,
 // as it may write the key's location, IO for an inline key (its half), or
 // a word a pointer may reach.
-static int reloadKills(const ReloadHeld *hP, int site)
+static int
+reloadKills(const ReloadHeld *hP, int site)
 {
-    const DfSite *sP;
-    int kill;
-    int w;
+const DfSite *sP;
+int kill;
+int w;
 
     sP = &hP->dP->sitesP[site];
     kill = ( (hP->loadP->loc >= 0) && setHas(sP->mayP, hP->loadP->loc) );
@@ -4276,15 +4435,16 @@ static int reloadKills(const ReloadHeld *hP, int site)
     return kill;
 }
 
-static void reloadStep(const ReloadHeld *hP, int site, DfWord *setP)
+static void
+reloadStep(const ReloadHeld *hP, int site, DfWord *setP)
 {
-    const DfFunc *dP;
-    const DfSite *sP;
-    int words;
-    int acHeld;
-    int wHeld;
-    int w;
-    int l;
+const DfFunc *dP;
+const DfSite *sP;
+int words;
+int acHeld;
+int wHeld;
+int w;
+int l;
 
     dP = hP->dP;
     sP = &dP->sitesP[site];
@@ -4329,10 +4489,11 @@ static void reloadStep(const ReloadHeld *hP, int site, DfWord *setP)
     }
 }
 
-static void reloadTransfer(void *ctxP, const Block *bP, const DfWord *inP, DfWord *outP)
+static void
+reloadTransfer(void *ctxP, const Block *bP, const DfWord *inP, DfWord *outP)
 {
-    const ReloadHeld *hP;
-    int s;
+const ReloadHeld *hP;
+int s;
 
     hP = ctxP;
     memcpy(outP, inP, (size_t)hP->dP->words * sizeof(DfWord));
@@ -4348,7 +4509,8 @@ static void reloadTransfer(void *ctxP, const Block *bP, const DfWord *inP, DfWor
 // been overwritten.
 // Each load's end sets it; a site reloadKills takes clears it, and a
 // jda __ldb an inline key's, the call writing IO.
-static void validStep(const ReloadHeld *hP, int site, DfWord *setP)
+static void
+validStep(const ReloadHeld *hP, int site, DfWord *setP)
 {
     if( (hP->kindP[site] == RK_LDB)?hP->loadP->isInline:reloadKills(hP, site) )
     {
@@ -4360,10 +4522,11 @@ static void validStep(const ReloadHeld *hP, int site, DfWord *setP)
     }
 }
 
-static void validTransfer(void *ctxP, const Block *bP, const DfWord *inP, DfWord *outP)
+static void
+validTransfer(void *ctxP, const Block *bP, const DfWord *inP, DfWord *outP)
 {
-    const ReloadHeld *hP;
-    int s;
+const ReloadHeld *hP;
+int s;
 
     hP = ctxP;
     outP[0] = inP[0];
@@ -4391,7 +4554,8 @@ typedef struct ReloadNeed
     const char *roleP;
 } ReloadNeed;
 
-static void needStep(const ReloadNeed *nP, int site, DfWord *setP)
+static void
+needStep(const ReloadNeed *nP, int site, DfWord *setP)
 {
     if( nP->roleP[site] == RT_STORE )
     {
@@ -4403,10 +4567,11 @@ static void needStep(const ReloadNeed *nP, int site, DfWord *setP)
     }
 }
 
-static void needTransfer(void *ctxP, const Block *bP, const DfWord *inP, DfWord *outP)
+static void
+needTransfer(void *ctxP, const Block *bP, const DfWord *inP, DfWord *outP)
 {
-    const ReloadNeed *nP;
-    int s;
+const ReloadNeed *nP;
+int s;
 
     nP = ctxP;
     outP[0] = inP[0];
@@ -4418,9 +4583,10 @@ static void needTransfer(void *ctxP, const Block *bP, const DfWord *inP, DfWord 
 
 // Nonzero when every instruction of the load is as the pass found it, no
 // rewrite of this class or another having touched it.
-static int loadIntact(const DfFunc *dP, const ByteLoad *lP)
+static int
+loadIntact(const DfFunc *dP, const ByteLoad *lP)
 {
-    int s;
+int s;
 
     for( s = lP->first; s <= lP->last; s++ )
     {
@@ -4435,22 +4601,23 @@ static int loadIntact(const DfFunc *dP, const ByteLoad *lP)
 // Under -O, make lac t of a new temporary t each of the class's loads that
 // reloadRewrite left where no word holds the char but the address still
 // does on every path (validP); returns the loads made lac t.
-static int reloadTemp(DfFunc *dP, ReloadHeld *hP, const ByteLoad *loadsP, int count, int c, const char *doneP)
+static int
+reloadTemp(DfFunc *dP, ReloadHeld *hP, const ByteLoad *loadsP, int count, int c, const char *doneP)
 {
-    DfProblem problem;
-    DfResult *resP;
-    ReloadNeed need;
-    DfWord none;
-    DfWord set;
-    const ByteLoad *lP;
-    const char *tP;
-    char *roleP;
-    char *storeP;
-    int reads;
-    int block;
-    int first;
-    int i;
-    int s;
+DfProblem problem;
+DfResult *resP;
+ReloadNeed need;
+DfWord none;
+DfWord set;
+const ByteLoad *lP;
+const char *tP;
+char *roleP;
+char *storeP;
+int reads;
+int block;
+int first;
+int i;
+int s;
 
     // dac t is written after each load left as it is whose char may reach
     // one made lac t with no other such load between (all of the class's
@@ -4567,12 +4734,13 @@ static int reloadTemp(DfFunc *dP, ReloadHeld *hP, const ByteLoad *loadsP, int co
 // its char, deleting it where AC holds it, else making its first site lac W
 // of a word W that does and deleting the rest; returns nonzero when
 // rewritten.
-static int reloadRewrite(DfFunc *dP, const ByteLoad *lP, const DfWord *setP)
+static int
+reloadRewrite(DfFunc *dP, const ByteLoad *lP, const DfWord *setP)
 {
-    Insn *iP;
-    int held;
-    int s;
-    int l;
+Insn *iP;
+int held;
+int s;
+int l;
 
     // A load another class's key has already rewritten (a bare one's) is
     // left alone.
@@ -4623,10 +4791,11 @@ static int reloadRewrite(DfFunc *dP, const ByteLoad *lP, const DfWord *setP)
 // byte load's (jda __ldb, the inline load's spi i).
 // The pass's graph and sets are built only then, which for most of a
 // program's functions they are not.
-static int reloadCandidates(const Insn *codeP)
+static int
+reloadCandidates(const Insn *codeP)
 {
-    const Insn *iP;
-    int n;
+const Insn *iP;
+int n;
 
     n = 0;
     for( iP = codeP; iP && (n < 2); iP = iP->nextP )
@@ -4647,34 +4816,35 @@ static int reloadCandidates(const Insn *codeP)
 // path to it has passed a load of it, with nothing since that may write the
 // address, IO inline, or a word a pointer may reach; returns the loads
 // rewritten.
-static int byteReload(DfFunc *dP)
+static int
+byteReload(DfFunc *dP)
 {
-    ByteLoad *loadsP;
-    ReloadHeld h;
-    DfProblem problem;
-    DfResult *resP;
-    DfWord *noneP;
-    DfWord *setP;
-    DfState *stP;
-    const DfLoc *locP;
-    const Insn *iP;
-    char *genP;
-    char *kindP;
-    char *doneP;
-    int count;
-    int cap;
-    int temps;
-    int classes;
-    int members;
-    int changed;
-    int block;
-    int last;
-    int b;
-    int c;
-    int s;
-    int i;
-    int j;
-    int l;
+ByteLoad *loadsP;
+ReloadHeld h;
+DfProblem problem;
+DfResult *resP;
+DfWord *noneP;
+DfWord *setP;
+DfState *stP;
+const DfLoc *locP;
+const Insn *iP;
+char *genP;
+char *kindP;
+char *doneP;
+int count;
+int cap;
+int temps;
+int classes;
+int members;
+int changed;
+int block;
+int last;
+int b;
+int c;
+int s;
+int i;
+int j;
+int l;
 
     // The load is deleted where AC still holds the char (a test's skip
     // between, as in a || chain), else made lac W of a word holding it
@@ -4853,15 +5023,75 @@ static int byteReload(DfFunc *dP)
     return changed;
 }
 
+// Nonzero for an add [0] that no rule keeps and no skip may pass over.
+static int
+addZeroFree(const Insn *iP)
+{
+const Operand *oP;
+
+    if( iP->deleted || iP->raw || !iP->opP || !iP->infoP || iP->afterSkip || (iP->flags & (INSN_KEEP | INSN_TAIL)) )
+    {
+        return 0;
+    }
+    oP = iP->operandP;
+    return ( (strcmp(iP->infoP->nameP, "add") == 0) && oP && !oP->indirect && (oP->kind == OPND_CONST) && ((oP->bits & WORD_MASK) == 0) );
+}
+
+// Delete each add [0] whose next instruction is an add or a mul; returns
+// how many.
+// Its only work is to make a -0 in AC +0, and add Y and mul Y give the
+// same AC, IO and overflow flag from -0 as from +0 for every Y, while add
+// [0] itself never sets the flag (F15D, probed for each kind of operand).
+// The next instruction is the one the add [0] falls into, labels passed
+// over, since a jump to one of them does not pass the add [0].
+// An add [0] a skip may pass over stays, since without it the skip would
+// pass the next instruction instead.
+// This runs once the rounds are done, so that the range facts first delete
+// what they can show is never -0, and no later round sees a run whose value
+// was computed with the add [0] computed without it.
+static int
+add0Next(Insn *codeP)
+{
+Insn *iP;
+Insn *nP;
+const char *opP;
+int deleted;
+
+    markSkipped(codeP);
+    deleted = 0;
+    for( iP = codeP; iP; iP = iP->nextP )
+    {
+        if( !addZeroFree(iP) )
+        {
+            continue;
+        }
+        for( nP = iP->nextP; nP && (nP->deleted || nP->commentP || (!nP->opP && nP->labelP)); nP = nP->nextP )
+        {
+        }
+        if( !nP || nP->raw || !nP->opP || !nP->infoP )
+        {
+            continue;
+        }
+        opP = nP->infoP->nameP;
+        if( (strcmp(opP, "add") == 0) || (strcmp(opP, "mul") == 0) )
+        {
+            iP->deleted = 1;
+            deleted++;
+        }
+    }
+    return deleted;
+}
+
 // Run the rounds over one function's list until a round changes nothing,
 // each pass in a round taken only when the ones before it changed nothing.
-static void rounds(const char *nameP, int fn, Insn *codeP, int clears)
+static void
+rounds(const char *nameP, int fn, Insn *codeP, int clears)
 {
-    const Flow *flowP;
-    DfFunc *dP;
-    int deleted;
-    int changed;
-    int round;
+const Flow *flowP;
+DfFunc *dP;
+int deleted;
+int changed;
+int round;
 
     // The unreached blocks are deleted first, then come the propagation over
     // a graph and facts built anew, the dead code over the liveness, a skip
@@ -4869,7 +5099,8 @@ static void rounds(const char *nameP, int fn, Insn *codeP, int clears)
     // (smallFolds), the add's operands swapped over the frame liveness
     // (addSwap), an indirection through a copy made through the word copied,
     // the common subexpressions, the range facts' rewrites, and last, when
-    // clears is set, a zero stored by dzm (zeroDzm).
+    // clears is set, a jmp sent past a test the range facts decide
+    // (loopsThread) and a zero stored by dzm (zeroDzm).
     // The dead code takes a flag clear, and the range facts a cla, only when
     // clears is set (deadCandidate, loopsRanges).
     if( (gGenOpt != OPT_O0) && (gOptPropagate || gOptDeadCode || gOptConstPair || gOptAndPair || gOptByteReuse || gOptByteReload || gOptJmpNext || gOptCmaCancel || gGenRoundOnce || gOptSymOffset || gOptAddSwap || gOptCse || gLoopsRange || gLoopsInduction || gOptDzm) )
@@ -4949,6 +5180,12 @@ static void rounds(const char *nameP, int fn, Insn *codeP, int clears)
             {
                 dP = dfBuild(flowP);
                 changed = loopsRanges(dP, gFnCounts, clears);
+                // Where the range facts' rewrites changed nothing, their
+                // facts still hold for the threading.
+                if( (changed == 0) && clears && gLoopsThread )
+                {
+                    changed = loopsThread(dP, gFnCounts);
+                }
                 dfFree(dP);
             }
             if( (changed == 0) && (gGenOpt == OPT_SPEED) && gOptByteReuse )
@@ -4982,17 +5219,19 @@ static void rounds(const char *nameP, int fn, Insn *codeP, int clears)
 }
 
 // The rounds, the flag clears left to the range facts.
-void optRounds(const char *nameP, int fn, Insn *codeP)
+void
+optRounds(const char *nameP, int fn, Insn *codeP)
 {
     rounds(nameP, fn, codeP, 0);
 }
 
 // Run the passes on one function's list above -O0, then give back the
 // temporaries no code names at the end.
-void optFunction(const char *nameP, int fn, Insn *codeP)
+void
+optFunction(const char *nameP, int fn, Insn *codeP)
 {
-    int unroll;
-    int changes;
+int unroll;
+int changes;
 
     memset(gFnCounts, 0, sizeof(gFnCounts));
     gCseTemps = 0;
@@ -5040,6 +5279,10 @@ void optFunction(const char *nameP, int fn, Insn *codeP)
     {
         rounds(nameP, fn, codeP, 1);
     }
+    if( (gGenOpt != OPT_O0) && gOptAdd0Next )
+    {
+        gFnCounts[OPT_ADD0_NEXT] += add0Next(codeP);
+    }
     cseDropTemps(codeP);
     countsRecord(nameP);
 }
@@ -5057,11 +5300,12 @@ struct OptSnap
 };
 
 // Take a snapshot of the list's entries, the counts and the temporaries.
-OptSnap *optSnapTake(Insn *codeP)
+OptSnap *
+optSnapTake(Insn *codeP)
 {
-    OptSnap *sP;
-    Insn *iP;
-    int n;
+OptSnap *sP;
+Insn *iP;
+int n;
 
     sP = calloc(1, sizeof(OptSnap));
     if( !sP )
@@ -5092,9 +5336,10 @@ OptSnap *optSnapTake(Insn *codeP)
 
 // Put the list back as the snapshot found it, each entry's contents, its
 // link included, so every entry a rewrite added falls out of the list.
-void optSnapRestore(OptSnap *sP)
+void
+optSnapRestore(OptSnap *sP)
 {
-    int n;
+int n;
 
     for( n = 0; n < sP->count; n++ )
     {
@@ -5105,7 +5350,8 @@ void optSnapRestore(OptSnap *sP)
     genTempReset(sP->temps);
 }
 
-void optSnapFree(OptSnap *sP)
+void
+optSnapFree(OptSnap *sP)
 {
     free(sP->insnsPP);
     free(sP->savedP);

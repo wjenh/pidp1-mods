@@ -1,34 +1,35 @@
-/* pdp1/type340.h - the Type 340 display.
-   A display list is an array of int, each element one 340 instruction
-   word, built from the macros below (Am1Includes TYPE340/type340cmds.ah's,
-   prefixed T340_ and combined with |), and run by t340_start.
-   The 340 then runs the list by itself, over any bank, until a halt, an
-   edge or (with T340_LPON) a pen hit stops it; a program that wants a
-   steady picture starts its list again for each frame:
-
-       static int box[] =
-       {
-           T340_SCALE(0) | T340_INTENSITY(5) | T340_NEXT(T340_POINT),
-           T340_Y(400) | T340_NEXT(T340_POINT),
-           T340_X(400) | T340_NEXT(T340_VECTOR),
-           T340_DELTAX(100) | T340_RIGHT | T340_VISIBLE,
-           T340_DELTAY(100) | T340_UP | T340_VISIBLE,
-           T340_DELTAX(100) | T340_LEFT | T340_VISIBLE,
-           T340_DELTAY(100) | T340_DOWN | T340_VISIBLE | T340_END,
-           T340_HALT
-       };
-
-       for( ;; ) { t340_start(box); t340_wait(); }
-
-   Every list ends with T340_HALT, since only a halt sets the stopped flag.
-   The screen runs from 0 to 1023 each way, (0, 0) at the lower left.
-   A point mode Y word must carry T340_NEXT(T340_POINT) (or another mode),
-   else its show bit is read as a halt.
-   Subroutine words take an address in banks 0 and 1 only (13 bits).
-   A program that starts the 340 has it stopped at its end, whichever
-   (main returning, exit, a fault).
-   01-Dec-2026 claude - comments cleaned for the release.
-*/
+// pdp1/type340.h - the Type 340 display.
+//
+// A display list is an array of int, each element one 340 instruction,
+// built from the macros below, the same as Am1Includes TYPE340/type340cmds.ah's,
+// prefixed with T340_ and combined with |, run by t340_start.
+// The 340 then runs the list until a halt, an edge violation, or, with T340_LPON a pen hit stops it.
+// It will refresh the display until it stops.
+// Start its list again for each frame unless it loops itself:
+//
+//     static int box[] =
+//     {
+//         T340_SCALE(0) | T340_INTENSITY(5) | T340_NEXT(T340_POINT),
+//         T340_Y(400) | T340_NEXT(T340_POINT),
+//         T340_X(400) | T340_NEXT(T340_VECTOR),
+//         T340_DELTAX(100) | T340_RIGHT | T340_VISIBLE,
+//         T340_DELTAY(100) | T340_UP | T340_VISIBLE,
+//         T340_DELTAX(100) | T340_LEFT | T340_VISIBLE,
+//         T340_DELTAY(100) | T340_DOWN | T340_VISIBLE | T340_END,
+//         T340_HALT
+//     };
+//
+//     for( ;; ) { t340_start(box); t340_wait(); }
+//
+// The screen coordinates range from 0 to 1023 in both X and Y, (0, 0) at the lower left.
+// A point mode Y word must have T340_NEXT() to indicate the type of the following instruction.
+// If subroutine instructions are used, the list must be inin banks 0 and 1 only, those
+// instructions have only 13 bits in the address field..
+// Otherwise, a list can be in any bank.
+// A program that uses the 340 will have it automanticall stopped  when it terminates by
+// main returning, an exit, or a fault.
+//
+// 07-Dec-2026 wje - edited for release
 
 #ifndef _C1_PDP1_TYPE340_H
 #define _C1_PDP1_TYPE340_H

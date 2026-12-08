@@ -45,17 +45,19 @@ typedef struct FVal
     unsigned long long m;
 } FVal;
 
-static const FFormat *formatOf(TaKind kind)
+static const FFormat *
+formatOf(TaKind kind)
 {
     return ( (kind == TA_F27)?&gFloat:&gDouble );
 }
 
-static FVal unpackBits(TaBits bits)
+static FVal
+unpackBits(TaBits bits)
 {
-    FVal v;
-    unsigned long long w0;
-    unsigned long long w1;
-    unsigned long long w2;
+FVal v;
+unsigned long long w0;
+unsigned long long w1;
+unsigned long long w2;
 
     w0 = ((bits >> 36) & W18);
     w1 = ((bits >> 18) & W18);
@@ -72,10 +74,11 @@ static FVal unpackBits(TaBits bits)
     return v;
 }
 
-static TaBits packBits(FVal v)
+static TaBits
+packBits(FVal v)
 {
-    unsigned long long w0;
-    unsigned long long w1;
+unsigned long long w0;
+unsigned long long w1;
 
     if( v.m == 0 )
     {
@@ -87,9 +90,10 @@ static TaBits packBits(FVal v)
 }
 
 // The largest value of the format, with sign s.
-static FVal largest(const FFormat *fP, int s)
+static FVal
+largest(const FFormat *fP, int s)
 {
-    FVal v;
+FVal v;
 
     v.s = s;
     v.e = fP->emax;
@@ -97,9 +101,10 @@ static FVal largest(const FFormat *fP, int s)
     return v;
 }
 
-static int bitLength(U128 n)
+static int
+bitLength(U128 n)
 {
-    int b;
+int b;
 
     b = 0;
     while( n )
@@ -112,12 +117,13 @@ static int bitLength(U128 n)
 
 // n * 2^z with sign s, n > 0, rounded to the format's bits half away from
 // zero; its exponent not checked against the range.
-static FVal roundTo(int s, U128 n, int z, const FFormat *fP)
+static FVal
+roundTo(int s, U128 n, int z, const FFormat *fP)
 {
-    FVal v;
-    int b;
-    int k;
-    U128 m;
+FVal v;
+int b;
+int k;
+U128 m;
 
     b = bitLength(n);
     if( b <= fP->bits )
@@ -146,9 +152,10 @@ static FVal roundTo(int s, U128 n, int z, const FFormat *fP)
 
 // roundTo, then the range check; past the top the largest value
 // (TA_OVERFLOW), below the bottom zero.
-static FVal finish(int s, U128 n, int z, const FFormat *fP, TaStatus *statusP)
+static FVal
+finish(int s, U128 n, int z, const FFormat *fP, TaStatus *statusP)
 {
-    FVal v;
+FVal v;
 
     v = roundTo(s, n, z, fP);
     if( v.e > fP->emax )
@@ -166,19 +173,21 @@ static FVal finish(int s, U128 n, int z, const FFormat *fP, TaStatus *statusP)
 }
 
 // Nonzero when the constant is zero.
-int taFloatIsZero(TaBits bits)
+int
+taFloatIsZero(TaBits bits)
 {
     return ( unpackBits(bits).m == 0 );
 }
 
 // -1, 0 or 1 as a is below, equal to or above b.
-int taFloatCompare(TaBits a, TaBits b)
+int
+taFloatCompare(TaBits a, TaBits b)
 {
-    FVal x;
-    FVal y;
-    int sx;
-    int sy;
-    int c;
+FVal x;
+FVal y;
+int sx;
+int sy;
+int c;
 
     x = unpackBits(a);
     y = unpackBits(b);
@@ -205,9 +214,10 @@ int taFloatCompare(TaBits a, TaBits b)
 }
 
 // -a; zero stays zero.
-TaBits taFloatNeg(TaBits a)
+TaBits
+taFloatNeg(TaBits a)
 {
-    FVal v;
+FVal v;
 
     v = unpackBits(a);
     if( v.m != 0 )
@@ -220,15 +230,16 @@ TaBits taFloatNeg(TaBits a)
 // a op b for TA_ADD, TA_SUB, TA_MUL and TA_DIV at double's 35 bits.
 // A division by zero gives the largest value with the dividend's sign,
 // 0 / 0 zero, and TA_DIVZERO.
-TaBits taFloatBinary(TaOp op, TaBits a, TaBits b, TaStatus *statusP)
+TaBits
+taFloatBinary(TaOp op, TaBits a, TaBits b, TaStatus *statusP)
 {
-    FVal x;
-    FVal y;
-    FVal t;
-    int d;
-    U128 n;
-    U128 q;
-    U128 r;
+FVal x;
+FVal y;
+FVal t;
+int d;
+U128 n;
+U128 q;
+U128 r;
 
     *statusP = TA_OK;
     x = unpackBits(a);
@@ -302,9 +313,10 @@ TaBits taFloatBinary(TaOp op, TaBits a, TaBits b, TaStatus *statusP)
 
 // A double rounded to float (the conversion); past float's top its largest
 // value with the sign and TA_OVERFLOW, below its bottom zero.
-TaBits taFloatToFloat(TaBits a, TaStatus *statusP)
+TaBits
+taFloatToFloat(TaBits a, TaStatus *statusP)
 {
-    FVal v;
+FVal v;
 
     *statusP = TA_OK;
     v = unpackBits(a);
@@ -317,11 +329,12 @@ TaBits taFloatToFloat(TaBits a, TaStatus *statusP)
 
 // An integer constant of kind fromKind as a double, exactly (35 bits hold
 // every signed type's values); -0 is 0.
-TaBits taFloatFromInt(TaKind fromKind, TaBits bits)
+TaBits
+taFloatFromInt(TaKind fromKind, TaBits bits)
 {
-    long long value;
-    TaStatus status;
-    FVal v;
+long long value;
+TaStatus status;
+FVal v;
 
     value = taToValue(fromKind, bits);
     if( value == 0 )
@@ -344,12 +357,13 @@ TaBits taFloatFromInt(TaKind fromKind, TaBits bits)
 // A floating constant converted to the integer kind toKind, truncated
 // toward zero; out of the kind's range the largest value with the sign and
 // TA_OVERFLOW.
-TaBits taFloatToInt(TaBits a, TaKind toKind, TaStatus *statusP)
+TaBits
+taFloatToInt(TaBits a, TaKind toKind, TaStatus *statusP)
 {
-    FVal v;
-    long long n;
-    long long max;
-    TaBits out;
+FVal v;
+long long n;
+long long max;
+TaBits out;
 
     *statusP = TA_OK;
     v = unpackBits(a);
@@ -411,10 +425,11 @@ TaBits taFloatToInt(TaBits a, TaKind toKind, TaStatus *statusP)
 // A double or float constant as the words it is stored in, three for
 // TA_F35 and two for TA_F27.
 // Returns the count.
-int taFloatWords(TaBits bits, TaKind kind, unsigned long wordsP[3])
+int
+taFloatWords(TaBits bits, TaKind kind, unsigned long wordsP[3])
 {
-    FVal v;
-    unsigned long long f;
+FVal v;
+unsigned long long f;
 
     if( kind != TA_F27 )
     {
@@ -439,11 +454,12 @@ int taFloatWords(TaBits bits, TaKind kind, unsigned long wordsP[3])
 
 // The value as a host long double, for the tree dump only (x86's long
 // double holds every one exactly).
-long double taFloatHost(TaBits bits)
+long double
+taFloatHost(TaBits bits)
 {
-    FVal v;
-    long double x;
-    int e;
+FVal v;
+long double x;
+int e;
 
     v = unpackBits(bits);
     x = (long double)v.m;
@@ -470,22 +486,25 @@ typedef struct Big
     int cap;
 } Big;
 
-static void bigInit(Big *bP, int cap)
+static void
+bigInit(Big *bP, int cap)
 {
     bP->cap = (cap < 4)?4:cap;
     bP->limbsP = calloc((size_t)bP->cap, sizeof(unsigned int));
     bP->count = 0;
 }
 
-static void bigFree(Big *bP)
+static void
+bigFree(Big *bP)
 {
     free(bP->limbsP);
     bP->limbsP = NULL;
 }
 
-static void bigGrow(Big *bP, int need)
+static void
+bigGrow(Big *bP, int need)
 {
-    int old;
+int old;
 
     if( need <= bP->cap )
     {
@@ -498,10 +517,11 @@ static void bigGrow(Big *bP, int need)
 }
 
 // b = b * mul + add.
-static void bigMulAdd(Big *bP, unsigned int mul, unsigned int add)
+static void
+bigMulAdd(Big *bP, unsigned int mul, unsigned int add)
 {
-    unsigned long long carry;
-    int i;
+unsigned long long carry;
+int i;
 
     carry = add;
     for( i = 0; i < bP->count; i++ )
@@ -518,10 +538,11 @@ static void bigMulAdd(Big *bP, unsigned int mul, unsigned int add)
     }
 }
 
-static int bigBits(const Big *bP)
+static int
+bigBits(const Big *bP)
 {
-    unsigned int top;
-    int b;
+unsigned int top;
+int b;
 
     if( bP->count == 0 )
     {
@@ -537,7 +558,8 @@ static int bigBits(const Big *bP)
     return ( ((bP->count - 1) * 32) + b );
 }
 
-static int bigBit(const Big *bP, int i)
+static int
+bigBit(const Big *bP, int i)
 {
     if( (i < 0) || ((i / 32) >= bP->count) )
     {
@@ -547,12 +569,13 @@ static int bigBit(const Big *bP, int i)
 }
 
 // dst = src * 2^k.
-static void bigShl(Big *dstP, const Big *srcP, int k)
+static void
+bigShl(Big *dstP, const Big *srcP, int k)
 {
-    int i;
-    int limbs;
-    int bits;
-    unsigned long long w;
+int i;
+int limbs;
+int bits;
+unsigned long long w;
 
     limbs = (k / 32);
     bits = (k % 32);
@@ -571,9 +594,10 @@ static void bigShl(Big *dstP, const Big *srcP, int k)
     }
 }
 
-static int bigCmp(const Big *aP, const Big *bP)
+static int
+bigCmp(const Big *aP, const Big *bP)
 {
-    int i;
+int i;
 
     if( aP->count != bP->count )
     {
@@ -590,11 +614,12 @@ static int bigCmp(const Big *aP, const Big *bP)
 }
 
 // a = a - b, a >= b.
-static void bigSub(Big *aP, const Big *bP)
+static void
+bigSub(Big *aP, const Big *bP)
 {
-    long long borrow;
-    long long d;
-    int i;
+long long borrow;
+long long d;
+int i;
 
     borrow = 0;
     for( i = 0; i < aP->count; i++ )
@@ -611,11 +636,12 @@ static void bigSub(Big *aP, const Big *bP)
 
 // floor(num / den) when it is below 2^60, by binary long division.
 // num is consumed.
-static U128 bigQuotient(Big *numP, const Big *denP)
+static U128
+bigQuotient(Big *numP, const Big *denP)
 {
-    Big t;
-    U128 q;
-    int i;
+Big t;
+U128 q;
+int i;
 
     q = 0;
     bigInit(&t, numP->count + 2);
@@ -642,29 +668,30 @@ static U128 bigQuotient(Big *numP, const Big *denP)
 // kind, and the count of characters read into *countP (0 for no number).
 // Returns TA_OK, TA_OVERFLOW (the largest value given) or TA_UNDERFLOW
 // (zero given for a nonzero number).
-TaStatus taFloatRead(const char *textP, TaKind kind, TaBits *bitsP, int *countP)
+TaStatus
+taFloatRead(const char *textP, TaKind kind, TaBits *bitsP, int *countP)
 {
-    const FFormat *fP;
-    const char *pP;
-    const char *kP;
-    Big d;
-    Big den;
-    Big num;
-    Big wide;
-    int digits;
-    int sig;
-    int frac;
-    int dropped;
-    long x;
-    int xsign;
-    long e10;
-    long size;
-    int b;
-    int k;
-    long q;
-    U128 n;
-    FVal v;
-    TaStatus status;
+const FFormat *fP;
+const char *pP;
+const char *kP;
+Big d;
+Big den;
+Big num;
+Big wide;
+int digits;
+int sig;
+int frac;
+int dropped;
+long x;
+int xsign;
+long e10;
+long size;
+int b;
+int k;
+long q;
+U128 n;
+FVal v;
+TaStatus status;
 
     fP = formatOf(kind);
     *bitsP = 0;

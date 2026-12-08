@@ -20,7 +20,7 @@
 // precision outside the floating forms, a conversion format would write
 // out as it stands, or an argument of the wrong kind for its conversion.
 //
-// Whether a program's calls are split at all is driver.c's choice.
+// Whether a program's calls are split at all is main.c's choice.
 // It is never at -O0 or under -fno-printf-split, always under -O, and at
 // the default and -Os when trial builds show the program's words do not
 // grow.
@@ -45,7 +45,7 @@
 #define MAX_PIECES 128
 #define MAX_WIDTH 99999
 
-int gPfSplit = 0;               // the program's calls are split (driver.c)
+int gPfSplit = 0;               // the program's calls are split (main.c)
 int gPfSplitAllowed = 1;        // -fno-printf-split clears it
 int gPfSplitNoWidth = 0;        // -fcontrol-split-no-width drops the width
 
@@ -110,7 +110,8 @@ static SplitAt *gSplitAtP;
 
 // The string literal a format argument is, through its decay and its
 // conversions to const char *, or NULL.
-static StrLit *literalOf(Node *nP)
+static StrLit *
+literalOf(Node *nP)
 {
     while( nP && ((nP->kind == N_CONV) || (nP->kind == N_CAST)) &&
            ((nP->op == CV_DECAY) || (nP->op == CV_PTR) || (nP->op == CV_NONE)) )
@@ -121,7 +122,8 @@ static StrLit *literalOf(Node *nP)
 }
 
 // The identifier a call's function expression names directly, or NULL.
-static Node *calleeIdent(Node *fP)
+static Node *
+calleeIdent(Node *fP)
 {
     while( fP && ((fP->kind == N_CONV) || (fP->kind == N_CAST)) && (fP->op == CV_FUNC2PTR) )
     {
@@ -132,16 +134,18 @@ static Node *calleeIdent(Node *fP)
 
 // Nonzero when an operand's type is an integer or a pointer, so no
 // floating routine (which may fault under -fpcheck) computes it.
-static int notFloating(Node *nP)
+static int
+notFloating(Node *nP)
 {
     return ( nP && nP->typeP && !typeIsFloating(nP->typeP) );
 }
 
 // Nonzero when nP gives the same value computed after some of the call's
 // output as before all of it (see the file header); strict for sprintf.
-static int lateSafe(Node *nP, int strict)
+static int
+lateSafe(Node *nP, int strict)
 {
-    Symbol *symP;
+Symbol *symP;
 
     if( !nP || !nP->typeP || (nP->typeP->quals & Q_VOLATILE) )
     {
@@ -213,9 +217,10 @@ static int lateSafe(Node *nP, int strict)
 
 // Add a piece to planP.
 // Returns 0 when it has no room.
-static int addPiece(Plan *planP, PieceKind kind, int start, int len)
+static int
+addPiece(Plan *planP, PieceKind kind, int start, int len)
 {
-    Piece *pP;
+Piece *pP;
 
     if( planP->count >= MAX_PIECES )
     {
@@ -235,23 +240,24 @@ static int addPiece(Plan *planP, PieceKind kind, int start, int len)
 // taking argsPP[0 .. argCount).
 // Returns 1 when every piece is one a split call writes the same, its
 // arguments safe to compute late.
-static int planFormat(Plan *planP, Node **argsPP, int argCount)
+static int
+planFormat(Plan *planP, Node **argsPP, int argCount)
 {
-    const unsigned short *cP;
-    int len;
-    int i;
-    int run;
-    int next;
-    int how;
-    int width;
-    int prec;
-    int digits;
-    int isLong;
-    int floating;
-    int c;
-    Node *argP;
-    Type *typeP;
-    Piece *pP;
+const unsigned short *cP;
+int len;
+int i;
+int run;
+int next;
+int how;
+int width;
+int prec;
+int digits;
+int isLong;
+int floating;
+int c;
+Node *argP;
+Type *typeP;
+Piece *pP;
 
     cP = planP->fmtP->charsP;
     len = planP->fmtP->len;
@@ -462,14 +468,15 @@ static int planFormat(Plan *planP, Node **argsPP, int argCount)
 // Plan callP.
 // Returns 1 when it is a call of the library's printf, sprintf or fprintf
 // that can be split, *planP then its pieces.
-static int planCall(Node *callP, Plan *planP)
+static int
+planCall(Node *callP, Plan *planP)
 {
-    Node *identP;
-    Node *argsPP[MAX_PIECES + 2];
-    Node *argP;
-    const char *nameP;
-    int count;
-    int fmtIndex;
+Node *identP;
+Node *argsPP[MAX_PIECES + 2];
+Node *argP;
+const char *nameP;
+int count;
+int fmtIndex;
 
     identP = calleeIdent(callP->aP);
     if( !identP || (identP->symP->linkage != LINK_EXTERNAL) )
@@ -521,10 +528,11 @@ static int planCall(Node *callP, Plan *planP)
 }
 
 // Note the names the program's own files (not the library's) define.
-static void noteOwn(Node *itemsP)
+static void
+noteOwn(Node *itemsP)
 {
-    Node *nP;
-    const char *nameP;
+Node *nP;
+const char *nameP;
 
     for( nP = itemsP; nP; nP = nP->nextP )
     {
@@ -544,11 +552,12 @@ static void noteOwn(Node *itemsP)
 // An identifier for the library's entry nameP, or NULL when the library
 // has none (it was compiled without __C1_PF_ENTRIES, or without the
 // conversions' section).
-static Node *entryIdent(const char *nameP, SrcLoc loc)
+static Node *
+entryIdent(const char *nameP, SrcLoc loc)
 {
-    char label[64];
-    FuncInfo *fnP;
-    Node *nP;
+char label[64];
+FuncInfo *fnP;
+Node *nP;
 
     snprintf(label, sizeof(label), "c_%s", nameP);
     fnP = progFuncByLabel(label);
@@ -563,10 +572,11 @@ static Node *entryIdent(const char *nameP, SrcLoc loc)
 }
 
 // An int constant.
-static Node *intConst(long long value, SrcLoc loc)
+static Node *
+intConst(long long value, SrcLoc loc)
 {
-    TaBits bits;
-    Type *typeP;
+TaBits bits;
+Type *typeP;
 
     typeP = typeBasic(TY_INT);
     taFromValue(typeTaKind(typeP), value, &bits);
@@ -575,14 +585,15 @@ static Node *intConst(long long value, SrcLoc loc)
 
 // The call of entry nameP with the arguments argsPP[0 .. count), or NULL
 // when the library has no such entry.
-static Node *entryCall(const char *nameP, Node **argsPP, int count, SrcLoc loc)
+static Node *
+entryCall(const char *nameP, Node **argsPP, int count, SrcLoc loc)
 {
-    Node *fnP;
-    Node *listP;
-    Node *argP;
-    Node *convP;
-    Param *pP;
-    int i;
+Node *fnP;
+Node *listP;
+Node *argP;
+Node *convP;
+Param *pP;
+int i;
 
     fnP = entryIdent(nameP, loc);
     if( !fnP )
@@ -616,10 +627,11 @@ static Node *entryCall(const char *nameP, Node **argsPP, int count, SrcLoc loc)
 
 // The call writing the text run [start, start + len) of the format.
 // One char is written by __pf_chr, more as a string literal by __pf_str.
-static Node *textCall(const StrLit *fmtP, int start, int len, SrcLoc loc)
+static Node *
+textCall(const StrLit *fmtP, int start, int len, SrcLoc loc)
 {
-    StrLit *strP;
-    Node *argsPP[1];
+StrLit *strP;
+Node *argsPP[1];
 
     if( len == 1 )
     {
@@ -636,9 +648,10 @@ static Node *textCall(const StrLit *fmtP, int start, int len, SrcLoc loc)
 }
 
 // The call writing one piece.
-static Node *pieceCall(const Plan *planP, const Piece *pP, SrcLoc loc)
+static Node *
+pieceCall(const Plan *planP, const Piece *pP, SrcLoc loc)
 {
-    Node *argsPP[4];
+Node *argsPP[4];
 
     switch( pP->kind )
     {
@@ -671,16 +684,17 @@ static Node *pieceCall(const Plan *planP, const Piece *pP, SrcLoc loc)
 // count when its value is used (and always for sprintf, whose end writes
 // the terminating zero).
 // Returns 0, callP untouched, when the library lacks an entry.
-static int rewriteCall(Node *callP, Plan *planP, int unused)
+static int
+rewriteCall(Node *callP, Plan *planP, int unused)
 {
-    Node *partsPP[MAX_PIECES + 2];
-    Node *argsPP[1];
-    Node *rootP;
-    Node *nextP;
-    SplitAt *atP;
-    SrcLoc loc;
-    int count;
-    int i;
+Node *partsPP[MAX_PIECES + 2];
+Node *argsPP[1];
+Node *rootP;
+Node *nextP;
+SplitAt *atP;
+SrcLoc loc;
+int count;
+int i;
 
     loc = callP->loc;
     count = 0;
@@ -752,7 +766,8 @@ static int rewriteCall(Node *callP, Plan *planP, int unused)
 
 static void visitNode(Node *nP, int unused);
 
-static void visitList(Node *nP)
+static void
+visitList(Node *nP)
 {
     for( ; nP; nP = nP->nextP )
     {
@@ -762,7 +777,8 @@ static void visitList(Node *nP)
 
 // Find the calls to split under nP, whose value is unused when the context
 // discards it; rewrite them under gRewrite, else count them.
-static void visitNode(Node *nP, int unused)
+static void
+visitNode(Node *nP, int unused)
 {
     if( !nP )
     {
@@ -813,9 +829,10 @@ static void visitNode(Node *nP, int unused)
 }
 
 // Each function of one of the program's own files.
-static void visitUnit(Node *itemsP)
+static void
+visitUnit(Node *itemsP)
 {
-    Node *nP;
+Node *nP;
 
     for( nP = itemsP; nP; nP = nP->nextP )
     {
@@ -829,7 +846,8 @@ static void visitUnit(Node *itemsP)
 // Whether any call of the program's own files may be split, read before
 // the library is compiled.
 // Returns the count of such calls.
-int pfSplitCandidates(void)
+int
+pfSplitCandidates(void)
 {
     gOwnPrintf = 0;
     gOwnSprintf = 0;
@@ -843,7 +861,8 @@ int pfSplitCandidates(void)
 
 // Split every call that can be, in the program's own files.
 // progLink calls it before main's reach is found, when gPfSplit is set.
-void pfSplitRewrite(void)
+void
+pfSplitRewrite(void)
 {
     gSplitCount = 0;
     gRewrite = 1;
@@ -854,9 +873,10 @@ void pfSplitRewrite(void)
 
 // The function the program called where a call was split at loc's line,
 // or NULL when none was, for callgraph.c's break-level refusals.
-const char *pfSplitCallName(SrcLoc loc)
+const char *
+pfSplitCallName(SrcLoc loc)
 {
-    SplitAt *atP;
+SplitAt *atP;
 
     for( atP = gSplitAtP; atP; atP = atP->nextP )
     {
@@ -875,7 +895,8 @@ static int gC99Found;           // a literal holding a C99 form was seen
 // Nonzero when the conversion of the format text cP[i ..), just past its
 // '%', uses a form lib/printf.c compiles only on demand.
 // Those are the length hh, z, j or t, and the conversion p or n.
-static int specIsC99(const unsigned short *cP, int len, int i)
+static int
+specIsC99(const unsigned short *cP, int len, int i)
 {
     while( (i < len) && cP[i] && (cP[i] < 0200) && strchr("-+ #0123456789.*", (char)cP[i]) )
     {
@@ -901,9 +922,10 @@ static int specIsC99(const unsigned short *cP, int len, int i)
 }
 
 // Nonzero when the literal holds a conversion specIsC99 accepts.
-static int literalIsC99(const StrLit *strP)
+static int
+literalIsC99(const StrLit *strP)
 {
-    int i;
+int i;
 
     for( i = 0; i < strP->len; i++ )
     {
@@ -925,7 +947,8 @@ static int literalIsC99(const StrLit *strP)
 }
 
 // Look for such a literal anywhere under nP, initializers included.
-static void scanC99(Node *nP)
+static void
+scanC99(Node *nP)
 {
     for( ; nP && !gC99Found; nP = nP->nextP )
     {
@@ -946,7 +969,8 @@ static void scanC99(Node *nP)
 // It sets lib/printf.c's __C1_PF_C99 (devices.c), read before the library
 // is compiled.
 // A literal never used as a format may count too, at the cost of the code.
-int pfFormatsC99(void)
+int
+pfFormatsC99(void)
 {
     gC99Found = 0;
     progEachOwnUnit(scanC99);
@@ -956,7 +980,8 @@ int pfFormatsC99(void)
 static Symbol *gSputcharP;      // the library's __c1_sputchar
 
 // Make each use of the external putchar under nP name gSputcharP.
-static void redirectNode(Node *nP)
+static void
+redirectNode(Node *nP)
 {
     for( ; nP; nP = nP->nextP )
     {
@@ -977,9 +1002,10 @@ static void redirectNode(Node *nP)
 // run-time's, which writes the console) calls of the library's
 // __c1_sputchar, which writes stdout wherever it is.
 // The library's calls stay the console's.
-void pfRedirectPutchar(void)
+void
+pfRedirectPutchar(void)
 {
-    FuncInfo *fnP;
+FuncInfo *fnP;
 
     // A program that defines putchar itself keeps it.
     // progLink calls this before what main reaches is found.

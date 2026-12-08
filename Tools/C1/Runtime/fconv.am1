@@ -45,7 +45,7 @@ c___c1_fcvbeg,
 // D = 10 D + v while D is below 20 limbs; else the digit is dropped, and
 // counts as a power of ten when it is before the point.
 // Exit:  AC = 0; the overflow flag is clear.
-// AC is the result, IO is clobbered.
+// AC is the result, IO is not preserved.
 c___c1_fcvdig,
 #ifdef C1_JDA_FCVDIG
 ____c1_fcvdig_p1,
@@ -81,7 +81,7 @@ __fcdg1,
 // Exit:  AC = 0; 1 above the range, *p then the largest double; -1 when a
 //        D not zero is below the range, *p then 0.
 //        The overflow flag is clear.
-// AC is the result, IO is clobbered.
+// AC is the result, IO is not preserved.
 c___c1_fcvend,
 #ifdef C1_JDA_FCVEND
 ____c1_fcvend_p1,
@@ -175,7 +175,7 @@ __fcst0,
 // It starts from a guess off the binary exponent, then steps up or down
 // until T = floor(|*p| 10^(6-g)) has six digits, g being X + 1.
 // Exit:  AC = X; the overflow flag is clear.
-// AC is the result, IO is clobbered.
+// AC is the result, IO is not preserved.
 c___c1_fcvexp,
 #ifdef C1_JDA_FCVEXP
 ____c1_fcvexp_p1,
@@ -254,7 +254,7 @@ __fce7,
 // from zero, (Q2 + 1) / 2, kept in bn for __c1_fcvchk; none for 0.
 // The C side keeps R within bn's 128 limbs.
 // Exit:  AC = 0; the overflow flag is clear.
-// AC is the result, IO is clobbered.
+// AC is the result, IO is not preserved.
 c___c1_fcvrnd,
 #ifdef C1_JDA_FCVRND
 ____c1_fcvrnd_p1,
@@ -285,7 +285,7 @@ __fcrz,
 // as a number below 100000, R divided by 100000.
 // Exit:  AC = the five digits, or -1 once R is zero; the overflow flag is
 //        clear.
-// AC is the result, IO is clobbered.
+// AC is the result, IO is not preserved.
 c___c1_fcvchk,
     dac __fcrt
     lac __fcN
@@ -310,7 +310,7 @@ __fcret,
 // __fcuda -- FA = the double at the full address in __fcpa, which moves
 // on.
 // A copy of float.am1's __fuda, on this unit's FA.
-// AC and IO are clobbered.
+// AC and IO are not preserved.
 // Called via jsp.
 __fcuda, dap __fcudax
     lac i __fcpa            // e
@@ -340,7 +340,7 @@ __fcudax, jmp .
 
 // __fcpda -- the double at the full address in __fcpa = FA.
 // A copy of float.am1's __fpda, on this unit's FA.
-// AC and IO are clobbered.
+// AC and IO are not preserved.
 // Called via jsp.
 __fcpda, dap __fcpdax
     lac __fca2
@@ -374,7 +374,7 @@ __fcpdax, jmp .
 
 // __fczA -- FA = 0.
 // A copy of float.am1's __fzA.
-// AC is clobbered, IO is preserved.
+// AC is not preserved, IO is preserved.
 // Called via jsp.
 __fczA, dap __fczAx
     dzm __fcaS
@@ -386,7 +386,7 @@ __fczAx, jmp .
 
 // __fcbig -- FA's magnitude = the largest double's, its sign kept.
 // A copy of float.am1's __fbig.
-// AC is clobbered, IO is preserved.
+// AC is not preserved, IO is preserved.
 // Called via jsp.
 __fcbig, dap __fcbigx
     law 0d2047
@@ -399,7 +399,7 @@ __fcbig, dap __fcbigx
 __fcbigx, jmp .
 
 // __fcldm -- bn = FA's magnitude M.
-// AC is clobbered, IO is preserved.
+// AC is not preserved, IO is preserved.
 // Called via jsp.
 __fcldm, dap __fcldmx
     lac __fca0
@@ -413,7 +413,7 @@ __fcldm, dap __fcldmx
 __fcldmx, jmp .
 
 // __fcmul -- bn = bn times __fcM, below 2^17.
-// AC and IO are clobbered.
+// AC and IO are not preserved.
 // Called via jsp.
 __fcmul, dap __fcmulx
     lac __fcN
@@ -457,7 +457,7 @@ __fcmu2,
 __fcmulx, jmp .
 
 // __fcadd -- bn = bn plus __fcV, below 2^17.
-// AC is clobbered, IO is preserved.
+// AC is not preserved, IO is preserved.
 // Called via jsp.
 __fcadd, dap __fcaddx
     lac __fcV
@@ -498,7 +498,7 @@ __fcaddx, jmp .
 
 // __fcdiv -- bn = bn divided by __fcM, 1 to 2^17 - 1.
 // Exit:  AC = the remainder.
-// AC is the result, IO is clobbered.
+// AC is the result, IO is not preserved.
 // Called via jsp.
 __fcdiv, dap __fcdivx
     dzm __fcw1
@@ -541,7 +541,7 @@ __fcdv3,
 __fcdivx, jmp .
 
 // __fcqr -- __fcw4 = __fcS div 17, __fcw5 = __fcS mod 17 (Q and R below).
-// AC and IO are clobbered.
+// AC and IO are not preserved.
 // Called via jsp.
 __fcqr, dap __fcqrx
     cla
@@ -554,7 +554,7 @@ __fcqr, dap __fcqrx
 __fcqrx, jmp .
 
 // __fcp2 -- __fcM = 2^__fcw5, __fcw5 1 to 16.
-// AC and IO are clobbered.
+// AC and IO are not preserved.
 // Called via jsp.
 __fcp2, dap __fcp2x
     lac __fcw5
@@ -569,7 +569,7 @@ __fcp21,
 __fcp2x, jmp .
 
 // __fcshl -- bn = bn times 2^__fcS.
-// AC and IO are clobbered.
+// AC and IO are not preserved.
 // Called via jsp.
 __fcshl, dap __fcshlx
     lac __fcN
@@ -623,7 +623,7 @@ __fcsh3,
 __fcshlx, jmp .
 
 // __fcshr -- bn = bn divided by 2^__fcS, rounded down.
-// AC and IO are clobbered.
+// AC and IO are not preserved.
 // Called via jsp.
 __fcshr, dap __fcshrx
     lac __fcN
@@ -669,7 +669,7 @@ __fcshrx, jmp .
 // __fcpw5, __fcdv5 -- bn = bn times 5^__fcP (__fcpw5), or divided by it,
 // rounded down (__fcdv5).
 // They share one body, __fcpo being the jsp it executes.
-// AC and IO are clobbered.
+// AC and IO are not preserved.
 // Called via jsp.
 __fcpw5, dap __fcpw5x
     lac __fcpm
@@ -701,7 +701,7 @@ __fcpw5x, jmp .
 
 // __fcbit -- bn's bit count, 0 for zero.
 // Exit:  AC = the count.
-// AC is the result, IO is clobbered.
+// AC is the result, IO is not preserved.
 // Called via jsp.
 __fcbit, dap __fcbitx
     lac __fcN
@@ -733,8 +733,8 @@ __fcbitx, jmp .
 // away from zero, and __fcB = bn's bit count, one more when the rounding
 // carries to 2^35.
 // bn is then FA 2^(__fcB-35).
-// __fcaS and __fcaE stand; bn is clobbered.
-// AC and IO are clobbered.
+// __fcaS and __fcaE stand; bn is not preserved.
+// AC and IO are not preserved.
 // Called via jsp.
 __fcto35, dap __fcto3x
     jsp __fcbit
@@ -797,7 +797,7 @@ __fcto3x, jmp .
 // __fcq2 -- bn = floor(2 |FA| 10^__fcK), __fcK of either sign, as
 // M 2^(e-34+k) 5^k.
 // FA stands.
-// AC and IO are clobbered.
+// AC and IO are not preserved.
 // Called via jsp.
 __fcq2, dap __fcq2x
     jsp __fcldm

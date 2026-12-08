@@ -30,6 +30,7 @@
 // strtod does, so the words are strtod's for the same text; they are
 // compiled only when the program uses a floating type (__C1_FLOAT).
 //
+// 07-Dec-2026 claude - function definitions and locals laid out to the standard.
 
 #include <errno.h>
 #include <limits.h>
@@ -72,9 +73,10 @@ static int gLeft;               // chars the current field may still take
 
 // The source's next char, counted.
 // Returns it, or EOF at the end of the source's input.
-static int get(void)
+static int
+get(void)
 {
-    int c;
+int c;
 
     if( gStrP )
     {
@@ -108,7 +110,8 @@ static int get(void)
 
 // Push c, the char get or next last returned, back on the source, and
 // give it back to the field's width; EOF and WEND, no char, are not.
-static void unget(int c)
+static void
+unget(int c)
 {
     if( c < 0 )
     {
@@ -136,7 +139,8 @@ static void unget(int c)
 
 // The field's next char, within its width.
 // Returns it, EOF at the end of the input, or WEND once the width is used.
-static int next(void)
+static int
+next(void)
 {
     if( gLeft <= 0 )
     {
@@ -148,16 +152,18 @@ static int next(void)
 
 // Nonzero for C's white space, blank, tab, newline, vertical tab, form
 // feed and return.
-static int isBlank(int c)
+static int
+isBlank(int c)
 {
     return ( (c == ' ') || ((c >= '\t') && (c <= '\r')) );
 }
 
 // Read past white space, leaving the next char unread.
 // Returns that char, or EOF when the input ended first.
-static int skipSpace(void)
+static int
+skipSpace(void)
 {
-    int c;
+int c;
 
     do
     {
@@ -172,7 +178,8 @@ static int skipSpace(void)
 // The result for a field that read no valid item, EOF (an input failure)
 // when the input ended before the field read a char, else 0 (a matching
 // failure); start is gCount when the field began, c the char that ended it.
-static int failure(int start, int c)
+static int
+failure(int start, int c)
 {
     return ( ((c == EOF) && (gCount == start))?EOF:0 );
 }
@@ -182,19 +189,20 @@ static int failure(int start, int c)
 // begin with 0x; the magnitude saturates at limit with ERANGE.
 // Returns 1 with *magP and *negP set, *overP when it saturated, 0 for a
 // matching failure, EOF when the input ended first.
-static int scanInt(int base, Mag limit, Mag *magP, int *negP, int *overP)
+static int
+scanInt(int base, Mag limit, Mag *magP, int *negP, int *overP)
 {
-    Mag acc;
-    Mag cutoff;
-    int cutdig;
-    int start;
-    int any;
-    int over;
-    int d;
-    int c;
+Mag acc;
+Mag cutoff;
+int cutdig;
+int start;
+int any;
+int over;
+int d;
+int c;
 #ifdef __C1_LONG
-    int w;
-    int wcut;
+int w;
+int wcut;
 #endif
 
     start = gCount;
@@ -295,9 +303,10 @@ static int scanInt(int base, Mag limit, Mag *magP, int *negP, int *overP)
 // Store an integer field's value, the magnitude mag with the sign neg, as
 // the conversion's target, through cP for a char, else through wP, a word
 // pointer to an int, an unsigned or a long.
-static void storeInt(char *cP, int *wP, int size, int isSigned, int neg, int over, Mag mag)
+static void
+storeInt(char *cP, int *wP, int size, int isSigned, int neg, int over, Mag mag)
 {
-    SVal v;
+SVal v;
 
     if( isSigned )
     {
@@ -348,7 +357,8 @@ static void storeInt(char *cP, int *wP, int size, int isSigned, int neg, int ove
 }
 
 // The limit of an integer conversion's target of size, signed or not.
-static Mag limitOf(int size, int isSigned)
+static Mag
+limitOf(int size, int isSigned)
 {
     if( size == SZ_CHAR )
     {
@@ -366,7 +376,8 @@ static Mag limitOf(int size, int isSigned)
 // Nonzero when c is in the scan set from sP up to eP, its ] not included.
 // a-z is a range when the - stands between two chars, the first not above
 // the second; any other - is itself, as glibc reads a set.
-static int inSet(const char *sP, const char *eP, int c)
+static int
+inSet(const char *sP, const char *eP, int c)
 {
     while( sP < eP )
     {
@@ -396,15 +407,16 @@ static int inSet(const char *sP, const char *eP, int c)
 // digit; past the range ERANGE and HUGE_VAL, below it ERANGE and 0.
 // Returns 1 with *vP set, 0 for a matching failure, EOF when the input
 // ended first.
-static int scanFloat(double *vP)
+static int
+scanFloat(double *vP)
 {
-    int start;
-    int neg;
-    int digits;
-    int frac;
-    int x;
-    int xneg;
-    int c;
+int start;
+int neg;
+int digits;
+int frac;
+int x;
+int xneg;
+int c;
 
     start = gCount;
     neg = 0;
@@ -491,32 +503,33 @@ static int scanFloat(double *vP)
 // in ap.
 // Returns the count of items assigned, or EOF when the input ended before
 // the first conversion completed.
-static int scan(const char *fmtP, va_list ap)
+static int
+scan(const char *fmtP, va_list ap)
 {
-    const char *setP;
-    const char *endP;
-    char *cP;
-    int *wP;
-    Mag mag;
-    int assigned;
-    int done;
-    int suppress;
-    int width;
-    int size;
-    int isDouble;
-    int isSigned;
-    int negate;
-    int base;
-    int start;
-    int neg;
-    int over;
-    int conv;
-    int fc;
-    int c;
-    int r;
-    int n;
+const char *setP;
+const char *endP;
+char *cP;
+int *wP;
+Mag mag;
+int assigned;
+int done;
+int suppress;
+int width;
+int size;
+int isDouble;
+int isSigned;
+int negate;
+int base;
+int start;
+int neg;
+int over;
+int conv;
+int fc;
+int c;
+int r;
+int n;
 #ifdef __C1_FLOAT
-    double v;
+double v;
 #endif
 
     gCount = 0;
@@ -876,10 +889,11 @@ ended:
 // Read the string sP as fmtP directs.
 // Returns the count of items assigned, or EOF when sP ended before the
 // first conversion completed.
-int sscanf(const char *sP, const char *fmtP, ...)
+int
+sscanf(const char *sP, const char *fmtP, ...)
 {
-    va_list ap;
-    int count;
+va_list ap;
+int count;
 
     va_start(ap, fmtP);
     gStrP = sP;
@@ -889,7 +903,8 @@ int sscanf(const char *sP, const char *fmtP, ...)
 }
 
 // sscanf with its pointers in ap.
-int vsscanf(const char *sP, const char *fmtP, va_list ap)
+int
+vsscanf(const char *sP, const char *fmtP, va_list ap)
 {
     gStrP = sP;
     return scan(fmtP, ap);
@@ -899,10 +914,11 @@ int vsscanf(const char *sP, const char *fmtP, va_list ap)
 // Read the console, or stdin wherever freopen put it, as fmtP directs.
 // Returns the count of items assigned, or EOF when the input ended before
 // the first conversion completed.
-int scanf(const char *fmtP, ...)
+int
+scanf(const char *fmtP, ...)
 {
-    va_list ap;
-    int count;
+va_list ap;
+int count;
 
     va_start(ap, fmtP);
     gStrP = NULL;
@@ -915,7 +931,8 @@ int scanf(const char *fmtP, ...)
 }
 
 // scanf with its pointers in ap.
-int vscanf(const char *fmtP, va_list ap)
+int
+vscanf(const char *fmtP, va_list ap)
 {
     gStrP = NULL;
 #ifdef __C1_SCANF_FILE
@@ -929,10 +946,11 @@ int vscanf(const char *fmtP, va_list ap)
 // Read the stream as fmtP directs.
 // Returns the count of items assigned, or EOF when the stream's input
 // ended before the first conversion completed.
-int fscanf(FILE *streamP, const char *fmtP, ...)
+int
+fscanf(FILE *streamP, const char *fmtP, ...)
 {
-    va_list ap;
-    int count;
+va_list ap;
+int count;
 
     va_start(ap, fmtP);
     gStrP = NULL;
@@ -943,7 +961,8 @@ int fscanf(FILE *streamP, const char *fmtP, ...)
 }
 
 // fscanf with its pointers in ap.
-int vfscanf(FILE *streamP, const char *fmtP, va_list ap)
+int
+vfscanf(FILE *streamP, const char *fmtP, va_list ap)
 {
     gStrP = NULL;
     gFileP = streamP;

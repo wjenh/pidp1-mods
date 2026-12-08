@@ -3,6 +3,7 @@
 // A value outside 0 to 0177, EOF and the 9-bit chars above ASCII among
 // them, is in no class.
 //
+// 07-Dec-2026 claude - function definitions and locals laid out to the standard.
 
 #include <ctype.h>
 
@@ -36,7 +37,8 @@ static const unsigned char gClass[128] =
 };
 
 // The class mask of c, 0 outside ASCII.
-static int classOf(int c)
+static int
+classOf(int c)
 {
     if( (c < 0) || (c > 0177) )
     {
@@ -47,70 +49,83 @@ static int classOf(int c)
 
 // Each class test returns nonzero when c is in the class, else 0.
 
-int isalnum(int c)
+int
+isalnum(int c)
 {
     return (classOf(c) & (CU | CL | CD));
 }
 
-int isalpha(int c)
+int
+isalpha(int c)
 {
     return (classOf(c) & (CU | CL));
 }
 
 // A blank separates words within a line.
 // In the "C" locale it is space and tab only, so it needs no class bit.
-int isblank(int c)
+int
+isblank(int c)
 {
     return ( (c == ' ') || (c == '\t') );
 }
 
-int iscntrl(int c)
+int
+iscntrl(int c)
 {
     return (classOf(c) & CC);
 }
 
-int isdigit(int c)
+int
+isdigit(int c)
 {
     return (classOf(c) & CD);
 }
 
-int isgraph(int c)
+int
+isgraph(int c)
 {
     return (classOf(c) & (CU | CL | CD | CP));
 }
 
-int islower(int c)
+int
+islower(int c)
 {
     return (classOf(c) & CL);
 }
 
-int isprint(int c)
+int
+isprint(int c)
 {
     return (classOf(c) & (CU | CL | CD | CP | CB));
 }
 
-int ispunct(int c)
+int
+ispunct(int c)
 {
     return (classOf(c) & CP);
 }
 
-int isspace(int c)
+int
+isspace(int c)
 {
     return (classOf(c) & CS);
 }
 
-int isupper(int c)
+int
+isupper(int c)
 {
     return (classOf(c) & CU);
 }
 
-int isxdigit(int c)
+int
+isxdigit(int c)
 {
     return (classOf(c) & CX);
 }
 
 // c in lower case when it is an upper case letter, else c.
-int tolower(int c)
+int
+tolower(int c)
 {
     if( classOf(c) & CU )
     {
@@ -120,7 +135,8 @@ int tolower(int c)
 }
 
 // c in upper case when it is a lower case letter, else c.
-int toupper(int c)
+int
+toupper(int c)
 {
     if( classOf(c) & CL )
     {

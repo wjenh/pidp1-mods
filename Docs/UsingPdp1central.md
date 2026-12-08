@@ -2,9 +2,9 @@
 
 This document describes pdp1central, the desktop control window for the pidp-1 emulator.
 
-This is version 1.20\
-Edit date 01-Dec-2026\
-The file dialogs use yad's chooser when yad is installed; the Drums tab's drumfile text is back
+This is version 1.21\
+Edit date 08-Dec-2026\
+Every file chosen in a dialog is added to the recent list
 
 ## What is pdp1central?
 
@@ -150,8 +150,9 @@ If you want to install it yourself:
 sudo apt install yad
 ```
 
-Both the yad and zenity versions also sometimes don't add a selection to the recent list.
-Again, this is not a pdp1central bug.
+Both the yad and zenity versions sometimes close before they add a selection to the recent list,
+pdp1central now adds every file you choose to the recent list itself.
+A file saved under a new name shows under Recent once it has been written.
 
 A program with drum overlays (UsingOverlays.md) is loaded with ovlload which then writes the overlays
 to the drum and loads the root tape.

@@ -27,11 +27,19 @@
 # 29-Nov-2026 wje - add .bin files to the load filter
 # 01-Dec-2026 wje (Claude) - yad first, for every mode, when it is installed.
 # 01-Dec-2026 wje (Claude) - yad's and zenity's dialogs open at WIDTH by HEIGHT.
+# 08-Dec-2026 wje (Claude) - a chosen path is added to the desktop's recent list by askfile
+#     itself: yad and zenity exit before GTK has recorded it, so it was often missing.
 
+import configparser
+import datetime
+import mimetypes
 import os
 import shutil
 import subprocess
 import sys
+import tempfile
+import urllib.parse
+import xml.etree.ElementTree as ET
 
 TITLES = {
     'mount': 'Mount a paper tape',
@@ -60,6 +68,18 @@ YAD_ESCAPE = 252
 # yad's question before replacing a file; its own is "File exist. Overwrite?".
 YAD_REPLACE = 'That file already exists. Replace it?'
 
+# The recent list GTK3 and GTK4 read and write, through GLib's GBookmarkFile, and the names in it.
+RECENT_FILE = 'recently-used.xbel'
+NS_BOOKMARK = 'http://www.freedesktop.org/standards/desktop-bookmarks'
+NS_MIME = 'http://www.freedesktop.org/standards/shared-mime-info'
+METADATA_OWNER = 'http://freedesktop.org'
+APP_NAME = 'pdp1central'
+APP_EXEC = "'pdp1central %u'"
+
+# The bytes GLib's g_filename_to_uri leaves unescaped in a path, besides letters, digits and
+# "_.-~", so an href written here is the one GTK writes for the same file.
+URI_SAFE = "/!$&'()*+,:=@"
+
 
 def fail(why):
     print('askfile: ' + why)
@@ -85,8 +105,8 @@ def haveTk():
     return True
 
 
-# Runs a dialog; prints its first line of output, the path, if there is one. With none, the
-# statuses in cancels are a cancel unless stderr says the display could not be opened.
+# Runs a dialog; returns its first line of output, the path, or '' for a cancel. With no path,
+# the statuses in cancels are a cancel unless stderr says the display could not be opened.
 def runDialog(name, args, cancels):
     try:
         r = subprocess.run(args, stdin=subprocess.DEVNULL, capture_output=True, text=True)
@@ -95,10 +115,11 @@ def runDialog(name, args, cancels):
 
     lines = r.stdout.splitlines()
     if lines and lines[0]:
-        print(lines[0])
-    elif (r.returncode not in cancels) or ('open display' in r.stderr):
+        return lines[0]
+    if (r.returncode not in cancels) or ('open display' in r.stderr):
         why = r.stderr.strip().splitlines()
         fail('%s failed, status %d: %s' % (name, r.returncode, (why[-1] if why else 'no reason given')))
+    return ''
 
 
 def askYad(yad, mode, start):
@@ -111,7 +132,7 @@ def askYad(yad, mode, start):
     elif mode == 'libfolder':
         args += ['--directory']
     args += [('--file-filter=' + f) for f in FILTERS.get(mode, [])]
-    runDialog('yad', args, (1, YAD_ESCAPE))
+    return runDialog('yad', args, (1, YAD_ESCAPE))
 
 
 def askZenity(zenity, mode, start):
@@ -124,7 +145,7 @@ def askZenity(zenity, mode, start):
     elif mode == 'libfolder':
         args += ['--directory']
     args += [('--file-filter=' + f) for f in FILTERS.get(mode, [])]
-    runDialog('zenity', args, (0, 1))
+    return runDialog('zenity', args, (0, 1))
 
 
 def askTk(mode, start):
@@ -147,8 +168,120 @@ def askTk(mode, start):
     else:
         path = tkinter.filedialog.askopenfilename(initialdir=start, title=TITLES[mode])
 
-    if path:                    # a cancel gives '' or ()
-        print(path)
+    return path if path else ''     # a cancel gives '' or ()
+
+
+# Whether the user turned GTK's recent files off (gtk-recent-files-enabled=false in the GTK 3
+# or 4 settings file), which GTK honors and so does askfile. A file that cannot be read is
+# taken as on.
+def recentDisabled():
+    config = os.environ.get('XDG_CONFIG_HOME') or os.path.join(os.path.expanduser('~'), '.config')
+    for gtk in ('gtk-3.0', 'gtk-4.0'):
+        p = configparser.ConfigParser(interpolation=None, strict=False)
+        try:
+            p.read(os.path.join(config, gtk, 'settings.ini'), encoding='utf-8')
+            value = p.get('Settings', 'gtk-recent-files-enabled', fallback='true')
+        except (configparser.Error, OSError, UnicodeError):
+            continue
+        if value.strip().lower() in ('false', '0'):
+            return True
+    return False
+
+
+# GLib's time format in the recent list: UTC, microseconds, Z.
+def xbelNow():
+    return datetime.datetime.now(datetime.timezone.utc).strftime('%Y-%m-%dT%H:%M:%S.%fZ')
+
+
+# Adds path to the recent list, or marks it used again if it is there: GTK lists only an entry
+# with a MIME type and an application. Other programs' entries are kept as they are.
+def addRecent(listPath, path, now):
+    bm = '{%s}' % NS_BOOKMARK
+    href = 'file://' + urllib.parse.quote(os.fsencode(path), safe=URI_SAFE)
+
+    if os.path.exists(listPath):
+        root = ET.parse(listPath).getroot()     # a list that does not parse is not replaced
+        mode = os.stat(listPath).st_mode & 0o777
+    else:
+        root = ET.Element('xbel', {'version': '1.0'})
+        mode = 0o600
+
+    entry = None
+    for b in root.findall('bookmark'):
+        if b.get('href') == href:
+            entry = b
+            break
+
+    if entry is None:
+        if os.path.isdir(path):
+            mime = 'inode/directory'
+        else:
+            mime = mimetypes.guess_type(path)[0] or 'application/octet-stream'
+        entry = ET.SubElement(root, 'bookmark', {'href': href, 'added': now})
+        meta = ET.SubElement(ET.SubElement(entry, 'info'), 'metadata', {'owner': METADATA_OWNER})
+        ET.SubElement(meta, '{%s}mime-type' % NS_MIME, {'type': mime})
+    entry.set('modified', now)
+    entry.set('visited', now)
+
+    info = entry.find('info')
+    if info is None:
+        info = ET.SubElement(entry, 'info')
+    meta = None
+    for m in info.findall('metadata'):
+        if m.get('owner') == METADATA_OWNER:
+            meta = m
+    if meta is None:
+        meta = ET.SubElement(info, 'metadata', {'owner': METADATA_OWNER})
+    apps = meta.find(bm + 'applications')
+    if apps is None:
+        apps = ET.SubElement(meta, bm + 'applications')
+    app = None
+    for a in apps.findall(bm + 'application'):
+        if a.get('name') == APP_NAME:
+            app = a
+    if app is None:
+        app = ET.SubElement(apps, bm + 'application', {'name': APP_NAME, 'exec': APP_EXEC, 'count': '0'})
+    try:
+        count = int(app.get('count', '0'))
+    except ValueError:
+        count = 0
+    app.set('count', str(count + 1))
+    app.set('modified', now)
+
+    if hasattr(ET, 'indent'):       # Python 3.9 on; GLib reads it either way
+        ET.indent(root, space='  ')
+
+    # Written beside the list and renamed over it, so a reader never sees half a list.
+    fd, temp = tempfile.mkstemp(prefix='.' + RECENT_FILE + '.', dir=os.path.dirname(listPath))
+    try:
+        with os.fdopen(fd, 'wb') as f:
+            ET.ElementTree(root).write(f, encoding='UTF-8', xml_declaration=True)
+            f.write(b'\n')
+            f.flush()
+            os.fsync(f.fileno())
+        os.chmod(temp, mode)
+        os.replace(temp, listPath)
+    except BaseException:
+        os.unlink(temp)
+        raise
+
+
+# Records a chosen path in the recent list. yad and zenity exit as soon as they answer, often
+# before GTK has recorded the choice (Completed/TASK-YAD-DIALOGS.md R7), so askfile does it. A
+# failure only warns: the path has been printed and stands.
+def recordRecent(path):
+    if recentDisabled():
+        return
+    ET.register_namespace('bookmark', NS_BOOKMARK)
+    ET.register_namespace('mime', NS_MIME)
+    try:
+        data = os.environ.get('XDG_DATA_HOME') or os.path.join(os.path.expanduser('~'), '.local', 'share')
+        os.makedirs(data, mode=0o700, exist_ok=True)
+        listPath = os.path.realpath(os.path.join(data, RECENT_FILE))
+        addRecent(listPath, os.path.abspath(path), xbelNow())
+    except (OSError, ET.ParseError, ValueError) as e:
+        why = ' '.join(str(e).split())
+        sys.stderr.write('askfile: the recent list was not updated: %s\n' % why)
 
 
 if (len(sys.argv) != 3) or (sys.argv[1] not in TITLES):
@@ -161,10 +294,15 @@ zenity = shutil.which('zenity')
 tk = haveTk()
 
 if yad:
-    askYad(yad, mode, start)
+    chosen = askYad(yad, mode, start)
 elif zenity and ((mode != 'microtape') or (not tk) or zenityBefore4(zenity)):
-    askZenity(zenity, mode, start)
+    chosen = askZenity(zenity, mode, start)
 elif tk:
-    askTk(mode, start)
+    chosen = askTk(mode, start)
 else:
     fail('needs yad, zenity or python3-tk')
+
+if chosen:
+    print(chosen)
+    sys.stdout.flush()          # the path first, so a warning never comes before it
+    recordRecent(chosen)

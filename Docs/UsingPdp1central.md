@@ -2,31 +2,33 @@
 
 This document describes pdp1central, the desktop control window for the pidp-1 emulator.
 
-This is version 1.21\
-Edit date 08-Dec-2026\
-Every file chosen in a dialog is added to the recent list
+This is version 1.23\
+Edit date 09-Dec-2026\
+Add Disks, the IBM 1301 settings, and delete entry for a libraries
 
 ## What is pdp1central?
 
 pdp1central is one window that does what the scripts in /opt/pidp1-mods/bin do from a desktop:
 - it shows which of the emulator's programs are running;
-- it starts, stops, restarts and reloads the emulator;
-- it runs, continues and halts the pdp-1, as the panel's Start, Continue and Stop keys do;
-- it keeps the start-time choices: the interface, the t30dpy display, the Soroban typewriter, the
+- it starts, stops, restarts, and reloads the emulator;
+- it runs, continues, and halts the pdp-1, just as the panel's Start, Continue, and Stop do;
+- it selects the start-time choices: the interface, the t30dpy display, the Soroban typewriter, the
   front panel and the USB paper tape;
 - it mounts paper tapes in the reader and saves what the punch punches;
-- it fast loads a tape straight into the running pdp-1's memory, with fastload or with ovlload
+- it fast-loads a tape into the running pdp-1's memory using fastload or with ovlload
   for a program with drum overlays;
-- it mounts and unmounts microtapes on the Type 550 drives, with mtp, choosing from a tape library;
-- it puts drum images from a library onto the Type 23 drum, and saves the drum to the library;
+- it mounts and unmounts microtapes on the Type 550 drives using mtp, choosing from a tape library;
+- it copies drum images from a library onto the Type 23 drum, and saves the drum to the library;
+- it copies IBM 1301 disk images from a library onto the disk's modules, and saves a module to
+  the library;
 - it turns the emulator's sound on and off;
-- it opens the Soroban typewriter, t30dpy and console windows;
-- it sets the running emulator's gain, audio filters, tuning and sample rate, and its multiply and
+- it opens the Soroban typewriter, t30dpy, and console windows;
+- it sets the running emulator's gain, audio filters, tuning, sample rate, and its multiply and
   divide option, on the Live tab;
 - it edits /opt/pidp1-mods/pidp1.config, the configuration file, setting by setting;
-- its colors come from a choice of schemes, with single colors changeable in a file of its own.
+- it has selectable color schemes with single colors changeable in a configuration file.
 
-It runs on the machine that runs the emulator.
+It runs on the same machine that runs the emulator.
 Pdp1central starts, stops, and reloads the emulator and starts t30dpy and Soroban by running bin/pdp1control.sh
 so the two always do the same thing.
 
@@ -38,7 +40,7 @@ Use the pdp1central desktop icon or type
 pdp1central
 ```
 
-Exit or closing the window leaves pdp1central and does not stop the emulator or anything it started.
+Using Exit or closing the window leaves pdp1central and does not stop the emulator or anything else it started.
 If a start, stop, or file dialog is still running, pdp1central waits for it to finish first.
 Exit again to leave immediately.
 
@@ -101,9 +103,9 @@ A Soroban window closes by itself when the emulator stops.
 Interface (gui, web or apps), Also launch (t30dpy, Soroban),
 Front panel (PiDP-1 hardware or virtual) and USB paper tape (yes or no).
 A click saves the choice at once, and it is used at the next start or restart.
-The line beside the Also launch boxes says who has the display and who has the typewriter.
+The line next to the Also launch boxes shows who has the display and who has the typewriter.
 
-*t30dpy* starts the t30dpy display beside the gui or web front end.
+*t30dpy* starts the t30dpy display along with the gui or web front end.
 Apps always starts t30dpy, the box is shown checked and cannot be changed.
 The emulator sends the display to one window at a time, the last one to connect:
 - with gui, t30dpy starts once pdp1_periphES has connected; t30dpy has the display and the
@@ -134,7 +136,7 @@ straight into the running pdp-1's memory with fastload, then starts it without t
 paper tape read takes.
 A running program is stopped first.
 A tape whose am1 source has a stop directive is loaded and not started.
-The line beside the button says what the last load did or why Load... cannot be used:
+The line next to the button says what the last load did or why Load... cannot be used:
 the emulator is not running or ad1port is off in pidp1.config.
 Only one client can be connected.
 With ad1 attached the load fails and the reason is shown.
@@ -162,7 +164,7 @@ The tape and the .ovl must have been assembled together.
 If their modification times are more than 5 seconds apart, nothing is loaded and an error given.
 Assemble again or remove an .ovl file left from an older build of a program that no longer has
 overlays.
-The line beside the button then says "with overlays" and reports if ovlload wrote over another tool's
+The line next to the button then says "with overlays" and reports if ovlload wrote over another tool's
 data on the drum.
 The Log tab list the tracks.
 A drum image picked on the Drums tab afterwards replaces the whole drum, overlays included,
@@ -231,7 +233,7 @@ Pdp1 monitor needs only the emulator running.
 The t30dpy button is disabled while a t30dpy runs.
 The emulator sends the display to the last window to connect.
 T30dpy will take it from the gui's display window or the browser's display panel,
-the line beside the buttons says which one, if either.
+the line next to the buttons says which one, if either.
 
 Soroban has no indicator, and a second click opens a second terminal.
 The typewriter takes one connection at a time, the second terminal's telnet is refused and its
@@ -376,11 +378,59 @@ Fast load with overlays writes its tracks onto the drum.
 A Pick afterwards replaces them, and a fast load after a Pick writes over part of the image.
 Pick first, then load.
 
+### The Disks tab
+
+Lists IBM 1301 disk images in /opt/pidp1-mods/Disk, then what its index.txt lists, see Libraries
+below, and the the disk's existing modules, see UsingIBM1301Disk.md.
+The modules are the ones pidp1.config sets for the disk IOT:, 2 ibm1301modules by default,
+each the file ibm1301file names with %d for the module number, /opt/pidp1-mods/ibm1301m0,
+ibm1301m1, etc. by default.
+Each module's row shows its file and when it last changed, or "not made yet".
+Pick, Save module and Dump module act on the module chosen.
+Pick and Save module only copy files, Dump runs bin/dsk1301.
+
+- Pick copies the chosen image onto the chosen module's file.
+  1. The image is checked first.
+     A file that is not the size of an IBM 1301 image or does not
+     begin like one is refused,since the disk IOT would also refuse it.
+  2. If the module's file exists, it is copied to its .bak, /opt/pidp1-mods/ibm1301m0.bak for
+     module 0, replacing any prior one and the tab asks whether to save the module to the
+     library first.
+     Save as... opens Save module's dialog first and picks once the module is saved.
+     Don't save selects immediately, Cancel picks nothing, leaving the .bak as-is.
+  3. The copy is given the module's number in its header as the disk IOT checks it, so any
+     image can go onto any module.
+     The image in the library is not changed.
+  - With pidp1 stopped, the image is copied to a new file that then replaces the module file.
+  - With pidp1 running, the image is written over the module's file in place and the disk IOT,
+    which keeps the file open, sees the new image immediately with no reload or restart.
+- Save module... opens a file dialog in Disk and copies the chosen module to the chosen file.
+  A name with no extension gets .dsk.
+  All files outside of Disk get index.txt lines so they can be listed.
+- Dump shows what is on the disk, as dsk1301 dump prints it, see UsingIBM1301Disk.md.
+  Type a cylinder, 0 to 249, and leave Track empty for the cylinder's format, or type one of
+  the 40 tracks the cylinder contains, shown next to the fields, for that track's HA2, record
+  addresses and records.
+  Cylinder 3, for example, holds tracks 120 to 159.
+  Dump image dumps the chosen library image.
+  Dump module dumps the chosen module's file, the disk the emulator uses.
+  The output, or dsk1301's error, takes the place of the two lists and scrolls.
+  Close brings the lists back.
+  Dump only reads, but a module dumped while a program writes it can show a mix of old and new.
+
+**IMPORTANT!** A module's file is the disk from then on.
+What a program writes goes into the module's file, not into the library image it came from.
+To keep the module, Save module... to a new name.
+
+While pidp1 is running, the tab warns that a program using the disk, Pick or Save module
+copies can see, or leave, a mix of old and new.
+Halt the pdp-1 first.
+
 ### Libraries
 
-The Microtape and Drums tabs each list a library: a directory's own images, .mtp for tapes and
-.drm for drum images, and its subfolders, then the lines of an optional index.txt in that
-directory, one path per line.
+The Microtape, Drums and Disks tabs each list a library: a directory's own images, .mtp for
+tapes, .drm for drum images and .dsk for disk images, and its subfolders, then the lines of an
+optional index.txt in that directory, one path per line.
 - A line is a file or a folder.
   A relative line is taken from the library's directory.
   A line naming a file is listed whatever its extension, so an older .img tape can be listed by
@@ -392,8 +442,13 @@ directory, one path per line.
 - A line whose path does not exist is shown grayed and marked missing, so it can be deleted.
 - Add file... and Add folder... open a dialog and add the chosen path as a line, relative when
   it is inside the library's directory, creating index.txt if there is none.
-- Delete entry takes the chosen entry's line out of index.txt.
-  It never deletes a file, and cannot be used on an entry that no line names.
+- Delete entry takes the chosen entry's line out of index.txt, leaving the file it names alone.
+- For an image in the library's directory, or in a subfolder of it, that no line names, Delete
+  entry deletes the file instead, once the tab has asked: Delete file deletes it, Cancel does
+  not. A deleted file cannot be recovered.
+  An image in use is not deleted: the drum image drumfile names, a disk module's file, a tape
+  on a drive.
+  An image in a folder that a line names cannot be deleted from here.
 - The first change each time pdp1central runs keeps the old file as index.txt.bak; comments,
   the other lines and their order are kept.
 - A change made to the directory or index.txt elsewhere shows within a second or two.
@@ -477,7 +532,7 @@ usbtape=n
 
 - interface: gui, web or apps.
   The default is web. apps starts the t30dpy display.
-- t30dpy: y or n, start t30dpy beside the gui or web front end.
+- t30dpy: y or n, start t30dpy with the gui or web front end.
   The default is n.
 - soroban: y or n, start the Soroban typewriter terminal with web or apps, not with gui.
   The default is n.
@@ -558,11 +613,11 @@ The color names:
 pdp1central is C, using the Nuklear toolkit on SDL2 (2.0.18 or later).
 Nuklear is included in src/pdp1central, unmodified.
 
-Its file dialogs, for Mount..., Load..., Save punch to..., the Microtape and Drums tabs, run bin/askfile,
+Its file dialogs, for Mount..., Load..., Save punch to..., the Microtape, Drums and Disks tabs, run bin/askfile,
 which needs Python 3, and shows yad's file chooser.
 Without yad it shows zenity's, and without zenity Python's Tk one.
-Fast load and the Microtape and Drums tabs run bin/fastload, bin/ovlload, bin/mtp and bin/drumlist,
-which the install builds.
+Fast load and the Microtape, Drums and Disks tabs run bin/fastload, bin/ovlload, bin/mtp,
+bin/drumlist and bin/dsk1301, which the install builds.
 If yad, zenity, Python 3 or its Tk is missing, use:
 ```
 sudo apt install yad zenity python3 python3-tk

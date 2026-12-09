@@ -93,11 +93,18 @@ plotterorigin|Devices|int|0..7|0|Plotter|reload||The steps from the paper left e
 # Drum features
 drumfile|Devices|text||/opt/pidp1-mods/pdp23drum|Drum|reload||The drum image copied onto pdp23drum and back; none means pdp23drum itself
 
+# IBM 1301 disk features
+ibm1301modules|Devices|int|1..10|2|IBM 1301|reload||The disk modules installed, numbered from 0
+ibm1301file|Devices|text||/opt/pidp1-mods/ibm1301m%d|IBM 1301|reload||Each module's image file, %d for its number
+ibm1301format|Devices|bool||off|IBM 1301|reload||The format key-lock switches, allowing a program to rewrite a format with DWRF
+ibm1301sbs|Devices|int|0..15|6|IBM 1301|reload||The sequence break channel for end, unusual end and attention
+ibm1301cks|Devices|int|0..17|10|IBM 1301|reload||The cks bit that is 1 while end, unusual end or attention is up
+
 # Hardware panel features
-panelbrightness|Panel|int|0..100|100|newpanel|panel-sticky||The brightness cap of the hardware panel's lamps
-panelonalpha|Panel|float|0.0..1.0|0.45|newpanel|panel-sticky||The lamps' turn-on rate
-paneloffalpha|Panel|float|0.0..1.0|0.04|newpanel|panel-sticky||The lamps' turn-off rate
+panelbrightness|Panel|int|0..100|100|newpanel|panel-sticky||The brightness cap of the hardware panel's lights
+panelonalpha|Panel|float|0.0..1.0|0.45|newpanel|panel-sticky||The light turn-on rate
+paneloffalpha|Panel|float|0.0..1.0|0.04|newpanel|panel-sticky||The light turn-off rate
 panelrealtime|Panel|bool||off|newpanel|restart||Realtime priority for the panel driver
 panellevels|Panel|int|8..64|8|newpanel|panel-sticky||Brightness levels
-panelcycletime|Panel|int|100..1000000|1000|newpanel|panel-sticky||How often the lamp brightnesses are recomputed, in microseconds
-panelscantime|Panel|int|100..1000000|1000|newpanel|panel-sticky||The time to scan one row of lamps, in microseconds
+panelcycletime|Panel|int|100..1000000|1000|newpanel|panel-sticky||How often the light brightnesses are recomputed, in microseconds
+panelscantime|Panel|int|100..1000000|1000|newpanel|panel-sticky||The time to scan one row of light, in microseconds

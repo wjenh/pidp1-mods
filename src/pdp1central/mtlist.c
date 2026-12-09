@@ -7,6 +7,7 @@
 // the later line. A line that does not parse is skipped and counted.
 //
 // 02-Oct-2026 wje (Claude) - written.
+// 09-Dec-2026 wje - cleanup, there are no lamps
 
 #include <errno.h>
 #include <stdio.h>

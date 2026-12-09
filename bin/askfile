@@ -10,6 +10,7 @@
 #   microtape   an existing microtape or a new name: mounting never overwrites, so nothing
 #               is asked about replacing
 #   drum        a file to save the drum to; replacing one is asked first
+#   disk        a file to save a disk module to; replacing one is asked first
 #   libfile     an existing file of any kind, to add to a library's index.txt
 #   libfolder   an existing folder, to add to a library's index.txt
 #
@@ -28,6 +29,7 @@
 # 01-Dec-2026 wje (Claude) - yad first, for every mode, when it is installed.
 # 01-Dec-2026 wje (Claude) - yad's and zenity's dialogs open at WIDTH by HEIGHT.
 # 08-Dec-2026 wje (Claude) - a chosen path is added to the desktop's recent list by askfile
+# 09-Dec-2026 wje (Claude) - disk, for the Disks tab's Save module.
 #     itself: yad and zenity exit before GTK has recorded it, so it was often missing.
 
 import configparser
@@ -47,6 +49,7 @@ TITLES = {
     'punch': 'Save the punched tape',
     'microtape': 'Mount a microtape',
     'drum': 'Save the drum',
+    'disk': 'Save a disk module',
     'libfile': 'Add a file to the library',
     'libfolder': 'Add a folder to the library',
 }
@@ -55,6 +58,7 @@ TITLES = {
 FILTERS = {
     'load': ['rim, bin, and overlay tapes | *.rim *.ovl *.bin', 'All files | *'],
     'drum': ['drum images | *.drm', 'All files | *'],
+    'disk': ['disk images | *.dsk', 'All files | *'],
 }
 
 # The size, in pixels, yad's and zenity's dialogs open at; without one, yad's is the chooser's
@@ -125,7 +129,7 @@ def runDialog(name, args, cancels):
 def askYad(yad, mode, start):
     args = [yad, '--file', '--title=' + TITLES[mode], '--filename=' + os.path.join(start, ''),
             '--width=%d' % WIDTH, '--height=%d' % HEIGHT]
-    if mode in ('punch', 'drum'):
+    if mode in ('punch', 'drum', 'disk'):
         args += ['--save', '--confirm-overwrite=' + YAD_REPLACE]
     elif mode == 'microtape':
         args += ['--save']
@@ -138,7 +142,7 @@ def askYad(yad, mode, start):
 def askZenity(zenity, mode, start):
     args = [zenity, '--file-selection', '--title=' + TITLES[mode],
             '--filename=' + os.path.join(start, ''), '--width=%d' % WIDTH, '--height=%d' % HEIGHT]
-    if mode in ('punch', 'drum'):
+    if mode in ('punch', 'drum', 'disk'):
         args += ['--save', '--confirm-overwrite']   # zenity 3 needs it; 4 always asks
     elif mode == 'microtape':
         args += ['--save']
@@ -158,7 +162,7 @@ def askTk(mode, start):
         fail('Tk cannot open a window: %s' % e)
     root.withdraw()
 
-    if mode in ('punch', 'drum'):
+    if mode in ('punch', 'drum', 'disk'):
         path = tkinter.filedialog.asksaveasfilename(initialdir=start, title=TITLES[mode])
     elif mode == 'microtape':
         path = tkinter.filedialog.asksaveasfilename(initialdir=start, confirmoverwrite=False,
@@ -285,7 +289,7 @@ def recordRecent(path):
 
 
 if (len(sys.argv) != 3) or (sys.argv[1] not in TITLES):
-    fail('usage: askfile mount|load|punch|microtape|drum|libfile|libfolder DIR')
+    fail('usage: askfile mount|load|punch|microtape|drum|disk|libfile|libfolder DIR')
 
 mode = sys.argv[1]
 start = sys.argv[2]

@@ -3,7 +3,7 @@
 // bin/pdp1control.sh, runs, continues and halts the machine through the emulator's command port,
 // keeps the script's start-time choices in pdp1control.config, mounts and
 // saves paper tapes, fast loads a tape through fastload, or through ovlload when it has drum
-// overlays, mounts microtapes through mtp, picks and saves drum images, turns the
+// overlays, mounts microtapes through mtp, picks and saves drum and disk images, turns the
 // sound on and off, starts the typewriter, t30dpy and console windows, and edits pidp1.config
 // from a schema file that describes every setting.
 // Everything that is not drawing is in the core (core.h), this file is the Nuklear front end on SDL2.
@@ -43,6 +43,8 @@
 // 22-Nov-2026 wje (Claude) - the Drums tab's Pick sets pidp1.config's drumfile, which the drum
 //     plugin copies in, instead of copying the image onto pdp23drum.
 // 24-Nov-2026 pporch/wje - apply mouse-down delay fix from pporch
+// 09-Dec-2026 wje (Claude) - the Disks tab: a library of IBM 1301 disk images in Disk/, Pick
+// 09-Dec-2026 wje - disk support added, cleanup, there are no lamps
 
 #include <errno.h>
 #include <limits.h>
@@ -86,6 +88,8 @@
 #define LIB_OPEN_MAX 64         // folders open at once in one library's list
 #define LIB_ROW_H 22            // a row of a library's list
 #define DRUMLIST_MS 2000        // the longest drumlist may take to list one image
+#define DSK1301_MS 5000         // the longest dsk1301 may take to dump a cylinder or a track
+#define DUMP_MAX 65536          // dsk1301's output kept: a track is about 260 lines of 90 characters
 
 // What the child slot is doing.
 typedef enum
@@ -97,6 +101,7 @@ typedef enum
     JOB_ASK_LOAD,
     JOB_ASK_MICROTAPE,
     JOB_ASK_DRUMSAVE,
+    JOB_ASK_DISKSAVE,
     JOB_ASK_LIBFILE,
     JOB_ASK_LIBFOLDER,
     JOB_COMMAND
@@ -127,6 +132,7 @@ typedef enum
     TAB_LIVE,
     TAB_MICROTAPE,
     TAB_DRUMS,
+    TAB_DISKS,
     TAB_SETTINGS,
     TAB_LOG,
     TAB_COUNT
@@ -142,6 +148,8 @@ typedef struct
     char selPath[PATH_MAX];     // "" for none
     int selLine;
     int lastError;              // the index.txt error last reported, so it is logged once
+    bool deleteAsking;          // Delete entry's question, whether to delete deletePath, is shown
+    char deletePath[PATH_MAX];  // the file in the library folder the question names
 } LibView;
 
 // Change counts for the settings footer.
@@ -175,6 +183,9 @@ static char drumPath[PATH_MAX];     // the drum image ovlload writes, and the dr
 static char drumBakPath[PATH_MAX];  // the drum as it was before the last Pick
 static char drumsDir[PATH_MAX];     // the drum images' library
 static char drumlistPath[PATH_MAX];
+static char diskLibDir[PATH_MAX];   // the disk images' library
+static char moduleDefault[PATH_MAX];    // the module files' pattern when pidp1.config sets none
+static char dsk1301Path[PATH_MAX];
 static char savePunchPath[PATH_MAX];
 static char mtpPath[PATH_MAX];
 static char t30dpyPath[PATH_MAX];
@@ -248,6 +259,19 @@ static bool drumPickAfterSave;  // the drum dialog was opened by Pick's question
 static char drumHolds[4096];    // drumlist's output for drumHoldsPath
 static char drumHoldsPath[PATH_MAX];    // the image drumHolds is for, "" for none
 static struct timespec drumHoldsMtime;  // its modification time then, so a change lists it again
+static LibView diskView;        // Disk/, on the Disks tab
+static int moduleChosen;        // the module the Disks tab's Pick and Save module act on
+static bool diskAsking;         // Pick's question, whether to save the module first, is shown
+static char diskPickPath[PATH_MAX];     // the image Pick copies onto a module
+static int diskPickModule;      // and the module
+static int diskSaveModule;      // the module the disk dialog saves
+static bool diskPickAfterSave;  // the disk dialog was opened by Pick's question, which picks once saved
+static char dumpCyl[8];         // the Disks tab's dump fields, as typed
+static char dumpTrack[8];
+static bool dumpOpen;           // the dump's panel is shown in place of the lists
+static bool dumpScrollTop;      // a new dump, so its panel starts at the top
+static char dumpTitle[PATH_MAX + 64];   // what was dumped, the panel's heading
+static char dumpText[DUMP_MAX]; // dsk1301's output, or why there is none
 
 static int audioState = -1;     // the live audio the last click's reply gave: 1 on, 0 off, -1 not known
 static int audioRestore = -1;   // the state to put back after a pdp1control reload, -1 for none
@@ -681,8 +705,8 @@ static bool
 isDialog(Job which)
 {
     return( (which == JOB_ASK_MOUNT) || (which == JOB_ASK_PUNCH) || (which == JOB_ASK_LOAD) ||
-        (which == JOB_ASK_MICROTAPE) || (which == JOB_ASK_DRUMSAVE) || (which == JOB_ASK_LIBFILE) ||
-        (which == JOB_ASK_LIBFOLDER) );
+        (which == JOB_ASK_MICROTAPE) || (which == JOB_ASK_DRUMSAVE) || (which == JOB_ASK_DISKSAVE) ||
+        (which == JOB_ASK_LIBFILE) || (which == JOB_ASK_LIBFOLDER) );
 }
 
 // Run the file dialog helper as the child, so the window keeps drawing while it is open. Its
@@ -720,6 +744,12 @@ const char *labelP;
         argv[3] = "drum";
         argv[4] = drumsDir;
         labelP = "choosing where to save the drum";
+    }
+    else if( which == JOB_ASK_DISKSAVE )
+    {
+        argv[3] = "disk";
+        argv[4] = diskLibDir;
+        labelP = "choosing where to save the module";
     }
     else if( which == JOB_ASK_LIBFILE )
     {
@@ -1684,6 +1714,369 @@ size_t dirLen;
     }
 }
 
+// The disk's modules as pidp1.config on disk sets them for the plugin, the last line of each
+// name winning. Returns the count, with the files' pattern in patternP (PATH_MAX bytes).
+static int
+diskModuleCount(char *patternP)
+{
+char modules[CONF_MAX_VALUE + 1];
+char file[CONF_MAX_VALUE + 1];
+
+    return( diskModules(getValue(diskCfP, "ibm1301modules", modules), getValue(diskCfP, "ibm1301file", file),
+        moduleDefault, patternP) );
+}
+
+// A module's file, and its .bak, into outP and bakP (PATH_MAX bytes each; bakP may be NULL).
+// Returns false, with the reason shown, if the module is not installed or the path is too long.
+static bool
+moduleFile(int module, char *outP, char *bakP)
+{
+char pattern[PATH_MAX];
+int count;
+
+    count = diskModuleCount(pattern);
+    if( (module < 0) || (module >= count) )
+    {
+        appError("module %d is not installed: ibm1301modules is %d", module, count);
+        return(false);
+    }
+
+    if( !diskModulePath(pattern, module, outP) ||
+        (bakP && (snprintf(bakP, PATH_MAX, "%s.bak", outP) >= PATH_MAX)) )
+    {
+        appError("module %d's file name, from %s, is too long", module, pattern);
+        return(false);
+    }
+
+    return(true);
+}
+
+// Whether the files aP and bP are one file, by device and inode.
+static bool
+sameFile(const char *aP, const char *bP)
+{
+struct stat aSt, bSt;
+
+    return( !stat(aP, &aSt) && !stat(bP, &bSt) && (aSt.st_dev == bSt.st_dev) && (aSt.st_ino == bSt.st_ino) );
+}
+
+// Whether a library's image is in use, so that deleting it would leave a plugin on a file no
+// longer there: the drum's drumfile, a disk module's file, a mounted microtape.
+// Returns true, with what uses it in whyP (whyLen bytes), if it is.
+static bool
+imageInUse(const LibView *viewP, const char *pathP, char *whyP, size_t whyLen)
+{
+char current[CONF_MAX_VALUE + 1];
+char pattern[PATH_MAX];
+char file[PATH_MAX];
+int count, m, d;
+
+    if( viewP == &drumView )
+    {
+        if( currentDrumFile(current) && sameFile(current, pathP) )
+        {
+            snprintf(whyP, whyLen, "drumfile names it, the image the drum is copied back to; pick another first");
+            return(true);
+        }
+    }
+    else if( viewP == &diskView )
+    {
+        count = diskModuleCount(pattern);
+        for( m = 0; m < count; m++ )
+        {
+            if( diskModulePath(pattern, m, file) && sameFile(file, pathP) )
+            {
+                snprintf(whyP, whyLen, "it is module %d's file", m);
+                return(true);
+            }
+        }
+    }
+    else if( viewP == &tapeView )
+    {
+        refreshMicrotapes();
+        if( (d = tapeElsewhere(0, pathP)) )
+        {
+            snprintf(whyP, whyLen, "it is on drive %d; unmount it first", d);
+            return(true);
+        }
+    }
+
+    return(false);
+}
+
+// Delete entry: the chosen entry's index.txt line is taken out, its file left alone; an image in
+// the library folder or a subfolder of it, named by no line, is deleted once the question that
+// names it is answered (owner, S3).
+static void
+libraryDeleteChosen(LibView *viewP)
+{
+const LibEntry *entryP;
+
+    if( !(entryP = selectedEntry(viewP)) )
+    {
+        return;
+    }
+
+    if( entryP->line >= 0 )
+    {
+        libraryDelete(viewP);
+    }
+    else if( (entryP->kind == LIB_IMAGE) && libInFolder(&viewP->lib, entryP->pathP) )
+    {
+        snprintf(viewP->deletePath, sizeof(viewP->deletePath), "%s", entryP->pathP);
+        viewP->deleteAsking = true;
+    }
+}
+
+// Delete the file Delete entry's question named, unless something uses it.
+static void
+libraryDeleteFile(LibView *viewP)
+{
+char why[256];
+
+    if( imageInUse(viewP, viewP->deletePath, why, sizeof(why)) )
+    {
+        appError("%s not deleted: %s", viewP->deletePath, why);
+        return;
+    }
+
+    if( !libDeleteFile(&viewP->lib, viewP->deletePath) )
+    {
+        appError("not deleted: %s", viewP->lib.errorText);
+        return;
+    }
+
+    appLog("%s deleted", viewP->deletePath);
+    viewP->selPath[0] = '\0';
+    refreshLibrary(viewP);
+    if( viewP == &drumView )
+    {
+        refreshDrumHolds();
+    }
+}
+
+// The cylinder typed on the Disks tab, or -1 if it is not one: digits, 0 to DISK_CYLINDERS - 1.
+static int
+dumpCylinder(void)
+{
+int cyl, i;
+
+    cyl = 0;
+    for( i = 0; dumpCyl[i]; i++ )
+    {
+        if( (dumpCyl[i] < '0') || (dumpCyl[i] > '9') || (i > 2) )
+        {
+            return(-1);
+        }
+        cyl = ((cyl * 10) + (dumpCyl[i] - '0'));
+    }
+
+    return( ((i > 0) && (cyl < DISK_CYLINDERS))?cyl:-1 );
+}
+
+// Dump cylinder cyl of the disk image fileP, or the track typed with it, with dsk1301 dump, and
+// open the panel with its output or why there is none. whatP names the file in its heading. The
+// track is passed as typed, so dsk1301 says why one is not in the cylinder.
+static void
+runDump(const char *fileP, const char *whatP, int cyl)
+{
+char cylText[16];
+char *argv[6];
+int status;
+size_t len;
+
+    snprintf(cylText, sizeof(cylText), "%d", cyl);
+    snprintf(dumpTitle, sizeof(dumpTitle), "dsk1301 dump of %.4000s, cylinder %d%s%s", whatP, cyl,
+        (dumpTrack[0]?", track ":""), dumpTrack);
+    dumpOpen = true;
+    dumpScrollTop = true;
+    if( access(dsk1301Path, X_OK) )
+    {
+        snprintf(dumpText, sizeof(dumpText), "%.4000s is not installed", dsk1301Path);
+        return;
+    }
+
+    argv[0] = dsk1301Path;
+    argv[1] = "dump";
+    argv[2] = (char *)fileP;
+    argv[3] = cylText;
+    argv[4] = (dumpTrack[0]?dumpTrack:NULL);
+    argv[5] = NULL;
+    status = runCapture(argv, dumpText, sizeof(dumpText), DSK1301_MS);
+    if( status != 0 )
+    {
+        len = strlen(dumpText);
+        snprintf((dumpText + len), (sizeof(dumpText) - len), "%s", ((status < 0) ?
+            "dsk1301 did not finish\n":"dsk1301 could not dump it\n"));
+    }
+}
+
+// Copy diskPickPath onto module diskPickModule, with the module's number in its header (owner,
+// K8). With pidp1 running and the module's file there, it is written over in place, so the disk
+// plugin, which keeps the file mapped and reopens it only when its settings change, sees the new
+// image at once (owner, K1); otherwise through a temporary file and a rename.
+static void
+putModule(void)
+{
+char file[PATH_MAX];
+char error[1024];
+struct stat st;
+bool inPlace;
+
+    if( !moduleFile(diskPickModule, file, NULL) )
+    {
+        return;
+    }
+
+    inPlace = ((pdp1Count > 0) && !stat(file, &st) && (st.st_size == DISK_IMAGE_SIZE));
+    if( !diskCopyIn(diskPickPath, file, diskPickModule, inPlace, error, sizeof(error)) )
+    {
+        appError("disk not picked: %s", error);
+        return;
+    }
+
+    appLog("module %d: %s copied onto %s", diskPickModule, diskPickPath, file);
+    if( inPlace )
+    {
+        appLog("written in place: the running disk plugin sees it at once; a transfer under way "
+            "just then can see a mix");
+    }
+}
+
+// Pick: copy the image onto the chosen module. When the module has a file, it is first kept in
+// its .bak, and the tab asks whether to save it to the library (owner, K2, as the drum's D1).
+static void
+pickModule(const char *pathP)
+{
+char file[PATH_MAX];
+char bak[PATH_MAX];
+char error[1024];
+struct stat imageSt, fileSt;
+
+    if( !diskImageCheck(pathP, error, sizeof(error)) )
+    {
+        appError("disk not picked: %s", error);
+        return;
+    }
+    if( !moduleFile(moduleChosen, file, bak) )
+    {
+        return;
+    }
+
+    if( !stat(pathP, &imageSt) && !stat(file, &fileSt) && (imageSt.st_dev == fileSt.st_dev) &&
+        (imageSt.st_ino == fileSt.st_ino) )
+    {
+        appLog("%s is module %d's own file; nothing to pick", pathP, moduleChosen);
+        return;
+    }
+
+    snprintf(diskPickPath, sizeof(diskPickPath), "%s", pathP);
+    diskPickModule = moduleChosen;
+    if( access(file, F_OK) )
+    {
+        putModule();
+        return;
+    }
+
+    if( !diskCopyIn(file, bak, moduleChosen, false, error, sizeof(error)) )
+    {
+        appError("disk not picked: keeping module %d in %s: %s", moduleChosen, bak, error);
+        return;
+    }
+
+    appLog("module %d as it was is in %s", moduleChosen, bak);
+    diskAsking = true;
+}
+
+// Save module diskSaveModule to pathP, from the disk dialog. A name with no extension gets .dsk,
+// and a file outside Disk/ gets an index.txt line so it is listed. pickAfter is true when Pick's
+// question opened the dialog: the pick is made once the module is saved.
+static void
+saveModule(const char *pathP, bool pickAfter)
+{
+char target[PATH_MAX];
+char full[PATH_MAX];
+char file[PATH_MAX];
+char bak[PATH_MAX];
+char error[1024];
+const char *baseP;
+size_t dirLen;
+
+    if( pathP[0] != '/' )
+    {
+        appError("module not saved: \"%s\" is not an absolute path", pathP);
+        return;
+    }
+    if( !moduleFile(diskSaveModule, file, bak) )
+    {
+        return;
+    }
+
+    baseP = baseName(pathP);
+    if( (strchr(baseP, '.') == NULL) || (baseP[0] == '.') )
+    {
+        if( snprintf(target, sizeof(target), "%s.dsk", pathP) >= (int)sizeof(target) )
+        {
+            appError("module not saved: \"%s\" is too long", pathP);
+            return;
+        }
+
+        // The dialog asked about replacing the name chosen, not this one.
+        if( !access(target, F_OK) )
+        {
+            appError("module not saved: %s exists; choose it by that name to replace it", target);
+            return;
+        }
+    }
+    else
+    {
+        snprintf(target, sizeof(target), "%s", pathP);
+    }
+
+    pathCollapse(target, full);
+    if( !strcmp(full, file) || !strcmp(full, bak) )
+    {
+        appError("module not saved: choose a file other than %s", full);
+        return;
+    }
+
+    // A module the plugin would not open is no image to keep.
+    if( !diskImageCheck(file, error, sizeof(error)) ||
+        !diskCopyIn(file, full, diskSaveModule, false, error, sizeof(error)) )
+    {
+        appError("module not saved: %s", error);
+        return;
+    }
+    appLog("module %d is saved to %s", diskSaveModule, full);
+    if( pdp1Count > 0 )
+    {
+        appLog("pidp1 is running: a program writing the disk just then can leave a mix in the saved file");
+    }
+
+    dirLen = strlen(diskLibDir);
+    if( (strncmp(full, diskLibDir, dirLen) != 0) || (full[dirLen] != '/') )
+    {
+        if( libAdd(&diskView.lib, full) )
+        {
+            appLog("%s added to %s", full, diskView.lib.indexP);
+        }
+        else if( strstr(diskView.lib.errorText, "already line") )
+        {
+            appLog("%s", diskView.lib.errorText);
+        }
+        else
+        {
+            appError("saved, but not listed: %s", diskView.lib.errorText);
+        }
+    }
+    refreshLibrary(&diskView);
+
+    if( pickAfter )
+    {
+        putModule();
+    }
+}
+
 // The name mtp is given for a library image: relative to Microtapes/ when it is in there, as mtp
 // and the plugin take a relative name, else its full path, into outP (PATH_MAX bytes).
 static void
@@ -2326,13 +2719,22 @@ bool pickAfter;
     ended = job;
     job = JOB_NONE;
     statusMs = 0;               // refresh the status at once
-    pickAfter = ((ended == JOB_ASK_DRUMSAVE) && drumPickAfterSave);
+    pickAfter = (((ended == JOB_ASK_DRUMSAVE) && drumPickAfterSave) ||
+        ((ended == JOB_ASK_DISKSAVE) && diskPickAfterSave));
     if( ended == JOB_ASK_DRUMSAVE )
     {
         drumPickAfterSave = false;
         if( pickAfter && !dialogPath[0] )
         {
             appLog("the drum was not saved, so the pick is not made");
+        }
+    }
+    if( ended == JOB_ASK_DISKSAVE )
+    {
+        diskPickAfterSave = false;
+        if( pickAfter && !dialogPath[0] )
+        {
+            appLog("module %d was not saved, so the pick is not made", diskPickModule);
         }
     }
 
@@ -2391,6 +2793,10 @@ bool pickAfter;
     {
         saveDrum(dialogPath, pickAfter);
     }
+    else if( ended == JOB_ASK_DISKSAVE )
+    {
+        saveModule(dialogPath, pickAfter);
+    }
     else if( (ended == JOB_ASK_LIBFILE) || (ended == JOB_ASK_LIBFOLDER) )
     {
         libraryAdd(askViewP, dialogPath);
@@ -2440,6 +2846,10 @@ char interfaceBuf[CONF_MAX_VALUE + 1];
         refreshLibrary(&drumView);
         refreshDrumHolds();
     }
+    else if( tab == TAB_DISKS )
+    {
+        refreshLibrary(&diskView);
+    }
 
     if( controlCfP && confChangedOnDisk(controlCfP) && (newP = confLoad(controlPath)) )
     {
@@ -2484,9 +2894,9 @@ requestExit(void)
     appLog("exit: waiting for %s to finish", ((job != JOB_NONE)?jobLabel:"the queued commands"));
 }
 
-// Draw a status lamp and its label beside it.
+// Draw a status indicator and its label beside it.
 static void
-lamp(struct nk_context *ctxP, const char *labelP, bool on)
+indicator(struct nk_context *ctxP, const char *labelP, bool on)
 {
 struct nk_rect bounds;
 struct nk_command_buffer *canvasP;
@@ -2496,18 +2906,18 @@ struct nk_rect dot;
     bounds = nk_widget_bounds(ctxP);
     nk_labelf(ctxP, NK_TEXT_LEFT, "    %s", labelP);
     dot = nk_rect((bounds.x + 4), (bounds.y + ((bounds.h - 14) / 2)), 14, 14);
-    nk_fill_circle(canvasP, dot, (on?styleColors[STYLE_LAMP_ON]:styleColors[STYLE_LAMP_OFF]));
+    nk_fill_circle(canvasP, dot, (on?styleColors[STYLE_INDICATOR_ON]:styleColors[STYLE_INDICATOR_OFF]));
 }
 
-// A lamp in a row begun with nk_layout_row_begin(NK_STATIC), as wide as its label and a gap.
+// An indicator in a row begun with nk_layout_row_begin(NK_STATIC), as wide as its label and a gap.
 static void
-lampSized(struct nk_context *ctxP, const char *labelP, bool on)
+indicatorSized(struct nk_context *ctxP, const char *labelP, bool on)
 {
 const struct nk_user_font *fontP;
 
     fontP = ctxP->style.font;
     nk_layout_row_push(ctxP, (fontP->width(fontP->userdata, fontP->height, labelP, (int)strlen(labelP)) + 64));
-    lamp(ctxP, labelP, on);
+    indicator(ctxP, labelP, on);
 }
 
 // A button that is drawn disabled when it cannot be used. Returns true when clicked.
@@ -2547,25 +2957,25 @@ bool usb, t30, idle, running;
     panelP = controlChoice("frontpanel", "virtual", panelBuf);
     interfaceP = controlChoice("interface", "web", interfaceBuf);
     usb = !strcmp(controlChoice("usbtape", "n", usbBuf), "y");
-    // apps's front end is t30dpy, so t30dpy gets a lamp of its own only beside gui or web.
+    // apps's front end is t30dpy, so t30dpy gets an indicator  of its own only beside gui or web.
     t30 = (strcmp(interfaceP, "apps") && !strcmp(controlChoice("t30dpy", "n", t30Buf), "y"));
     snprintf(frontLabel, sizeof(frontLabel), "%s",
         (!strcmp(interfaceP, "gui")?"pdp1_periphES":(!strcmp(interfaceP, "apps")?"t30dpy":"pdpsrv")));
 
-    // Each lamp as wide as its label, so that six fit across the window.
+    // Each indicator as wide as its label, so that six fit across the window.
     nk_layout_row_begin(ctxP, NK_STATIC, ROW_H, (4 + usb + t30));
-    lampSized(ctxP, "pdp1", (pdp1Count > 0));
-    lampSized(ctxP, (!strcmp(panelP, "pidp")?"panel_pidp1":"vpanel_pdp1"), (panelCount > 0));
-    lampSized(ctxP, frontLabel, (frontCount > 0));
+    indicatorSized(ctxP, "pdp1", (pdp1Count > 0));
+    indicatorSized(ctxP, (!strcmp(panelP, "pidp")?"panel_pidp1":"vpanel_pdp1"), (panelCount > 0));
+    indicatorSized(ctxP, frontLabel, (frontCount > 0));
     if( t30 )
     {
-        lampSized(ctxP, "t30dpy", (t30Count > 0));
+        indicatorSized(ctxP, "t30dpy", (t30Count > 0));
     }
     if( usb )
     {
-        lampSized(ctxP, "USB tape monitor", (usbCount > 0));
+        indicatorSized(ctxP, "USB tape monitor", (usbCount > 0));
     }
-    lampSized(ctxP, "port 1040", portUp);
+    indicatorSized(ctxP, "port 1040", portUp);
     nk_layout_row_end(ctxP);
 
     idle = ((job == JOB_NONE) && (queueCount == 0));
@@ -2662,22 +3072,22 @@ audioRestoring(void)
     return( (audioRestore >= 0) || liveRestore );
 }
 
-// The audio lamp, for the Control and Live tabs: what the last reply that gave the state said.
+// The audio indicator, for the Control and Live tabs: what the last reply that gave the state said.
 // A change made elsewhere is not seen, since asking could start the sound.
 static void
 audioLamp(struct nk_context *ctxP)
 {
     if( pdp1Count == 0 )
     {
-        lamp(ctxP, "pidp1 not running", false);
+        indicator(ctxP, "pidp1 not running", false);
     }
     else if( !portUp )
     {
-        lamp(ctxP, "pidp1 not answering", false);
+        indicator(ctxP, "pidp1 not answering", false);
     }
     else
     {
-        lamp(ctxP, ((audioState == 1)?"is on":((audioState == 0)?"is off":"not set here yet")),
+        indicator(ctxP, ((audioState == 1)?"is on":((audioState == 0)?"is off":"not set here yet")),
             (audioState == 1));
     }
 }
@@ -2712,7 +3122,7 @@ char error[PATH_MAX + 64];
 
 // The Companions row: Soroban, the typewriter terminal, t30dpy and the screen console, with the
 // commands of their desktop launchers (tty.desktop, t30dpy.desktop) and, for the console,
-// pdp1.sh's. There are no lamps for Soroban and the console: lxterminal serves every window from
+// pdp1.sh's. There are no indicator for Soroban and the console: lxterminal serves every window from
 // one process, so whether one is open cannot be told, and a second click opens a second window.
 static void
 drawCompanions(struct nk_context *ctxP)
@@ -3701,6 +4111,7 @@ int i;
         {
             snprintf(viewP->selPath, sizeof(viewP->selPath), "%s", entryP->pathP);
             viewP->selLine = entryP->line;
+            viewP->deleteAsking = false;    // the question was for the entry chosen before
             changed = true;
         }
         ctxP->style.selectable = saved;
@@ -3719,14 +4130,18 @@ int i;
     return(changed);
 }
 
-// The buttons every library has: Add file..., Add folder..., and Delete entry, which is for an
-// index.txt line only, never a file. The row is begun by the caller, with three cells for these.
+// The buttons every library has: Add file..., Add folder..., and Delete entry, which takes out an
+// index.txt line, or for an image in the library folder that no line names, asks to delete the
+// file. The row is begun by the caller, with three cells for these.
 static void
 drawLibraryButtons(struct nk_context *ctxP, LibView *viewP, bool enabled)
 {
 const LibEntry *entryP;
+bool deletable;
 
     entryP = selectedEntry(viewP);
+    deletable = (entryP && ((entryP->line >= 0) ||
+        ((entryP->kind == LIB_IMAGE) && libInFolder(&viewP->lib, entryP->pathP))));
     if( button(ctxP, "Add file...", enabled) )
     {
         askViewP = viewP;
@@ -3737,9 +4152,36 @@ const LibEntry *entryP;
         askViewP = viewP;
         startDialog(JOB_ASK_LIBFOLDER);
     }
-    if( button(ctxP, "Delete entry", (enabled && entryP && (entryP->line >= 0))) )
+    if( button(ctxP, "Delete entry", (enabled && deletable)) )
     {
-        libraryDelete(viewP);
+        libraryDeleteChosen(viewP);
+    }
+}
+
+// Delete entry's question, while it is asked: the file it would delete, Delete file and Cancel.
+// A row of its own, above the tab's buttons.
+static void
+drawDeleteQuestion(struct nk_context *ctxP, LibView *viewP, bool idle)
+{
+static const float askRatios[] = { 0.69f, 0.15f, 0.15f };
+
+    if( !viewP->deleteAsking )
+    {
+        return;
+    }
+
+    nk_layout_row(ctxP, NK_DYNAMIC, ROW_H, 3, askRatios);
+    nk_labelf_colored(ctxP, NK_TEXT_LEFT, styleColors[STYLE_WARNING], "Delete the file %s? It cannot be recovered.",
+        (viewP->deletePath + strlen(viewP->lib.dirP) + 1));
+    if( button(ctxP, "Delete file", idle) )
+    {
+        viewP->deleteAsking = false;
+        libraryDeleteFile(viewP);
+    }
+    if( button(ctxP, "Cancel", idle) )
+    {
+        viewP->deleteAsking = false;
+        appLog("%s not deleted", viewP->deletePath);
     }
 }
 
@@ -3760,13 +4202,13 @@ bool idle, canAct, haveDrum;
 int rows;
 
     idle = ((job == JOB_NONE) && (queueCount == 0));
-    canAct = (idle && !drumAsking);     // the question is answered before anything else is done
+    canAct = (idle && !drumAsking && !drumView.deleteAsking);   // a question is answered before anything else is done
     haveDrum = (access(drumPath, F_OK) == 0);
     entryP = selectedEntry(&drumView);
 
     // The list gets what the other rows leave: the heading, the buttons, the warning, two notes,
-    // and the question while it is asked.
-    rows = (5 + (drumAsking?1:0));
+    // and a question while it is asked.
+    rows = (5 + (drumAsking?1:0) + (drumView.deleteAsking?1:0));
     listH = (height - ((float)rows * (ROW_H + 4)) - 12);
     if( listH < (4 * LIB_ROW_H) )
     {
@@ -3823,6 +4265,7 @@ int rows;
             appLog("pick canceled; %s still holds the drum as it was", drumBakPath);
         }
     }
+    drawDeleteQuestion(ctxP, &drumView, idle);
 
     nk_layout_row_dynamic(ctxP, ROW_H, 5);
     if( button(ctxP, "Pick", (canAct && entryP && (entryP->kind == LIB_IMAGE))) )
@@ -3857,6 +4300,239 @@ int rows;
         nk_label(ctxP, "No drumfile: pdp23drum is the drum, and Pick keeps it in pdp23drum.bak.", NK_TEXT_LEFT);
     }
     nk_label(ctxP, "Fast load with overlays writes its tracks onto the drum: Pick first, then load.", NK_TEXT_LEFT);
+}
+
+// The Disks tab's dump panel, listH high in place of the lists: what was dumped and Close, then
+// dsk1301's output, scrolling (owner, S1).
+static void
+drawDumpPanel(struct nk_context *ctxP, float listH)
+{
+static const float headRatios[] = { 0.83f, 0.16f };
+static const float lineRatios[] = { 0.99f };
+char shown[PATH_MAX + 64];
+const char *lineP, *nlP;
+
+    nk_layout_row_dynamic(ctxP, listH, 1);
+    if( !nk_group_begin(ctxP, "dumpside", NK_WINDOW_NO_SCROLLBAR) )
+    {
+        return;
+    }
+
+    nk_layout_row(ctxP, NK_DYNAMIC, ROW_H, 2, headRatios);
+    fitTail(ctxP, dumpTitle, nk_widget_bounds(ctxP).w, shown, sizeof(shown));
+    nk_label(ctxP, shown, NK_TEXT_LEFT);
+    if( nk_button_label(ctxP, "Close") )
+    {
+        dumpOpen = false;
+    }
+
+    nk_layout_row_dynamic(ctxP, (listH - ROW_H - 14), 1);
+    if( dumpScrollTop )
+    {
+        nk_group_set_scroll(ctxP, "dumplines", 0, 0);
+        dumpScrollTop = false;
+    }
+    if( nk_group_begin(ctxP, "dumplines", NK_WINDOW_BORDER) )
+    {
+        // Short of the panel's width, as the Drums tab's column: a full-width row ties with it.
+        nk_layout_row(ctxP, NK_DYNAMIC, 18, 1, lineRatios);
+        for( lineP = dumpText; *lineP; lineP = (nlP?(nlP + 1):(lineP + strlen(lineP))) )
+        {
+            nlP = strchr(lineP, '\n');
+            nk_text(ctxP, lineP, (nlP?(int)(nlP - lineP):(int)strlen(lineP)), NK_TEXT_LEFT);
+        }
+        nk_group_end(ctxP);
+    }
+    nk_group_end(ctxP);
+}
+
+// The Disks tab's dump row: the cylinder and the track, which tracks the cylinder holds, and Dump
+// image and Dump module, which run dsk1301 dump on the chosen image or module (owner, S2).
+static void
+drawDumpRow(struct nk_context *ctxP, const LibEntry *entryP, const char *moduleFileP, bool canAct)
+{
+static const float dumpRatios[] = { 0.09f, 0.07f, 0.06f, 0.07f, 0.29f, 0.20f, 0.20f };
+char what[32];
+int cyl;
+
+    cyl = dumpCylinder();
+    nk_layout_row(ctxP, NK_DYNAMIC, ROW_H, 7, dumpRatios);
+    nk_label(ctxP, "Cylinder", NK_TEXT_RIGHT);
+    nk_edit_string_zero_terminated(ctxP, NK_EDIT_FIELD, dumpCyl, sizeof(dumpCyl), nk_filter_decimal);
+    nk_label(ctxP, "Track", NK_TEXT_RIGHT);
+    nk_edit_string_zero_terminated(ctxP, NK_EDIT_FIELD, dumpTrack, 5, nk_filter_decimal);
+    if( cyl >= 0 )
+    {
+        nk_labelf(ctxP, NK_TEXT_LEFT, "tracks %d-%d, or none", (cyl * DISK_HEADS), ((cyl * DISK_HEADS) + DISK_HEADS - 1));
+    }
+    else
+    {
+        nk_labelf(ctxP, NK_TEXT_LEFT, "cylinder 0-%d", (DISK_CYLINDERS - 1));
+    }
+    if( button(ctxP, "Dump image", (canAct && (cyl >= 0) && entryP && (entryP->kind == LIB_IMAGE))) )
+    {
+        runDump(entryP->pathP, entryP->pathP, cyl);
+    }
+    if( button(ctxP, "Dump module", (canAct && (cyl >= 0) && moduleFileP)) )
+    {
+        snprintf(what, sizeof(what), "module %d", moduleChosen);
+        runDump(moduleFileP, what, cyl);
+    }
+}
+
+// The Disks tab's two lists, listH high: the library, and the count modules, their files from
+// patternP, each with its file's time, "not made yet" or "not an image".
+static void
+drawDiskLists(struct nk_context *ctxP, float listH, const char *patternP, int count)
+{
+static const float splitRatios[] = { 0.62f, 0.38f };
+static const float moduleRatios[] = { 0.99f };
+char file[PATH_MAX];
+char text[PATH_MAX + 64];
+char when[32];
+struct stat st;
+struct tm tmWhen;
+nk_bool chosen;
+int m;
+
+    nk_layout_row(ctxP, NK_DYNAMIC, listH, 2, splitRatios);
+    if( nk_group_begin(ctxP, "diskside", NK_WINDOW_NO_SCROLLBAR) )
+    {
+        drawLibraryList(ctxP, &diskView, "diskrows", (listH - 10));
+        nk_group_end(ctxP);
+    }
+    if( nk_group_begin(ctxP, "diskmodules", NK_WINDOW_BORDER) )
+    {
+        // Short of the panel's width, as the Drums tab's column: a full-width row ties with it.
+        nk_layout_row(ctxP, NK_DYNAMIC, LIB_ROW_H, 1, moduleRatios);
+        nk_label(ctxP, "Module the buttons act on:", NK_TEXT_LEFT);
+        for( m = 0; m < count; m++ )
+        {
+            if( !diskModulePath(patternP, m, file) )
+            {
+                snprintf(text, sizeof(text), "%d  (its file name is too long)", m);
+            }
+            else if( stat(file, &st) )
+            {
+                snprintf(text, sizeof(text), "%d  %s  not made yet", m, baseName(file));
+            }
+            else if( st.st_size != DISK_IMAGE_SIZE )
+            {
+                snprintf(text, sizeof(text), "%d  %s  not an image", m, baseName(file));
+            }
+            else
+            {
+                localtime_r(&st.st_mtime, &tmWhen);
+                strftime(when, sizeof(when), "%d-%b %H:%M", &tmWhen);
+                snprintf(text, sizeof(text), "%d  %s  %s", m, baseName(file), when);
+            }
+
+            chosen = (m == moduleChosen);
+            if( nk_selectable_label(ctxP, text, NK_TEXT_LEFT, &chosen) && chosen && !diskAsking )
+            {
+                moduleChosen = m;
+            }
+        }
+        nk_group_end(ctxP);
+    }
+}
+
+// The Disks tab: Disk/ and its index.txt, the disk's modules as pidp1.config sets them, Pick and
+// Save module, which copy images, and the dump, the one program it runs (owner, S2).
+static void
+drawDisks(struct nk_context *ctxP, float height)
+{
+static const float askRatios[] = { 0.55f, 0.15f, 0.15f, 0.15f };
+char pattern[PATH_MAX];
+char moduleFile[PATH_MAX];
+const LibEntry *entryP;
+float listH;
+bool idle, canAct, haveFile;
+int rows, count;
+
+    idle = ((job == JOB_NONE) && (queueCount == 0));
+    canAct = (idle && !diskAsking && !diskView.deleteAsking);  // a question is answered before anything else is done
+    entryP = selectedEntry(&diskView);
+    count = diskModuleCount(pattern);
+    if( moduleChosen >= count )
+    {
+        moduleChosen = 0;
+    }
+    haveFile = (diskModulePath(pattern, moduleChosen, moduleFile) && !access(moduleFile, F_OK));
+
+    // The lists, or the dump, get what the other rows leave: the heading, the buttons, the dump
+    // row, two notes, and a question while it is asked.
+    rows = (5 + (diskAsking?1:0) + (diskView.deleteAsking?1:0));
+    listH = (height - ((float)rows * (ROW_H + 4)) - 12);
+    if( listH < (4 * LIB_ROW_H) )
+    {
+        listH = (4 * LIB_ROW_H);
+    }
+
+    nk_layout_row_dynamic(ctxP, ROW_H, 1);
+    nk_labelf(ctxP, NK_TEXT_LEFT, "Disk images in %s and in the index", diskLibDir);
+
+    if( dumpOpen )
+    {
+        drawDumpPanel(ctxP, listH);
+    }
+    else
+    {
+        drawDiskLists(ctxP, listH, pattern, count);
+    }
+
+    if( diskAsking )
+    {
+        nk_layout_row(ctxP, NK_DYNAMIC, ROW_H, 4, askRatios);
+        nk_labelf_colored(ctxP, NK_TEXT_LEFT, styleColors[STYLE_WARNING], "Save module %d to the library first?",
+            diskPickModule);
+        if( button(ctxP, "Save as...", idle) )
+        {
+            diskAsking = false;
+            diskPickAfterSave = true;
+            diskSaveModule = diskPickModule;
+            startDialog(JOB_ASK_DISKSAVE);
+        }
+        if( button(ctxP, "Don't save", idle) )
+        {
+            diskAsking = false;
+            putModule();
+        }
+        if( button(ctxP, "Cancel", idle) )
+        {
+            diskAsking = false;
+            appLog("pick canceled; module %d is unchanged, and also in its .bak", diskPickModule);
+        }
+    }
+    drawDeleteQuestion(ctxP, &diskView, idle);
+
+    nk_layout_row_dynamic(ctxP, ROW_H, 5);
+    if( button(ctxP, "Pick", (canAct && entryP && (entryP->kind == LIB_IMAGE))) )
+    {
+        pickModule(entryP->pathP);
+    }
+    if( button(ctxP, "Save module...", (canAct && haveFile)) )
+    {
+        diskPickAfterSave = false;
+        diskSaveModule = moduleChosen;
+        startDialog(JOB_ASK_DISKSAVE);
+    }
+    drawLibraryButtons(ctxP, &diskView, canAct);
+    entryP = selectedEntry(&diskView);      // Delete entry may have taken it out
+    drawDumpRow(ctxP, entryP, (haveFile?moduleFile:NULL), canAct);
+
+    nk_layout_row_dynamic(ctxP, ROW_H, 1);
+    if( pdp1Count > 0 )
+    {
+        nk_label_colored(ctxP, "pidp1 is running: halt the PDP-1 before Pick or Save module, or a disk "
+            "transfer can mix.", NK_TEXT_LEFT, styleColors[STYLE_WARNING]);
+    }
+    else
+    {
+        nk_label(ctxP, "", NK_TEXT_LEFT);
+    }
+    nk_labelf(ctxP, NK_TEXT_LEFT, "Modules 0-%d, files %s; Pick keeps the module in its .bak.", (count - 1),
+        pattern);
 }
 
 // The Microtape tab: drives 1-8 as microtapes.txt lists them, each with its write lock, Mount...,
@@ -3970,14 +4646,16 @@ int d;
     // The library takes what is left, above its row of buttons.
     nk_labelf(ctxP, NK_TEXT_LEFT, "Tape library: %s, then what its index lists; choose one, then Mount selected",
         microtapeDir);
-    listH = ((region.y + region.h) - nk_widget_bounds(ctxP).y - (ROW_H + 12));
+    listH = ((region.y + region.h) - nk_widget_bounds(ctxP).y - (ROW_H + 12) -
+        (tapeView.deleteAsking?(ROW_H + 4):0));
     if( listH < (3 * LIB_ROW_H) )
     {
         listH = (3 * LIB_ROW_H);
     }
     drawLibraryList(ctxP, &tapeView, "taperows", listH);
+    drawDeleteQuestion(ctxP, &tapeView, idle);
     nk_layout_row_dynamic(ctxP, ROW_H, 3);
-    drawLibraryButtons(ctxP, &tapeView, idle);
+    drawLibraryButtons(ctxP, &tapeView, (idle && !tapeView.deleteAsking));
 }
 
 // A label that fits its cell, cut at the front with "...", and whole in a tooltip when cut.
@@ -4084,15 +4762,15 @@ int i;
     nk_label(ctxP, "Multiply and divide", NK_TEXT_LEFT);
     if( pdp1Count == 0 )
     {
-        lamp(ctxP, "pidp1 not running", false);
+        indicator(ctxP, "pidp1 not running", false);
     }
     else if( !portUp )
     {
-        lamp(ctxP, "pidp1 not answering", false);
+        indicator(ctxP, "pidp1 not answering", false);
     }
     else
     {
-        lamp(ctxP, ((muldivState == 1)?"is on":((muldivState == 0)?"is off":"not known yet")),
+        indicator(ctxP, ((muldivState == 1)?"is on":((muldivState == 0)?"is off":"not known yet")),
             (muldivState == 1));
     }
     if( button(ctxP, ((muldivState == 1)?"Turn off":"Turn on"), (portUp && (pdp1Count > 0) && (muldivState >= 0))) )
@@ -4128,6 +4806,10 @@ float top;
     {
         drawDrums(ctxP, height);
     }
+    else if( tab == TAB_DISKS )
+    {
+        drawDisks(ctxP, height);
+    }
     else if( tab == TAB_SETTINGS )
     {
         drawSettings(ctxP, height);
@@ -4147,14 +4829,15 @@ tabScrolls(float height)
     return( (tab != TAB_SETTINGS) && (tab != TAB_LOG) && (tabHeight[tab] > height) );
 }
 
-// Draw the whole window for one frame. The main window never scrolls, so the lamps, the buttons
+// Draw the whole window for one frame. The main window never scrolls, so the indicator, the buttons
 // and the tabs stay in view. A tab that fits is drawn straight in it; one that does not is drawn
 // in a group with a bar. Each tab has a group name of its own, unlike any list's in the tabs,
 // because Nuklear keeps the scroll offset by name and a shared name shares the offset.
 static void
 drawFrame(struct nk_context *ctxP, int width, int height)
 {
-static const char *const groupNames[TAB_COUNT] = { "tabcontrol", "tablive", "tabmicrotape", "tabdrums", "", "" };
+static const char *const groupNames[TAB_COUNT] = { "tabcontrol", "tablive", "tabmicrotape", "tabdrums", "tabdisks",
+    "", "" };
 struct nk_rect region;
 float left;
 bool scrolls;
@@ -4163,7 +4846,7 @@ bool scrolls;
     {
         drawStatus(ctxP);
 
-        nk_layout_row_dynamic(ctxP, ROW_H, 6);
+        nk_layout_row_dynamic(ctxP, ROW_H, TAB_COUNT);
         if( nk_select_label(ctxP, "Control", NK_TEXT_CENTERED, (tab == TAB_CONTROL)) )
         {
             tab = TAB_CONTROL;
@@ -4180,6 +4863,11 @@ bool scrolls;
         if( nk_select_label(ctxP, "Drums", NK_TEXT_CENTERED, (tab == TAB_DRUMS)) && (tab != TAB_DRUMS) )
         {
             tab = TAB_DRUMS;
+            statusMs = 0;
+        }
+        if( nk_select_label(ctxP, "Disks", NK_TEXT_CENTERED, (tab == TAB_DISKS)) && (tab != TAB_DISKS) )
+        {
+            tab = TAB_DISKS;
             statusMs = 0;
         }
         if( nk_select_label(ctxP, "Settings", NK_TEXT_CENTERED, (tab == TAB_SETTINGS)) )
@@ -4284,6 +4972,9 @@ bool ok;
         rootJoin(drumBakPath, "pdp23drum.bak") &&
         rootJoin(drumsDir, "Drums") &&
         rootJoin(drumlistPath, "bin/drumlist") &&
+        rootJoin(diskLibDir, "Disk") &&
+        rootJoin(moduleDefault, "ibm1301m%d") &&
+        rootJoin(dsk1301Path, "bin/dsk1301") &&
         rootJoin(savePunchPath, "bin/save_ptp.sh") &&
         rootJoin(mtpPath, "bin/mtp") &&
         rootJoin(t30dpyPath, "bin/t30dpy") &&
@@ -4365,7 +5056,8 @@ bool actionEnded;       // a click or key press ended in this frame
     }
     controlCfP = confLoad(controlPath);
     liveForget();               // the Live tab's fields start from the file
-    if( !libInit(&tapeView.lib, microtapeDir, ".mtp") || !libInit(&drumView.lib, drumsDir, ".drm") )
+    if( !libInit(&tapeView.lib, microtapeDir, ".mtp") || !libInit(&drumView.lib, drumsDir, ".drm") ||
+        !libInit(&diskView.lib, diskLibDir, ".dsk") )
     {
         fprintf(stderr, "pdp1central: out of memory\n");
         return(1);

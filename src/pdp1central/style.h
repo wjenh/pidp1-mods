@@ -15,8 +15,8 @@
 // pdp1central's own entries, numbered after Nuklear's table.
 enum
 {
-    STYLE_LAMP_ON = NK_COLOR_COUNT, // a status lamp that is lit
-    STYLE_LAMP_OFF,
+    STYLE_INDICATOR_ON = NK_COLOR_COUNT, // a status lamp that is lit
+    STYLE_INDICATOR_OFF,
     STYLE_WARNING,                  // notes and errors in the top strip, and other warnings
     STYLE_CHANGED,                  // an unsaved setting's name, and the "saved" note
     STYLE_TOGGLE_CURSOR_HOVER,      // a check mark or selected option under the mouse

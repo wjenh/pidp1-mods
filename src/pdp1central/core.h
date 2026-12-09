@@ -3,7 +3,7 @@
 // The pdp1central core: everything the control app does that is not drawing.
 // Process status, the localhost command ports, running one child program without blocking,
 // starting a program detached, the name=value settings files, the schema that describes pidp1.config, the microtape
-// mount list, and the libraries of microtape and drum images.
+// mount list, and the libraries of microtape, drum and disk images.
 // Nothing here calls SDL or Nuklear, so the front end can be replaced without touching it.
 // Single-threaded: every call returns within a port timeout, and the front end calls them
 // from its one event loop.
@@ -130,6 +130,19 @@ typedef struct
     char errorText[256];        // why the last libAdd or libDelete failed
 } Library;
 
+// The IBM 1301 disk's module files, as its plugin (IOT_10) takes them: a 4096-byte header, then
+// 250 cylinders of 41 slots of 4096 bytes. The header starts with the magic, then the format
+// version, the module number and the slot size, each 32 bits little-endian.
+#define DISK_MODULES_MAX 10
+#define DISK_MODULES_DEFAULT 2
+#define DISK_IMAGE_SIZE ((off_t)4096 + ((off_t)250 * 41 * 4096))
+#define DISK_MAGIC "IBM1301"            // 8 bytes with its NUL
+#define DISK_VERSION 1
+#define DISK_SLOT_SIZE 4096
+#define DISK_MODULE_AT 12               // where the header holds the module number
+#define DISK_CYLINDERS 250
+#define DISK_HEADS 40                   // tracks a cylinder has, numbered on from the cylinder before
+
 // procs.c
 int procCount(const char *nameP);
 bool portAnswers(int port);
@@ -166,9 +179,15 @@ bool libInit(Library *libP, const char *dirP, const char *extP);
 bool libLoad(Library *libP, char *const openP[], int openCount);
 bool libAdd(Library *libP, const char *pathP);
 bool libDelete(Library *libP, int line, const char *pathP);
+bool libInFolder(const Library *libP, const char *pathP);
+bool libDeleteFile(Library *libP, const char *pathP);
 void libFree(Library *libP);
 void pathCollapse(const char *inP, char *outP);
 bool fileCopy(const char *fromP, const char *toP, char *errorP, size_t errorLen);
+int diskModules(const char *modulesP, const char *fileP, const char *defaultP, char *patternP);
+bool diskModulePath(const char *patternP, int module, char *outP);
+bool diskImageCheck(const char *pathP, char *errorP, size_t errorLen);
+bool diskCopyIn(const char *fromP, const char *toP, int module, bool inPlace, char *errorP, size_t errorLen);
 int runCapture(char *const argvP[], char *outP, size_t outLen, int timeoutMs);
 
 // schema.c

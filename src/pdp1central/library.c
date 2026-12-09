@@ -1,4 +1,4 @@
-// A library of microtape or drum images: the library folder's images and subfolders, then
+// A library of microtape, drum or disk images: the library folder's images and subfolders, then
 // the lines of its index.txt, each a file or a folder.
 // A relative line is taken from the library folder, as mtp takes a relative tape name from Microtapes.
 // A folder shows its images, the files with the library's extension, and its subfolders.
@@ -7,8 +7,13 @@
 // index.txt is rewritten only by libAdd and libDelete, through a temporary file and a rename,
 // keeping every other line as it was.
 // The first rewrite each run keeps the old file as index.txt.bak.
+// libDeleteFile deletes an image in the library folder or a subfolder of it, and nothing outside.
+//
+// The IBM 1301 disk's modules as pidp1.config sets them, and the copy of a disk image onto a
+// module, with the module's number in its header.
 //
 // 25-Oct-2026 wje (Claude) - written.
+// 09-Dec-2026 wje - disk support added, cleanup of various names, there are no lamps.
 
 #include <dirent.h>
 #include <errno.h>
@@ -16,6 +21,7 @@
 #include <limits.h>
 #include <poll.h>
 #include <signal.h>
+#include <stdint.h>
 #include <stdio.h>
 #include <stdlib.h>
 #include <string.h>
@@ -57,6 +63,10 @@ static bool resolve(const Library *libP, const char *textP, char *outP);
 static bool rewriteIndex(Library *libP, const IndexLines *linesP);
 static bool writeAll(int fd, const char *bufP, size_t len);
 static int compareItems(const void *aP, const void *bP);
+static bool copyFile(const char *fromP, const char *toP, int module, char *errorP, size_t errorLen);
+static bool copyBytes(int in, int out, int module, bool sparse, off_t *totalP, const char *fromP, const char *toP,
+    char *errorP, size_t errorLen);
+static uint32_t get32(const unsigned char *p);
 
 // Set a library up on folder dirP, whose images end in extP (with its dot).
 // Nothing is read yet.
@@ -250,6 +260,60 @@ bool ok;
     return(ok);
 }
 
+// Whether pathP (a full path) is inside the library folder, in it or in a subfolder of it.
+bool
+libInFolder(const Library *libP, const char *pathP)
+{
+char path[PATH_MAX];
+size_t dirLen;
+
+    if( (pathP[0] != '/') || (strlen(pathP) >= PATH_MAX) )
+    {
+        return(false);
+    }
+
+    // Collapsed first, so a .. cannot lead out of the folder.
+    pathCollapse(pathP, path);
+    dirLen = strlen(libP->dirP);
+    return( !strncmp(path, libP->dirP, dirLen) && (path[dirLen] == '/') && path[dirLen + 1] );
+}
+
+// Delete pathP, a file in the library folder or a subfolder of it. A link is deleted, not what
+// it points to. The library is not listed again.
+// Returns false, with libP->errorText set, if it is outside the folder, is not a file, or
+// could not be deleted.
+bool
+libDeleteFile(Library *libP, const char *pathP)
+{
+struct stat st;
+
+    if( !libInFolder(libP, pathP) )
+    {
+        snprintf(libP->errorText, sizeof(libP->errorText), "%.160s is not in %.80s", pathP, libP->dirP);
+        return(false);
+    }
+
+    if( lstat(pathP, &st) )
+    {
+        snprintf(libP->errorText, sizeof(libP->errorText), "%.160s: %s", pathP, strerror(errno));
+        return(false);
+    }
+
+    if( !S_ISREG(st.st_mode) && !S_ISLNK(st.st_mode) )
+    {
+        snprintf(libP->errorText, sizeof(libP->errorText), "%.160s is not a file", pathP);
+        return(false);
+    }
+
+    if( unlink(pathP) )
+    {
+        snprintf(libP->errorText, sizeof(libP->errorText), "%.160s: %s", pathP, strerror(errno));
+        return(false);
+    }
+
+    return(true);
+}
+
 // Free what libLoad and libInit allocated.
 // No return value.
 void
@@ -329,10 +393,168 @@ size_t len;
 bool
 fileCopy(const char *fromP, const char *toP, char *errorP, size_t errorLen)
 {
-char tmp[PATH_MAX];
-char buf[65536];
-const char *slashP;
+    return( copyFile(fromP, toP, -1, errorP, errorLen) );
+}
+
+// The IBM 1301 modules the disk plugin uses, from pidp1.config's ibm1301modules (modulesP) and
+// ibm1301file (fileP), each NULL when there is no line, read as the plugin reads them: a module
+// count of 1 to DISK_MODULES_MAX, else DISK_MODULES_DEFAULT, and a file pattern with one %d and
+// no other %, else defaultP. The emulator reads a value of digits, a minus and a point as a
+// number, cut at the point; anything else is no number.
+// Returns the module count, with the pattern in use in patternP (PATH_MAX bytes).
+int
+diskModules(const char *modulesP, const char *fileP, const char *defaultP, char *patternP)
+{
+const char *pctP;
+int modules;
+
+    modules = DISK_MODULES_DEFAULT;
+    if( modulesP && modulesP[0] && (strspn(modulesP, "-0123456789.") == strlen(modulesP)) &&
+        (atoi(modulesP) >= 1) && (atoi(modulesP) <= DISK_MODULES_MAX) )
+    {
+        modules = atoi(modulesP);
+    }
+
+    snprintf(patternP, PATH_MAX, "%s", defaultP);
+    if( fileP && (pctP = strchr(fileP, '%')) && (pctP[1] == 'd') && !strchr((pctP + 2), '%') &&
+        (strlen(fileP) < (PATH_MAX - 8)) )
+    {
+        snprintf(patternP, PATH_MAX, "%s", fileP);
+    }
+
+    return(modules);
+}
+
+// A module's file, from a pattern diskModules() gave, into outP (PATH_MAX bytes).
+// Returns false if it does not fit.
+bool
+diskModulePath(const char *patternP, int module, char *outP)
+{
+    // The pattern has one %d and no other %, so it is a safe format.
+    return( snprintf(outP, PATH_MAX, patternP, module) < PATH_MAX );
+}
+
+// Whether pathP is an image the disk plugin would open, as any module: DISK_IMAGE_SIZE bytes,
+// with the header's magic, version and slot size. Its module number is not checked, since
+// diskCopyIn() writes the target's.
+// Returns false, with the reason in errorP (errorLen bytes), if it is not.
+bool
+diskImageCheck(const char *pathP, char *errorP, size_t errorLen)
+{
+unsigned char hdr[20];
+struct stat st;
 ssize_t got;
+int fd;
+
+    if( stat(pathP, &st) )
+    {
+        snprintf(errorP, errorLen, "%s: %s", pathP, strerror(errno));
+        return(false);
+    }
+    if( !S_ISREG(st.st_mode) || (st.st_size != DISK_IMAGE_SIZE) )
+    {
+        snprintf(errorP, errorLen, "%s is %lld bytes, not an IBM 1301 image's %lld", pathP, (long long)st.st_size,
+            (long long)DISK_IMAGE_SIZE);
+        return(false);
+    }
+
+    if( (fd = open(pathP, O_RDONLY)) < 0 )
+    {
+        snprintf(errorP, errorLen, "%s: %s", pathP, strerror(errno));
+        return(false);
+    }
+    got = read(fd, hdr, sizeof(hdr));
+    close(fd);
+
+    if( (got != (ssize_t)sizeof(hdr)) || memcmp(hdr, DISK_MAGIC, 8) )
+    {
+        snprintf(errorP, errorLen, "%s is not an IBM 1301 image", pathP);
+        return(false);
+    }
+    if( (get32(hdr + 8) != DISK_VERSION) || (get32(hdr + 16) != DISK_SLOT_SIZE) )
+    {
+        snprintf(errorP, errorLen, "%s is an IBM 1301 image of another format", pathP);
+        return(false);
+    }
+
+    return(true);
+}
+
+// Copy the disk image fromP onto the module file toP, with module written into its header, as
+// the plugin checks it when it opens the file.
+// inPlace (pidp1 running, toP a full-size image the plugin may have mapped): every byte of toP
+// is written over, the file is not replaced, so the plugin's mapping sees the new image at once.
+// A rename would leave the plugin on the old file, which it reopens only when its settings change.
+// Otherwise the copy goes through a temporary file and a rename, so toP is never seen half
+// written, and runs of zeros are left as holes, as a fresh image has them.
+// Returns false, with the reason in errorP (errorLen bytes), if it could not be done. A failed
+// in-place copy leaves toP part old, part new, and says so.
+bool
+diskCopyIn(const char *fromP, const char *toP, int module, bool inPlace, char *errorP, size_t errorLen)
+{
+struct stat st;
+off_t total;
+int in, out;
+bool ok;
+
+    if( !inPlace )
+    {
+        return( copyFile(fromP, toP, module, errorP, errorLen) );
+    }
+
+    if( (in = open(fromP, O_RDONLY)) < 0 )
+    {
+        snprintf(errorP, errorLen, "%s: %s", fromP, strerror(errno));
+        return(false);
+    }
+    if( (out = open(toP, O_WRONLY)) < 0 )
+    {
+        snprintf(errorP, errorLen, "%s: %s", toP, strerror(errno));
+        close(in);
+        return(false);
+    }
+    if( fstat(out, &st) || !S_ISREG(st.st_mode) || (st.st_size != DISK_IMAGE_SIZE) )
+    {
+        snprintf(errorP, errorLen, "%s is not a full-size image to write over", toP);
+        close(in);
+        close(out);
+        return(false);
+    }
+
+    total = 0;
+    ok = copyBytes(in, out, module, false, &total, fromP, toP, errorP, errorLen);
+    close(in);
+    if( ok && (total != DISK_IMAGE_SIZE) )
+    {
+        snprintf(errorP, errorLen, "%s ended after %lld bytes", fromP, (long long)total);
+        ok = false;
+    }
+    if( ok && fsync(out) )
+    {
+        snprintf(errorP, errorLen, "writing %s: %s", toP, strerror(errno));
+        ok = false;
+    }
+    if( close(out) && ok )
+    {
+        snprintf(errorP, errorLen, "writing %s: %s", toP, strerror(errno));
+        ok = false;
+    }
+    if( !ok && (total > 0) )
+    {
+        snprintf((errorP + strlen(errorP)), (errorLen - strlen(errorP)), "; %s is left part old, part new", toP);
+    }
+
+    return(ok);
+}
+
+// fileCopy(), and diskCopyIn() through a rename: module is -1 for a plain copy, else the module
+// number written into a disk image's header, with runs of zeros left as holes.
+static bool
+copyFile(const char *fromP, const char *toP, int module, char *errorP, size_t errorLen)
+{
+char tmp[PATH_MAX];
+const char *slashP;
+off_t total;
 int in, out;
 bool ok;
 
@@ -357,24 +579,16 @@ bool ok;
         return(false);
     }
 
-    ok = true;
-    while( ok && ((got = read(in, buf, sizeof(buf))) != 0) )
-    {
-        if( got < 0 )
-        {
-            ok = (errno == EINTR);
-            if( !ok )
-            {
-                snprintf(errorP, errorLen, "reading %s: %s", fromP, strerror(errno));
-            }
-        }
-        else if( !writeAll(out, buf, (size_t)got) )
-        {
-            snprintf(errorP, errorLen, "writing %s: %s", tmp, strerror(errno));
-            ok = false;
-        }
-    }
+    total = 0;
+    ok = copyBytes(in, out, module, (module >= 0), &total, fromP, tmp, errorP, errorLen);
     close(in);
+
+    // A copy that ends in a hole has not written its length yet.
+    if( ok && (module >= 0) && ftruncate(out, total) )
+    {
+        snprintf(errorP, errorLen, "writing %s: %s", tmp, strerror(errno));
+        ok = false;
+    }
 
     // mkstemp makes the file 0600; an image is as readable as any other file here.
     if( ok && (fchmod(out, 0644) || fsync(out)) )
@@ -398,6 +612,70 @@ bool ok;
     }
 
     return(ok);
+}
+
+// Copy from in to out until in ends, counting the bytes in *totalP. A module of 0 or more is
+// written into the header at DISK_MODULE_AT, 32 bits little-endian. sparse seeks over a block of
+// zeros instead of writing it, for a new file. fromP and toP name the files in an error.
+// Returns false, with the reason in errorP (errorLen bytes), if a read or write failed.
+static bool
+copyBytes(int in, int out, int module, bool sparse, off_t *totalP, const char *fromP, const char *toP,
+    char *errorP, size_t errorLen)
+{
+static const char zeros[65536];
+char buf[65536];
+ssize_t got;
+off_t at;
+int i;
+
+    for( ;; )
+    {
+        if( (got = read(in, buf, sizeof(buf))) == 0 )
+        {
+            return(true);
+        }
+        if( got < 0 )
+        {
+            if( errno == EINTR )
+            {
+                continue;
+            }
+            snprintf(errorP, errorLen, "reading %s: %s", fromP, strerror(errno));
+            return(false);
+        }
+
+        // The module number's four bytes, wherever this read's bytes put them.
+        for( i = 0; (module >= 0) && (i < 4); i++ )
+        {
+            at = ((off_t)DISK_MODULE_AT + i - *totalP);
+            if( (at >= 0) && (at < got) )
+            {
+                buf[at] = (char)(((unsigned)module >> (8 * i)) & 0xff);
+            }
+        }
+
+        if( sparse && !memcmp(buf, zeros, (size_t)got) )
+        {
+            if( lseek(out, got, SEEK_CUR) < 0 )
+            {
+                snprintf(errorP, errorLen, "writing %s: %s", toP, strerror(errno));
+                return(false);
+            }
+        }
+        else if( !writeAll(out, buf, (size_t)got) )
+        {
+            snprintf(errorP, errorLen, "writing %s: %s", toP, strerror(errno));
+            return(false);
+        }
+        *totalP += got;
+    }
+}
+
+// A 32-bit little-endian number, as the disk image's header holds them.
+static uint32_t
+get32(const unsigned char *p)
+{
+    return( (uint32_t)p[0] | ((uint32_t)p[1] << 8) | ((uint32_t)p[2] << 16) | ((uint32_t)p[3] << 24) );
 }
 
 // Run argvP[0] with its arguments and wait for it, at most timeoutMs, keeping what it prints on

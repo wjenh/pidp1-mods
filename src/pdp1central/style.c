@@ -1,7 +1,7 @@
 // pdp1central's color schemes: the built-in tables, the reader for pdp1central.config (which
 // scheme, and overrides of single colors), and building Nuklear's style from the result.
 // Nuklear draws everything from its 32-color table (nk_style_from_table); pdp1central's own
-// colors (lamps, notes, disabled widgets) follow it in the same array, so a scheme is one table
+// colors (indicators, notes, disabled widgets) follow it in the same array, so a scheme is one table
 // and a change of scheme is one call between frames.
 // Disabled widgets: Nuklear draws them by multiplying their colors by a factor of 0.5, which
 // always darkens, so on a light scheme a disabled button would look heavier than a live one.
@@ -61,8 +61,8 @@ static const ColorScheme schemes[] =
             [NK_COLOR_KNOB_CURSOR] = RGB(100, 100, 100),
             [NK_COLOR_KNOB_CURSOR_HOVER] = RGB(120, 120, 120),
             [NK_COLOR_KNOB_CURSOR_ACTIVE] = RGB(150, 150, 150),
-            [STYLE_LAMP_ON] = RGB(60, 200, 80),
-            [STYLE_LAMP_OFF] = RGB(90, 90, 90),
+            [STYLE_INDICATOR_ON] = RGB(60, 200, 80),
+            [STYLE_INDICATOR_OFF] = RGB(90, 90, 90),
             [STYLE_WARNING] = RGB(230, 150, 60),
             [STYLE_CHANGED] = RGB(240, 200, 80),
             [STYLE_TOGGLE_CURSOR_HOVER] = RGB(255, 255, 255),
@@ -109,8 +109,8 @@ static const ColorScheme schemes[] =
             [NK_COLOR_KNOB_CURSOR] = RGB(150, 150, 146),
             [NK_COLOR_KNOB_CURSOR_HOVER] = RGB(130, 130, 126),
             [NK_COLOR_KNOB_CURSOR_ACTIVE] = RGB(110, 110, 106),
-            [STYLE_LAMP_ON] = RGB(30, 190, 60),
-            [STYLE_LAMP_OFF] = RGB(80, 80, 80),
+            [STYLE_INDICATOR_ON] = RGB(30, 190, 60),
+            [STYLE_INDICATOR_OFF] = RGB(80, 80, 80),
             [STYLE_WARNING] = RGB(160, 70, 0),
             [STYLE_CHANGED] = RGB(20, 80, 180),
             [STYLE_TOGGLE_CURSOR_HOVER] = RGB(0, 0, 0),
@@ -157,8 +157,8 @@ static const ColorScheme schemes[] =
             [NK_COLOR_KNOB_CURSOR] = RGB(110, 110, 110),
             [NK_COLOR_KNOB_CURSOR_HOVER] = RGB(95, 95, 95),
             [NK_COLOR_KNOB_CURSOR_ACTIVE] = RGB(80, 80, 80),
-            [STYLE_LAMP_ON] = RGB(40, 220, 60),
-            [STYLE_LAMP_OFF] = RGB(90, 90, 90),
+            [STYLE_INDICATOR_ON] = RGB(40, 220, 60),
+            [STYLE_INDICATOR_OFF] = RGB(90, 90, 90),
             [STYLE_WARNING] = RGB(110, 0, 0),
             [STYLE_CHANGED] = RGB(0, 0, 140),
             [STYLE_TOGGLE_CURSOR_HOVER] = RGB(0, 0, 0),
@@ -205,8 +205,8 @@ static const ColorScheme schemes[] =
             [NK_COLOR_KNOB_CURSOR] = RGB(160, 160, 160),
             [NK_COLOR_KNOB_CURSOR_HOVER] = RGB(200, 200, 200),
             [NK_COLOR_KNOB_CURSOR_ACTIVE] = RGB(255, 255, 255),
-            [STYLE_LAMP_ON] = RGB(0, 255, 0),
-            [STYLE_LAMP_OFF] = RGB(70, 70, 70),
+            [STYLE_INDICATOR_ON] = RGB(0, 255, 0),
+            [STYLE_INDICATOR_OFF] = RGB(70, 70, 70),
             [STYLE_WARNING] = RGB(255, 170, 0),
             [STYLE_CHANGED] = RGB(255, 255, 0),
             [STYLE_TOGGLE_CURSOR_HOVER] = RGB(255, 255, 0),
@@ -219,7 +219,7 @@ static const ColorScheme schemes[] =
         }
     },
     // The PDP-1 cabinet of the installed desktop picture (install/wallpaper.png): its light gray
-    // panels, its blue console and trim, and unlit lamps near black. Colors sampled from the picture.
+    // panels, its blue console and trim, and unlit indicators near black. Colors sampled from the picture.
     {
         "pdp1",
         {
@@ -255,8 +255,8 @@ static const ColorScheme schemes[] =
             [NK_COLOR_KNOB_CURSOR] = RGB(0, 103, 142),
             [NK_COLOR_KNOB_CURSOR_HOVER] = RGB(30, 124, 165),
             [NK_COLOR_KNOB_CURSOR_ACTIVE] = RGB(0, 85, 122),
-            [STYLE_LAMP_ON] = RGB(30, 190, 60),
-            [STYLE_LAMP_OFF] = RGB(40, 50, 58),
+            [STYLE_INDICATOR_ON] = RGB(30, 190, 60),
+            [STYLE_INDICATOR_OFF] = RGB(40, 50, 58),
             [STYLE_WARNING] = RGB(150, 60, 0),
             [STYLE_CHANGED] = RGB(0, 85, 122),
             [STYLE_TOGGLE_CURSOR_HOVER] = RGB(30, 124, 165),
@@ -299,7 +299,7 @@ styleCurrent(void)
 const char *
 styleEntryName(int entry, char *bufP, size_t bufLen)
 {
-static const char *ownNames[] = { "LAMP_ON", "LAMP_OFF", "WARNING", "CHANGED", "TOGGLE_CURSOR_HOVER",
+static const char *ownNames[] = { "INDICATOR_ON", "INDICATOR_OFF", "WARNING", "CHANGED", "TOGGLE_CURSOR_HOVER",
     "BUTTON_TEXT", "BUTTON_TEXT_HOVER", "BUTTON_TEXT_ACTIVE", "DISABLED_BUTTON", "DISABLED_TEXT", "DISABLED_BORDER" };
 const char *upperP;
 size_t len;

@@ -203,7 +203,7 @@ The audio enabled setting only allows audio; this is what starts it.
 The indicator shows what the last click set: "is on", "is off", or "not set here yet" before the
 first click and after pdp1central starts, stops, or restarts the emulator.
 A change made elsewhere, with pdp1audio or the desktop audio icons, is not shown.
-When the emulator is not running the lamp reads "pidp1 not running".
+When the emulator is not running the indicator reads "pidp1 not running".
 
 A reload sets the sound back to what the audio enabled setting says.
 When pdp1central reloads the emulator after a click, it puts the sound back as the click set it.
@@ -428,37 +428,36 @@ Halt the pdp-1 first.
 
 ### Libraries
 
-The Microtape, Drums and Disks tabs each list a library: a directory's own images, .mtp for
-tapes, .drm for drum images and .dsk for disk images, and its subfolders, then the lines of an
+The Microtape, Drums and Disks tabs each list a library: a directory's images, .mtp for
+tapes, .drm for drum images, and .dsk for disk images, and its subfolders, then the lines of an
 optional index.txt in that directory, one path per line.
 - A line is a file or a folder.
   A relative line is taken from the library's directory.
-  A line naming a file is listed whatever its extension, so an older .img tape can be listed by
-  its own line.
+  A line naming a file is listed whatever its extension, so nonstandard extensions can be used.
 - Lines starting with # are comments, and blank lines are skipped.
-  A path listed twice is shown once.
-- A folder has a + that opens it to show its images and subfolders, and - closes it.
-  A folder shows at most 500 entries, and says how many more there are.
-- A line whose path does not exist is shown grayed and marked missing, so it can be deleted.
+  A path listed more than once is shown only once.
+- A folder has a + that opens it to show its images and subfolders, - closes it.
+  A folder shows at most 500 entries, saying how many more there are.
+- A line whose path does not exist is shown grayed and marked missing so it can be deleted.
 - Add file... and Add folder... open a dialog and add the chosen path as a line, relative when
-  it is inside the library's directory, creating index.txt if there is none.
-- Delete entry takes the chosen entry's line out of index.txt, leaving the file it names alone.
-- For an image in the library's directory, or in a subfolder of it, that no line names, Delete
-  entry deletes the file instead, once the tab has asked: Delete file deletes it, Cancel does
+  it is inside the library's directory, creating index.txt if it doesn't exist.
+- Delete entry takes the selected entry's line out of index.txt, leaving the file it names.
+- For an image in the library's directory or in a subfolder of it that no line names, Delete
+  entry deletes the file instead once the tab has asked: Delete file deletes it, Cancel does
   not. A deleted file cannot be recovered.
-  An image in use is not deleted: the drum image drumfile names, a disk module's file, a tape
+  An image in use is not deleted, the drum image drumfile names, a disk module's file, a tape
   on a drive.
-  An image in a folder that a line names cannot be deleted from here.
-- The first change each time pdp1central runs keeps the old file as index.txt.bak; comments,
-  the other lines and their order are kept.
-- A change made to the directory or index.txt elsewhere shows within a second or two.
+  An image in a directory other than the library directory cannot be deleted from pdp1central.
+- The first change each time pdp1central runs keeps the old file as index.txt.bak.
+  Comments, the other lines, and their order are kept as-is.
+- A change made to the directory or index.txt outside of pdp1central updates within a second or two.
 
 ### The Settings tab
 
 A tab for each group of settings, as in UsingTheConfigFile.md, then:
 - Other: settings in pidp1.config that pdp1central does not describe, e.g. for an IOT of your own.
 
-Settings that nothing reads any more are not shown; UsingTheConfigFile.md lists them.
+Settings that are no longer used are not shown, UsingTheConfigFile.md lists them.
 
 Each row has:
 - the setting's name, hold the mouse over it for a tooltip explaining it.
@@ -472,7 +471,7 @@ Each row has:
   A value not in the list, typed into pidp1.config by hand, is shown in a text field so it can be
   corrected.
 - a default box, checked means pidp1.config does not set it, the program that reads it uses
-  its own default, which is shown.
+  its own default which is shown.
 - when a change takes effect.
 
 A changed setting is marked with a \*.
@@ -484,32 +483,32 @@ Writes pidp1.config.
 Then, if the emulator is running and a change applies on save or
 at the next run, pdp1central runs pdp1control reload.
 If the hardware panel driver is running and a panel setting changed, it runs pdp1control reloadpanel.
-Changes that need a restart are named with a Restart now button when the emulator is running.
+Changes that need a restart are shown with a Restart now button when the emulator is running.
 
 **Revert**
 
 Drops the changes.
 
 When a change takes effect:
-- on save the emulator or the hardware panel driver rereads the file at Save.
-- at the next run after save the device's plugin rereads it the next time the machine goes to
-  run, a START or CONTINUE.
+- for a save the emulator or the hardware panel driver rereads the file at Save.
+- at the next run after save the device's plugin rereads it the next time the pidp1 goes to
+  run, a START, or CONTINUE.
 - needs a restart, the next time the emulator starts.
 - when pdp1_periph restarts, the next time the program that reads it starts.
 
 How pdp1central writes the file:
 - Only the edited value changes.
-  Comments, the order of the lines and settings it does not know are kept.
-- When a setting appears on more than one line, the last one is the one used, and pdp1central
+  Comments, the order of the lines and settings it does not know are kept as-is.
+- When a setting appears on more than one line, the last one is the one used and pdp1central
   changes that one.
-  The earlier ones are commented out with a #, so every program reads the same value.
+  The earlier ones are commented out with a #.
 - Checking the default box comments out the setting's line.
   Unchecking it restores a commented
   "#name=value" line if there is one.
 - On and off are written as on and off.
  A number with a fraction is always written with a decimal point.
 - The first save each time pdp1central runs keeps the old file as pidp1.config.bak.
-- If pidp1.config is changed by something else while pdp1central is open, it is read again.
+- If pidp1.config is changed by some other program while pdp1central is open, it is read again.
   If there are unsaved changes, pdp1central asks whether to read it again or keep the changes.
 - If there is no pidp1.config, pdp1central offers to start from pidp1.config.example.
 
@@ -542,7 +541,7 @@ usbtape=n
   The default is n.
 
 Lines starting with # are comments.
-  A missing file or line uses the default.
+A missing file or line uses the default.
 
 Pdp1control.sh reads the file each time it runs.
 Its commands change it, as pdp1central does.
@@ -571,7 +570,7 @@ The same file can change single colors of the chosen scheme, one line each,
 in red, green and blue from 0 to 255, with no spaces:
 ```
 scheme=light
-# a darker window, and a blue lit lamp
+# a darker window, and a blue lit indicator
 colorWindow=220,220,215
 colorLampOn=40,120,255
 ```
@@ -583,9 +582,8 @@ colorLampOn=40,120,255
 - A name that is not a color, a value that is not three numbers from 0 to 255 or a line that is
   not name=value is noted in the Log tab and ignored, the rest of the file still applies.
 - Picking a scheme in the window changes only the scheme line.
-  Comments, color lines and their
-  order are kept, and the first change each time pdp1central runs keeps the old file as
-  pdp1central.config.bak.
+  Comments, color lines and their order are kept, and the first change each time pdp1central
+  runs keeps the old file as pdp1central.config.bak.
 - An edit made to the file while pdp1central is open shows within a second or two.
 
 The color names:
@@ -604,21 +602,21 @@ The color names:
 | colorEdit, colorEditCursor | a text field, and its cursor |
 | colorProperty | a number field with arrows |
 | colorScrollbar, colorScrollbarCursor, colorScrollbarCursorHover, colorScrollbarCursorActive | a scroll bar, and its handle three ways |
-| colorLampOn, colorLampOff | a status lamp, lit and unlit |
+| colorLampOn, colorLampOff | a status light, lit and unlit |
 | colorWarning | errors and notes |
 | colorChanged | a changed setting's name, and the note after Save |
 
 ## Building it
 
-pdp1central is C, using the Nuklear toolkit on SDL2 (2.0.18 or later).
+pdp1central is C, using the Nuklear toolkit on SDL2 2.0.18 or later.
 Nuklear is included in src/pdp1central, unmodified.
 
 Its file dialogs, for Mount..., Load..., Save punch to..., the Microtape, Drums and Disks tabs, run bin/askfile,
 which needs Python 3, and shows yad's file chooser.
-Without yad it shows zenity's, and without zenity Python's Tk one.
+Without yad it shows zenity's chooser, and without zenity Python's Tk chooser.
 Fast load and the Microtape, Drums and Disks tabs run bin/fastload, bin/ovlload, bin/mtp,
 bin/drumlist and bin/dsk1301, which the install builds.
-If yad, zenity, Python 3 or its Tk is missing, use:
+If yad, zenity, Python 3, or its Tk is missing, use:
 ```
 sudo apt install yad zenity python3 python3-tk
 ```

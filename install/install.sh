@@ -413,17 +413,15 @@ while true; do
     read -p "Add desktop icons and desktop settings? " prxn
     case $prxn in
         [Yy]* ) 
-            cp $INSTALLDIR/install/tty.desktop /home/$usr/Desktop/
-            cp $INSTALLDIR/install/pdp1control.desktop /home/$usr/Desktop/
-            cp $INSTALLDIR/install/pdp1central.desktop /home/$usr/Desktop/
-            cp $INSTALLDIR/install/type30.desktop /home/$usr/Desktop/
-            cp $INSTALLDIR/install/t30dpy.desktop /home/$usr/Desktop/
-            cp $INSTALLDIR/install/ptr.desktop /home/$usr/Desktop/
-            cp $INSTALLDIR/install/ptp.desktop /home/$usr/Desktop/
-
-            # audio control app for new audio system
-            cp $INSTALLDIR/install/audioOn.desktop /home/$usr/Desktop/
-            cp $INSTALLDIR/install/audioOff.desktop /home/$usr/Desktop/
+            # The desktop entries name their programs through @PIDP1_DIR@ rather than
+            # spelling /opt/pidp1-mods out, so the one copy in the repository is right for
+            # a tree wherever it was unpacked; this is where the answer gets filled in.
+            # type30.desktop left the tree years ago but was still copied here, so every
+            # install printed a cp error for it; anyone who had the icon kept it forever.
+            for D in tty pdp1control pdp1central t30dpy ptr ptp audioOn audioOff; do
+                sed "s|@PIDP1_DIR@|$INSTALLDIR|g" $INSTALLDIR/install/$D.desktop \
+                    > /home/$usr/Desktop/$D.desktop
+            done
 
             chmod u+x /home/$usr/Desktop/tty.desktop
             chmod u+x /home/$usr/Desktop/pdp1control.desktop
@@ -433,6 +431,20 @@ while true; do
             chmod u+x /home/$usr/Desktop/ptp.desktop
             chmod u+x /home/$usr/Desktop/audioOn.desktop
             chmod u+x /home/$usr/Desktop/audioOff.desktop
+
+            # The entries name theme icons (Icon=pdp1) rather than a path into the tree,
+            # which is what lets the same file work from the desktop, a menu and a
+            # package. Here they are put where the icon theme will find them.
+            icondir="$HOME/.local/share/icons/hicolor/scalable/apps"
+            mkdir -p "$icondir"
+            cp $INSTALLDIR/install/pdp1icon2.svg "$icondir/pdp1.svg"
+            cp $INSTALLDIR/install/pdp1central.svg "$icondir/"
+            cp $INSTALLDIR/install/pdp1control.svg "$icondir/"
+            cp $INSTALLDIR/install/t30dpy.svg "$icondir/"
+            cp $INSTALLDIR/install/ptr-icon.svg "$icondir/pidp1-ptp.svg"
+            cp $INSTALLDIR/install/ptr-icon.svg "$icondir/pidp1-ptr.svg"
+            cp $INSTALLDIR/install/soroban-icon2.svg "$icondir/soroban.svg"
+            gtk-update-icon-cache -qf "$HOME/.local/share/icons/hicolor" 2>/dev/null
 
             #make pcmanf run on double click, change its config file
             config_file="/home/$usr/.config/libfm/libfm.conf"

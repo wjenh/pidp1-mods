@@ -48,6 +48,7 @@
 // The devices, in a handle's FS_HDEV.
 #define FS_DEVMT 1          // a Type 550 Microtape
 #define FS_DEVDRUM 2        // the drum
+#define FS_DEVDISK 3        // the IBM 1301 disk, whose layer is c1's (its run-time's C1_FSDISK)
 
 // The block layer's parameter block, FS_BW words, for fsBRead and fsBWrite and for a device's
 // handle entries, which they call.
@@ -162,7 +163,7 @@
 #define FS_HSTATE 1         // 0 not mounted, 1 mounted
 #define FS_HGEN 2           // the directory's generation as read
 #define FS_HMOUNT 3         // counts the mounts and formats, so a descriptor knows its own
-#define FS_HDEV 4           // the device, FS_DEVMT or FS_DEVDRUM; 0 until a device's mount
+#define FS_HDEV 4           // the device, an FS_DEV code above; 0 until a device's mount
 #define FS_HBREAD 5         // the device's block read entry, a 16-bit address
 #define FS_HBWRITE 6        // the device's block write entry, a 16-bit address
 #define FS_HBLKS 7          // the volume's blocks

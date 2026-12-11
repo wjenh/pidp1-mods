@@ -1,7 +1,6 @@
-MIT License
+# MIT License
 
-Modifications and additions to pidp-1, and added tools and programs copyright 2026 Bill Ezell
-See the original pidp-1 distribution for its license.
+Copyright (c) 2026 William J. Ezell
 
 Permission is hereby granted, free of charge, to any person obtaining a copy
 of this software and associated documentation files (the "Software"), to deal
@@ -20,3 +19,13 @@ AUTHORS OR COPYRIGHT HOLDERS BE LIABLE FOR ANY CLAIM, DAMAGES OR OTHER
 LIABILITY, WHETHER IN AN ACTION OF CONTRACT, TORT OR OTHERWISE, ARISING FROM,
 OUT OF OR IN CONNECTION WITH THE SOFTWARE OR THE USE OR OTHER DEALINGS IN THE
 SOFTWARE.
+
+---
+
+## Third-Party Code
+
+The MIT License above applies to all original code, modifications, documentation,
+and build files created for this repository. 
+
+This project also includes some source code which remain subject to its original copyright notices
+and license terms as preserved in their respective source files.

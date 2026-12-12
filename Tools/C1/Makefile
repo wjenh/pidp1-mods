@@ -24,8 +24,15 @@ VPATH = $(SRCDIR)
 AM1 ?= am1
 AM1INCLUDE ?= /opt/pidp1-mods/Am1Includes
 
+# Environment CC/CFLAGS win, which is what lets a packaging build's flags reach every
+# compile and link; the default is what this directory has always used, and what it
+# requires is appended with +=. See src/pdp1/Makefile.
+ifeq ($(origin CC),default)
 CC = gcc
-CFLAGS = -std=gnu11 -O1 -g -Wall -Wextra -Wno-unused-parameter -Wno-sign-compare -Wno-format-truncation -I. -I$(SRCDIR)
+endif
+CFLAGS ?= -O1 -g -Wall -Wextra
+CFLAGS += -std=gnu11 -Wno-unused-parameter -Wno-sign-compare -Wno-format-truncation \
+    -I. -I$(SRCDIR)
 DEFS = -DC1_INCLUDE_DIR=\"$(abspath $(SRCDIR))/Include\" \
        -DC1_RUNTIME_DIR=\"$(abspath $(SRCDIR))/Runtime\" \
        -DC1_LIBRARY_DIR=\"$(abspath $(SRCDIR))/Lib\" \

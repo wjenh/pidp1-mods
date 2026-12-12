@@ -4,8 +4,15 @@
 # IOT 71's alias for wavetable mode. room.h and edge.h are the room and the
 # voicing, shared with FunStuff/Dacmusic/render's dacrender.
 
+# Environment CC/CFLAGS win, which is what lets a packaging build's flags reach every
+# compile and link; the defaults are what this directory has always used, and what it
+# requires is appended with +=. See src/pdp1/Makefile.
+ifeq ($(origin CC),default)
+CC = gcc
+endif
+CFLAGS ?= -Wall -Wextra -O2
 INC= -I../../src/common -I../../src/pdp1 -I.. -I../Lib
-CFLAGS= -Wall -Wextra -O2 -fPIC -shared
+CFLAGS += $(INC) -fPIC
 DEPS= ../iotHandler.h ../../src/pdp1/pdp1.h ../../src/pdp1/dynamicIots.h \
       ../../src/pdp1/highSpeedChannels.h ../../src/pdp1/configuration.h \
       ../../src/pdp1/ad1intf.h
@@ -16,10 +23,10 @@ SDL3H= $(wildcard ../../src/pdp1/sdl3.h)
 all: IOT_71.so IOT_72.so
 
 IOT_71.so: IOT_71.c room.h edge.h ../Lib/iotLogger.h $(SDL3H) $(DEPS)
-	gcc $(CFLAGS) $(INC) IOT_71.c -o $@ -lm
+	$(CC) $(CFLAGS) -shared IOT_71.c -o $@ -lm
 
 IOT_72.so: IOT_72.c $(DEPS)
-	gcc $(CFLAGS) $(INC) IOT_72.c -o $@
+	$(CC) $(CFLAGS) -shared IOT_72.c -o $@
 
 install: IOT_71.so IOT_72.so
 	cp IOT_71.so IOT_72.so ..

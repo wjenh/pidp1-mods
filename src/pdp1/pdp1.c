@@ -120,7 +120,7 @@ static Word restrictMask;
 
 // The PDP-1D's added character instructions lch, dch, and idc, enabled via all1D:
 // lch (IR 05) loads a character into AC bits 0-5 and clears the rest.
-// dch (IR 06) stores a character into AC bits 0-5 and rotates AC left 6.
+// dch (IR 06) stores AC bits 0-5 into a character and rotates AC left 6.
 // Both take a defer cycle which fetches a byte pointer, a character number in bits 0-1
 // and a word address in bits 2-17.
 // A pointer of 00 is the same as 01.
@@ -545,7 +545,7 @@ charStep(Word bp)
 }
 
 // JSP/OPR "store program counter":
-// OR the overflow flag, extend mode/ flag, extension-of-PC field, and PC itself
+// OR the overflow flag, extend mode flag, extension-of-PC field, and PC itself
 // into AC bits 0, 1, and the address bits respectively.
 static void
 pc_to_ac(PDP1 *pdp)
@@ -1242,8 +1242,8 @@ unsigned int bank;
 // zeroes IR, a NOP, and forces the break.
 // Channel 016 is requested whatever its enable state directly into the synchronized requests rather
 // than b2 so the break is taken at this cycle's end and not an instruction later.
-// With breaks/ off it is held until esm and the program continues with the instruction skipped.
-// The/ single-channel system will break on its one channel.
+// With breaks off it is held until esm and the program continues with the instruction skipped.
+// The single-channel system will break on its one channel.
 static void
 restrictTrap(PDP1 *pdp)
 {
@@ -1416,7 +1416,7 @@ int hack;
         // cal-jda, which use bit 5 for other purposes, or the 1D's
         // operate group, opcode 36, which has no address, enter the defer
         // indirect-addressing cycle next.
-        // A 1D lch or dch always takes uses it to fetch its byte pointer, its bit 5 is automatic mode.
+        // A 1D lch or dch always takes one to fetch its byte pointer, its bit 5 is automatic mode.
         if(IR_CHAR)
         {
             charAuto = ((MB & B5) != 0);
@@ -1736,7 +1736,7 @@ int hack;
         TP(9)
 
         // TP9A: do another shro() step (bit 14).
-        // For an IOT that asked to/ halt until completion (ioh set), cancel this instruction.
+        // For an IOT that asked to halt until completion (ioh set), cancel this instruction.
         // It will be retried once the device finishes.
         if(IR_SHRO && (MB & B14))
         {
@@ -1756,13 +1756,13 @@ int hack;
         // chain, latch the overflow flag, and (if still running) clear MA
         // for the next fetch.
         // Do the final shro() step (bit 13).
-        // For/ IOT, update the in-out-halt/sync flags and fire the device's
+        // For IOT, update the in-out-halt/sync flags and fire the device's
         // TP10 completion pulse if ioc is set.
         // Set "sign of MB seen" (smb) for the multiply/divide unit.
         // Finally, decide the next cycle.
         // If a sequence break is pending and can be taken now, see below,
         // take it, cancelling this instruction first if mid-instruction breaks are allowed.
-        // Otherwise, if this/ instruction isn't done,  a memory-reference opcode needing
+        // Otherwise, if this instruction isn't done,  a memory-reference opcode needing
         // defer/cycle1, set cyc so defer()/cycle1() runs next.
         sbs_reset_sync(pdp);
         memclr(pdp);
@@ -2249,7 +2249,7 @@ int charShift = 0;      // lch/dch: how far left the character sits from bits 0-
         // and/ior/load-AC-class instructions combine MB into AC,
         // "lio" loads IO, dio/dzm clear MB ready to receive AC/zero at TP7,
         // and add/sub/xor-class instructions detect overflow (ov2) and/or XOR MB into AC,
-        // the "add" half of/ the end-around-carry add, completed by carry() at TP6.
+        // the "add" half of the end-around-carry add, completed by carry() at TP6.
         if(IR_AND)
         {
             AC &= MB;
@@ -2312,7 +2312,7 @@ int charShift = 0;      // lch/dch: how far left the character sits from bits 0-
 
         // TP7: advance the core read/write chain and assemble the value
         // that will be written back to core at TP9.
-        // dac/idx/isp store/ AC, cal/jda store AC then clear it, since AC will hold the
+        // dac/idx/isp store AC, cal/jda store AC then clear it, since AC will hold the
         // saved PC after pc_to_ac() at TP8.
         // dap/dio replace just the address/instruction half of MB with AC's address field
         // instruction-code half.
@@ -2353,7 +2353,7 @@ int charShift = 0;      // lch/dch: how far left the character sits from bits 0-
         TP(7)
 
         // TP8: set inhibit, as every memory cycle does, storing or not.
-        // It's how the write half stores MB's 0 bits, not a/ suppression of the write, see inhibit().
+        // It's how the write half stores MB's 0 bits, not a suppression of the write, see inhibit().
         // "mus"/ does one multiply-shift step.
         // "cal"/"jda" save PC into AC, now cleared, and clear PC,
         // ready to be replaced by the call address at TP9.
@@ -2386,14 +2386,14 @@ int charShift = 0;      // lch/dch: how far left the character sits from bits 0-
         // TP9: advance the core read/write chain and write MB back to core.
         // dac/dap/dio/dip/idx/isp/cal/jda and dzm put a new word
         // in MB at TP5/TP7, so that writemem() stores it.
-        // For the rest MB is/ normally still the operand read at TP4 and writemem() skips
+        // For the rest MB is normally still the operand read at TP4 and writemem() skips
         // the store because core already holds it.
         // "cal"/"jda" load PC from the call address in MA, set up at TP).
         // add/sub clear the deferred-overflow flag if the result's sign matches the
         // operand's, no overflow after all.
         // sub/dis-with-borrow complement AC back.
         // sad/sas complete their compare by XORing the operand back in, restoring AC,
-        // with the skip at TP8 already/ having recorded the outcome.
+        // with the skip at TP8 already having recorded the outcome.
         // Check for a stop condition.
         mop2379(pdp);
         writemem(pdp);      // stores only if MB now differs from the operand read
@@ -2446,7 +2446,7 @@ int charShift = 0;      // lch/dch: how far left the character sits from bits 0-
         // cycle1 always returns to cycle0 next, cyc cleared, unless a
         // sequence break is being taken, in which case bc records it for brkcycle().
         // If "mul"/"div", type 10 option, this is where their full algorithms actually run:
-        // set up AC/IO/MB signs per/ the option's flow chart and call multiply()/divide(), then
+        // set up AC/IO/MB signs per the option's flow chart and call multiply()/divide(), then
         // back out the 200ns "delay to TP0" that would otherwise be double-counted.
         sbs_reset_sync(pdp);
         memclr(pdp);
@@ -2638,7 +2638,7 @@ int r;
     // TP7: advance the core read/write chain and load the value to be saved into MB.
     // c==1 saves AC and clears it, ready for pc_to_ac() at TP8.
     // bc==2 saves AC again.
-    // IO is saved at bc==2 via/ the OR below for bc==3.
+    // IO is saved at bc==2 via the OR below for bc==3.
     // bc==2 saves AC's *replacement*, which here is just AC.
     // IO is saved the cycle after.
     // bc==3 ORs IO into the cleared MB from TP5.
@@ -2700,7 +2700,7 @@ int r;
     updatelights(pdp, pdp->panel);     // this cycle's panel sample: see TP(n)
 
     // TP10: standard end-of-cycle housekeeping, see cycle0() TP10.
-    // After/ bc==1, the entered routine starts in extend mode off.
+    // After bc==1, the entered routine starts in extend mode off.
     // After bc==3, the break sequence is complete and normal cycle0() execution
     // resumes, cyc cleared, at the address now in PC.
     // Advance bc to the next sub-cycle (1->2->3->0).
@@ -2797,7 +2797,7 @@ long throttleCapFirings;
 //
 // throttleburst is read here, as audio.c reads audiodepth, rather than passed in: that keeps this
 // function's declaration in pdp1.h, and so every plugin build, as it is.
-// It is how far, in/ microseconds, simtime must lead the wall clock before throttle() waits at all.
+// It is how far, in microseconds, simtime must lead the wall clock before throttle() waits at all.
 // 0 waits at any lead.
 // Its ceiling is the 340's PACE_MAX_LAG.
 // That thread is paced by the wall clock and reads the CPU's flags and core at wall time,

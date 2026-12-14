@@ -56,7 +56,7 @@ A byte pointer is one word:
 The instructions:
 
 - lch 120000 load character: AC bits 0-5 get the character, and the rest of AC is cleared
-- dch 140000 deposit character: AC bits 0-5 replace the character, the word's other characters.
+- dch 140000 deposit character: AC bits 0-5 replace the character, the word's other characters
   are kept, then AC is rotated left 6 bits, so three dch store AC's three characters in turn.
 - idc 741000 step AC as a byte pointer, just as automatic mode steps a memory pointer.
 
@@ -75,7 +75,8 @@ With extend mode on, the pointer's 16 bits are the address, in any bank.\
 With extend mode off, the pointer is read as an ordinary indirect word: bits 6-17 are the address
 in the instruction's own bank, and if bit 5 is set that address is another indirect word, etc.\
 The last word of such a chain is the byte pointer, the one stepped and stored back.\
-With extend mode off, a pointer wraps within its bank.
+With extend mode off, a pointer wraps within its bank but bit 5 is still in effect and is treated as an
+indirect through location 0,
 
 Each lch and dch takes three cycles, 15 us, with or without i, like an indirect lac.\
 An automatic lch or dch steps its pointer exactly once, whatever sequence breaks or data channels
@@ -105,13 +106,13 @@ In restrict mode, any of these does nothing at all, and requests a sequence brea
 - an automatic lch or dch whose byte pointer is 6X7777: character 3 of the last word of a bank,
   whatever bits 2-5 hold, which would step into the next bank
 
-Nothing at all means AC, IO, memory and the skip operate normally.\
+Nothing at all means AC, IO, and memory are unchanged, and the instructions are not executed. 
 There is one exception: an automatic lch or dch whose character word is in a protected bank has
 already stepped its pointer and stored it back, so the pointer is left one character advanced.\
 The saved PC is the address after the instruction or after the word whose fetch was protected.\
 The break does not need channel 16 to be enabled with asc, but it is only taken once sequence
 breaks are on.
-Until then it is held and the program contines and the instruction is skipped.\
+Until then it is held and the program continues and the instruction is skipped.\
 With the single-channel break system, the break will be at location 0 as usual.
 
 Restrict mode is suspended while any break level is active.
@@ -119,7 +120,7 @@ Break routines operate as if no restrictions are in effect.\
 An erm must be given before the return to the normal code via the usual jmp i from bank 0.\
 The return itself is not restricted even with bank 0 protected.
 Restriction starts again with the first instruction after the return.\
-The break routines sets the user's extend mode through bit 1 of the return word since eem is an IOT.
+The break routines set the user's extend mode through bit 1 of the return word since eem is an IOT.
 
 Restrict mode is also turned off by the Start, Examine, Deposit and Read In switches and at power on.\
 The data channels and the debugger are never restricted.

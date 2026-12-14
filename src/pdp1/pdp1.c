@@ -546,7 +546,7 @@ charStep(Word bp)
 
 // JSP/OPR "store program counter":
 // OR the overflow flag, extend mode/ flag, extension-of-PC field, and PC itself
-.. into AC bits 0, 1, and the address bits respectively.
+// into AC bits 0, 1, and the address bits respectively.
 static void
 pc_to_ac(PDP1 *pdp)
 {

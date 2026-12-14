@@ -33,6 +33,7 @@
  * 22-Oct-2026 Claude initial version.
  * 22-Oct-2026 wje cleanup
  * 24-Oct-2026 wje now uses zlib to create a compressed png, much smaller
+ * 14-Dec-2026 wje clean up the comments and code
  */
 
 #include <fcntl.h>
@@ -193,7 +194,7 @@ static void makeBrush(void);
 static void configure(void);
 
 // Called for both pulses of each plotter IOT; the command is carried out at the second, as the
-// interface documentation asks. Returns 1: every value of the command bits is a plotter IOT.
+// interface documentation asks.
 int
 iotHandler(PDP1 *pdp1P, int device, int pulse, int completion)
 {
@@ -212,8 +213,8 @@ Command cmd;
 
     cmd = decode(MB(pdp1P));
 
-    // The plotter would lose the pulses: nothing moves and the operation under way goes on. A
-    // completion is given at once, so a program that does not wait loses steps but never hangs.
+    // The plotter would lose the pulses: nothing moves and the operation under way goes on.
+    // A completion is given at once so a program that does not wait loses steps but never hangs.
     if( busy )
     {
         iotCondLog(LOG_BUSY, "IOT 73: plotter busy, command %06o ignored\n", MB(pdp1P));
@@ -263,9 +264,10 @@ iotDeadline(PDP1 *pdp1P)
     }
 }
 
-// Every main-loop pass while the power is on: the cks flag follows the plotter. Power clear
-// cannot set it (it has no PDP1), and a reconfiguration may have moved it to another bit.
-// A halt writes the sheet: iotStop() comes only with the STOP switch, not with a hlt.
+// Every main-loop pass while the power is on, the cks flag follows the plotter.
+// Power clear cannot set it, and a reconfiguration might have moved it to another bit.
+// A halt writes the sheet.
+// iotStop() comes only with the STOP switch, not with a hlt.
 void
 iotIOPoll(PDP1 *pdp1P)
 {
@@ -313,7 +315,8 @@ iotStart(void)
 }
 
 // A STOP leaves the plotter as it is, an operation under way included; the sheet is written so
-// far, so a halted program's drawing can be looked at. A hlt is caught in iotIOPoll().
+// far, so a halted program's drawing can be looked at.
+// A hlt is caught in iotIOPoll().
 void
 iotStop(void)
 {
@@ -326,7 +329,8 @@ iotStop(void)
 }
 
 // Power clear: the operation under way is dropped (its deadline is already disarmed) and the pen
-// lifts. The sheet is written and ended; the next plotter IOT starts a new one.
+// lifts.
+// The sheet is written and ended, the next plotter IOT starts a new one.
 void
 iotPowerClear(void)
 {
@@ -354,8 +358,8 @@ iotUpdate(void)
     configure();
 }
 
-// Returns the command an IOT's MB asks for. Drum up and drum down together cancel; the carriage
-// still steps.
+// Returns the command an IOT's MB asks for.
+// Drum up and drum down together cancel, the carriage still steps.
 static Command
 decode(int mb)
 {
@@ -421,9 +425,9 @@ isEmpty(Command cmd)
     return( (cmd.carriage == 0) && (cmd.drum == 0) && (cmd.pen == PEN_NONE) );
 }
 
-// Carries out cmd and starts timing it. The pen moves before the step and the times add (a pen
-// command takes its full time even when the pen is already there: the control cannot know). The
-// drawing is done now; only the flag, the completion and the break wait for the deadline.
+// Carries out cmd and starts timing it.
+// The pen moves before the step and the times add.
+// The drawing is done now; only the flag, the completion, and the break wait for the deadline.
 static void
 startCommand(PDP1 *pdp1P, Command cmd, int completion)
 {
@@ -506,7 +510,8 @@ size_t i;
     sheetOpen = false;
 }
 
-// Inks the pen's footprint at (x, y). The paper ends at the carriage's travel; ink off it is lost.
+// Inks the pen's footprint at (x, y).
+// The paper ends at the carriage's travel.
 static void
 mark(int x, int64_t y)
 {
@@ -552,8 +557,8 @@ bandOf(int64_t y)
     return( (y >= 0) ? (y / BAND_ROWS) : (-((-y + BAND_ROWS - 1) / BAND_ROWS)) );
 }
 
-// Returns the band holding drum row y, making it if need be, or NULL if memory runs out. The
-// band table grows at whichever end the pen went past.
+// Returns the band holding drum row y, making it if need be, or NULL if memory runs out.
+// The band table grows at whichever end the pen went past.
 static uint8_t *
 bandFor(int64_t y)
 {
@@ -603,7 +608,8 @@ uint8_t **newP;
 }
 
 // pngEncode()'s row callback: image row 0 is MARGIN_ROWS above the topmost ink, and drum up
-// runs down the picture. Ink is black (0); the padding bits past the paper's edge are white.
+// runs down the picture.
+// Ink is black, the padding bits past the paper's edge are white.
 static void
 sheetRow(void *ctxP, uint32_t row, uint8_t *rowP)
 {
@@ -633,8 +639,8 @@ size_t i;
     }
 }
 
-// Encodes the sheet and writes it to the file through a .tmp and a rename. A sheet with no ink
-// is one blank row, so a run that used the plotter always leaves a file.
+// Encodes the sheet and writes it to the file through a .tmp and a rename.
+// A sheet with no ink is one blank row.
 static void
 writeSheet(void)
 {
@@ -806,8 +812,8 @@ int b;
     }
 }
 
-// Reads the plotter's settings from pidp1.config, each back to its default when it is absent. A
-// new model's paper width applies from the next sheet; everything else at once.
+// Reads the plotter's settings from pidp1.config, each back to its default when it is absent.
+// A new model's paper width applies from the next sheet, everything else at once.
 static void
 configure(void)
 {

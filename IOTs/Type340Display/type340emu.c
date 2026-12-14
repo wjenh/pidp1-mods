@@ -78,6 +78,7 @@
  *    subroutine and slave words, and a dla start no longer charges 1.5 us: on the PDP-1 the 340's
  *    setup delay runs inside the word's own 5 us cycle (H-340 p. 2-9, F17 p. 6-35).
  * 14-Nov-2026 wje - statically initialize the scale to 1, 0 is not correct.
+ * 14-Dec-2026 wje clean up the comments and code
  */
 
 #include <stdlib.h>
@@ -281,7 +282,7 @@ typedef enum {
     JUMPANDSAVE = 3
     } SubOps;
 
-// Status returns from brmNext(), doIncrement(). doCharacter()
+// Status returns from brmNext(), doIncrement(), doCharacter()
 typedef enum {
     BRMRUNNING,
     EDGEVIOLATION,
@@ -356,10 +357,10 @@ static int maxX, maxY;
 static int totalPoints;
 #endif
 
-// Host-time accounting for the 340 thread, gathered only while displaytiming is on. The thread is the
-// only writer and the only reader, so nothing here is locked. It separates the time the thread spends
-// waiting for modeled time (the spin in nanodelay() and in HSCwait()) from time spent working and from
-// time asleep, so its CPU cost can be read as work or as spin.
+// Host-time accounting for the 340 thread, gathered only while displaytiming is on.
+// The thread is the/ only writer and the only reader so nothing here is locked.
+// It separates the time the thread spends waiting for modeled time from time spent working and from
+// time asleep so its CPU cost can be read as work or as spin.
 typedef struct {
     uint64_t delayCalls;    // nanodelay() calls
     uint64_t delayReqNs;    // ns asked of nanodelay()
@@ -395,7 +396,8 @@ static EmuControl emuControl;
 static EmuControlP ctlP = &emuControl;
 
 // Commands that found the queue full, counted by the IOT side since the plugin loaded and reported
-// in each timing line. The thread takes a command on every pass of its loop, so both should stay 0.
+// in each timing line.
+// The thread takes a command on every pass of its loop, so both should stay 0.
 static atomic_ulong queueFullWaits;     // the IOT side waited for an entry to free
 static atomic_ulong queueDrops;         // the CPU was halted, so it could not wait; the command was lost
 
@@ -484,8 +486,9 @@ int val;
 }
 
 // Queue a command for the 340 thread and wake it; address is used only by EMU_CMD_RUN.
-// Called only on the emulator's main thread, the queue's one producer. Fire and forget: the CPU does
-// not wait for the thread to act, only, in the rare case of a full queue, for an entry to free.
+// Called only on the emulator's main thread, the queue's one producer.
+// Fire and forget, the CPU does not wait for the thread to act except in the rare case of a full queue
+// or for an entry to free.
 void
 emuCommandSet(EmuControlP ctlP, int command, int address)
 {
@@ -497,8 +500,9 @@ EmuCommandP entryP;
         return;         // no thread to take it, and a queue nobody drains would fill and hang the CPU
     }
 
-    // Only this side stores head. The acquire load of tail pairs with the release store in
-    // get340Command(): the thread has finished reading an entry before its slot is seen as free here.
+    // Only this side stores head.
+    // The acquire load of tail pairs with the release store in get340Command().
+    // The thread has finished reading an entry before its slot is seen as free here.
     head = atomic_load_explicit(&ctlP->head, memory_order_relaxed);
     if( (head - atomic_load_explicit(&ctlP->tail, memory_order_acquire)) >= EMU_QUEUE_SIZE )
     {
@@ -522,14 +526,15 @@ EmuCommandP entryP;
     entryP->command = command;
     entryP->address = address;
 
-    // The release store publishes the entry: the thread's acquire load of head in get340Command()
-    // sees both fields written before it sees the new count. Without it a weakly ordered CPU (the
-    // Pi's ARM) could let the thread read the slot's previous contents.
+    // The release store publishes the entry.
+    // The thread's acquire load of head in get340Command() sees both fields written before it sees the new count.
+    // Without it a weakly ordered CPU such as the Pi's ARM could let the thread read the slot's previous contents.
     atomic_store_explicit(&ctlP->head, (head + 1), memory_order_release);
     emuWakeup(ctlP);
 }
 
-// True when no command is waiting. Called only by the 340 thread, the queue's one consumer.
+// True when no command is waiting.
+// Called only by the 340 thread, the queue's one consumer.
 static bool
 commandQueueEmpty(EmuControlP ctlP)
 {
@@ -991,13 +996,15 @@ uint64_t idleT0;
                 {
                     if( (status = brmNext(&brmState, &curX, &curY)) != BRMRUNNING )
                     {
-                        // The vector has ended, or hit an edge. Each return pays for the pulses
-                        // walked since the last one, so a long vcontinue is not one delay at its end.
+                        // The vector has ended, or hit an edge.
+                        // Each return pays for the pulses walked since the last one,
+                        // so a long vcontinue is not one long delay at its end.
                         if( status == COMPLETED )
                         {
-                            // The pulses after the last move, through the full count. In a vector,
-                            // the full count's pulse ends the loop and requests the next word, so
-                            // it is free; in a vcontinue it wraps the BRM to zero and runs on.
+                            // The pulses after the last move, through the full count.
+                            // In a vector, the full count's pulse ends the loop and requests the next word,
+                            // so it is free.
+                            // In a vcontinue it wraps the BRM to zero and continues.
                             if( curMode == VCONTINUE )
                             {
                                 pendingDelay += (brmState.pulses * BRM_PULSE_TIME);
@@ -1081,7 +1088,8 @@ uint64_t idleT0;
                 }
 
                 // The word contains 4, 4 bit fields, each moves up, down, left, or right, or diagonally
-                // one dotSpacing location. The high bit determines visible/invisible.
+                // one dotSpacing location.
+                // The high bit determines visible/invisible.
                 for( ; incShift >= 0; incShift -= 4 )
                 {
                     if( (status = doIncrement(curScale, (incWord >> incShift) & 0xF)) != COMPLETED )
@@ -1307,10 +1315,12 @@ reset340()
 // The 340 steps both axes from one counter (H-340, pp. 3-28 to 3-31, Figure 6-6), and a program
 // can see which points that lights, so the points follow it rather than the straight line.
 // The counter is shortened to the larger magnitude's length, 3 to 7 bits, and runs 0 to its full
-// count once per vector. On a count with k trailing ones, the magnitude bit of weight
-// 2^(countBits - 1 - k) moves its axis if set; the full count moves nothing and ends the vector.
-// So each axis moves exactly its magnitude, and both move together wherever their bits share a
-// count. A count where neither axis moves produces no point.
+// count once per vector.
+// On a count with k trailing ones, the magnitude bit of weight
+// 2^(countBits - 1 - k) moves its axis if set.
+// The full count moves nothing and ends the vector.
+// Each axis moves exactly its magnitude and both move together wherever their bits share a count.
+// A count where neither axis moves produces no point.
 
 // Initialize a brm, expects the origin in initialX and initialY, the realtive lenghts in dX and dY,
 // with a step increment in step.
@@ -1652,12 +1662,13 @@ static unsigned char charSet[128][6] = {
     { 0376, 0376, 0376, 0376, 0376, CH_SUP } // 77 superscript
 };
 
-// COUNTs the 342 takes for each charSet[] entry: the 342's paths are not documented, so this is
-// a model, the shortest path from the start through the lit dots to the next character's start
-// (Projects/CoreEnhancements/char-time/path_model.py --table writes it; edit charSet[] and rerun
-// it). LF 12, CR 9, the shifts and escape 0, sub- and superscript 4, backspace 7 (one character
-// back); an accent (CH_NSPC) goes from the beam back through its dots over the previous character
-// and returns; the ??? placeholders' 38 is a 2-opt bound, too many dots for the exact search.
+// COUNTs the 342 takes for each charSet[] entry.
+// The 342's paths are not documented, so this is an assumed model, the shortest path from the
+// start through the visible dots to the next character's start.
+// LF 12, CR 9, the shifts and escape 0, sub- and superscript 4, backspace 7,
+// an accent (CH_NSPC) goes from the beam back through its dots over the previous character
+// and returns.
+// The ??? placeholders' 38 is a 2-opt bound, too many dots for the exact search.
 static const unsigned char charSteps[128] = {
     19, 22, 24, 20, 22, 26, 20, 22,   // 000 blob A B C D E F G
     24, 17, 16, 20, 19, 20, 21, 20,   // 010 H I J K L M N O
@@ -1709,7 +1720,8 @@ bool sawHit;
     chFlags = charSet[curChar][5];
 
     // The whole character's time, charged here so that an escape, a stop or an edge violation pays
-    // it too. A vertical character is charged the horizontal path's COUNTs, an approximation: it is
+    // it too.
+    // A vertical character is charged the horizontal path's COUNTs, an approximation: it is
     // drawn unturned, and where the 342 starts the next vertical character is not documented.
     steps = charSteps[curChar];
     pendingDelay += ((steps * CHAR_STEP_TIME) + CHAR_NEXT_TIME);
@@ -1775,8 +1787,8 @@ bool sawHit;
         break;
 
     case CH_BS:
-        // Back one character, so the next one overprints the last, as simh's backspace does. It
-        // draws nothing, so at the left edge the beam stays where it is rather than stopping the
+        // Back one character, so the next one overprints the last, as simh's backspace does.
+        // It draws nothing, so at the left edge the beam stays where it is rather than stopping the
         // display for an edge violation, as the non-spacing guard above does.
         if( twoCharsets || (shiftState == 0) )
         {
@@ -1823,7 +1835,8 @@ bool sawHit;
     }
 
     // Finally!
-    // The dots are drawn column by column. The 342's own order is not known; its time, a model of
+    // The dots are drawn column by column.
+    // The 342's own order is not known; its time, a model of
     // its path through the dots, was charged above from charSteps[].
     for( x = 0; x < 5; x++ )
     {
@@ -1937,7 +1950,8 @@ uint64_t t0;
                         lpHitLatched = true;    // before the flag, so drc sees the hit once dsp does
                         lpHitMode = curMode;
                         // Make the coordinates and the latch visible before the flag, on ARM too.
-                        // Pairs with the acquire fence in emuGetXY(). Runs only on a hit.
+                        // Pairs with the acquire fence in emuGetXY().
+                        // Runs only on a hit.
                         atomic_thread_fence(memory_order_release);
                         emuOrFlags(FLAG_LP);
                         iotCondLog(LOG_LP,"lp hit screen %d at x %d y %d\n", i, x, y);
@@ -1994,11 +2008,12 @@ int hscBucket;           // which hscBucketCounts[] histogram bucket this sample
     request.fromBufferP = buffer;
 
 #if LOG_HSCTIMING
-    // Bracket the fetch-plus-simulated-delay round trip. HSCwait() times the 5us word
-    // fetch itself: one word is under its spin limit, so it busy-spins, as nanodelay()
-    // does for this file's short delays. The elapsed time can still run past 5us when
-    // the scheduler preempts the thread or the emulator is stopped, which is what these
-    // figures show.
+    // Bracket the fetch-plus-simulated-delay round trip.
+    // HSCwait() times the 5us word fetch itself.
+    // One word is under its spin limit, so it busy-spins, as nanodelay()
+    // does for this file's short delays.
+    // The elapsed time can still run past 5us when/ the scheduler preempts the thread
+    // or the emulator is stopped.
     hscStartNs = getNow();
 #endif
 
@@ -2151,9 +2166,10 @@ struct timespec tm;
 
 // Add ns of modeled time to the deadline and wait until the deadline, by nanowait()'s spin or sleep.
 // Waiting for a deadline rather than for ns from now lets the thread's own work, its display() calls
-// and any oversleep come out of later waits instead of adding to the modeled time. A deadline more
-// than PACE_MAX_LAG behind is moved up to that distance, so a host stall costs a short burst of
-// unspaced points, not a long catch-up. Always returns 0.
+// and any oversleep come out of later waits instead of adding to the modeled time.
+// A deadline more than PACE_MAX_LAG behind is moved up to that distance so a host stall costs a short burst of
+// unspaced points, not a long catch-up.
+// Always returns 0.
 int
 paceWait(int ns)
 {
@@ -2357,8 +2373,9 @@ unsigned int tail;
 EmuCommandP entryP;
 int command;
 
-    // Only this thread stores tail. The acquire load of head pairs with the release store in
-    // emuCommandSet(): an entry counted in head has both its fields visible here.
+    // Only this thread stores tail.
+    // The acquire load of head pairs with the release store in/ emuCommandSet().
+    // An entry counted in head has both its fields visible here.
     tail = atomic_load_explicit(&ctlP->tail, memory_order_relaxed);
     if( atomic_load_explicit(&ctlP->head, memory_order_acquire) == tail )
     {
@@ -2381,9 +2398,10 @@ int command;
  * get340Response -- poll for a pending response from the emulator side.
  * Called from the IOT thread.
  *
- * responseSent is an _Atomic bool.  Same scheme as get340Command: the per-iteration
- * test is an atomic load; the acquire fence executes only on the taken branch,
- * pairing with the release store in emuResponseSet() (see type340emu.h),
+ * responseSent is an _Atomic bool.
+ * The per-iteration test is an atomic load.
+ * The acquire fence executes only on the taken branch,
+ * pairing with the release store in emuResponseSet(),
  * guaranteeing ctlP->response is visible before we read it.
  *
  * Returns: response code, or EMU_RESPONSE_NONE if nothing is pending.

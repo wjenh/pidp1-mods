@@ -9,6 +9,7 @@
  *    not hold the emulator thread
  * 4-Oct-2035 wje - power clear hook
  * 21-Oct-2035 wje - add logging instead of using stderr
+ * 14-Dec-2026 wje clean up the comments and code
  */
 
 #define NOT_IN_PDP1
@@ -41,8 +42,7 @@
 
 #define MT_WBMAXBYTES   (1024 * 1024)       // queued image writes: about 1000 blocks
 
-// Where the drive list lives, and what relative image paths are relative to. The host tests
-// compile with their own.
+// Where the drive list lives, and what relative image paths are relative to.
 #ifndef MT_BASE_DIR
 #define MT_BASE_DIR     "/opt/pidp1-mods"
 #endif
@@ -101,7 +101,8 @@ static bool unpackName(PDP1 *pdp1P, unsigned int addr, char *nameP, size_t size)
 static void reportIoErrors(void);
 
 // Break callback from the control: every raise of the data, block end or error flag requests
-// a program break on the configured channel (manual p. 2-6). No return value.
+// a program break on the configured channel.
+// No return value.
 static void
 requestBreak(void *ctxP)
 {
@@ -109,9 +110,11 @@ requestBreak(void *ctxP)
     initiateBreak(sbsChan);
 }
 
-// Returns true if inst, an IOT on device 01, is one of the tape's: sub-device 2 (mount) or 3-7
-// (the Type 550). The caller has already checked the device; it must not call this for the
-// read-in switch's rpb pulses, whose MB is a dio word, not an IOT.
+// Returns true if inst, an IOT on device 01, is one of the tape's sub-device 2, mount,
+// or 3-7, the Type 550.
+// The caller has already checked the device.
+// It must not call this for the/ read-in switch's rpb pulses.
+// Its MB is a dio word, not an IOT.
 bool
 mtOwnsIot(Word inst)
 {
@@ -121,12 +124,11 @@ int sub;
     return( (sub >= MT_SUB_MOUNT) && (sub <= MT_SUB_MRS) );
 }
 
-// Handles the mount IOT and mse, mlc, mrd, mwr and mrs. Called twice per instruction; the work
-// is done on the second call (pulse 1, TP10), as the reader does, and both calls are claimed.
-// A completion requested by the instruction's wait/completion bits is given at once, as
-// IOT_61.c does: every one of these IOTs finishes immediately.
-// Returns 1 for the tape's sub-devices, 0 for anything else (the caller then treats it as the
-// reader's).
+// Handles the mount IOT and mse, mlc, mrd, mwr and mrs.
+// Called twice per instruction.
+// The work is done on the second call, pulse 1, TP10.
+// A completion requested by the instruction's wait/completion bits is given immediately.
+// Returns 1 for the tape's sub-devices, 0 for anything else.
 int
 mtIotHandler(PDP1 *pdp1P, int pulse, int completion)
 {
@@ -188,13 +190,11 @@ uint64_t now;
     return(1);
 }
 
-// Brings every drive up to the current simtime, raising the flags (and breaks) that have come
-// due. Called once per main-loop iteration, halted or not; between events it is one
-// comparison. When the RUN flip-flop falls -- a hlt, a breakpoint, the stop switch, ad1's
-// stop, or single-step between instructions -- every moving drive is stopped (All Halt, H-550
-// p. 2-17; see mt550AllHalt()). The core calls iotStop() only for the stop switch, so the
-// fall is looked for here, where every halt shows. RUN rising does nothing: a stopped tape
-// waits for the program's mlc.
+// Brings every drive up to the current simtime, raising the flags and breaks that have come due.
+// Called once per main-loop iteration, halted or not.
+// Every moving drive is stopped.
+// The emulator calls iotStop() only for the stop switch.
+// RUN asserted does nothing, a stopped tape waits for an mlc.
 // No return value.
 void
 mtIOPoll(PDP1 *pdp1P)
@@ -219,9 +219,9 @@ bool halted;
     mt550Service(&ctl, pdp1P->simtime);
 }
 
-// Called when the reader plugin loads and whenever the machine goes from halt to run. The
-// first call initializes the control and mounts the tapes in microtapes.txt; later calls
-// change nothing: a tape stopped by a halt stays stopped until the program commands it.
+// Called when the reader plugin loads and whenever the machine goes from halt to run.
+// The first call initializes the control and mounts the tapes in microtapes.txt.
+// Later calls change nothing, a tape stopped by a halt stays stopped until a program starts it.
 // No return value.
 void
 mtStart(void)
@@ -229,9 +229,10 @@ mtStart(void)
     ensureReady(0);
 }
 
-// Called when the stop switch halts the machine (ad1's stop drives it too). Writes any partly
-// written block back to its image file. The tapes themselves are stopped by the I/O poll,
-// which sees every halt, this one included. No return value.
+// Called when the stop switch halts the machine.
+// Writes any partly written block back to its image file.
+// The tapes themselves are stopped by the I/O poll.
+// No return value.
 void
 mtStop(void)
 {
@@ -243,8 +244,9 @@ mtStop(void)
 }
 
 // Called on SIGHUP after pidp1.config has been reloaded: picks up a new break channel and
-// rereads microtapes.txt, applying it even if it has not changed (see configure()). An mse
-// rereads the list too, but acts only on a changed file (see rereadList()). No return value.
+// rereads microtapes.txt, applying it even if it has not changed, see configure().
+// An mse rereads the list also but acts only on a changed file)
+// No return value.
 void
 mtUpdate(void)
 {
@@ -257,9 +259,10 @@ mtUpdate(void)
     configure(ctl.lastTime);
 }
 
-// Called once when the power switch goes off, before mtStop(). Power clear stops every drive
-// and resets the control's selection, mode and flags (see mt550PowerClear()); the tapes stay
-// mounted. The I/O poll serviced the control on the last powered pass, so its time is now.
+// Called once when the power switch goes off, before mtStop().
+// Power clear stops every drive
+// and resets the control's selection, mode and flags (see mt550PowerClear()); the tapes stay mounted.
+// The I/O poll serviced the control on the last powered pass, so its time is now.
 // No return value.
 void
 mtPowerClear(void)
@@ -329,8 +332,8 @@ deferDone(void *argP, int fd, bool ok)
 }
 
 // Reads the break channel from pidp1.config and the drive list from microtapes.txt, and
-// brings each drive in line with the list (see applyList()). Used at the first IOT or plugin
-// start, and on SIGHUP, which applies the list whether or not the file changed.
+// brings each drive in line with the list).
+// Used at the first IOT start and on SIGHUP, which applies the list whether or not the file changed.
 // No return value.
 static void
 configure(uint64_t now)
@@ -357,9 +360,10 @@ char specs[MT_UNITS + 1][SPEC_MAX];
 }
 
 // mse: rereads microtapes.txt, and if it is not what the last read found (see readListFile()),
-// brings the drives in line with it as a SIGHUP would (see applyList()). An unchanged file
-// changes nothing, so a program's mount IOT and a tape in use are left alone, and a bad line
-// is reported once, when it appears, not at every mse. No return value.
+// brings the drives in line with it as a SIGHUP would).
+// An unchanged file changes nothing, so a program's mount IOT and a tape in use are left as-is
+// and a bad line is reported once, when it appears, not at every mse.
+// No return value.
 static void
 rereadList(uint64_t now)
 {
@@ -372,13 +376,12 @@ char specs[MT_UNITS + 1][SPEC_MAX];
     }
 }
 
-// Brings each drive in line with specs[1..8], the list just read. A drive's line is acted on
-// only if it changed since the last list (a new line mounts, a changed one remounts, a
-// removed one unmounts), so rereading neither rewinds a tape in use nor undoes a program's
-// mount IOT. Every changed drive is emptied before any is mounted, so tapes can trade drives
-// in one edit (each image may be on one drive only). Two more cases are remounted: a tape that
-// ran off its reel (the emulator's way of rethreading it), and a line whose mount failed last
-// time. No return value.
+// Brings each drive in line with specs[1..8], the list just read.
+// A drive's line is acted on only if it changed since the last list.
+// Tereading neither rewinds a tape in use nor drops a program's mount IOT.
+// Every changed drive is emptied before any is mounted so tapes can trade drives in one edit.
+// Two more cases are remounted: a tape that ran off its reel and a line whose mount failed last time.
+// No return value.
 static void
 applyList(char specs[][SPEC_MAX], uint64_t now)
 {
@@ -407,8 +410,8 @@ int unit;
         }
         else if( uP->mounted && uP->offReel )
         {
-            // Rethread it: the same image, lock and all, back at the load point. The unit's
-            // path is already resolved.
+            // Rethread it: the same image, lock and all, back at the load point.
+            // The unit's path is already resolved.
             snprintf(path, sizeof(path), "%s", uP->path);
             locked = uP->locked;
             mountResolved(unit, path, locked, now, "microtape");
@@ -421,11 +424,10 @@ int unit;
 }
 
 // Reads microtapes.txt whole into listText (listLen bytes), noting its device, inode, size
-// and times in listStat, or the reason it could not be read in listErr. A missing file reads
-// as an empty one, which lists no tapes; any other failure to read it is logged (LOG_MT_LIST).
-// Returns true if the file is not what the last read found -- different bytes, a different
-// file (renamed over, as Tools/TapeUtils/mtp writes it), different times, or readable where
-// it was not -- and always on the first read.
+// and times in listStat, or the reason it could not be read in listErr.
+// A missing file reads as an empty one which lists no tapes.
+// Any other failure to read it is logged if LOG_MT_LIST is enabled.
+// Returns true if the file is not what the last read found and always on the first read.
 static bool
 readListFile(void)
 {
@@ -490,9 +492,9 @@ bool changed;
     return(changed);
 }
 
-// Parses listText, the file readListFile() read, into specs[1..8] ("" for a drive with no
-// line); see parseListLine(). A line too long for any valid entry is logged (LOG_MT_LIST) and
-// skipped. No return value.
+// Parses listText, the file readListFile() read, into specs[1..8].
+// A line too long for any valid entry is logged if LOG_MT_LIST is enabled and skipped.
+// No return value.
 static void
 parseList(char specs[][SPEC_MAX])
 {
@@ -528,11 +530,12 @@ int lineNo;
     }
 }
 
-// Parses line lineNo of microtapes.txt, lineP (no newline), into specs. A line is
-// "<drive> <path>[,locked]": the drive number in decimal, 1-8 (the octal 01-10 of the mse
-// field), then at least one space or tab, then the rest of the line with trailing spaces
-// dropped. Blank lines and lines whose first non-space character is # are skipped. A bad line
-// is logged (LOG_MT_LIST) and skipped; a drive listed twice gets the later line.
+// Parses line lineNo of microtapes.txt into specs.
+// A line is "<drive> <path>[,locked]": the drive number in decimal, 1-8,
+// then at least one space or tab, then the rest of the line with trailing spaces dropped.
+// Blank lines and lines whose first non-space character is # are skipped.
+// A bad line is logged if LOG_MT_LIST is enabled and skipped.
+// A drive listed twice gets the later line.
 // No return value.
 static void
 parseListLine(char *lineP, int lineNo, char specs[][SPEC_MAX])
@@ -594,7 +597,8 @@ long unit;
 
 // Mounts, or for an empty entry unmounts, drive unit from its microtapes.txt entry, and
 // records whether that failed so that the next SIGHUP, or the next mse that finds the file
-// changed, retries it. No return value.
+// changed, retries it.
+// No return value.
 static void
 applyListEntry(int unit, uint64_t now)
 {
@@ -650,8 +654,8 @@ size_t len;
 }
 
 // Puts the image at pathP (relative to MT_TAPE_DIR unless it starts with /) on drive unit,
-// replacing whatever was there; see mountResolved(). A path too long to resolve is logged
-// (LOG_MT_MOUNT) under whoP and leaves the drive with no tape.
+// replacing whatever was there; see mountResolved().
+// A path too long to resolve is logged if LOG_MT_MOUNT is enabled under whoP and leaves the drive with no tape.
 // Returns MT_MOUNT_OK, MT_MOUNT_LOCKED or MT_MOUNT_FAILED, as mountResolved().
 static int
 mountDrive(int unit, const char *pathP, bool locked, uint64_t now, const char *whoP)
@@ -678,13 +682,12 @@ int len;
     return( mountResolved(unit, full, locked, now, whoP) );
 }
 
-// Puts the image at fullP, a path already resolved against MT_TAPE_DIR (a unit's own path is
-// one), on drive unit, replacing whatever was there. An unlocked image that does not exist is
-// created as a blank tape, and that is logged (LOG_MT_MOUNT). A file already mounted on another
-// drive is refused, since each drive would write back its own copy. Any failure is logged
-// (LOG_MT_MOUNT) under whoP and leaves the drive with no tape.
-// Returns MT_MOUNT_OK, MT_MOUNT_LOCKED (mounted write-locked, asked for or because the file
-// is read-only), or MT_MOUNT_FAILED.
+// Puts the image at fullP, a path already resolved against MT_TAPE_DIR,
+// on drive unit, replacing whatever was there.
+// An unlocked image that does not exist is created as a blank tape.
+// A file already mounted on another drive is refused, since each drive would write back its own copy.
+// Any failure leaves the drive with no tape.
+// Returns MT_MOUNT_OK, MT_MOUNT_LOCKED, or MT_MOUNT_FAILED.
 static int
 mountResolved(int unit, const char *fullP, bool locked, uint64_t now, const char *whoP)
 {
@@ -730,7 +733,8 @@ int result;
     return(result);
 }
 
-// Takes the tape off drive unit, writing back any partly written block first. No return value.
+// Takes the tape off drive unit, writing back any partly written block first.
+// No return value.
 static void
 unmountDrive(int unit, uint64_t now)
 {
@@ -746,9 +750,11 @@ unmountDrive(int unit, uint64_t now)
 // (mtp -u then mtp with the same name changes no line of microtapes.txt) is never seen.
 // Only the selected drive is looked at, and only here: a program that selects a drive between
 // blocks meets an unchanged file and loses nothing, and a drive nobody selects is not
-// disturbed. A block not yet written back is dropped, not written: it belongs to the old file.
+// disturbed.
+// A block not yet written back is dropped, not written: it belongs to the old file.
 // A removed unlocked image comes back as a blank tape, as at any first mount; a removed locked
-// one leaves the drive empty. The mount is logged (LOG_MT_MOUNT). No return value.
+// one leaves the drive empty.
+// No return value.
 static void
 remountIfChanged(uint32_t io, uint64_t now)
 {
@@ -780,13 +786,15 @@ int unit;
 
 // The mount IOT, 720201 is non-historic.
 // IO bits 2-5 name the drive, as for mse
-// (mtu1-mtu8); the other IO bits are ignored. AC, masked to 16 bits, is the address of the
-// image's name, packed ascii as am1's ascii directive makes it; see unpackName(). The tape
-// replaces whatever the drive held and is mounted unlocked; a missing image is created as a
-// blank tape. AC = 0 (after masking) unmounts the drive. The drive's microtapes.txt line, if
-// any, no longer applies until the operator changes it.
+// (mtu1-mtu8); the other IO bits are ignored.
+// AC, masked to 16 bits, is the address of the image's name, packed ascii as am1's ascii directive creates.
+// The tape replaces whatever the drive held and is mounted unlocked.
+// A missing image is created as a blank tape.
+// AC = 0 after masking unmounts the drive.
+// The drive's microtapes.txt line, if any, no longer applies until the user changes it.
 // Returns the value for IO: MT_MOUNT_OK, MT_MOUNT_LOCKED if the image file is read-only, or
-// MT_MOUNT_FAILED. A bad drive number changes nothing; any other failure leaves the drive empty.
+// MT_MOUNT_FAILED.
+// A bad drive number changes nothing, any other failure leaves the drive empty.
 static Word
 mountIot(PDP1 *pdp1P, uint64_t now)
 {
@@ -823,11 +831,10 @@ int unit;
 
 // Unpacks the packed-ascii string at addr into nameP (size bytes): two characters per word,
 // the first in the high 9 bits and the second in the low 9 bits, ending with a zero character,
-// as am1's ascii directive packs them. The string may not run past the end of addr's bank: the
-// word holding the terminating zero may be the bank's last (x7777), no further.
+// as am1's ascii directive packs them.
+// The string may not run past the end of addr's bank.
 // Returns true for a nonempty name of printable ASCII (040-0176) that fits in size bytes with
-// its terminator; false otherwise (no terminator in the bank, an empty name, a character
-// outside that range -- which also catches an address that holds no string -- or too long).
+// its terminator, false otherwise.
 static bool
 unpackName(PDP1 *pdp1P, unsigned int addr, char *nameP, size_t size)
 {
@@ -864,8 +871,8 @@ int half;
     return(false);                          // no terminator before the end of the bank
 }
 
-// Logs (LOG_MT_WRITE_ERROR), once per mount, any failure to write a drive's image file (a block write-back, or
-// the truncation of a mode 7 erase). No return value.
+// Logs once per mount any failure to write a drive's image file.
+// No return value.
 static void
 reportIoErrors(void)
 {
@@ -877,7 +884,8 @@ int unit;
         uP = mt550Unit(&ctl, unit);
         if( __atomic_load_n(&uP->ioError, __ATOMIC_RELAXED) && !ioErrorReported[unit] )
         {
-            iotCondLog(LOG_MT_WRITE_ERROR, "microtape%d: writing %s failed; the image on disk is out of date\n", unit, uP->path);
+            iotCondLog(LOG_MT_WRITE_ERROR,
+                "microtape%d: writing %s failed; the image on disk is out of date\n", unit, uP->path);
             ioErrorReported[unit] = true;
         }
     }

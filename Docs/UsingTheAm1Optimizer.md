@@ -2428,15 +2428,19 @@ the author's part. A program that must not be interrupted conventionally puts
 
 ## Instruction codes and the PDP-1D
 
-The decoder reads every emitted word, whatever the source called it. Codes 00,
-12, 14 and 36 are spare on every PDP-1 and decode as unknown; a word carrying
-one is still counted and still classified, it simply has no mnemonic. Code 12
+The decoder reads every emitted word, whatever the source called it. Codes 00
+and 36 are spare on every PDP-1 and decode as unknown; a word carrying one is
+still counted and still classified, it simply has no mnemonic. Codes 12 and 14
+are spare on a plain PDP-1 and are the PDP-1D's `lch` and `dch`; they too
+decode as unknown, on purpose: what they do to their byte pointer, AC and
+memory is not tracked, so the optimizer assumes nothing across them. Code 12
 held `jfd` in earlier versions of `permsyms.def` and no longer does.
 
 Code 74, the PDP-1D special operate group, is always decoded as such, on every
 source. It is spare on a plain PDP-1, so a word with that code is a halt
 there; the advisor reads it as the 1D group because per the owner's decision
-the 1D decode is always on.
+the 1D decode is always on. Its `ida` and `idc` both read AC and leave it
+holding a value the optimizer does not know.
 
 ## The extend window: `eem` and `lem`
 

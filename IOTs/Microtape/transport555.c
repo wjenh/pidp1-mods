@@ -5,6 +5,7 @@
  * 21-Sep-2026 Claude - detect any tape file change when mounting, flush cache if seen
  * 27-Sep-2026 Claude - image writes can be handed to the plugin's writer thread (mt555DeferP),
  *    so a slow card or disk does not hold the emulator thread
+ * 14-Dec-2026 wje clean up the comments and code
  */
 
 #include <stdio.h>
@@ -26,8 +27,9 @@ static void noteStamp(Mt555UnitP uP, const struct stat *stP);
 
 const Mt555Deferred *mt555DeferP;
 
-// Puts a unit into its power-on state: no tape mounted, stopped at the load position,
-// no file. Must be called once before any other function on the unit. No return value.
+// Puts a unit into its power-on state: no tape mounted, stopped at the load position, no file.
+// Must be called once before any other function on the unit.
+// No return value.
 void
 mt555Init(Mt555UnitP uP)
 {
@@ -39,7 +41,8 @@ mt555Init(Mt555UnitP uP)
 }
 
 // Integer division rounding toward minus infinity, for positions that can lie before
-// block 0 (in the reverse end zone or leader). den must be positive.
+// block 0, in the reverse end zone or leader.
+// den must be positive.
 // Returns floor(num / den).
 static int64_t
 floorDiv(int64_t num, int64_t den)
@@ -55,7 +58,8 @@ int64_t q;
     return(q);
 }
 
-// Integer division rounding toward plus infinity. den must be positive.
+// Integer division rounding toward plus infinity.
+// den must be positive.
 // Returns ceil(num / den).
 static int64_t
 ceilDiv(int64_t num, int64_t den)
@@ -66,7 +70,7 @@ ceilDiv(int64_t num, int64_t den)
 // ---- Reel and image ------------------------------------------------------------------------
 
 // Records the size and times of the image file, from stP, as the state this unit knows: what
-// the mount read, or what our own last write left. mt555FileChanged() compares against it.
+// the mount read, or what our own last write left.
 // No return value.
 static void
 noteStamp(Mt555UnitP uP, const struct stat *stP)
@@ -77,7 +81,8 @@ noteStamp(Mt555UnitP uP, const struct stat *stP)
 }
 
 // Makes one block blank, as an unwritten tape reads: the leading checksum -0 and everything else
-// 0, so the block totals -0 and checks. blockWordsP points at its MT_STORED_WORDS words.
+// 0, so the block totals -0 and checks.
+// blockWordsP points at its MT_STORED_WORDS words.
 // No return value.
 void
 mt555BlankBlock(uint32_t *blockWordsP)
@@ -86,7 +91,8 @@ mt555BlankBlock(uint32_t *blockWordsP)
     blockWordsP[0] = MT_MINUS_ZERO;
 }
 
-// Makes blocks firstBlock to the last block of the reel at wordsP blank. No return value.
+// Makes blocks firstBlock to the last block of the reel at wordsP blank.
+// No return value.
 static void
 blankFrom(uint32_t *wordsP, int firstBlock)
 {
@@ -98,16 +104,17 @@ int block;
     }
 }
 
-// Mounts the image file at pathP on the unit, replacing whatever was mounted. The file must be
-// a regular file holding a whole number of blocks (MT_BLOCK_BYTES each), at most a full tape
-// (MT_IMAGE_BYTES); the blocks past its end are blank (deferred formatting). An empty file is
-// a blank tape. If the file does not exist, and create is true and locked is false, it is
-// created empty -- a new blank tape -- and the unit's created flag is set. If locked is false
-// but the file can only be opened read-only, it is mounted locked, which is what a read-only
-// file means. The reel is parked at the load position, stopped.
-// Returns true on success. On failure returns false, leaves the unit unmounted (and any file
-// it had created removed), and puts a one-line reason in errP (at most errSize bytes, always
-// terminated).
+// Mounts the image file at pathP on the unit, replacing whatever was mounted.
+// The file must be a regular file holding a whole number of blocks, MT_BLOCK_BYTES each,
+// at most a full tape of MT_IMAGE_BYTES.
+// Any blocks past its end are blank.
+// An empty file is a blank tape.
+// If the file does not exist, create is true and locked is false, it is
+// created empty, a new blank tape, and the unit's created flag is set.
+// If locked is false but the file can only be opened read-only it is mounted locked.
+// The reel is parked at the load position, stopped.
+// Returns true on success.
+// On failure returns false, leaving the unit unmounted and puts a one-line reason in errP.
 bool
 mt555MountFile(Mt555UnitP uP, const char *pathP, bool locked, bool create, char *errP, int errSize)
 {
@@ -133,8 +140,8 @@ int i;
     fd = open(pathP, (locked ? O_RDONLY : O_RDWR));
     if( (fd < 0) && (errno == ENOENT) && create && !locked )
     {
-        // No such file: a new, blank tape. O_EXCL, so a file that appeared in the meantime is
-        // never truncated here.
+        // No such file: a new, blank tape.
+        // Opened with O_EXCL so a file created outside of this is never truncated here.
         fd = open(pathP, (O_RDWR | O_CREAT | O_EXCL), 0666);
         if( fd < 0 )
         {
@@ -187,8 +194,8 @@ int i;
         return(false);
     }
 
-    // Read the blocks the file holds. pread() may return short counts, so loop until they
-    // are all in; the rest of the reel is blank.
+    // Read the blocks the file holds.
+    // pread() can return short counts.
     bytes = (size_t)st.st_size;
     for( done = 0; done < bytes; done = (done + (size_t)got) )
     {
@@ -227,8 +234,9 @@ int i;
     return(true);
 }
 
-// Mounts an in-memory copy of an image (MT_IMAGE_WORDS words at wordsP) with no backing file.
-// Used by the host tests. The reel is parked at the load position, stopped.
+// Mounts an in-memory copy of an image, MT_IMAGE_WORDS words at wordsP, with no backing file.
+// Used by the host tests.
+// The reel is parked at the load position, stopped.
 // Returns true on success, false if memory could not be allocated.
 bool
 mt555MountMemory(Mt555UnitP uP, const uint32_t *wordsP, bool locked)
@@ -264,7 +272,9 @@ int i;
 }
 
 // Takes the reel off the drive: flushes any pending block, closes the file, frees the image
-// and stops the unit. Safe to call on an unmounted unit. No return value.
+// and stops the unit.
+// Safe to call on an unmounted unit.
+// No return value.
 void
 mt555Unmount(Mt555UnitP uP)
 {
@@ -306,7 +316,8 @@ mt555Unmount(Mt555UnitP uP)
 // blank blocks between the old end and it, so the file grows without a hole; those blocks
 // are blank in memory because every block written before was flushed into the file.
 // Called when the writers turn off at the end of a block, when write mode is left, and
-// before any other block is written. An in-memory image has nothing to write.
+// before any other block is written.
+// An in-memory image has nothing to write.
 // With mt555DeferP set, the write is queued and this returns true; an I/O error sets ioError
 // when the writer meets it.
 // Returns true if there was nothing to do or the write succeeded; false on an I/O error,
@@ -375,8 +386,8 @@ struct stat st;
 // Erases the whole reel to a blank tape, which is what mode 7 does here (a deviation from the
 // manual, where mode 7 wrote the mark track and was "not presently connected"): every block
 // in memory becomes blank, a block write in progress is dropped, and the image file is
-// truncated to empty, the deferred-formatting form of a blank tape. The control refuses mode 7
-// on a locked unit before calling this.
+// truncated to empty, the deferred-formatting form of a blank tape.
+// The control refuses mode 7 on a locked unit before calling this.
 // Returns true if the reel was erased; false if it is unmounted or locked (nothing done), or
 // if truncating the file failed, in which case ioError is set for the plugin to report (the
 // copy in memory is blank all the same).
@@ -417,8 +428,10 @@ struct stat st;
 }
 
 // Returns true if the unit has the file at pathP mounted: the same device and inode, however
-// the path is spelled. Two drives on one image would each write back their own copy of it, so
-// the plugin refuses a second mount of a file. An in-memory image matches no file.
+// the path is spelled.
+// Two drives on one image would each write back their own copy of it, so
+// the plugin refuses a second mount of a file.
+// An in-memory image matches no file.
 bool
 mt555SameFile(Mt555UnitP uP, const char *pathP)
 {
@@ -433,11 +446,9 @@ struct stat st;
 }
 
 // Returns true if the image file behind the mounted unit is no longer the one the mount read,
-// or the one our own last write left: another file under the same name, or the same file with a
-// different size, modification time or change time (the change time cannot be put back the way
-// cp -p puts the modification time back), or no file at all. The image is read whole at mount,
-// so a tape put under an old name is otherwise never seen. An in-memory image, an unmounted
-// unit, and a path that cannot be examined for any reason but being absent are never changed.
+// or the one our own last write left.
+// An in-memory image, an unmounted unit, and a path that cannot be examined for any reason
+// other than no file found are never changed.
 bool
 mt555FileChanged(Mt555UnitP uP)
 {
@@ -448,8 +459,8 @@ struct stat st;
         return(false);
     }
 
-    // Our own queued writes change the file and note its state when done: let them finish, or
-    // they would look like someone else's change.
+    // Our own queued writes change the file and note its state when done.
+    // Let them finish or they would look like someone else's change.
     if( mt555DeferP )
     {
         mt555DeferP->drainP();
@@ -467,8 +478,9 @@ struct stat st;
 
 // A queued write or truncate of the unit's image on fd is done, on the plugin's writer thread.
 // A success notes the file's state, as a write in place does, so mt555FileChanged() knows the
-// change is ours; that reads it only after draining the queue. A failure sets ioError for the
-// plugin to report. No return value.
+// change is ours; that reads it only after draining the queue.
+// A failure sets ioError for the IOT to report.
+// No return value.
 void
 mt555NoteWrite(Mt555UnitP uP, int fd, bool ok)
 {
@@ -499,10 +511,11 @@ mt555GetWord(Mt555UnitP uP, int block, int k)
     return( uP->wordsP[(block * MT_STORED_WORDS) + k] );
 }
 
-// Stores word k of the given block (see mt555GetWord() for k) and marks the block dirty.
+// Stores word k of the given block and marks the block dirty.
 // Writing into a different block first flushes the one that was dirty, so at most one block
-// is ever unflushed. A locked or unmounted reel, or bad indexes, are ignored: the control
-// never writes to a locked unit, and this guard keeps a bug from reaching the file.
+// is ever unflushed.
+// A locked or unmounted reel or bad indexes are ignored.
+// The control never writes to a locked unit, and this guard keeps a bug from modifying the file.
 // No return value.
 void
 mt555PutWord(Mt555UnitP uP, int block, int k, uint32_t word)
@@ -521,11 +534,8 @@ mt555PutWord(Mt555UnitP uP, int block, int k, uint32_t word)
     uP->dirtyBlock = block;
 }
 
-// ---- Motion --------------------------------------------------------------------------------
-
-// Returns the tape position (speed-nanoseconds from the physical start) at time t, which
-// must lie within the current motion segment (not past mt555SegmentEnd()). Times before the
-// segment's reference are clamped so a stale call cannot move the tape backward.
+// Returns the tape position at time t, which must lie within the current motion segment.
+// Times before the segment's reference are clamped so a stale call cannot move the tape backward.
 int64_t
 mt555Position(Mt555UnitP uP, uint64_t t)
 {
@@ -571,8 +581,8 @@ int64_t dt;
     }
 }
 
-// Returns the time the current motion segment ends: the end of a ramp. A stopped or
-// cruising tape has no scheduled end, reported as UINT64_MAX.
+// Returns the time the current motion segment ends.
+// A stopped or moving tape has no scheduled end, reported as UINT64_MAX.
 uint64_t
 mt555SegmentEnd(Mt555UnitP uP)
 {
@@ -590,9 +600,11 @@ mt555SegmentEnd(Mt555UnitP uP)
 }
 
 // Moves the unit into the segment that follows the current ramp, at the time returned by
-// mt555SegmentEnd(): the end of a start goes to full speed, the end of a stop comes to rest,
-// or, for the first half of a turnaround, starts the ramp the other way. Must only be called
-// when a ramp is in progress. No return value.
+// mt555SegmentEnd().
+// The end of a start goes to full speed, the end of a stop comes to rest,
+// or, for the first half of a turnaround, starts the ramp the other way.
+// Must only be called when a ramp is in progress.
+// No return value.
 void
 mt555EndSegment(Mt555UnitP uP)
 {
@@ -614,7 +626,7 @@ int64_t pos;
         pos = uP->refPos;
         if( uP->pendingAccel )
         {
-            // Second half of a turnaround: accelerate the other way from rest.
+            // Second half of a turnaround, accelerate the other way from rest.
             uP->pendingAccel = false;
             uP->motion = MT_ACCEL;
             uP->dir = uP->pendingDir;
@@ -631,9 +643,11 @@ int64_t pos;
     }
 }
 
-// Begins slowing to rest at time t using a full-speed-to-rest ramp of length ramp. The
-// current speed is kept: a tape part way up its start ramp takes proportionally less time
-// and distance to stop. A tape already stopping keeps its existing ramp. No return value.
+// Begins slowing to rest at time t using a full-speed-to-rest ramp of length ramp.
+// The current speed is kept, a tape part way up its start ramp takes proportionally less time
+// and distance to stop.
+// A tape already stopping keeps its existing ramp.
+// No return value.
 static void
 startDecel(Mt555UnitP uP, uint64_t t, int64_t ramp)
 {
@@ -662,9 +676,10 @@ int64_t rest;       // time from t until the tape is at rest
     uP->rampNs = ramp;
 }
 
-// Begins accelerating in direction dir at time t using a rest-to-full-speed ramp of length
-// ramp. From rest the ramp starts at t; from a stop in progress in the same direction the
-// current speed is kept and the ramp is entered part way. Callers never ask for a direction
+// Begins accelerating in direction dir at time t using a rest-to-full-speed ramp of length ramp.
+// From rest the ramp starts at t, from a stop in progress in the same direction the
+// current speed is kept and the ramp is entered part way.
+// Callers never ask for a direction
 // opposite to a moving tape here (that is a turnaround, handled by mt555Command()).
 // No return value.
 static void
@@ -700,7 +715,7 @@ int64_t dt;         // time since the (virtual) moment the speed was 0 on the ne
 // has already brought the unit up to (every ramp ending at or before t processed).
 //   go clear      stop (150 ms ramp) if moving
 //   go, same dir  start from rest (200 ms), or keep going; a stop in progress re-accelerates
-//   go, other dir turnaround: stop, then 150 ms start the other way (300 ms in all)
+//   go, other dir turnaround, stop, then 150 ms start the other way, (300 ms in all
 // The bits are latched in the transport, which keeps obeying them if deselected.
 // No return value.
 void
@@ -739,7 +754,8 @@ int dir;
     case MT_DECEL:
         if( dir == uP->dir )
         {
-            // Going the way it is already moving: cancel the stop (or the turnaround).
+            // Going the way it is already moving.
+            // Cancel the stop or the turnaround.
             uP->pendingAccel = false;
             startAccel(uP, t, dir, MT_START_NS);
         }
@@ -754,8 +770,9 @@ int dir;
     }
 }
 
-// The end mark ahead was sensed: "the go flip-flop is reset, stopping the tape" (manual
-// p. 3-9). Clears the latched go and starts the stop ramp at time t. No return value.
+// The end mark ahead was sensed.
+// Clears the latched go and starts the stop ramp at time t.
+// No return value.
 void
 mt555EndZoneStop(Mt555UnitP uP, uint64_t t)
 {
@@ -764,8 +781,9 @@ mt555EndZoneStop(Mt555UnitP uP, uint64_t t)
     startDecel(uP, t, MT_STOP_NS);
 }
 
-// Stops the unit dead at position pos with no motion commands latched. Used at mount (the
-// reel is loaded at its start) and when a tape runs off its reel. No return value.
+// Stops the unit dead at position pos with no motion commands latched.
+// Used at mount  and when a tape runs off its reel.
+// No return value.
 void
 mt555Park(Mt555UnitP uP, int64_t pos)
 {
@@ -780,10 +798,10 @@ mt555Park(Mt555UnitP uP, int64_t pos)
 
 // ---- Word boundaries -----------------------------------------------------------------------
 
-// Recomputes, for a cruising unit, which word boundary the head crosses next after time t.
-// A boundary exactly at the head's position at t counts as already crossed. Call whenever a
-// unit starts cruising or the control starts watching it again (select, load control).
-// No return value; a unit that is not cruising is left alone.
+// Recomputes, for a moving unit, which word boundary the head crosses next after time t.
+// A boundary exactly at the head's position at t counts as already crossed.
+// Call whenever a unit starts moving or the control starts watching it again.
+// No return value; a unit that is not moving is left alone.
 void
 mt555SyncBoundary(Mt555UnitP uP, uint64_t t)
 {
@@ -805,7 +823,7 @@ int64_t rel;
     }
 }
 
-// Returns the time the head of a cruising unit crosses its next word boundary.
+// Returns the time the head of a moving unit crosses its next word boundary.
 uint64_t
 mt555BoundaryTime(Mt555UnitP uP)
 {
@@ -820,11 +838,12 @@ int64_t dist;
     return( uP->refTime + (uint64_t)dist );
 }
 
-// Consumes the next word boundary of a cruising unit and steps to the one after.
+// Consumes the next word boundary of a moving unit and steps to the one after.
 // Returns the absolute slot index (block * 264 + physical slot) of the word slot the head has
-// just finished passing over. Moving forward that is the slot below the boundary, moving in
-// reverse the slot above it. The value can lie outside 0..MT_TOTAL_SLOTS-1 in the end zones;
-// the caller ignores those.
+// just finished passing over.
+// Moving forward that is the slot below the boundary, moving in reverse the slot above it.
+// The value can lie outside 0..MT_TOTAL_SLOTS-1 in the end zones.
+// The caller ignores those.
 int64_t
 mt555TakeBoundary(Mt555UnitP uP)
 {
@@ -844,9 +863,9 @@ int64_t slot;
     return(slot);
 }
 
-// Returns the time a cruising unit's head reaches position pos. If the head is already at or
-// past pos in its direction of motion, returns the segment's reference time, which the
-// caller treats as "due now".
+// Returns the time a moving unit's head reaches position pos.
+// If the head is already at or past pos in its direction of motion,
+// returns the segment's reference time, which the caller treats as "due now".
 uint64_t
 mt555CrossTime(Mt555UnitP uP, int64_t pos)
 {
@@ -861,8 +880,8 @@ int64_t dist;
     return( uP->refTime + (uint64_t)dist );
 }
 
-// Returns the absolute slot index (see mt555TakeBoundary()) of the word slot under the head at
-// time t. Outside the block area the value is out of range, which the caller checks.
+// Returns the absolute slot index (see mt555TakeBoundary()) of the word slot under the head at time t.
+// Outside the block area the value is out of range, which the caller checks.
 int64_t
 mt555SlotAt(Mt555UnitP uP, uint64_t t)
 {
@@ -871,8 +890,8 @@ mt555SlotAt(Mt555UnitP uP, uint64_t t)
 
 // ---- Ones'-complement arithmetic -------------------------------------------------------------
 
-// Adds word into an 18-bit ones'-complement ring sum (end-around carry), the checksum the
-// manual describes. Returns the new sum.
+// Adds word into an 18-bit ones'-complement ring sum, the checksum the manual describes.
+// Returns the new sum.
 uint32_t
 mt555RingAdd(uint32_t sum, uint32_t word)
 {
@@ -887,8 +906,8 @@ uint32_t total;
     return(total);
 }
 
-// Returns the ring sum of all MT_STORED_WORDS words of one block (both checksums and the
-// data). A block that was written and checksummed correctly totals -0 (0777777).
+// Returns the ring sum of all MT_STORED_WORDS words of one block.
+// A block that was written and checksummed correctly totals -0 (0777777).
 uint32_t
 mt555BlockSum(const uint32_t *blockWordsP)
 {

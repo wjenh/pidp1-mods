@@ -5,13 +5,13 @@
  * The drum also uses IOTs 62 and 63, which alias to this one.
  * While the emulator runs the drum is a copy of the file in memory: a transfer reads and writes
  * the copy, and each write is queued for the file on a writer thread (writeBehind.c), so a slow
- * card or disk never holds the emulator thread. After any halt, and after another program closes
- * the file it wrote or renames a file over it, the file is looked at again, so a change made to
- * it is read in before the next transfer, with the machine running or not.
- * The config file's drumfile setting names a drum image kept elsewhere. It is copied over pdp23drum
- * at the first start, or when a config reload names it, and pdp23drum is copied back over it each
- * time the drum file is closed: at a STOP or power off, at the emulator's exit, and before another
- * file is copied in. An hlt instruction's halt does not close it.
+ * card or disk never holds the emulator thread.
+ * After any halt and after another program closes the file it wrote or renames a file over it,
+ * the file is processed again so a change made to it is read in before the next transfer, running or not.
+ * The config file's drumfile setting names a drum image.
+ * It is copied over pdp23drum at the first start or when a config reload names it,
+ * and pdp23drum is copied back over it each time the drum file is closed.
+ * A hlt instruction's halt does not close it.
  *
  * wje 20-Jun-2026 - cleanup, begin this revision history, wasn't initially included
  * wje 3-Jul-2026 - set TE error if a write fails
@@ -51,6 +51,7 @@
  *    A dba break clears busy.
  * 22-Oct-2026 wje - replace stderr output with proper logging
  * 22-Nov-2026 wje - allow the drum file to be changed via the config file
+ * 14-Dec-2026 wje - clean up the comments and code
  */
 
 #include <errno.h>

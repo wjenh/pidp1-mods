@@ -52,7 +52,8 @@ static const uint8_t signature[8] = { 0x89, 'P', 'N', 'G', '\r', '\n', 0x1a, '\n
         return(NULL);
     }
 
-    // Each row is a filter byte and its pixels. Sizes are checked before they are multiplied out,
+    // Each row is a filter byte and its pixels.
+    // Sizes are checked before they are multiplied out,
     // so a huge height cannot wrap.
     rowBytes = ((size_t)width + 7) / 8;
     if( (rowBytes + 1) > (PNG_MAX_BYTES / height) )
@@ -121,8 +122,8 @@ static const uint8_t signature[8] = { 0x89, 'P', 'N', 'G', '\r', '\n', 0x1a, '\n
     z.next_out = outP;
     z.avail_out = (uInt)bound;
 
-    // The rows go in one at a time, so the whole raw image is never held. With room for the
-    // worst case, each call takes all of its row; anything else is a failure.
+    // The rows go in one at a time, so the whole raw image is never held.
+    // With room for the worst case, each call takes all of its row, anything else is a failure.
     status = Z_OK;
     for( row = 0; (row < height) && (status == Z_OK); ++row )
     {
@@ -166,7 +167,8 @@ static const uint8_t signature[8] = { 0x89, 'P', 'N', 'G', '\r', '\n', 0x1a, '\n
     return(fileP);
 }
 
-// Stores value big-endian at outP. Returns the byte after it.
+// Stores value big-endian at outP.
+// Returns the byte after it.
 static uint8_t *
 putBe32(uint8_t *outP, uint32_t value)
 {

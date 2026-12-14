@@ -4,11 +4,13 @@
  *
  * DEC's Type 33 manual (1964, pages 3-19 to 3-22, Table 3-7) times a character as 35 dot
  * positions, gpl's 17 then gpr's 18, one timing cycle each: 2 usec, plus 3 usec to intensify
- * when the bit is 1. After the 35th, 4 to 7 more cycles (character sizes 1 to 4) move the
- * matrix to the next character. So 78-84 usecs with no dot lit and 183-189 usecs with all 35
- * lit, plus the program's own time between the two IOTs. This code times all of it, as
- * deadlines on the device time base (iotPollAt(), iotHandler.h): each half charges its own
- * positions, each lit dot is drawn when its position comes due, and gpr adds the increment
+ * when the bit is 1.
+ * After the 35th, 4 to 7 more cycles for character sizes 1 to 4 move the
+ * matrix to the next character.
+ * This totals 78-84 usecs with no dot drawn and 183-189 usecs with all 35 drawn,
+ * plus the program's own time between the two IOTs.
+ * This code times all of it as deadlines on the device time base.
+ * Each visible dot is drawn when its position time comes due and gpr adds the increment
  * cycles before it completes.
  *
  * Note that we store dpy coords in -511,+511 style, only used by this and the Type 33 symgen.
@@ -19,6 +21,7 @@
  * 4-Dec-2026 Claude each IOT decides its completion from its own operation.
  *   A later IOT no longer drops or takes a character's owed completion.
  * 4-Dec-2026 wje lightpen is always enabled now
+ * 14-Dec-2026 wje clean up the comments and code
  */
 
 #include <unistd.h>
@@ -111,9 +114,10 @@ bool noWait;
         else                                // gsp
         {
             // Move right one character width, plus one inter-character separation if
-            // autospacing is enabled. This completes immediately (no dots are drawn), so
-            // flag it as such. This lets the noWait check below fire IOCOMPLETE() right
-            // away if the caller asked for one (e.g. "gsp C"), instead of silently
+            // autospacing is enabled.
+            // This completes immediately (no dots are drawn), so flag it as such.
+            // This lets the noWait check below fire IOCOMPLETE() immediately
+            // if the caller asked for one, e.g. "gsp C", instead of silently
             // dropping the completion pulse forever.
             noWait = true;
 
@@ -171,8 +175,8 @@ bool noWait;
         break;
     }
 
-    // An IOT that draws nothing completes at once when it asked. A character still drawing
-    // keeps the completion it owes, to give when its drawing ends.
+    // An IOT that draws nothing completes at once.
+    // A character still drawing keeps the completion it owes, given when its drawing ends.
     if( noWait && completion )
     {
         IOCOMPLETE(pdp1P);
@@ -198,7 +202,7 @@ iotStop()
 // The light pen status, CKS 0400000, is cleared.
 // The format set by glf (size, auto-space) is kept.
 // the Type 33 manual (1964) has no clear input for the format buffer, its flip-flops change only by a
-// jam transfer from glf (pp. 3-16, 3-18), and none of its interface signals is a power clear.
+// jam transfer from glf, and none of its interface signals is a power clear.
 // Its intensity and subscript are cleared by the next gpl, as now.
 // No return value.
 void

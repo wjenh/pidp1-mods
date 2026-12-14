@@ -21,6 +21,7 @@
  * 23-Sep-2026 Claude write() blocked forever with nothing draining the typtelnet
  *   socketpair with no client on port 1041, freezing the whole emulator thread, now non-blocking
  * 28-Sep-2026 Claude the output delay is a simtime deadline, not a count of executed cycles.
+ * 14-Dec-2026 wje clean up the comments and code
  */
 #include <sys/socket.h>
 #include "iotHandler.h"
@@ -76,7 +77,8 @@ iotHandler(PDP1 *pdp1P, int device, int pulse, int completion)
     return(1);
 }
 
-// Called once the output delay has passed. The deadline is one-shot; the next tyo IOT arms it.
+// Called once the output delay has passed.
+// The deadline is one-shot; the next tyo IOT arms it.
 void
 iotDeadline(PDP1 *pdp1P)
 {

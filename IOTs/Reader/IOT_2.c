@@ -1,5 +1,5 @@
 /**
- * Dynamic IOT for device 1 and device 2: the paper tape reader (rpa/rpb),
+ * Dynamic IOT for device 1 and device 2, the paper tape reader (rpa/rpb),
  * and on IOT 1, also the Type 550 Microtape.
  *
  * rpa reads 6-bit alphanumeric characters, 3 per word.
@@ -11,7 +11,7 @@
  *
  * The Type 550 Microtape shares device 01 with rpa.
  * its IOTs are 720201,720301-720701 (mse, mlc, mrd, mwr, mrs).
- * An  IOT 1 with sub-device 2-7 is handed to the microttape logic.
+ * An  IOT 1 with sub-device 2-7 is handed to the microtape logic.
  * This is exactly how it was implemented on the original hardware.
  *
  * 19-Jun-2026 wje initial version.
@@ -19,6 +19,7 @@
  * 24-Sep-2026 Claude a network tape no longer blocks the emulator: no data yet means try again next pass.
  * 27-Sep-2026 Claude the echo's write() result is discarded explicitly (the -Wunused-result warning).
  * 04-Oct-2026 Claude power clear resets the Microtape's control (microtape.c, control550.c).
+ * 14-Dec-2026 wje clean up the comments and code
  */
 #include "iotHandler.h"
 #include "microtape.h"
@@ -125,7 +126,8 @@ iotUpdate(void)
 // is part of read-in (rim), requests a sequence break on RD_CHAN.
 // A network tape is non-blocking (main.c): a character that has not arrived yet is tried for
 // again next pass, like tape that has not reached the read head, and the delay starts once it
-// is read. An echo the client's socket cannot take is dropped.
+// is read.
+// An echo the client's socket cannot take is dropped.
 // No return value (void).
 static void
 readerIOPoll(PDP1 *pdp1P)
@@ -152,9 +154,11 @@ ssize_t got;
 
     pdp1P->r_time = pdp1P->simtime + RDLY;
 
-    // write back in case this is over a socket and we need to synchronize. The result is not
-    // needed: a tape file opened read-only refuses the write, and a peer that has gone away shows
-    // up at the next read. The reader had no error status to report it with anyway.
+    // write back in case this is over a socket and we need to synchronize.
+    // The result is not needed.
+    // A tape file opened read-only refuses the write, and a peer that has exited shows
+    // up at the next read.
+    // The reader had no error status to report it with anyway.
     if(write(pdp1P->r_fd, &c, 1) < 0)
     {
         ;

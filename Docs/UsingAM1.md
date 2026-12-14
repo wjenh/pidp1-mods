@@ -2,9 +2,9 @@
 
 This document describes the **am1** macro assembler and how to use it.
 
-This is version 3.9 and covers up through am1 version 5.13; it will be updated as needed.\
-Edit date 25-Nov-2026\
-Flexo packs codes: its sequences, upper case, comments and the backslash at a line's end.
+This is version 3.10 and covers up through am1 version 5.14; it will be updated as needed.\
+Edit date 13-Dec-2026\
+Add lch, dch, idc
 
 ## What is **am1**?
 
@@ -41,7 +41,7 @@ Features
 - Adds the need-completion flag, C
 - Adds sdb for Type 33 Symbol Generator support
 - Adds dpyc, shorthand for *dpy-i C*
-- Adds PDP-1D instructions sni, szi, cmi, lai, lia, lsw, swp, scf, sci, ifi, iif, ida
+- Adds PDP-1D instructions sni, szi, cmi, lai, lia, lsw, swp, scf, sci, ifi, iif, ida, idc, lch, dch
 - Can select between keeping -0 or automatically converting to +0 in expressions
 - Allows space-separated symbols to be treated as *a | b | c* instead of *a + b + c*
 - Adds parenthesized expressions
@@ -715,6 +715,14 @@ All are supported by the pidp1-mods PDP-1.
 |ifi | program flags = pf bitwise-or with IO |
 |iif | IO = IO bitwise-or with pf |
 |ida | index AC, AC = AC + 1 |
+|idc | step AC as a byte pointer, advancing one character |
+|lch | load the character a byte pointer gives into AC bits 0-5; *lch i* steps the pointer first |
+|dch | deposit AC bits 0-5 as the character a byte pointer gives, rotate AC left 6; *dch i* steps the pointer first |
+
+The address in lch and dch is that of the byte pointer, *i* selects automatic mode
+rather than indirection.\
+*UsingPDP-1DInstructions.md* describes them in detail.\
+Being built in, lch, dch and idc cannot be used as labels or other names.
 
 ## General program structure and comments
 
@@ -1908,6 +1916,9 @@ However, the preprocessor can redefine them via the *#define* directive, since i
 |ifi             | 0742000|
 |iif             | 0744000|
 |ida             | 0740400|
+|idc             | 0741000|
+|lch             | 0120000|
+|dch             | 0140000|
 
 
 |Various IOTs    | Value |

@@ -5,10 +5,12 @@
  * tyi is its own IOT, independent of tyo, IOT_3.c, see the notes in it.
  *
  * tyi is completely asynchronous on real PDP-1 hardware and on this emulator,
- * it does NOT honor i or C as designed. Don't use them.
+ * it does NOT honor i or C as designed.
+ * Don't use them.
  *
  * 19-Jun-2026 wje initial version.
  * 05-Oct-2026 Claude ready is read with acquire; the typewriter's relay thread sets it.
+ * 14-Dec-2026 wje clean up the comments and code
  */
 #include "iotHandler.h"
 #include <unistd.h>

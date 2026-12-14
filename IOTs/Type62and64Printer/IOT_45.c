@@ -1,12 +1,14 @@
 /*
  * This is an implementation of line printers for the pdp-1, the Type 62 abd Type 64 printers.
  *
- * The output is a disk file, opened and written on the emulator thread with stdio. A line reaches
- * the file when the paper moves (the spacing flushes it), so a line printed is a line in the file
- * however the emulator ends. Every IOT but lpf opens the file if it is not open, so a file that
- * could not be opened is tried again, and each such IOT fails while it cannot be; a failed write
- * fails the IOT and closes the file. lpf opens the file it names at once and reports only that:
- * a failed lpf changes nothing, the file in use and the characters loaded are kept.
+ * The output is a disk file, opened and written on the emulator thread with stdio.
+ * A line is written to  the file when the paper moves, so a line printed is a line in the file
+ * however the emulator ends.
+ * Every IOT but lpf opens the file if it is not open so a file that
+ * could not be opened is tried again and each such IOT fails while it fails.
+ * A failed write fails the IOT and closes the file.
+ * lpf opens the file it names immediately and reports only that.
+ * A failed lpf changes nothing, the file in use and the characters loaded are kept.
  *
  * 21-Jun-2026 wje minor revision for some timing changes
  * 3-Jul-2026 wje minor cleanup, also avoid extraneous IO completions
@@ -14,6 +16,7 @@
  * 24-Nov-2026 wje rework shift state, was not correct
  * 4-Dec-2026 Claude an owed completion is kept: a second timed IOT adds its own to it, and lpf
  *   leaves the operation under way to end at its correct time.
+ * 14-Dec-2026 wje clean up the comments and code
 */
 
 #include <stdio.h>
@@ -456,8 +459,9 @@ FILE *newfP;
         noWait = true;
     }
 
-    // A delay re-arms from this IOT's start. A completion an earlier one owes is kept and given
-    // when this one ends, so an IOT that asks for none cannot drop it.
+    // A delay re-arms from this IOT's start.
+    // A completion an earlier one owes is kept and given
+    // when this one ends so an IOT that asks for none cannot drop it.
     if( !fail && delaytime && !noWait )
     {
         if( completion )

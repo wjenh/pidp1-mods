@@ -23,6 +23,7 @@
  * 8-Oct-2026 Claude - each command, with a dla's address, is queued for the 340 thread in order, so a
  *    drs right after a dla no longer replaces the dla before the thread has taken it.
  * 1-Nov-2026 wje - motion prediction is always used, drp is now obsolete and maps to drc.
+ * 14-Dec-2026 wje clean up the comments and code
  */
 
 #include <unistd.h>
@@ -91,11 +92,12 @@ EmuControlP ctlP;
         }
         if( cmd & 01 )
         {
-            // drs, display resume sequence
+            // drs, display resume sequence.
             // The 340 thread clears the flags when it takes the resume, but that can be a while after
-            // this instruction. Clear them now, as dla does, so a dsp right after the drs does not see
-            // the hit again. Only when the resume will be taken: the 340 is paused, or has a hit and is
-            // finishing its word before it pauses. A drs at any other time is ignored, flags included.
+            // this instruction.
+            // If paused or an LP hit happened, clear them now, as dla does, so a dsp right after
+            // the drs does not see the hit again.
+            // A drs at any other time is ignored.
             if( emuIsPaused() || (emuGetFlags() & FLAG_LP) )
             {
                 emuClearFlags();
@@ -105,10 +107,10 @@ EmuControlP ctlP;
         }
         else if( cmd & 02 )
         {
-            // dcf, display clear flags, done above; it takes nothing from IO and sends the 340 nothing.
-            // The H-340 manual (3-4, 3-15) has it clear the light pen, edge violation and request for
-            // data flags. Request for data is only the handshake for the next word, clear while a word
-            // runs, so a running display carries on, a stopped one stays stopped, and one held by a
+            // dcf, display clear flags, done above.
+            // The H-340 manual has it clear the light pen, edge violation and request for data flags.
+            // Request for data is only the handshake for the next word, clear while a word
+            // runs, so a running display continues, a stopped one stays stopped, and one paused by a
             // light pen hit still waits for its drs.
             iotCondLog(LOG_IOT, "dcf\n");
             break;
@@ -218,7 +220,8 @@ EmuControlP ctlP;
 }
 
 // Called after the pdp-1 core gets a SIGHUP: on the emulator thread, from the main loop between
-// cycles, not in the signal handler. The 340 runs on its own thread, so it gets the update as a command.
+// cycles, not in the signal handler.
+// The 340 runs on its own thread, so it gets the update as a command.
 void
 iotUpdate()
 {

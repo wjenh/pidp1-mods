@@ -15,6 +15,7 @@
  * 9-Nov-2026 wje - lightpen is always enabled now
  * 4-Dec-2026 Claude - an sdb or aperture IOT completes only when it asks to,
  *   a point it drops still gives the completion its dpy needs.
+ * 14-Dec-2026 wje clean up the comments and code
  */
 
 #include <unistd.h>
@@ -76,17 +77,15 @@ static PDP1 *lastPdp1P;             // from the last call that had it, for the p
 
 static void configure(void);
 
-// Some machines had a variation where the intensity could be set using the
-// xx03xx bits. Snowflake uses it.
+// Some machines had a variation where the intensity could be set using the xx03xx bits.
+// Snowflake uses it.
 // Some had a variant where the display origin could be shifted setting the x origin
 // to left edge, center, right edge, the y origin to top, center, bottom using the
 // xx30x bits.
 // The symbol generator added the sdb variant, invisibly move display point using the value
 // xx20xx, which conflicts with the origin-shifting.
-// The aperture variant, added to support the pseudo-lightpen, uses
-// xx34xx.
-// This theoretically could conflict with some intensity setting, but no cases of an intensity
-// of intensity 4 have been found.
+// The aperture variant, added to support the pseudo-lightpen, uses xx34xx.
+// This theoretically could conflict with some intensity setting.
 int
 iotHandler(PDP1 *pdp1P, int dev, int pulse, int completion)
 {
@@ -231,8 +230,8 @@ iotStop()
 // The core has disarmed the deadline so a point not yet shown is dropped,
 // along with any pending completion.
 // The light pen status, CKS 0400000, is/ cleared.
-// The Type 30E manual (1963, pp. 2-1, 2-2) does't indicate the display gets a power clear input,
-// only/ the next dpy's clear pulse, but its flip-flops come up at power-on in no known state, and
+// The Type 30E manual  does't indicate the display gets a power clear input,
+// only the next dpy's clear pulse, but its flip-flops come up at power-on in no known state, and
 // clear is the one a program can rely on, as for the Type 33.
 // The aperture is the pen's mask 'physical' one and is kept.
 // No return value.

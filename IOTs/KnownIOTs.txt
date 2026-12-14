@@ -12,17 +12,19 @@ Those marked with an * are core features, don't replace them.
 
 10 IBM 1301 disk through an IBM 7631 file control, the disk adapter, implemented
 11 * spacewar controllers
-
+12
+13
+14
 15 Type 340 Display, implemented
 16 Type 340 Display
 17 Type 340 Display
 
+20
 21
-
 22 Type 30 Data Communications System, implemented
-
+23
 24
-
+25
 26 Type 33 Symbol Generator, implemented
 27 Type 33 Symbol Generator
 
@@ -41,10 +43,11 @@ before IOT 30-37 is called, you can't pass an argument in it!
 41
 42
 43
-44 A special test gateway, used only for development, can be removed
+44 A special test gateway used only for development, can be removed
 45 Type 62 and 64 line printers, implemented
 46 IBM 1301 disk, the 131D data channel
 47
+
 50 * dsc
 51 * asc
 52 * isb
@@ -58,15 +61,15 @@ before IOT 30-37 is called, you can't pass an argument in it!
 61 Type 23 Parallel Drum, implemented
 62 Type 23 Parallel Drum
 63 Type 23 Parallel Drum
-64 * lrm, Stanford PDP-1D restrict mode, built into the emulator under all1D
-65 * erm, Stanford PDP-1D restrict mode, built into the emulator under all1D
-
+64 * lrm, Stanford PDP-1D restrict mode, enabled by pdp1.config all1D
+65 * erm, Stanford PDP-1D restrict mode, enabled by pdp1.config all1D
 66
 67
-70 Chrono-Log time of day clock, implemented
-71 Stanford-ish 4 channel D/A, implemented
-72 Stanford-ish 4 channel D/A, wavetable mode, an alias of 71
-73 CalComp incremental plotter, implemented; the code is this project's choice, DEC lists 73 for the Type 51 tape control
+
+70 Chrono-Log time of day clock, implemented, local IOT number choice
+71 Stanford-ish 4 channel D/A, implemented, local IOT number choice
+72 Stanford-ish 4 channel D/A, wavetable mode, an alias of 71, local IOT number choice
+73 CalComp incremental plotter, implemented; original IOT number unknown, DEC lists 73 for the Type 51 tape control
 74 * lem/eem
 75
 76

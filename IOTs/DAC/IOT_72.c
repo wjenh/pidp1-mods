@@ -1,6 +1,6 @@
 /*
- * IOT 72: wavetable mode's commands for the four D/A converters. The device is IOT 71
- * (IOT_71.c), which handles both device numbers; this plugin only points the emulator there.
+ * IOT 72, wavetable mode's commands for the four D/A converters.
+ * The device is IOT 71, IOT_71.c, which handles both device numbers.
  */
 
 #include "iotHandler.h"

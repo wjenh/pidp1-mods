@@ -1,4 +1,4 @@
-// An extended implementation of the PDP-1D timeshare clock.
+// An extended implementation of the PDP-1D timesharing clock.
 // IOT 32 reads the current 1ms counter, 0-59999 dec.
 //
 // IOT 32 with bit 7 set is an extension, set clock, IOT 2032:
@@ -19,23 +19,22 @@
 // ttttttttttttt is the count in milliseconds, 1-8191 dec, 0 to reset and disable
 // Why AC? Because all IOTs 30-37 automatically clear the IO register!
 //
-// Both count milliseconds of run time (IOT_TIME_RUN): simtime while the machine runs, so stolen
-// cycles and the whole of a mul or div count, and a halt, a single step's stop or a throttle
-// lag-cap span does not. Each has its own phase: the clock's from when it was enabled, the
-// countdown's from its IOT, so a count of N takes N ms. One deadline serves both, at the earlier
-// of the two next times.
+// Both count milliseconds of simtime run time so stolen cycles and all of a mul or div are seen.
+// A halt, a single step's stop, or a throttle lag-cap span does not accumulate.
+// Each has its own initial phase, the clock from when it was enabled,
+// the countdown timer from its IOT start.
+// A count of N always takes N ms of running time as seen by the emulator.
 //
-// The i and c bits: a read completes at once. An IOT 2032 that enables the clock with no interrupt
-// completes on the next 1 ms tick, and an IOT 2132 that starts a count completes when it reaches 0;
-// otherwise both complete at once. Each IOT decides from its own operation only: one owed by an
-// earlier IOT does not hold back this one's, as the machine has one sync flip-flop for all devices.
+// A read completes at once regardless of the state of the IOT i or C bits.
+// An IOT 2032 that enables the clock with no interrupt completes on the next 1 ms tick.
+// An IOT 2132 that starts a count completes when it reaches 0, otherwise both complete at once.
 //
 // IOT 32 with bits 7 amd 10 set is a nonstandard extension, read simtime, IOT 2232:
 // AC register contains the low 18 bits of simtime / 1000
 // IO register contains the next higher 18 bits of simtime / 1000
 // This is purely for emulator debugging, it is not at all historically relevant.
 // Note that simtime is a 64 bit quantity and is in nanoseconds.
-// The value here is simtime / 1000, microseconds
+// The value here is simtime / 1000, microseconds.
 // The low 18 bits of the microsecond value is in AC.
 // The next highest 18 bits are in IO.
 // The value will wrap around approximately every 1145 minutes.
@@ -43,6 +42,7 @@
 // 04-Oct-2026 Claude power clear stops the clock and the countdown and clears CKS 020.
 // 22-Nov-2026 Claude an IOT's own completion no longer waits for one an earlier IOT still has pending.
 // 24-Nov-2026 wje add simtime debugging 'clock'
+// 14-Dec-2026 wje clean up the comments and code
 
 #include "iotHandler.h"
 
@@ -182,9 +182,9 @@ int deferred;       // this IOT's completion comes later, from iotDeadline()
     return(1);
 }
 
-// Called at the earlier of the clock's next tick and the countdown's next count. Each is
-// checked against the run time now and, when due, done and moved on by exactly 1 ms, so neither
-// drifts. A pass is far shorter than 1 ms, so each is due at most once a call.
+// Called at the earlier of the clock's next tick and the countdown's next count.
+// Each is checked against the run time now and, when due, incremented by exactly 1 ms,
+// so neither drifts relative to simtime.
 void
 iotDeadline(PDP1 *pdp1P)
 {
@@ -250,8 +250,8 @@ uint64_t now;
 }
 
 // Called once when the power switch is turned off.
-// The clock is  disabled, its count set to 0, both interrupts off,
-// no countdown and no completion pending, and the countdown's CKS 020 clear.
+// The clock is disabled, its count set to 0, both interrupts off,
+// no countdown and no completion pending, and the countdown's CKS 020 cleared.
 // No return value.
 void
 iotPowerClear(void)

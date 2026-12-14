@@ -1,12 +1,15 @@
 // writeBehind.c -- a write-behind queue for device plugins; see writeBehind.h.
 //
-// The queued operations are a linked list, each write carrying its own copy of the data. The
-// writer thread takes one at a time off the head and does it with the lock released, so posting
-// never waits on the disk, only on room. At exit a destructor lets every queue's writer finish
-// what is queued and end, so nothing posted is lost to a normal exit; a write posted after that
-// is done by the caller.
+// The queued operations are a linked list, each write carrying its own copy of the data.
+// The writer thread takes one at a time off the head and does it with the lock released, so posting
+// never waits on the disk, only on room.
+// At exit a destructor lets every queue's writer finish what is queued and end,
+// so nothing posted is lost to a normal exit.
+// A write posted after that is done by the caller.
 //
 // 27-Sep-2026 Claude initial version.
+// 14-Dec-2026 wje clean up the comments and code
+
 
 #include <errno.h>
 #include <pthread.h>
@@ -171,10 +174,10 @@ WbOpP opP;
     return(opP);
 }
 
-// Puts opP on the queue, waiting for room if it is full. An op larger than the whole queue goes
-// on once the queue is empty. Once the process is exiting the queue takes nothing more, so the
-// writer can finish: the op waits for it to end, keeping the order, and is done here. No return
-// value.
+// Puts opP on the queue, waiting for room if it is full.
+// An op larger than the whole queue continues once the queue is empty.
+// Once the process is exiting the queue accepts nothing more.
+// No return value.
 static void
 post(WbQueueP qP, WbOpP opP)
 {
@@ -208,7 +211,8 @@ post(WbQueueP qP, WbOpP opP)
     pthread_mutex_unlock(&qP->lock);
 }
 
-// Does one op, then tells its doneP. No return value.
+// Does one op, then tells its doneP.
+// No return value.
 static void
 doOp(WbOpP opP)
 {
@@ -297,8 +301,8 @@ WbOpP opP;
     return(NULL);
 }
 
-// At exit, or when the plugin is unloaded: every writer finishes its queue and ends. No
-// return value.
+// At exit, or when the plugin is unloaded: every writer finishes its queue and ends.
+// No return value.
 static void
 stopAll(void)
 {

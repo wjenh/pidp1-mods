@@ -25,10 +25,10 @@
  *    completion is pending; only rwe's own completion waits for an event.
  * 24-Nov-2026 Claude - rpc counts the bytes the channel holds as well as the socket's, so a
  *    character rcs reports ready is counted.
- * 27-Nov-2026 Claude/wje - rcs bits 7-9 show the channel's own interrupt in progress, not the last
+ * 27-Nov-2026 Claude/wje - rcs bits 7-9 show the channel's own interrupt, not the last
  *    channel to interrupt.
- *    A character still waiting after rci will again set its flag so a telnet character that arrives
- *    during a break will be signaled.
+ *    A character still waiting after rci will set its flag again.
+ * 14-Dec-2026 wje clean up the comments and code
  */
 #include <stdio.h>
 #include <stdlib.h>
@@ -282,8 +282,8 @@ static int epoll_fd = -1;   // used by epoll()
 static int last_error;      // error from the last failed command regardless of channel
 
 // The poll interval, on the device time base: often while a line is connected, rarely while
-// none is (the owner, 28-Sep-2026), so an idle DCS2 costs 200 epoll_wait() calls a second, not
-// 10,000. A new caller, or a client line still connecting, is seen within 5 ms.
+// none is (the owner, 28-Sep-2026), so an idle DCS2 costs 200 epoll_wait() calls a second, not 10,000.
+// A new caller or a client line still connecting is seen within 5 ms.
 #define POLL_CONNECTED_NS   USTONS(100)
 #define POLL_IDLE_NS        MSTONS(5)
 
@@ -428,8 +428,9 @@ char wbuf[8];
     chanP = 0;
 
     // Bit 6 is part of this command's code, so the CPU's completion request says only that
-    // the program gave the command. A completion given then would end a wait that a sequence
-    // break interrupted, so only the program's own i asks for one, and it ends the i's wait.
+    // the program gave the command.
+    // A completion given then would end a wait that a sequence
+    // break interrupted, so only the program's own i asks for one and it ends the i's wait.
     if( cmd & CMD_B6 )
     {
         completion = ((MB(pdp1P) & IOT_B5) != 0);
@@ -910,9 +911,8 @@ char wbuf[8];
         return(0);              // unknown
     }
 
-    // Only rwe's completion waits, for an event. A completion a bare rwe still has pending does
-    // not hold back this command's: the machine has one sync flip-flop for all devices, and the
-    // program takes the rwe's completion with ioh.
+    // Only rwe's completion waits, for an event.
+    // A completion a bare rwe still has pending does not block this command's completion..
     if( completion && (cmd != RWE) )
     {
         IOCOMPLETE(pdp1P); // we are finished already, we don't block at all
@@ -921,8 +921,8 @@ char wbuf[8];
     return(1);
 }
 
-// Used to update channels, etc. Called at the deadline armPoll() set, running or halted, and
-// arms the next.
+// Used to update channels, etc.
+// Called at the deadline armPoll() set, running or halted, and arms the next.
 void
 iotDeadline(PDP1P pdp1P)
 {
@@ -1915,10 +1915,11 @@ clearConnectionState(ChannelP chanP)
 // A complete option command goes to negotiateOption(),
 // which negotiates only the options the greeting offered and refuses the rest, and
 // subnegotiation content is discarded rather than interpreted.
-// The NUL of a CR NUL is passed as an LF.  RFC 854 sends a CR that has no LF after it
-// as CR NUL, and RFC 1123 has a server treat CR NUL as it treats CR LF, the end of a
-// line.  Changing it here, where every byte passes in wire order, means everything
-// above, the cr/lf lookahead, the echo and the poll's peek, sees exactly a CR LF.
+// The NUL of a CR NUL is passed as an LF.
+// RFC 854 sends a CR that has no LF after it as CR NUL, and RFC 1123 has a server treat
+// CR NUL as it treats CR LF, the end of a line.
+// Changing it here, where every byte passes in wire order, means everything above,
+// the cr/lf lookahead, the echo and the poll's peek, sees exactly a CR LF.
 // Only the byte right after a CR is changed, a NUL anywhere else is data.
 // DCS2 refuses TRANSMIT-BINARY, so the stream is always the NVT's and this always applies.
 int
@@ -2186,8 +2187,8 @@ bool isFlex;
     if( (ch == '\n') && isFlex )
     {
         // A bare linefeed in Flex mode is treated leniently as a line ending too, since
-        // Concise has no linefeed of its own. Not strictly conforming telnet, but a
-        // practical accommodation.
+        // Concise has no linefeed of its own.
+        // Not strictly conforming telnet, but a practical accommodation.
         return( '\r' );
     }
 

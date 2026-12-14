@@ -8,13 +8,15 @@
  * 11-Sep-2026 wje/claude - initial version
  * 13-Sep-2026 claude - write enable, All Halt, the block mark at space 0 and the D256 latch
  * 3-Oct-2026 wje - power clear hook
+ * 14-Dec-2026 wje clean up the comments and code
  */
 
 #include <string.h>
 
 #include "control550.h"
 
-// Kinds of event runTo() can find due. The numeric order is the tie-break order for events
+// Kinds of event runTo() can find due.
+// The numeric order is the tie-break order for events
 // of one unit at the same time: a ramp end, then the word boundary, then the end zone.
 #define EV_NONE         0
 #define EV_SELDIP       1       // selection delay over
@@ -46,8 +48,8 @@ static void raisePendingWriteFlag(Mt550P cP);
 static void goOffReel(Mt550P cP, int unit, uint64_t t);
 
 // Puts the control and all eight drives into their power-on state: nothing selected, no
-// flags, mode 0, no tapes mounted. breakFnP (may be NULL) is called for every program break
-// request, with breakCtxP.
+// flags, mode 0, no tapes mounted.
+// breakFnP, may be NULL, is called for every program break request, with breakCtxP.
 // No return value.
 void
 mt550Init(Mt550P cP, Mt550BreakFnP breakFnP, void *breakCtxP)
@@ -66,8 +68,10 @@ int unit;
 }
 
 // Brings the control and every drive up to time now, processing every event due by then in
-// time order. Called from iotIOPoll() every main-loop iteration, and by every IOT entry point
-// before it acts. A time earlier than the last one serviced is treated as no time passing.
+// time order.
+// Called from iotIOPoll() every main-loop iteration, and by every IOT entry point
+// before it acts.
+// A time earlier than the last one serviced is treated as no time passing.
 // No return value.
 void
 mt550Service(Mt550P cP, uint64_t now)
@@ -88,13 +92,15 @@ mt550Service(Mt550P cP, uint64_t now)
 
 // ---- The five IOTs -------------------------------------------------------------------------------
 
-// mse, 720301: SELECT. Connects the unit in IO bits 2-5 (1-7, and 010 for 8; anything else
-// selects nothing). Clears the data, block end and error flags and with them MISS, END, MTE
-// and UNABLE (manual p. 2-6 note). A unit that was selected keeps whatever motion it had,
-// deselected: it is no longer watched and can run off its reel (p. 1-11). Changing the
-// selection starts the selection delay, during which no flags are raised. An mlc held for a
-// checksum (see mt550LoadControl()) is carried out first, on the unit it was given for; that
-// unit is no longer watched, so its checksum is not written.
+// mse, 720301: SELECT.
+// Connects the unit in IO bits 2-5, 1-7 and 010 for 8.
+// Anything else selects nothing.
+// Clears the data, block end and error flags and with them MISS, END, MTE and UNABLE.
+// A unit that was selected completes whatever motion it had then is deselected.
+// It is no longer watched and can run off its reel.
+// Changing the selection starts the selection delay, during which no flags are raised.
+// An mlc held for a checksum is carried out first on the unit it was given for.
+// That unit is no longer watched, so its checksum is not written.
 // No return value.
 void
 mt550Select(Mt550P cP, uint64_t now, uint32_t io)
@@ -129,19 +135,21 @@ int unit;
     runTo(cP, now);             // recompute the next event for the new selection
 }
 
-// mlc, 720401: LOAD CONTROL. Sets go, direction and mode from IO bits 12-17 (manual p. 2-5).
-// Clears the same flags as mse, at once. The command is refused -- UNABLE and the error flag
-// set, nothing started or changed -- if no unit is selected, it has no tape, its tape has left
-// the reel, or it asks to write or erase on a write-locked unit. Modes 4-6 act as move.
-// Mode 7 erases the reel to a blank tape and then acts as move. Go with write mode sets
-// WRITE ENABLE; any other command clears it.
+// mlc, 720401: LOAD CONTROL.
+// Sets go, direction and mode from IO bits 12-17.
+// Clears the same flags as mse immediately.
+// If no unit is selected, the command is refused with UNABLE and the error flag set.
+// Nothing is started or changed.
+//  Modes 4-6 act as move.
+// Mode 7 erases the reel to a blank tape and then acts as move
+// Go with write mode sets WRITE ENABLE.
+// Any other command clears it.
 //
-// The D256 latch: a command given while writing, after the control has asked for the last
+// A command given while writing, after the control has asked for the last
 // data word and before the trailing checksum is on the tape, is held and carried out as the
-// checksum is written, so a program may change mode or stop straight after the checksum's
-// mwr ("Change of mode commanded at last Data word (D256) is delayed while Check Sum is
-// written", DECUS 1963 p. B-2, brochure F-03 p. 10). The flags are still cleared at once. A
-// second command in that window replaces the first.
+// checksum is written, so a program can change mode or stop immediately after the checksum's mwr.
+// The flags are still cleared immediately.
+// A second command in that window replaces the first.
 // No return value.
 void
 mt550LoadControl(Mt550P cP, uint64_t now, uint32_t io)
@@ -162,8 +170,8 @@ mt550LoadControl(Mt550P cP, uint64_t now, uint32_t io)
     runTo(cP, now);
 }
 
-// mrd, 720501: READ. Returns the buffer (the plugin puts it in IO, which the IOT clears
-// first) and clears the data and block end flags.
+// mrd, 720501: READ.
+// Returns the buffer and clears the data and block end flags.
 uint32_t
 mt550ReadBuffer(Mt550P cP, uint64_t now)
 {
@@ -173,7 +181,8 @@ mt550ReadBuffer(Mt550P cP, uint64_t now)
     return( cP->buffer & MT_WORDMASK );
 }
 
-// mwr, 720601: WRITE. Loads the buffer from IO and clears the data and block end flags.
+// mwr, 720601: WRITE.
+// Loads the buffer from IO and clears the data and block end flags.
 // No return value.
 void
 mt550WriteBuffer(Mt550P cP, uint64_t now, uint32_t io)
@@ -184,9 +193,11 @@ mt550WriteBuffer(Mt550P cP, uint64_t now, uint32_t io)
     cP->bef = false;
 }
 
-// mrs, 720701: READ STATUS. Returns the status word for IO: the three flags in bits 0-2, then
-// END, MISS, REV, GO, MTE and UNABLE in bits 3-8 (manual p. 2-6), bits 9-17 zero. REV and GO
-// are the selected transport's latched motion commands. Clears nothing.
+// mrs, 720701: READ STATUS.
+// Returns the status word for IO, the three flags in bits 0-2, then
+// END, MISS, REV, GO, MTE and UNABLE in bits 3-8, bits 9-17 zero.
+// REV and GO are the selected transport's latched motion commands.
+// Clears nothing.
 uint32_t
 mt550Status(Mt550P cP, uint64_t now)
 {
@@ -209,8 +220,6 @@ uint32_t status;
     return(status);
 }
 
-// ---- Housekeeping ----------------------------------------------------------------------------
-
 // Returns drive unit (1-8), or NULL for any other number.
 Mt555UnitP
 mt550Unit(Mt550P cP, int unit)
@@ -223,9 +232,8 @@ mt550Unit(Mt550P cP, int unit)
     return( &cP->units[unit] );
 }
 
-// Tells the control that the plugin has mounted, unmounted or replaced the reel on a unit
-// (from microtapes.txt, a SIGHUP remount, or the mount IOT 201). If that unit is selected, a
-// write in progress is abandoned.
+// Tells the control that the plugin has mounted, unmounted or replaced the reel on a unit.
+// If that unit is selected, a write in progress is abandoned.
 // No return value.
 void
 mt550UnitRemounted(Mt550P cP, int unit, uint64_t now)
@@ -251,16 +259,17 @@ int unit;
     }
 }
 
-// All Halt (H-550 p. 2-17): the transports' go relays hold only while the computer's RUN
+// All Halt.
+// The transports' go relays hold only while the computer's RUN
 // flip-flop is 1, and RUN at 0 also clears the control's GO flip-flop, so when the computer
-// stops, every moving drive stops -- selected or not, a deselected one heading off its reel
-// included -- and stays stopped until the program gives an mlc with go. The plugin calls this
-// when it sees RUN fall, at time now. Brings the control up to now, commands a stop on every
-// moving drive (which clears its latched go, so GO reads 0), writes back a partly written
+// stops, every moving drive stops, selected or not, a moving deselected one running off its reel,
+// and stays stopped until the program gives an mlc with go.
+// The IOT calls this when it sees RUN fall at time now.
+// Brings the control up to now, commands a stop on every moving drive, writes back a partly written
 // block, switches the writers off, and forgets any write in progress, an mlc held for a
-// checksum with it: the tape stops short of that checksum. The mode, the direction and the
-// flags and errors are left as they were.
-// No return value.
+// checksum with it.
+// The mode, the direction the flags and errors are left as they were.,
+// The mode, the direction, the flags, and the errors are left as they were.
 void
 mt550AllHalt(Mt550P cP, uint64_t now)
 {
@@ -288,10 +297,10 @@ int unit;
     runTo(cP, now);
 }
 
-// Power clear (H-550 pp. 2-18 and 2-19): the computer's power clear pulses clear the
-// selection, motion, function and WRITE ENABLE flip-flops, and the error status, which clears
-// the data and block end flags.
-/// The plugin calls this at the power switch's off edge.
+// Power clear.
+// The computer's power clear pulses clear the/ selection, motion, function and WRITE ENABLE flip-flops,
+// and the error status, which clears the data and block end flags.
+// The IOT calls this at the power switch's off edge.
 // Every drive stops as All Halt would, its latched direction is cleared with its go, and the
 // control is left with nothing selected, no selection delay, mode 0 and no flags.
 // The tapes stay mounted, a real reel stays on its drive, and the buffer keeps its word.
@@ -335,7 +344,7 @@ requestBreak(Mt550P cP)
     }
 }
 
-// Raises the data flag (blockEnd false) or the block end flag (blockEnd true), optionally
+// Raises the data flag with blockEnd false or the block end flag with blockEnd true, optionally
 // loading the buffer with word first.
 // If either flag is still up from the previous request the program has missed it and
 // MISS and the error flag are set per the DEC H-550 manual.
@@ -367,10 +376,9 @@ raiseFlag(Mt550P cP, bool blockEnd, bool load, uint32_t word)
 }
 
 // Sets one error condition, MISS, END or UNABLE, and the error flag.
-// The error conditions are ORed to hold the WRITE ENABLE flip-flop at 0 (H-550 p. 2-32), so once an
-// error is found nothing more is written until it is cleared and write mode is commanded
-// again, "Program too slow stops writing operation", DEC's Control Type 550 summary.
-// The // caller requests the break.
+// The error conditions are ORed to hold the WRITE ENABLE flip-flop at 0, so once an
+// error is found nothing more is written until it is cleared and write mode is given again.
+// The caller requests the break.
 // No return value.
 static void
 setError(Mt550P cP, bool *conditionP)
@@ -501,9 +509,8 @@ bool erase;
         mt555Erase(uP);         // a failure to truncate the file shows up as ioError
     }
 
-    // Read -> write while the head is inside a block's words costs one boundary (p. 3-10:
-    // two word spaces are lost). Decide from the slot the head is passing now, before the
-    // new motion bits take effect.
+    // Read -> write while the head is inside a block's words costs one boundary.
+    // Decide from the slot the head is passing now, before the new motion bits take effect.
     skip = false;
     if( (newMode == MT_MODE_WRITE) && (prevMode == MT_MODE_READ) && flagsEnabled(cP, uP) )
     {
@@ -516,15 +523,14 @@ bool erase;
     mt555SyncBoundary(uP, now);
     resetWritePipeline(cP);
 
-    // WRITE ENABLE: set by go with write mode, cleared by anything else. A held command can
-    // meet an error found since it was given (a checksum missed); errors hold it at 0.
+    // WRITE ENABLE, set by go with write mode, cleared by anything else.
+    // A held command can see an error found since it was given, errors keep it 0.
     cP->wren = (((io & MT_CTL_GO) != 0) && ((int)(io & MT_CTL_MODE) == MT_MODE_WRITE)
         && !(cP->end || cP->miss || cP->mte || cP->unable));
 
     if( newMode == MT_MODE_WRITE )
     {
-        // "The commanding of the write mode ... results in the issuance of a data flag"
-        // (p. 3-9). Below speed it waits until the tape gets there.
+        // Below operational speed it waits until the tape reaches it.
         if( flagsEnabled(cP, uP) )
         {
             cP->writeSkip = skip;
@@ -550,8 +556,8 @@ applyHeldControl(Mt550P cP, uint64_t now)
     }
 }
 
-// Returns the stored word at direction-relative slot r (3-260) of block. Physical slot p
-// holds stored word p - 3; dirSlot() is its own inverse, so it also maps r back to p.
+// Returns the stored word at direction-relative slot r (3-260) of block.
+// Physical slot p holds stored word p - 3; dirSlot() is its own inverse, so it also maps r back to p.
 static uint32_t
 tapeWord(Mt555UnitP uP, int block, int r)
 {
@@ -566,8 +572,9 @@ putTapeWord(Mt555UnitP uP, int block, int r, uint32_t word)
     mt555PutWord(uP, block, (dirSlot(uP->dir, r) - MT_SLOT_REVCHECK), word);
 }
 
-// Returns the time of the next event for one drive, and its kind in *kindP (EV_NONE and
-// UINT64_MAX if nothing is scheduled). A drive with no tape, or off its reel, does nothing.
+// Returns the time of the next event for one drive, and its kind in *kindP, EV_NONE and
+// UINT64_MAX if nothing is scheduled.
+// A drive with no tape or off its reel does nothing.
 static uint64_t
 unitNextEvent(Mt550P cP, int unit, int *kindP)
 {
@@ -607,7 +614,7 @@ int64_t ahead;
                 *kindP = EV_BOUNDARY;
             }
 
-            // The end mark ahead: only the end the tape would come off (p. 1-10).
+            // The end mark is ahead.
             ahead = ((uP->dir > 0) ? MT_FEZ : MT_BA);
             t = mt555CrossTime(uP, ahead);
             if( t < best )
@@ -632,7 +639,8 @@ int64_t ahead;
 }
 
 // Processes, in time order, every event due at or before now, then records the time of the
-// next one so mt550Service() can skip calls until then. On return lastTime is now.
+// next one so mt550Service() can skip calls until then.
+// On return lastTime is now.
 // No return value.
 static void
 runTo(Mt550P cP, uint64_t now)
@@ -673,8 +681,8 @@ int unit;
             break;
         }
 
-        // An event can be found overdue: a tape selected while already in the end zone
-        // ahead meets the end mark as soon as the selection delay ends, not in the past.
+        // An event can be found overdue.
+        // A tape selected while already in the end zone sees the end mark as soon as the selection delay ends.
         // Events are carried out in time order, never before one already processed.
         if( best < cP->lastTime )
         {
@@ -731,8 +739,9 @@ int64_t pos;
         break;
 
     case EV_ENDZONE:
-        // "Sensing of the appropriate end mark stops the tape and raises the error flag if
-        // the tape is in any of the normal modes" (p. 1-10). END switches the writers off.
+        // Sensing of the end mark stops the tape and raises the error flag if
+        // the tape is in any of the normal modes.
+        // END truns the writers off.
         mt555Flush(uP);
         setError(cP, &cP->end);
         requestBreak(cP);
@@ -749,13 +758,14 @@ int64_t pos;
 }
 
 // Carries out what the control does as the selected, cruising tape's head finishes passing
-// absolute word slot slot, at time t. Counted in the direction of motion (r):
+// absolute word slot slot, at time t.
+// Counted in the direction of motion (r):
 //   search  at the end of the block mark (0): DF, the buffer holds the search word
-//   read    at the end of 3-259: DF with the word just read; at the end of 260: BEF with it
-//   write   at the end of the lock (2): -0 goes to 3, DF asks for data word 1 (unless entering
-//           write already asked); at the end of 3-259: the buffer goes to the next space (the
-//           interchange), then DF asks for the word two spaces on, BEF at the end of 258 for the
-//           checksum, and at the end of 259 the block is done
+//   read    at the end of 3-259: DF with the word just read; at the end of 260, BEF with it
+//   write   at the end of the lock (2): -0 goes to 3, DF asks for data word 1 unless entering
+//           write already did; at the end of 3-259 the buffer goes to the next space, the
+//           interchange, then DF asks for the word two spaces on, BEF at the end of 258 for the
+//           checksum, and at the end of 259 the block is done.
 // No return value.
 static void
 onBoundary(Mt550P cP, Mt555UnitP uP, int64_t slot, uint64_t t)
@@ -795,9 +805,9 @@ bool missed;
     case MT_MODE_WRITE:
         if( r == MT_SLOT_LOCK )
         {
-            // The control writes the leading checksum, -0, itself (p. 1-8), and asks for the
-            // first data word -- unless entering write already asked for it. A write entered
-            // after the lock has passed gets no -0: space 3 keeps what the tape held.
+            // The control writes the leading checksum, -0, itself, and asks for the
+            // first data word unless entering write already asked for it.
+            // A write entered after the lock has passed gets no -0, space 3 keeps what the tape held.
             if( cP->wren )
             {
                 putTapeWord(uP, block, MT_SLOT_REVCHECK, MT_MINUS_ZERO);
@@ -818,10 +828,12 @@ bool missed;
             else
             {
                 // Interchange: the buffer goes to the shift register and is written in the
-                // slot now coming under the head. A data or block end flag still up means the
-                // program never gave that word: MISS, and the writers go off before the stale
-                // word can reach the tape. Nothing more is written; the rest of the block
-                // keeps what the tape held, and it fails its check.
+                // slot now coming under the head.
+                // A data or block end flag still up means the
+                // program never gave that wor, a MISS and the writers stop before the stale
+                // word can reach the tape.
+                // Nothing more is written; the rest of the block keeps what the tape held,
+                // and it fails its check.
                 missed = (cP->df || cP->bef);
                 if( missed )
                 {
@@ -881,9 +893,9 @@ raisePendingWriteFlag(Mt550P cP)
     }
 }
 
-// A drive's tape has run past the physical end of the reel: it stops, is unusable until it is
-// remounted, and keeps its image. If it was the selected drive (only possible in the abnormal
-// modes the manual names, none of which is implemented) the control reports tape unable.
+// A drive's tape has run past the physical end of the reel.
+// It stops, is unusable until it is remounted, and keeps its current image.
+// If it was the selected drive, which actually can't occur, gives an UNABLE error.
 // No return value.
 static void
 goOffReel(Mt550P cP, int unit, uint64_t t)

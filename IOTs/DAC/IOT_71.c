@@ -25,6 +25,7 @@
  * 23-Oct-2026 Claude dytN bit 3, a commit waiting; comments cleaned for release.
  * 24-Oct-2026 wje cleanup for release
  * 9-Nov-2026 wje allow 'none' for room
+ * 14-Dec-2026 wje clean up the comments and code
  */
 
 #include <math.h>
@@ -70,16 +71,17 @@ typedef SDL_AudioDeviceID AudioHandle;
 
 #define CONVERTERS 4
 // The drum has high speed channel 1.
-// The converters go ahead of the 340's 3, sinc a late
-// sample is easily heard and a late vector barely seen.
+// The converters have priority over the Type 340's channel 3,
+// since a late sample is easily heard and a late vector barely seen.
 #define HSC_CHAN 2
 
 // The window timer.
-// A break granted in cycle 0 or a defer cycle starts the instruction again so reads that
-// never leave three free cycles in a row/ stop the program at its next deferred instruction for good.
-// Once WINDOW_BUSY polls have passed without WINDOW_FREE free in a row, no read starts until there have been.
+// A break granted in cycle 0 or a defer cycle restarts the current instruction.
+// Reads that never leave three free cycles in a row effectively halt the program at its
+// deferred instruction forever.
+// Once WINDOW_BUSY polls have passed without WINDOW_FREE, no read starts until it has been seen.
 #define WINDOW_FREE 3           // cycle 0, one defer, and the poll a request waits for its steal
-#define WINDOW_BUSY 40          // polls without a window before the timer holds the channel
+#define WINDOW_BUSY 40          // polls without a window before the timer suspends the channel
 
 // What startFetch() did.
 #define FETCH_NONE 0            // no read due, or a word still on the channel
@@ -87,8 +89,8 @@ typedef SDL_AudioDeviceID AudioHandle;
 #define FETCH_HELD 2            // a read is due and the timer held it
 #define OUT_RATE 50000          // audio samples a second, machine time
 #define CYCLES_PER_OUT (200000 / OUT_RATE)
-#define BATCH_FRAMES 250        // 5 ms of audio per SDL call, as a call per frame slows the emulator
-#define PRELOAD_FRAMES 2500     // 50 ms queued before playback starts, to ride out host jitter
+#define BATCH_FRAMES 250        // 5 ms of audio per SDL call, more calls slow the emulator
+#define PRELOAD_FRAMES 2500     // 50 ms queued before playback starts
 #define CORE16MASK 0177777
 #define WORDMASK 0777777
 #define SIGNBIT 0400000
@@ -125,7 +127,7 @@ typedef SDL_AudioDeviceID AudioHandle;
 #define CMD_SETTINGS 017        // the device's settings, the converter field choosing which
 
 // IOT 72's command 017.
-// The converter field picks one of these, for the whole device.
+// The converter field picks one of these for the all channels.
 #define SET_ROOM 0              // the room in IO bits 16-17, 0 none, 1 hall, 2 Busch Hall, 3 voices
 #define SET_ONSET 1             // the onset's bound in IO bits 9-17, in ONSET_UNITs
 #define SET_READ 2              // IO = the room set (bits 0-2), the room playing (3-5), the onset's bound (9-17)
@@ -157,26 +159,26 @@ typedef SDL_AudioDeviceID AudioHandle;
 
 #define EVENT_MAX 262144
 #define FLOOR 0xFFFFFF          // the largest attenuation, 63.99 dB, which is OFF
-#define NO_SUSTAIN 0777         // a sustain level at which the decay runs on to the floor
+#define NO_SUSTAIN 0777         // a sustain level at which the decay runs to the floor
 #define PHASE_MASK 0xFFFFFFF    // 16 integer and 12 fraction bits
 #define THRESHOLDS 3
 #define NO_THRESHOLD 0777
-#define GAIN_STEPS 4096         // the exponential converter's 1/64 dB steps; a sum past them is silence
-#define MUTE 0777               // a volume that heads for GAIN_STEPS
+#define GAIN_STEPS 4096         // the exponential converter's 1/64 dB steps, a sum exceeding them is silence
+#define MUTE 0777               // a volume that decays towards GAIN_STEPS
 #define CYCLES_PER_MS 200       // machine cycles, for the onset's bound
 #define ONSET_SEED 2654435769u  // a converter's sequence starts at its number + 1 times this
 #define ROOM_VOICES (-1)        // dacroom=voices, the room the running notes' voicing chooses
 #define EDGE_UNIT (1.0f / (float)(1 << EDGE_OUT_SHIFT))
 #define CELESTE_MIX ((float)EDGE_CELESTE_MIX)
-#define SLOW_TICK 64            // the slow counter clocks at every 64th cycle from the go
+#define SLOW_TICK 64            // the slow counter clocks at every 64th cycle from the start
 #define SLOW_PHASE 0xFFFFFF     // its phase, 24 bits
 #define SLOW_HOLD 16            // the delay's unit, in clocks
 #define SLOW_QUARTERS 0xC00000  // the second triangle is read three quarters on
 #define PERC_MASK 0377          // the percussion's sine, 256 words
 #define PERC_PHASE 0xFFFFF      // its phase, 8 integer and 12 fraction bits
-#define NO_ADDRESS (-1)         // a pair's word that holds nothing
+#define NO_ADDRESS (-1)         // a pair's word that is nothing
 
-// The reads with a pair, and what a word on the channel is for.
+// The reads with a pair and what a word on the channel is for.
 // KIND_FIRST and KIND_SECOND are the first read's and the céleste's words without the
 // interpolation or packing, and each pair's two words follow.
 #define READ_FIRST 0
@@ -267,8 +269,7 @@ typedef struct
     int nextStride;
     int nextThresholds[THRESHOLDS];
     int nextVoicing;
-    Note nextSlow;              // the slow counter's and the percussion's latches, in these fields alone
-    // ... and what they load.
+    Note nextSlow;              // the slow counter's and the percussion's latches
     bool wave;
     bool sampled;               // sample mode
     int end;
@@ -303,28 +304,28 @@ typedef struct
     float sample2;
 
     // The queue holds a commit's latches and the event length with them.
-    // QueueFull says whether it holds them, commitWaiting whether a commit waits for it to load.
+    // QueueFull says whether it is full, commitWaiting whether a commit waits for it to load.
     Note queued;
     int queuedEvent;
     bool queueFull;
     bool commitWaiting;
 
-    // The volume, 1/64 dB, and the value it heads for; never latched.
+    // The volume, 1/64 dB, and the value it heads for, never latched.
     int volume;
     int volumeTarget;
 
     // The place is the mixer's attenuation into each channel, left then right, 1/64 dB, and
-    // placeTarget the values they head for; never latched.
+    // placeTarget is the values they head for, never latched.
     int place[2];
     int placeTarget[2];
 
-    // The onset's note taken at an event's end, the cycles until it loads (0 when none
-    // waits), and the converter's pseudo-random sequence.
+    // The onset's note taken at an event's end, the cycles until it loads, 0 when none
+    // waits, and the converter's pseudo-random sequence.
     Note held;
     int onsetLeft;
     uint32_t onsetRandom;
 
-    // The voicing's state, the edge tone's and the speech's, and the cycles since the go,
+    // The voicing's state of the edge tone and the speech, and the cycles since the start,
     // whose every fourth is a noise sample.
     EdgeState edge;
     int ticks;
@@ -350,7 +351,7 @@ typedef struct
     int tremolo;
     int panOffset[2];
 
-    // The percussion's values from the note, its phase, its attenuation (FLOOR for none) and word.
+    // The percussion's values from the note, its phase, its attenuation, FLOOR for none, and word.
     int percLevel;
     int percMultiple;
     int percDecay;
@@ -366,7 +367,7 @@ static HSCRequest request;
 static uint32_t fetchWord;
 static int fetching = -1;       // the converter whose word is on the channel, or -1
 static int fetchingKind;        // what that word is for, KIND_FIRST, KIND_SECOND, or a pair's
-static int fetchingAddress;     // and its address
+static int fetchingAddress;     // word and its address
 static int lostFetches;         // requests the channel refused or did not complete
 static int freePolls;           // polls in a row at which no read started
 static int busyPolls;           // polls since the last WINDOW_FREE free in a row
@@ -496,7 +497,7 @@ startPlaying(void)
 }
 
 // Returns a setting's number.
-// The configuration parses a number itself and keeps no string for it, so "8" is in ivalue and "8.5" in fvalue.
+// The configuration parses a number itself so "8" is in ivalue and "8.5" in fvalue.
 static double
 settingNumber(ConfigurationSettingP settingP)
 {
@@ -504,7 +505,7 @@ settingNumber(ConfigurationSettingP settingP)
 }
 
 // Sets up the channel, the audio device and the configured settings at first use.
-// Returns false if the channel cannot be had, which makes the IOT unknown to the emulator.
+// Returns false if the channel cannot be allocated, which makes the IOT unknown to the emulator.
 static bool
 setUp(void)
 {
@@ -719,7 +720,7 @@ bool isPerc;
 // With the speech, the attack is held to the rise's rate while it lasts.
 // A key on restarts the slow counter unless/ it runs free and on a detached note triggers the percussion.
 // The slow counter's terms are formed again either way.
-// An converter IOT 72 never set stays in buffer mode.
+// A converter IOT 72 never set stays in buffer mode.
 static void
 loadNote(Converter *cP, const Note *nP)
 {
@@ -815,7 +816,7 @@ bool detached;
     }
 }
 
-// Commits the latches as they stand, and the event length with them, to the queue.
+// Commits the latches and the event length to the queue.
 static void
 queueLatches(Converter *cP)
 {
@@ -824,8 +825,8 @@ queueLatches(Converter *cP)
     cP->queueFull = true;
 }
 
-// Gives what an end or a go loads, the event's length in eventLength and the note in *nP, from
-// the queue if it is full (and then a waiting commit fills it), else from the latches.
+// Gives what an end or a go loads, the event's length in eventLength and the note in *nP,
+// from the queue if it is full, else from the latches.
 static void
 nextNote(Converter *cP, Note *nP)
 {
@@ -847,7 +848,7 @@ nextNote(Converter *cP, Note *nP)
     }
 }
 
-// Loads a converter's latches, at a go, at the start of a buffer or at the end of an event.
+// Loads a converter's latches, at a starr, at the start of a buffer, or at the end of an event.
 // The event's length loads first, then the note.
 static void
 loadLatches(Converter *cP)
@@ -883,10 +884,10 @@ percOff(Converter *cP)
 }
 
 // Asks for a read's sample at a sample time.
-// It needs the word at the phase and, with the interpolation, the next, offset its table's address.
+// It needs the word at the phase and, with the interpolation, the next, offset is its table's address.
 // A word the pair holds, landed, is kept, any other is due.
 // Without the interpolation only the first is read and always fetched.
-// A packed read (not the percussion's) needs sample i's first word and, with the interpolation,
+// A packed read other than percussion needs sample i's first word and, with interpolation,
 // the next sample's last, or without it i's words, and it keeps what it holds either way.
 // The sample is formed at the next cycle.
 static void
@@ -1015,8 +1016,8 @@ uint32_t x;
     return( (x & 04000)?-(int)((~x) & 03777):(int)x );
 }
 
-// Forms a read's sample from its pair, interpolated, or without the interpolation its word.
-// A packed pair holds sample i's first word and, with the interpolation, the next's last,
+// Forms a read's sample from its pair, interpolated, or if without interpolation its word.
+// A packed pair holds sample i's first word and with interpolation, the next's last,
 // which between them hold i's last and the next's first; without it, i's words.
 static void
 formRead(Converter *cP, int r)
@@ -1124,8 +1125,8 @@ int32_t target;
     }
 }
 
-// Returns the timbre at this sample, the number of thresholds the attenuation, in the
-// envelope's 1/8 dB, has reached; 0 when the stride is 0.
+// Returns the timbre at this sample, which is the number of thresholds the attenuation in the
+// envelope's 1/8 dB has reached, 0 when the stride is 0.
 static int
 timbre(Converter *cP)
 {
@@ -1166,7 +1167,7 @@ int index;
 }
 
 // Returns a phase stepped.
-// In sample mode, at or past the end it goes back by the loop's length.
+// In sample mode, at or past the end it resets back by the loop's length.
 static uint32_t
 phaseStep(Converter *cP, uint32_t phase, int step)
 {
@@ -1179,15 +1180,15 @@ phaseStep(Converter *cP, uint32_t phase, int step)
 }
 
 // Runs a sample time in wavetable mode.
-// The word the phase points at, in the timbre the level has
-// reached, is due, unless the envelope is OFF, and the phase steps either way
-// With the/ céleste, at every other such sample time from the key on the second phase's word is due
-// too, and the second phase steps either way.
-// With the interpolation each read is its pair's,/ and the céleste's at every sample time.
+// The word the phase points to in the timbre the level has
+// reached is due unless the envelope is OFF, the phase steps regardless.
+// With céleste, at every other such sample time from the key on the second phase's word is due
+// also and the second phase steps regardless.
+// With the interpolation each read is its pair, for céleste at every sample time.
 // Packed, each read is its pair's, a timbre 2 x the/ stride words on, and without the interpolation
-// the céleste's at every other sample time.
-// The percussion, while it sounds, reads its sine.
-// The phases step by the steps the slow counter's terms give.
+// for céleste at every other sample time.
+// Percussion, while it sounds, reads its sine value.
+// The phases step by the steps the slow counter gives.
 static void
 waveSample(Converter *cP)
 {
@@ -1251,7 +1252,7 @@ volumeStep(Converter *cP)
     }
 }
 
-// Runs one machine cycle of the place's two counters, as the volume's.
+// Runs one machine cycle of the place's two counters.
 static void
 placeStep(Converter *cP)
 {

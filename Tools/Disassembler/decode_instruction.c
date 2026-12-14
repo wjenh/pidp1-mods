@@ -31,6 +31,7 @@
  * 27/05/2026 wje - Fix extraneous comments about decimal in am1 output
  * 24/10/2026 Claude - Fix the skip text overflow, szi, 740000, cls and the am1 comment on unknown
  *                  iots; add lap, cmi, ioh C and the SBS16 iots; mul, div read and jsp calls
+ * 14/12/2026 Claude - Add the PDP-1D character instructions lch, dch and idc
  *
  */
 #include <stdlib.h>
@@ -72,6 +73,7 @@
 #define OPR2_MASK_IFI 02000
 #define OPR2_MASK_IIF 04000
 #define OPR2_MASK_IDA 00400
+#define OPR2_MASK_IDC 01000
 
 // And the skips
 // 1D skips, SZI is sni -i, but there was the sni opcode for it
@@ -110,8 +112,10 @@ static CodeDef opcodes[] =                 // we don't use the indirect bit, so 
         { "ior", CAN_INDIRECT, INSTR_READS},            // OP 4
         { "xor", CAN_INDIRECT, INSTR_READS},            // OP 6
         { "xct", CAN_INDIRECT, INSTR_XCT|INSTR_READS},  // OP 10
-        { "illegal", IS_ILLEGAL, INSTR_NOTONE},         // OP 12
-        { "illegal", IS_ILLEGAL, INSTR_NOTONE},         // OP 14
+        // lch and dch read their byte pointer; the character word is beyond it, and automatic
+        // mode writes the pointer back, neither of which the operand address names
+        { "lch", IS_CHAR, INSTR_READS},                 // OP 12, PDP-1D
+        { "dch", IS_CHAR, INSTR_READS},                 // OP 14, PDP-1D
         { "cal", IS_CALJDA, INSTR_JUMPS|INSTR_WRITES},  // OP 16, special, could be JDA
         { "lac", CAN_INDIRECT, INSTR_READS},            // OP 20
         { "lio", CAN_INDIRECT, INSTR_READS},            // OP 22
@@ -257,9 +261,9 @@ Special *sP;
     }
 
     flags = instructionP-> flags;           // initial flags, can be modified
-    if( indirect && (instructionP->modifiers == CAN_INDIRECT) )
+    if( (indirect && (instructionP->modifiers == CAN_INDIRECT)) || (instructionP->modifiers == IS_CHAR) )
     {
-        flags |= INSTR_INDIRECT;
+        flags |= INSTR_INDIRECT;            // lch and dch always defer through their pointer
     }
 
     if( flags & INSTR_NOTONE )
@@ -293,6 +297,18 @@ Special *sP;
     case CAN_INDIRECT:
         resultP += sprintf(resultP,"%s%s %s", instructionP->name, (indirect)?" i":"", operandStrP);
         extra &= ~INDIRECT_BIT;
+        break;
+
+    case IS_CHAR:
+        // Neither macro nor macro1 has these, so in macro mode they are the octal word.
+        if( asMacro )
+        {
+            resultP += sprintf(resultP,"%06o", word);
+        }
+        else
+        {
+            resultP += sprintf(resultP,"%s%s %s", instructionP->name, (indirect)?" i":"", operandStrP);
+        }
         break;
 
     case IS_CALJDA:
@@ -688,6 +704,14 @@ Special *sP;
             tmp = 1;
         }
 
+        if( operand & OPR2_MASK_IDC )
+        {
+            operand &= ~OPR2_MASK_IDC;
+            sprintf(tmpstr2,"%sidc", tmp?((asMacro)?separatorP:"|"):"");
+            strcat(tmpstr, tmpstr2);
+            tmp = 1;
+        }
+
         // Extra bits left over, or none set at all, must be data
         if( (operand != 0) || !tmpstr[0] )
         {
@@ -863,7 +887,7 @@ CodeDef *instructionP;
     }
 
     instructionP = &opcodes[opcode];
-    return( (instructionP->modifiers == CAN_INDIRECT) );
+    return( (instructionP->modifiers == CAN_INDIRECT) || (instructionP->modifiers == IS_CHAR) );
 }
 
 // This expects a full instruction word.
@@ -881,7 +905,8 @@ CodeDef *instructionP;
     }
 
     instructionP = &opcodes[opcode];
-    return( (instructionP->modifiers == CAN_INDIRECT) && (word & INDIRECT_BIT) );
+    return( ((instructionP->modifiers == CAN_INDIRECT) && (word & INDIRECT_BIT))
+            || (instructionP->modifiers == IS_CHAR) );
 }
 
 

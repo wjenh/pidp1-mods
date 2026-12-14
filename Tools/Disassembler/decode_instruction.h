@@ -17,8 +17,10 @@
 #define INSTR_JDA        0x200 // was a jda, not a jsp, jdr, or cal
 
 // Gives instruction-specific details set in the CodeDef.modifiers field.
+// IS_CHAR is the PDP-1D's lch and dch: the address is always that of a byte pointer, read
+// through a forced defer cycle, and i selects automatic mode rather than indirection.
 typedef enum {NO_MODS, CAN_INDIRECT, IS_SKIP, IS_SHIFT, IS_OPR, IS_OPR2,
-    IS_IOT, IS_IOH, IS_LAW, IS_CALJDA, IS_ILLEGAL} Modifiers;
+    IS_IOT, IS_IOH, IS_LAW, IS_CALJDA, IS_ILLEGAL, IS_CHAR} Modifiers;
 
 // Defines one instruction.
 // This is set per opcode in decode_instruction.c.

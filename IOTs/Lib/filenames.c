@@ -15,7 +15,8 @@
 // Given a 16 bit address in address, convert the packed ascii string as created by the am1 ascii
 // directive to a C string suitable for use with fopen(), in bufferP, which is bufLen bytes long.
 // There are 2 chars per word, the first in the high 9 bits and the second in the low 9 bits; a
-// zero char ends the string. At most MAXLEN words are read, so a name is at most 255 chars.
+// zero char ends the string.
+// At most MAXLEN words are read, so a name is at most 255 chars.
 // Returns bufferP, or NULL if the string isn't valid: it runs off the end of memory, has no
 // terminator within MAXLEN words, has a ~ form that can't be expanded, or the result (with any
 // home directory prefixed) doesn't fit in bufLen bytes including its terminator.

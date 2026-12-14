@@ -1,5 +1,5 @@
 // Some utility functions for coordinate conversion.
-// Convert 1024 coords to standard dpy coords
+// Convert 1024 coords to standard dpy coords.
 int
 cvt1024ToDpy(int coord)
 {

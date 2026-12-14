@@ -13,6 +13,7 @@
  * -f allows an existing output file to be overwritten; without it the tool refuses.
  *
  * 11-Sep-2026 wjeClaude - initial version
+ * 14-Dec-2026 wje clean up the comments and code
  */
 
 #include <stdio.h>
@@ -34,7 +35,8 @@ static bool force;                          // -f: overwrite an existing output 
 static uint32_t imageWords[MT_IMAGE_WORDS];
 static uint32_t simhWords[SIMH_WORDS];
 
-// Prints the usage summary to stderr. No return value.
+// Prints the usage summary to stderr.
+// No return value.
 static void
 usage(void)
 {
@@ -59,7 +61,8 @@ blockP(int block)
 
 // Sets the two checksums of block from its data, as the control and a program writing it
 // forward would: -0 in the leading slot, and in the trailing slot the complement of the ring
-// sum of the -0 and the data, so that the whole block totals -0. No return value.
+// sum of the -0 and the data, so that the whole block totals -0.
+// No return value.
 static void
 checksumBlock(int block)
 {
@@ -110,7 +113,8 @@ FILE *fP;
 }
 
 // Writes the first blocks blocks of imageWords to pathP as a native image (0 makes an empty
-// file, a blank tape). Returns true on success.
+// file, a blank tape).
+// Returns true on success.
 static bool
 writeImage(const char *pathP, int blocks)
 {
@@ -135,7 +139,8 @@ bool ok;
 }
 
 // Reads the native image pathP into imageWords: a whole number of blocks, at most a full
-// tape, with every block past the end of the file made blank. Bits above 17 are dropped.
+// tape, with every block past the end of the file made blank.
+// Bits above 17 are dropped.
 // Puts the number of blocks the file holds in *storedP.
 // Returns true on success.
 static bool
@@ -195,7 +200,8 @@ int i;
 }
 
 // blank: a blank tape, which with deferred formatting is an empty file; every block reads
-// with data 0 and valid checksums (leading -0, trailing 0). Returns the exit status.
+// with data 0 and valid checksums (leading -0, trailing 0).
+// Returns the exit status.
 static int
 doBlank(const char *imageP)
 {
@@ -204,8 +210,10 @@ doBlank(const char *imageP)
 
 // import: reads a simh PDP-1 18b file (578 x 256 little-endian 32-bit words; simh accepts a
 // short file and treats the rest as zero, and so does this), keeps blocks 0-575 and computes
-// their checksums. Blocks 576-577 do not exist on a Type 550 tape; if they hold anything, a
-// warning says so. Trailing blocks that come out blank (all data zero) are left off the file.
+// their checksums.
+// Blocks 576-577 do not exist on a Type 550 tape; if they hold anything, a
+// warning says so.
+// Trailing blocks that come out blank (all data zero) are left off the file.
 // Returns the exit status.
 static int
 doImport(const char *simhP, const char *imageP)
@@ -277,10 +285,10 @@ int i;
     return( writeImage(imageP, blocks) ? EXIT_OK : EXIT_ERROR );
 }
 
-// export: writes the data words of every block (the file's, and blank ones past its end) as a
-// simh PDP-1 18b file, little-endian, with blocks 576-577 zero. The checksums are not carried
-// (simh has no place for them); a note says how many blocks did not check. Returns the exit
-// status.
+// export: writes the data words of every block as a
+// simh PDP-1 18b file, little-endian, with blocks 576-577 zero.
+// The checksums are not written.
+// Returns the exit status.
 static int
 doExport(const char *imageP, const char *simhP)
 {
@@ -339,7 +347,8 @@ bool ok;
 }
 
 // check: lists every block whose 258 words do not total -0 (the blank blocks past the end of
-// the file always check). Returns EXIT_OK if all check, EXIT_BADBLOCKS if any fail, EXIT_ERROR
+// the file always check).
+// Returns EXIT_OK if all check, EXIT_BADBLOCKS if any fail, EXIT_ERROR
 // if the image cannot be read.
 static int
 doCheck(const char *imageP)
@@ -369,8 +378,8 @@ uint32_t sum;
     return( bad ? EXIT_BADBLOCKS : EXIT_OK );
 }
 
-// Parses the command line and runs the command. Returns the exit status described in the
-// file header.
+// Parses the command line and runs the command.
+// Returns the exit status described in the file header.
 int
 main(int argc, char **argv)
 {

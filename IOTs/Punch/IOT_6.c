@@ -2,11 +2,8 @@
  * Dynamic IOT for ppa (device 5) and ppb (device 6) -- punch perforated tape.
  *
  * ppa punches an 8-bit alphanumeric character (IO bits 0-7, i.e. IO & 0377) one per IOT;
- * ppb punches an 8-bit binary byte framed with the channel-8 high bit set (0200 | IO bits
- * 6-11). This file answers directly for device 6 (ppb); device 5 (ppa) is a trivial alias
- * onto this handler (see IOT_5.c) -- dynamicIotProcessor() still passes the *original*
- * device number through to iotHandler(), so the two are told apart below exactly as the
- * old builtin iot_pulse() switch did.
+ * ppb punches an 8-bit binary byte framed with the channel-8 high bit set (0200 | IO bits 6-11).
+ * This file supports device 6 (ppb), device 5 (ppa) is a trivial alias.
  *
  * This is a faithful port of the punch logic that used to live in pdp1.c:
  *   - the arm/load logic from iot_pulse()'s case 005/006, now in iotHandler() below
@@ -15,21 +12,19 @@
  *
  * The inter-character delay is a deadline on the device time base (iotPollAt() with
  * IOT_TIME_DEVICE, see iotHandler.h): simtime while the power is on, so cycles the drum or
- * the 340 steal and the whole of a mul or div count, and it keeps running in a halt. A
- * throttle lag-cap span does not count, so a host stall never cuts a character short.
+ * the 340 steal and the whole of a mul or div count, and it keeps running in a halt.
+ * A throttle lag-cap span does not count, so a host stall never cuts a character short.
  *
- * pdp1.c no longer has a builtin punch: this plugin is the only code that services the
- * punon/pb/pcp fields. What is left in papertape.c's handleio() is the front-panel FEED key's
- * blank feed (tape_feed/feed_time), which punches independent of any IOT.
- *
- * Scope: this plugin only takes over devices 5 and 6. Reader (rpa/rpb, 1/2) and the
- * typewriter (tyo/tyi, 3/4) are plugins of their own.
+ * pdp1.c no longer has a builtin punch, this plugin is the only code that services the
+ * punon/pb/pcp fields.
+ * What is left in papertape.c's handleio() is the front-panel FEED key's blank feed.
  *
  * 19-Jun-2026 wje initial version.
  * 24-Sep-2026 Claude a network punch no longer blocks the emulator: a character its socket
  *    cannot take yet is kept and tried again, and the punch stays busy until it is written.
  *    punon is cleared when a character is finished.
  * 28-Sep-2026 Claude the character delay is a simtime deadline, not a count of executed cycles.
+ * 14-Dec-2026 wje clean up the comments and code
  */
 #include <errno.h>
 #include <unistd.h>
@@ -47,13 +42,8 @@
 // How often a character a network client's socket could not take is tried again.
 #define PUNCH_RETRY_NS MSTONS(1)
 
-// pdp1.c's B5/B6 (wait/complete IOT flag bits). Needed here because ppa/ppb's base
-// opcode (0730005/0730006) already has B5 baked in -- see the 18-Jun-2026 tyo fix and
-// its generalization, the am1 skill's examples.md (async device I/O). The generic nac/
-// completion value dynamicIotProcessor() passes in is 0 (no completion) whenever BOTH
-// B5 and B6 end up set, exactly what happens for "ppa C"/"ppb C" written naively (C
-// OR's onto a base that already has B5). Recomputing pcp from raw MB here (any-bit-set,
-// not exact-one-bit-set) avoids that silent hang.
+// pdp1.c's B5/B6 (wait/complete IOT flag bits).
+// Needed here because ppa/ppb's base opcode (0730005/0730006) already has B5 baked in.
 #define B5 010000
 #define B6 004000
 
@@ -67,12 +57,10 @@ static void configure(void);
 // arms a fresh transfer (clears pb, marks punon, and starts the inter-character delay via
 // iotPollAt()), while TP10 (pulse=1) records whether a completion pulse was requested
 // (pcp) and loads pb from IO -- alphanumeric (device 5, low byte of IO) or binary (device
-// 6, channel-8 framed: 0200 | IO bits 6-11). The actual character write-out happens later
-// in iotDeadline() below, once the delay has elapsed. pcp (was completion requested) is
-// recomputed from raw MB (any of B5/B6 set), NOT from the completion/nac parameter --
-// see the B5/B6 comment above the #defines, this is the same fix tyo needed for the
-// identical baked-in-B5 issue.
-// Returns 1 always (per the dynamic-IOT contract this means "the IOT was processed").
+// 6, channel-8 framed: 0200 | IO bits 6-11).
+// The actual character write-out happens later/ in iotDeadline() below once the delay has elapsed.
+// pcp (was completion requested) is recomputed from raw MB, NOT from the completion/nac parameter.
+// Returns 1 always.
 int
 iotHandler(PDP1 *pdp1P, int device, int pulse, int completion)
 {
@@ -101,12 +89,14 @@ iotHandler(PDP1 *pdp1P, int device, int pulse, int completion)
     return(1);
 }
 
-// Called once punch_delay_ns has passed since the arming iotHandler() call above. The
-// deadline is one-shot, so nothing is left armed; the next IOT pulse arms it again. Writes the
-// assembled byte (pb) to the punch fd if open, signals completion (ios) if a completion pulse
+// Called once punch_delay_ns has passed since the arming iotHandler() call above.
+// The/ deadline is one-shot so nothing is left armed.
+// the next IOT pulse arms it again.
+// Writes the assembled byte (pb) to the punch fd if open, signals completion (ios) if a completion pulse
 // was requested, and unconditionally requests a sequence break on PUN_CHAN, matching the
 // original handleio() Punch block's behavior exactly.
-// A network punch is non-blocking (main.c). If its socket is full, the punch has not finished:
+// A network punch is non-blocking.
+// If its socket is full, the punch has not finished:
 // the character is kept and tried again after PUNCH_RETRY_NS, with no completion or break
 // until it is written, so a program waits on a stalled client as on a slow punch.
 void

@@ -513,7 +513,7 @@ OptDecodeP dP;
         return(SPAC_NEUTRAL);
 
     case OPTG_1D:
-        return( (dP->specialBits & OPTX_IDA)?SPAC_READ:SPAC_NEUTRAL );
+        return( (dP->specialBits & OPTX_ACBITS)?SPAC_READ:SPAC_NEUTRAL );
 
     case OPTG_MEMREF:
         break;

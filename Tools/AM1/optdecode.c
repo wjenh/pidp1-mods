@@ -8,8 +8,7 @@
  * optrefs.c, for which the spelling is evidence.  Also holds the operate-group
  * phase table, the -O=decode dump and the -O=check self-check.
  *
- * Called from optimize() in optimizer.c; reads the parse tree without changing
- * it.
+ * Called from optimize() in optimizer.c; reads the parse tree without changing it.
 */
 #include <stdio.h>
 #include <stdlib.h>
@@ -54,9 +53,11 @@ const OptMicroOp optMicroOps[OPTMO_COUNT] =
 
 // Memory reference mnemonics indexed by the instruction code with bit 5
 // dropped (code >> 1, so and = 02 is index 1); values from permsyms.def, which
-// the handbook's page 67 list agrees with.  Code 12 is spare.  cal with bit 5
-// set is jda, whose indirect bit does not indirect (page 18), as
-// optDecodeValue() handles.  Spare codes and the group codes are NILP.
+// the handbook's page 67 list agrees with.  Codes 12 and 14 are spare on a
+// plain PDP-1, and the PDP-1D's lch and dch, which the optimizer leaves
+// unknown.  cal with bit 5 set is jda, whose indirect bit does not indirect
+// (page 18), as optDecodeValue() handles.  Spare codes and the group codes
+// are NILP.
 static const char *memrefNames[32] =
 {
     NILP,  "and", "ior", "xor", "xct", NILP,  NILP,  "cal",    // codes 00 to 16
@@ -99,6 +100,7 @@ static const struct
 {
     { OPTX_IIF, "iif" },
     { OPTX_IFI, "ifi" },
+    { OPTX_IDC, "idc" },
     { OPTX_IDA, "ida" },
     { OPTX_SCI, "sci" },
     { OPTX_SCF, "scf" }
@@ -708,10 +710,11 @@ OptDecode d;
     // at TP8, done in the next fetch), so they see the cleared and
     // complemented registers.
     optSimulateOperate((OPTM_CLA | OPTM_LIA), 0777, 0123, 0, 0, &ac, &io);
-    checkResult(fP, "760220 (cla lia) gives AC=0 IO=0: lia copies the cleared AC", (ac == 0) && (io == 0), &passed, &total);
-    optSimulateOperate((OPTM_CMI | OPTM_LAI), 0777, 0123, 0, 0, &ac, &io);
-    checkResult(fP, "770040 (cmi lai) gives AC=777654: lai copies the complemented IO", (ac == 0777654) && (io == 0777654),
+    checkResult(fP, "760220 (cla lia) gives AC=0 IO=0: lia copies the cleared AC", (ac == 0) && (io == 0),
         &passed, &total);
+    optSimulateOperate((OPTM_CMI | OPTM_LAI), 0777, 0123, 0, 0, &ac, &io);
+    checkResult(fP, "770040 (cmi lai) gives AC=777654: lai copies the complemented IO",
+        (ac == 0777654) && (io == 0777654), &passed, &total);
     optSimulateOperate((OPTM_CMA | OPTM_LAI), 0777, 0123, 0, 0, &ac, &io);
     checkResult(fP, "761040 (cma lai) gives AC=123: the complement is overwritten by the transfer", (ac == 0123),
         &passed, &total);
@@ -758,20 +761,21 @@ OptDecode d;
 
     optDecodeValue(0661007, &d);
     checkResult(fP, "661007 is shift ral 3",
-        (d.group == OPTG_SHIFT) && !strcmp(d.mnemonicP, "ral") && (d.shiftCount == 3) && !d.shiftRight && !d.shiftArith &&
-        (d.shiftRegs == 1), &passed, &total);
+        (d.group == OPTG_SHIFT) && !strcmp(d.mnemonicP, "ral") && (d.shiftCount == 3) &&
+        !d.shiftRight && !d.shiftArith && (d.shiftRegs == 1), &passed, &total);
 
     optDecodeValue(0677777, &d);
     checkResult(fP, "677777 is shift scr 9",
-        (d.group == OPTG_SHIFT) && !strcmp(d.mnemonicP, "scr") && (d.shiftCount == 9) && d.shiftRight && d.shiftArith &&
-        (d.shiftRegs == 3), &passed, &total);
+        (d.group == OPTG_SHIFT) && !strcmp(d.mnemonicP, "scr") && (d.shiftCount == 9) && d.shiftRight &&
+        d.shiftArith && (d.shiftRegs == 3), &passed, &total);
 
     optDecodeValue(0660000, &d);
-    checkResult(fP, "660000 is shift sft 0", (d.group == OPTG_SHIFT) && !strcmp(d.mnemonicP, "sft") && (d.shiftCount == 0),
-        &passed, &total);
+    checkResult(fP, "660000 is shift sft 0", (d.group == OPTG_SHIFT) && !strcmp(d.mnemonicP, "sft") &&
+        (d.shiftCount == 0), &passed, &total);
 
     optDecodeValue(0710020, &d);
-    checkResult(fP, "710020 is law i 0020", (d.group == OPTG_LAW) && d.indirect && (d.address == 020), &passed, &total);
+    checkResult(fP, "710020 is law i 0020", (d.group == OPTG_LAW) && d.indirect && (d.address == 020),
+        &passed, &total);
 
     optDecodeValue(0730003, &d);
     checkResult(fP, "730003 is iot tyo wait dev 03",
@@ -785,7 +789,8 @@ OptDecode d;
 
     optDecodeValue(0722007, &d);
     checkResult(fP, "722007 is iot sdb sub 20 dev 07",
-        (d.group == OPTG_IOT) && !strcmp(d.mnemonicP, "sdb") && (d.iotSub == 020) && (d.iotDevice == 07), &passed, &total);
+        (d.group == OPTG_IOT) && !strcmp(d.mnemonicP, "sdb") && (d.iotSub == 020) && (d.iotDevice == 07),
+        &passed, &total);
 
     optDecodeValue(0720123, &d);
     checkResult(fP, "720123 is an unnamed iot", (d.group == OPTG_IOT) && !strcmp(d.mnemonicP, "iot"), &passed, &total);
@@ -807,7 +812,12 @@ OptDecode d;
         (d.group == OPTG_OPERATE) && !d.microBits && (d.flagOp == OPTFLAG_NONE), &passed, &total);
 
     optDecodeValue(0744000, &d);
-    checkResult(fP, "744000 is 1d iif", (d.group == OPTG_1D) && (d.specialBits == OPTX_IIF) && d.uses1D, &passed, &total);
+    checkResult(fP, "744000 is 1d iif", (d.group == OPTG_1D) && (d.specialBits == OPTX_IIF) && d.uses1D,
+        &passed, &total);
+
+    optDecodeValue(0741000, &d);
+    checkResult(fP, "741000 is 1d idc", (d.group == OPTG_1D) && (d.specialBits == OPTX_IDC) && d.uses1D,
+        &passed, &total);
 
     optDecodeValue(0000000, &d);
     checkResult(fP, "000000 is unknown 00", (d.group == OPTG_UNKNOWN) && (d.opcode == 0), &passed, &total);

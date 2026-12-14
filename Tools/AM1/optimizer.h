@@ -203,10 +203,12 @@ typedef enum
 // Docs/UsingPDP-1DInstructions.md).
 #define OPTX_IIF        0004000     // OR IO bits 12-17 with the program flags, into IO
 #define OPTX_IFI        0002000     // OR the program flags with IO bits 12-17, into the flags
+#define OPTX_IDC        0001000     // step AC as a byte pointer, one character
 #define OPTX_IDA        0000400     // add one to AC
 #define OPTX_SCI        0000100     // clear IO
 #define OPTX_SCF        0000040     // clear program flags 1 to 6
-#define OPTX_ALLBITS    0006540
+#define OPTX_ALLBITS    0007540
+#define OPTX_ACBITS     (OPTX_IDA | OPTX_IDC)   // the bits that read and write AC
 
 // In-out transfer fields (handbook page 22).  Bit 5 waits for completion; a
 // completion pulse comes when bit 6 differs from bit 5.  Otherwise an iot is

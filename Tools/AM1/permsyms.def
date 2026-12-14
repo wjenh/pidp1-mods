@@ -99,8 +99,13 @@ szi 1Dop 0654000
 iif 1Dop 0744000
 ifi 1Dop 0742000
 ida 1Dop 0740400
+idc 1Dop 0741000
 sci 1Dop 0740100
 scf 1Dop 0740040
+
+# 1D character instructions: the address is the byte pointer's; i is automatic mode
+lch opaddr 0120000
+dch opaddr 0140000
 
 # various IOTs
 iot opcode 0720000

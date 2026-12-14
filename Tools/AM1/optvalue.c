@@ -212,7 +212,7 @@ static const VRow effectRows[] =
 
     // the PDP-1D special operate group
     { "sop", OPTG_1D, 0, -1, 0, VS_SPECIAL,
-      "event 1 sci scf; event 2 iif ifi from one copy of IO; event 3 ida", CITE_1DTIME },
+      "event 1 sci scf; event 2 iif ifi from one copy of IO; event 3 ida; event 4 idc", CITE_1DTIME },
     { "sci", VG_NONE, 0000100, -1, VE_WIO, VS_SPECIAL,
       "PDP-1D: IO := 0 (event 1)", CITE_1D },
     { "scf", VG_NONE, 0000040, -1, VE_FLAGS, VS_SPECIAL,
@@ -223,6 +223,8 @@ static const VRow effectRows[] =
       "PDP-1D: the flags := the flags or IO bits 12-17 (event 2)", CITE_1D },
     { "ida", VG_NONE, 0000400, -1, (VE_RAC | VE_WAC), VS_SPECIAL,
       "PDP-1D: AC := AC + 1 (event 3)", CITE_1D },
+    { "idc", VG_NONE, 0001000, -1, (VE_RAC | VE_WAC), VS_SPECIAL,
+      "PDP-1D: AC := AC stepped one character as a byte pointer (event 4)", CITE_1D },
 
     // in-out transfers
     { "iot", OPTG_IOT, -1, -1, VE_KILL, VS_UNKNOWN,
@@ -255,7 +257,8 @@ static const VRow effectRows[] =
 
     // spare codes and the sequence break
     { "spare", OPTG_UNKNOWN, -1, -1, VE_KILL, VS_UNKNOWN,
-      "codes 00, 12, 14 and 36 do nothing defined", "F-15D p.66" },
+      "codes 00 and 36 do nothing defined; 12 and 14 are the PDP-1D's lch and dch, whose "
+      "pointer, AC and memory effects are not tracked, so unknown", "F-15D p.66; " CITE_1DTIME },
     { "break", VG_NONE, 0, -1, VE_WMEM, VS_NONE,
       "a sequence break stores AC, PC and IO in its frame and the handler restores them; "
       "the frame words are marked handler-written", "F-15D p.26" }
@@ -1586,7 +1589,8 @@ long swapped;
 }
 
 // The PDP-1D special operate group, by its event times: sci and scf, then
-// iif and ifi from one copy of IO taken after sci has acted, then ida.
+// iif and ifi from one copy of IO taken after sci has acted, then ida, then idc.
+// ida and idc both read AC and leave a value not tracked.
 static void
 doSpecial(VPass *passP, OptWordP wordP)
 {
@@ -1605,7 +1609,7 @@ unsigned int bits;
         useReg(passP, VR_IO);
     }
 
-    if( bits & OPTX_IDA )
+    if( bits & OPTX_ACBITS )
     {
         useReg(passP, VR_AC);
     }
@@ -1619,7 +1623,7 @@ unsigned int bits;
         writeReg(passP, VR_IO, 0, wordP->addr);
     }
 
-    if( bits & OPTX_IDA )
+    if( bits & OPTX_ACBITS )
     {
         writeReg(passP, VR_AC, freshVal(passP), wordP->addr);
     }
@@ -3057,7 +3061,7 @@ int ioSym;
 
     case VS_SPECIAL:
         bits = (decodeP->specialBits & OPTX_ALLBITS);
-        return( ((bits & (OPTX_IIF | OPTX_IFI)) && !(bits & OPTX_SCI) && ioSym) || ((bits & OPTX_IDA) && acSym) );
+        return( ((bits & (OPTX_IIF | OPTX_IFI)) && !(bits & OPTX_SCI) && ioSym) || ((bits & OPTX_ACBITS) && acSym) );
 
     default:
         break;
@@ -4218,7 +4222,7 @@ int writesIo;
             eff |= VE_WIO;
         }
 
-        if( bits & OPTX_IDA )
+        if( bits & OPTX_ACBITS )
         {
             eff |= (VE_RAC | VE_WAC);
         }

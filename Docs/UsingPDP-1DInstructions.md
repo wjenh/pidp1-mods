@@ -76,7 +76,7 @@ With extend mode off, the pointer is read as an ordinary indirect word: bits 6-1
 in the instruction's own bank, and if bit 5 is set that address is another indirect word, etc.\
 The last word of such a chain is the byte pointer, the one stepped and stored back.\
 With extend mode off, a pointer wraps within its bank but bit 5 is still in effect and is treated as an
-indirect through location 0,
+indirect through location 0.
 
 Each lch and dch takes three cycles, 15 us, with or without i, like an indirect lac.\
 An automatic lch or dch steps its pointer exactly once, whatever sequence breaks or data channels
@@ -106,7 +106,7 @@ In restrict mode, any of these does nothing at all, and requests a sequence brea
 - an automatic lch or dch whose byte pointer is 6X7777: character 3 of the last word of a bank,
   whatever bits 2-5 hold, which would step into the next bank
 
-Nothing at all means AC, IO, and memory are unchanged, and the instructions are not executed. 
+Nothing at all means AC, IO, and memory are unchanged, and the instructions are not executed.
 There is one exception: an automatic lch or dch whose character word is in a protected bank has
 already stepped its pointer and stored it back, so the pointer is left one character advanced.\
 The saved PC is the address after the instruction or after the word whose fetch was protected.\

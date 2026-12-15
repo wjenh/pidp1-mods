@@ -120,6 +120,17 @@
  *       Exit code: 0 if every step matched, 1 otherwise.
  *       Used by: T16 (telnet newlines).
  *
+ *   hangup-client <host> <port>
+ *       Play two callers against T17.am1's dcftel server channel (see
+ *       modeHangupClient).  Caller 1 sends "half" and hangs up at once
+ *       (shutdown, so it can still read to the end); caller 2 dials while
+ *       caller 1's characters are still unread, and is greeted only once T17
+ *       has read them and seen the close; it sends 'z' and hangs up the same
+ *       way.  Each caller must then see DCS2 close, with nothing sent first.
+ *       Exit code: 0 if both callers saw what they expected, 1 otherwise.
+ *       T17 itself judges what it read.
+ *       Used by: T17 (hang-up).
+ *
  * Architecture:
  *   Single-file, blocking I/O throughout except where noted.  select(2) is
  *   used in two-echo-servers to multiplex two listeners without threads.
@@ -185,6 +196,10 @@
 #define TELNET_CLOSE_MS     5000
 #define TELNET_SPLIT_MS     200
 #define TELNET_REDIAL_MS    500
+
+/* hangup-client waits this long for each close: T17 types two result lines,
+ * about 5 s at 10 characters a second, and waits 1.5 s before it reads caller 2. */
+#define HANGUP_CLOSE_MS     15000
 
 /* -------------------------------------------------------------------------
  * Global state
@@ -1485,16 +1500,16 @@ expectExact(const char *modeP, const char *labelP, int fd,
     return(1);
 }
 
-// Wait at most TELNET_CLOSE_MS for the server to close fd.  A byte arriving
+// Wait at most timeoutMs for the server to close fd.  A byte arriving
 // first is a failure: nothing more was expected.
 // Returns 0 on the close, 1 otherwise.
 static int
-expectClose(const char *modeP, const char *labelP, int fd)
+expectCloseWithin(const char *modeP, const char *labelP, int fd, int timeoutMs)
 {
     unsigned char   b;
     int             r;
 
-    r = readByteWithin(modeP, fd, &b, TELNET_CLOSE_MS);
+    r = readByteWithin(modeP, fd, &b, timeoutMs);
 
     if( r == -1 )
     {
@@ -1514,6 +1529,13 @@ expectClose(const char *modeP, const char *labelP, int fd)
     }
 
     return(1);
+}
+
+// expectCloseWithin() with TELNET_CLOSE_MS, the telnet modes' wait.
+static int
+expectClose(const char *modeP, const char *labelP, int fd)
+{
+    return(expectCloseWithin(modeP, labelP, fd, TELNET_CLOSE_MS));
 }
 
 // Send n bytes to fd in one write.
@@ -1864,6 +1886,89 @@ modeTelnetReconnectClient(const char *hostP, int port)
 }
 
 /* =========================================================================
+ * Mode: hangup-client <host> <port>
+ * ========================================================================= */
+
+// Hang up the sending side of fd, so the FIN goes out while fd can still read
+// to the end: a close() with bytes from DCS2 unread would send a reset instead.
+// Returns 0 on success, 1 otherwise (printed).
+static int
+hangUp(const char *modeP, int fd)
+{
+    if( shutdown(fd, SHUT_WR) < 0 )
+    {
+        fprintf(stderr, "%s: %s: shutdown() failed: %s\n", progName, modeP, strerror(errno));
+        return(1);
+    }
+
+    return(0);
+}
+
+// Play T17's two callers, see T17.am1 and the mode's usage comment.
+//   Caller 1: greeting; "half" and its FIN at once, before T17 reads anything.
+//     Caller 2 then dials.  Caller 1 must get nothing more (T17 does not echo),
+//     then the close, which DCS2 gives once T17 has read all four.
+//   Caller 2, dialed while caller 1's characters are still unread: its greeting
+//     comes only once DCS2 takes it, after T17 has seen caller 1's close; then
+//     'z' and its FIN, and the close.
+// T17 judges what it read; this side checks only what it was sent.
+// Returns 0 if both callers saw what they expected, 1 otherwise.
+static int
+modeHangupClient(const char *hostP, int port)
+{
+    static const unsigned char c1Data[] = { 'h', 'a', 'l', 'f' };
+    static const unsigned char c2Data[] = { 'z' };
+    const char     *modeP;
+    int             fd1;
+    int             fd2;
+
+    modeP = "hangup-client";
+
+    // ---- caller 1 ----
+    if( (fd1 = connectTo(hostP, port)) < 0 )
+    {
+        return(1);
+    }
+
+    if( expectExact(modeP, "caller 1 greeting", fd1, telnetGreeting, (int)sizeof(telnetGreeting)) ||
+        sendBytes(modeP, fd1, c1Data, (int)sizeof(c1Data)) ||
+        hangUp(modeP, fd1) )
+    {
+        close(fd1);
+        return(1);
+    }
+
+    // ---- caller 2 dials while caller 1's characters are unread ----
+    if( (fd2 = connectTo(hostP, port)) < 0 )
+    {
+        close(fd1);
+        return(1);
+    }
+
+    if( expectCloseWithin(modeP, "caller 1 close", fd1, HANGUP_CLOSE_MS) )
+    {
+        close(fd1);
+        close(fd2);
+        return(1);
+    }
+
+    close(fd1);
+
+    if( expectExact(modeP, "caller 2 greeting", fd2, telnetGreeting, (int)sizeof(telnetGreeting)) ||
+        sendBytes(modeP, fd2, c2Data, (int)sizeof(c2Data)) ||
+        hangUp(modeP, fd2) ||
+        expectCloseWithin(modeP, "caller 2 close", fd2, HANGUP_CLOSE_MS) )
+    {
+        close(fd2);
+        return(1);
+    }
+
+    close(fd2);
+    fprintf(stdout, "%s: %s done, both callers matched\n", progName, modeP);
+    return(0);
+}
+
+/* =========================================================================
  * Usage
  * ========================================================================= */
 
@@ -1887,7 +1992,8 @@ printUsage(void)
         "  echo-toggle-client <host> <port>\n"
         "  telnet-negotiate-client <host> <port>\n"
         "  telnet-reconnect-client <host> <port>\n"
-        "  telnet-newline-client <host> <port>\n",
+        "  telnet-newline-client <host> <port>\n"
+        "  hangup-client <host> <port>\n",
         progName);
 }
 
@@ -2066,6 +2172,19 @@ main(int argc, char *argv[])
 
         port = atoi(argv[3]);
         return(modeTelnetNewlineClient(argv[2], port));
+    }
+
+    /* ---- hangup-client <host> <port> ---- */
+    if( strcmp(modeP, "hangup-client") == 0 )
+    {
+        if( argc != 4 )
+        {
+            fprintf(stderr, "%s: hangup-client requires <host> <port>\n", progName);
+            return(1);
+        }
+
+        port = atoi(argv[3]);
+        return(modeHangupClient(argv[2], port));
     }
 
     fprintf(stderr, "%s: unknown mode '%s'\n", progName, modeP);

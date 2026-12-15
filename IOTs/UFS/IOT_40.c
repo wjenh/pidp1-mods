@@ -50,8 +50,9 @@
  * a completion pulse will be issued automatically.
  * There is also no memory transfer delay time.
  *
- * 29-Nov-2026 - fix some byte/word errors and status returns.
- * 30-Nov-2026 - binary mode, UFS_MODE_BINARY: PDP-1 words, 4 host bytes each.
+ * 29-Nov-2026 wje - fix some byte/word errors and status returns.
+ * 30-Nov-2026 wje - binary mode, UFS_MODE_BINARY: PDP-1 words, 4 host bytes each.
+ * 14-Dec-2026 wje - remove some unused code and vars.
  *
  */
 #include <unistd.h>
@@ -136,7 +137,6 @@ static FileState fds[MAXFILES];   // all we keep after a file is opened
 static uint32_t hostWords[(MAXXFER / 2) + 1];
 
 static bool readMem(PDP1P pdp1P, int from, void *destP, int words);
-static bool writeMem(PDP1P pdp1P, void *srcP, int to, int words);
 static bool addFd(int fd, int flags);
 static bool removeFd(int fd);
 static FileStateP hasFd(int fd);
@@ -199,7 +199,6 @@ int err;
 int flags;
 long got;
 off_t pos;
-uint32_t posWords[2];
 
 FileOpenBlock fob;
 FileAccessBlock fab;
@@ -522,23 +521,6 @@ readMem(PDP1P pdp1P, int from, void *destP, int words)
     }
 
     memcpy(destP, pdp1P->core + from, words * sizeof(uint32_t));
-    return(true);
-}
-
-// Write words from our memory to PDP-1 core.
-// The count is in PDP-1 words.
-// Each word is the low 18 bits in a 32 bit C word.
-// True for success, false for out-of-bounds.
-bool
-writeMem(PDP1P pdp1P, void *srcP, int to, int words)
-{
-    iotCondLog(LOG_MEM, "writeMem of %d words to %d.\n", words, to);
-    if( (to + words) > MAXMEM )
-    {
-        return(false);
-    }
-
-    memcpy(pdp1P->core + to, srcP, words * sizeof(uint32_t));
     return(true);
 }
 

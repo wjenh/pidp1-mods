@@ -1,8 +1,8 @@
 # Using the DCS Communication System
 
 This document describes how to use the enhanced multi-channel Type 630 Data Communication System replacement.
-Updated 27-Nov-2026\
-Update for rci behavior
+Updated 15-Dec-2026\
+Update for close with pending characters behavior.
 
 ## What is DCS2?
 
@@ -74,11 +74,29 @@ until a channel is connected.
 Multiple channels can have the same port in which case they act as a connection pool.
 When a request comes in, the first channel in listening state with the requested port will be assigned to that client.
 
-A channel can be closed to terminate the connection, or the connection itself can be closed by the client.
+A channel can be closed to terminate the connection or the connection itself can be closed by the client.
 If the connection is closed, a server channel will return to listening for a connection.
-A client channel will be close and can only be used by opening it again.
+A client channel will be closed and can only be used by opening it again.
 
-For client mode, when the channel is opened, it tries to connect to the specified host.
+When the remote end hangs up, the characters it sent before hanging up stay readable.
+The channel stays connected with status bit 15 set and bit 11 clear until the program has read
+the last of those characters.
+The close is then reported, and an interrupt issued if it is enabled.
+A program that tests bit 11, remote closed, before bit 13, characters ready to read, will not see
+the close until the remaining characters are read.
+If the program reads no character for 10 seconds, the characters still unread are discarded and the
+close is reported.
+Nothing the program sends after the remote end hangs up is sent, including an echo if that is enabled.
+Tcc and tcb return success and drop the character.
+
+A server channel accepts a new connection only after the program has seen the close.
+The program sees the close by rcs or rci for the channel, or by a read that returns the
+*connection was lost* error.
+A client that connects in the meantime waits.
+If the program does not read a pending character for 10 seconds, such as when halted, the channel accepts the pending
+connect, discarding any unread characters.
+
+For client mode, when the channel is opened it tries to connect to the specified host.
 In order to not halt the system while waiting, a non-blocking connect is used.
 As with server mode, it will be polled every 100us while another channel is connected, and every 5 ms
 while none is.
@@ -228,7 +246,11 @@ For 8-bit mode, if no character is available IO register bits 0 and 1 will both 
 and the other bits unchanged.
 If the connection was lost, bit 0 will be set, bit 1 cleared, and the *connection was lost* error code
 added to the register.
-Using rchclr with rch and rcr makes both of these the whole error word.
+
+Using rchclr with rch and rcr makes both of these the entire error word.
+When the remote end hangs up, rch and rcr return pending characters it sent and then *no character*.
+The hang-up is set in the channel status, bit 11, not as an error from the read.
+The *connection was lost* error comes from a read only when the connection fails, such as after a reset.
 
 The tcb and tcc commands will fail if the channel isn't open and connected,
 the transmit buffer is full, or there is a socket error.
@@ -655,6 +677,8 @@ More than one can be set if events were held while an earlier interrupt was bein
 Bits 7-9 belong to the channel: they stay set from its interrupt until its rci,
 whether or not other channels interrupt in between.
 For connects or disconnects, bits 15 and 11 will indicate the state.
+After the remote end hangs up, bit 11 is set only once the program has read the last character
+sent before the hang-up.
 For bit 9, bit 13 shows whether a character is waiting, and bit 14 clear shows the transmit buffer has room.
 
 ## Check Status, cks, bits

@@ -29,6 +29,10 @@
  *    channel to interrupt.
  *    A character still waiting after rci will set its flag again.
  * 14-Dec-2026 wje clean up the comments and code
+ * 15-Dec-2026 Claude/wje - a client's hang-up no longer discards pending characters.
+ *    The channel stays connected until the program has read the last character or 10 s pass without a read,
+ *    Any outgoing characters are dropped, including automatic echos.
+ *    A server channel accepts a new connection only after the program has seen the close.
  */
 #include <stdio.h>
 #include <stdlib.h>
@@ -275,6 +279,9 @@ int telnet_us_echo;         // TNQ_x, DCS2's ECHO option
 int telnet_us_sga;          // TNQ_x, DCS2's SGA option
 int telnet_him_sga;         // TNQ_x, the client's SGA option
 bool telnet_after_cr;       // the last data byte telnetFilter() passed was a CR, so a NUL now is its CR NUL
+bool draining;              // the client has hung up and what it sent is still being read, see beginDrain()
+bool close_unseen;          // a client's close the program has not seen yet, the next client waits
+uint64_t drain_deadline;    // device time, ns, at which the drain or the close_unseen hold gives up
 } Channel, *ChannelP;
 
 static bool initialized;    // we have been started
@@ -283,9 +290,15 @@ static int last_error;      // error from the last failed command regardless of 
 
 // The poll interval, on the device time base: often while a line is connected, rarely while
 // none is (the owner, 28-Sep-2026), so an idle DCS2 costs 200 epoll_wait() calls a second, not 10,000.
-// A new caller or a client line still connecting is seen within 5 ms.
+// A new client or a client line still connecting is seen within 5 ms.
 #define POLL_CONNECTED_NS   USTONS(100)
 #define POLL_IDLE_NS        MSTONS(5)
+
+// How long a client's last characters wait for the program to read them after the client hangs
+// up, counted from the last character made available, and how long a server channel holds its next
+// client for a close the program has not yet seen.
+// If the timeout is reached, pending characters are discarded and the channel closed.
+#define DRAIN_TIMEOUT_NS    MSTONS(10000)
 
 static int cur_chan = -1;       // which channel is currently selected, -1 for none
 static bool cur_chan_locked;
@@ -318,6 +331,11 @@ void sendTelnetCommand(ChannelP, int, int);
 void negotiateOption(ChannelP, int, int);
 void clearConnectionState(ChannelP);
 void armPoll(void);
+void presentChar(PDP1P, ChannelP);
+void beginDrain(ChannelP);
+bool drainStep(PDP1P, ChannelP);
+void finishDrain(PDP1P, ChannelP, bool);
+void holdNextCaller(ChannelP);
 
 extern int flexToAscii(char, int *);
 extern char asciiToFlex(char, int *);
@@ -429,8 +447,8 @@ char wbuf[8];
 
     // Bit 6 is part of this command's code, so the CPU's completion request says only that
     // the program gave the command.
-    // A completion given then would end a wait that a sequence
-    // break interrupted, so only the program's own i asks for one and it ends the i's wait.
+    // A completion given then would end a wait that a sequence break interrupted,
+    // so only the program's own i asks for one and it ends the i's wait.
     if( cmd & CMD_B6 )
     {
         completion = ((MB(pdp1P) & IOT_B5) != 0);
@@ -468,6 +486,12 @@ char wbuf[8];
             }
             else if( !hasChar(chanP)  || ((ich = getChar(chanP)) < 0) )
             {
+                // A read that returns the lost error shows the program the close.
+                if( ich == FAIL )
+                {
+                    chanP->close_unseen = false;
+                }
+
                 // no char or error, set flag bits for binary, FLEX_NCHAR or FLEX_ERR if Flex mode
                 if( chanP->control_flags & CNTL_FLEX )
                 {
@@ -568,6 +592,13 @@ char wbuf[8];
             break;
         }
 
+        // The client has hung up, so the character is dropped as if sent.
+        // A send would only draw a reset from the client's end.
+        if( chanP->draining )
+        {
+            IO(pdp1P) = 0;
+            break;
+        }
 
         if( chanP->control_flags & CNTL_TFULL )
         {
@@ -766,6 +797,9 @@ char wbuf[8];
             chanP->interrupt_issued = false;
             chanP->interrupts_in_process = 0;
 
+            // The program has looked at this channel since its client's close.
+            chanP->close_unseen = false;
+
             if( last_intr_chan == i)
             {
                 last_intr_chan = -1;
@@ -830,6 +864,9 @@ char wbuf[8];
             {
                 IO(pdp1P) |= STATUS_IOC;
             }
+
+            // The status shows the close, so a server channel may take its next client.
+            chanP->close_unseen = false;
         }
         break;
 
@@ -939,6 +976,7 @@ struct epoll_event event;
         return;                 // not initialized, or reset, there is nothing to poll
     }
 
+    did_our_event = false;
     i = epoll_wait(epoll_fd, events, NUM_CHANS * 2, 0);
 
     if( i < 0 )
@@ -954,7 +992,6 @@ struct epoll_event event;
     {
         // We can have a connection request on server chans or data ready on client chans
         eventP = events;
-        did_our_event = false;
 
         // One pass per event, eventP steps through the i events epoll_wait() returned.
         while( i-- )
@@ -967,15 +1004,21 @@ struct epoll_event event;
 
                 if( eventP->events & EPOLLIN )
                 {
-                    did_our_event = true;
                     mapP = &ports[data];
-                    // Find the first available channel that is associated with this map entry
+                    // Find the first available channel that is associated with this map entry.
+                    // A channel still draining its last client is connected, and one whose
+                    // client's close the program has not seen is skipped, so the next client
+                    // waits in the listen backlog.
+                    // A client left waiting there is no event for the program, though the
+                    // listen socket stays readable on every poll, so only an accept is one.
                     chanP = &channels[0];
                     for( j = 0; j++ < NUM_CHANS; ++chanP )
                     {
                         if( ((chanP->control_flags & (CNTL_SERVER | CNTL_CONNECTED)) == CNTL_SERVER) &&
-                            (chanP->primaryPortP == mapP) )
+                            (chanP->primaryPortP == mapP) && !chanP->close_unseen )
                         {
+                            did_our_event = true;
+
                             // Open but not connected, means waiting for a connect
                             if( (chanP->chan_fd = accept(mapP->primary_fd, NULL, NULL)) < 0 )
                             {
@@ -991,8 +1034,8 @@ struct epoll_event event;
                             }
                             else
                             {
-                                // A server channel takes its next caller without being reset,
-                                // so nothing the previous caller left behind may carry over.
+                                // A server channel takes its next client without being reset,
+                                // so nothing the previous client left behind may carry over.
                                 clearConnectionState(chanP);
 
                                 chanP->control_flags |= CNTL_CONNECTED;
@@ -1036,20 +1079,12 @@ struct epoll_event event;
                     {
                         if( eventP->events & EPOLLRDHUP )
                         {
-                            // Orderly remote shutdown, FIN received, treat as connection close.
+                            // Orderly remote shutdown, FIN received.
                             // On Linux, EPOLLIN | EPOLLRDHUP fires together when the peer calls close().
-                            epoll_ctl(epoll_fd, EPOLL_CTL_DEL, chanP->chan_fd, 0);
-                            close(chanP->chan_fd);
-                            chanP->chan_fd = -1;
-                            chanP->control_flags &= ~(CNTL_CONNECTED | CNTL_TFULL);
-                            chanP->control_flags |= CNTL_LOST;
-                            last_error = chanP->last_err = IO_ERR_FLAG | IO_ERR_LOST;
-
-                            if( canPost(pdp1P, chanP, CNTL_IOC) )
-                            {
-                                iotLog("Posting IOC orderly close on chan %d\n", chanP->chan_no);
-                                postInterrupt(chanP, CNTL_IOC);
-                            }
+                            // What the client sent before the FIN is still in the socket,
+                            // so the channel drains it and the close is reported after the
+                            // program has read the last character.
+                            beginDrain(chanP);
                         }
                         else
                         {
@@ -1101,19 +1136,7 @@ struct epoll_event event;
 
                             if( haveRealData )
                             {
-                                chanP->control_flags |= CNTL_RREADY;
-                                if( (cur_chan < 0) || !cur_chan_locked )
-                                {
-                                    cur_chan = data;
-                                    cur_chan_locked = true;
-                                    CKS(pdp1P) |= CKS_CHAN_FLAG;
-                                }
-
-                                if( canPost(pdp1P, chanP, CNTL_IOR) )
-                                {
-                                    iotLog("Posting IOR on channel %d\n", data);
-                                    postInterrupt(chanP, CNTL_IOR);
-                                }
+                                presentChar(pdp1P, chanP);
                             }
                         }
                     }
@@ -1246,6 +1269,7 @@ struct epoll_event event;
                     chanP->control_flags &= ~(CNTL_CONNECTED | CNTL_TFULL);
                     chanP->control_flags |= CNTL_LOST;
                     last_error = chanP->last_err = IO_ERR_FLAG | IO_ERR_LOST;
+                    holdNextCaller(chanP);
 
                     if( canPost(pdp1P, chanP, CNTL_IOC) )
                     {
@@ -1264,6 +1288,7 @@ struct epoll_event event;
                     chanP->control_flags &= ~(CNTL_CONNECTED | CNTL_TFULL);
                     chanP->control_flags |= CNTL_CONNERR;
                     last_error = chanP->last_err = IO_ERR_FLAG | IO_ERR_SOCKET;
+                    holdNextCaller(chanP);
 
                     if( canPost(pdp1P, chanP, CNTL_IOE) )
                     {
@@ -1285,13 +1310,33 @@ struct epoll_event event;
 
             ++eventP;               // on to the next event
         }
+    }
 
-        if( need_general_completion && did_our_event )   // rwe is waiting
+    // A channel whose client has hung up is out of epoll, so it is driven here, and a hold on
+    // the next client for an unseen close ends at its timeout, the program then taken for halted.
+    for( j = 0; j < NUM_CHANS; ++j )
+    {
+        chanP = &channels[j];
+
+        if( chanP->draining )
         {
-            iotLog("Posting completion for rwe\n");
-            IOCOMPLETE(pdp1P);
-            need_general_completion = false;
+            if( drainStep(pdp1P, chanP) )
+            {
+                did_our_event = true;
+            }
         }
+        else if( chanP->close_unseen && (iotTime(IOT_TIME_DEVICE) >= chanP->drain_deadline) )
+        {
+            iotLog("Close on chan %d not seen, taking the next client\n", j);
+            chanP->close_unseen = false;
+        }
+    }
+
+    if( need_general_completion && did_our_event )   // rwe is waiting
+    {
+        iotLog("Posting completion for rwe\n");
+        IOCOMPLETE(pdp1P);
+        need_general_completion = false;
     }
 
     // Outside the block above, so held interrupts are still requested on a poll
@@ -1321,7 +1366,138 @@ uint64_t interval;
     iotPollAt(IOT_TIME_DEVICE, (iotTime(IOT_TIME_DEVICE) + interval));
 }
 
-// Request the interrupts that canPost() held back while an earlier interrupt on the
+// Make a received character ready for the program: its ready flag, the channel selected
+// if none is locked, and its received-character interrupt.
+// The character itself is in the socket, or in crlf_stash after a peek.
+void
+presentChar(PDP1P pdp1P, ChannelP chanP)
+{
+    chanP->control_flags |= CNTL_RREADY;
+
+    if( (cur_chan < 0) || !cur_chan_locked )
+    {
+        cur_chan = chanP->chan_no;
+        cur_chan_locked = true;
+        CKS(pdp1P) |= CKS_CHAN_FLAG;
+    }
+
+    if( canPost(pdp1P, chanP, CNTL_IOR) )
+    {
+        iotLog("Posting IOR on channel %d\n", chanP->chan_no);
+        postInterrupt(chanP, CNTL_IOR);
+    }
+}
+
+// The client has disconnected, TCP FIN, and the socket still holds what it sent but hasn't been read.
+// The channel stays connected until the program has read the pending characters, drainStep()
+// making one character available at a time.
+// The program sees the close only after the last character has been read and a
+// server channel's next client waits in the listen backlog.
+// The fd is removed from epoll since end of file is readable on every poll.
+// Nothing more is sent to the client, a pending transmit tail is dropped and the
+// transmit buffer is no longer full.
+void
+beginDrain(ChannelP chanP)
+{
+    if( chanP->draining )
+    {
+        return;
+    }
+
+    iotLog("Caller hung up on chan %d, draining\n", chanP->chan_no);
+
+    epoll_ctl(epoll_fd, EPOLL_CTL_DEL, chanP->chan_fd, 0);
+    chanP->draining = true;
+    chanP->drain_deadline = iotTime(IOT_TIME_DEVICE) + DRAIN_TIMEOUT_NS;
+    chanP->pendingLen = 0;
+    chanP->control_flags &= ~CNTL_TFULL;
+}
+
+// One poll's step of a drain.
+// While a character is still ready for the program there is nothing to do unless the
+// program has not read it within the timeout.
+// Otherwise the next data byte is made ready and the timeout starts again, it counts from
+// the program's last read.
+// The end of the data, or a socket error, closes the channel.
+// Returns true if the program has an event, a character ready, or the close.
+bool
+drainStep(PDP1P pdp1P, ChannelP chanP)
+{
+int ch;
+
+    if( hasChar(chanP) || chanP->crlf_stash_valid )
+    {
+        if( iotTime(IOT_TIME_DEVICE) >= chanP->drain_deadline )
+        {
+            finishDrain(pdp1P, chanP, true);
+            return( true );
+        }
+
+        return( false );
+    }
+
+    // After the FIN the socket cannot run dry before its end, so NONE is the end.
+    // Telnet framing is handled here as it is on any read, its replies are not sent.
+    ch = getDataByte(chanP, false);
+
+    if( ch >= 0 )
+    {
+        chanP->crlf_stash = ch;
+        chanP->crlf_stash_valid = true;
+        chanP->drain_deadline = iotTime(IOT_TIME_DEVICE) + DRAIN_TIMEOUT_NS;
+        presentChar(pdp1P, chanP);
+        return( true );
+    }
+
+    finishDrain(pdp1P, chanP, false);
+    return( true );
+}
+
+// End a drain and report the close, including the lost flag and error, the connection lost,
+// and an interrupt.
+// After a timeout pending characters are discarded and the channel closed.
+// A socket error would have already closed the socket and recorded its errno.
+void
+finishDrain(PDP1P pdp1P, ChannelP chanP, bool timedOut)
+{
+    iotLog("Drain on chan %d ends%s\n", chanP->chan_no, (timedOut?", timed out":""));
+
+    chanP->draining = false;
+
+    if( chanP->chan_fd >= 0 )
+    {
+        closeRemoteSocket(chanP, 0);
+    }
+
+    chanP->crlf_stash_valid = false;
+    chanP->flexo_rcv_pushback = 0;
+    chanP->control_flags &= ~CNTL_RREADY;
+
+    if( timedOut )
+    {
+        chanP->close_unseen = false;
+    }
+
+    if( canPost(pdp1P, chanP, CNTL_IOC) )
+    {
+        iotLog("Posting IOC orderly close on chan %d\n", chanP->chan_no);
+        postInterrupt(chanP, CNTL_IOC);
+    }
+}
+
+// A client's close has been reported.
+// A server channel accepts its next client only once the program has seen the request,
+// by rcs or rci for the channel, a read that returns the lost error, or a pending timeout has passed.
+// Otherwise the accept, one poll later, clears the lost flag, and a polling program can miss
+// the close and take the next client for the same one.
+void
+holdNextCaller(ChannelP chanP)
+{
+    chanP->close_unseen = true;
+    chanP->drain_deadline = iotTime(IOT_TIME_DEVICE) + DRAIN_TIMEOUT_NS;
+}
+
+// Request the interrupts that canPost() kept pending while an earlier interrupt on the
 // same channel was in progress.
 // rci clears the in-progress state and leaves held types in interrupts_queued.
 // A channel now gets  one interrupt for all of them, postInterrupt() ors them into interrupts_in_process
@@ -1542,8 +1718,8 @@ struct epoll_event event;
             chanP->chan_fd = -1;
         }
 
-        // The program is done with this caller, so a read after the rebind must not
-        // return a byte of theirs, the accept clears it again for the next caller.
+        // The program is done with this client, so a read after the rebind must not
+        // return a byte of theirs, the accept clears it again for the next client.
         clearConnectionState(chanP);
 
         // now available, poll will take it from here
@@ -1779,6 +1955,11 @@ sendTelnetCommand(ChannelP chanP, int cmd, int opt)
 {
 unsigned char reply[3];
 
+    if( chanP->draining )
+    {
+        return;                 // the client has hung up
+    }
+
     reply[0] = TN_IAC;
     reply[1] = (unsigned char)cmd;
     reply[2] = (unsigned char)opt;
@@ -1885,7 +2066,7 @@ bool ourSide;
 }
 
 // Clear everything on a channel that belongs to one connection.
-// A server channel is not reset between callers, so this is needed.
+// A server channel is not reset between clients, so this is needed.
 // Flexo_snd_shift and flexo_rcv_shift are kept.
 // They are the program's side of the stream, the case the program last sent
 // and the case DCS2 last told the program it was in.
@@ -1905,6 +2086,8 @@ clearConnectionState(ChannelP chanP)
     chanP->telnet_us_sga = TNQ_NO;
     chanP->telnet_him_sga = TNQ_NO;
     chanP->telnet_after_cr = false;
+    chanP->draining = false;
+    chanP->close_unseen = false;
 }
 
 // Advance the incoming telnet IAC parser by one raw wire byte.
@@ -2042,12 +2225,13 @@ unsigned char ch;
 
         if( i == 0 )
         {
-            // recv() returning 0 means the peer performed an orderly shutdown, TCP FIN.
-            // This is not "no data", it is a connection close.
-            // Returning NONE would leave CNTL_RREADY set causing epoll to keep firing with nothing to read.
+            // recv() returning 0 means the peer performed an orderly shutdown, TCP FIN, and
+            // everything it sent before has been read.
+            // The fd may still be in epoll, without EPOLLRDHUP while the transmit buffer is
+            // full, so the drain starts here also and the next poll reports the close.
             iotLog("getDataByte() recv() returned 0, remote closed connection\n");
-            closeRemoteSocket(chanP, 0);
-            return( FAIL );
+            beginDrain(chanP);
+            return( NONE );
         }
         else if( i < 0 )
         {
@@ -2096,7 +2280,8 @@ echoByte(ChannelP chanP, int ch)
 unsigned char buf[2];
 int len;
 
-    if( !(chanP->control_flags & CNTL_ECHO) || (chanP->chan_fd < 0) )
+    // Not to a client that has hung up.
+    if( !(chanP->control_flags & CNTL_ECHO) || (chanP->chan_fd < 0) || chanP->draining )
     {
         return;
     }
@@ -2398,8 +2583,9 @@ PortMapP mapP;
     }
 }
 
-// Remote side failed on recv(), close things up.
-// The channel becomes available for a new connection (server) or stays closed (client).
+// Remote side failed on recv(), or a drain ended, close things up.
+// The channel becomes available for a new connection (server) or stays closed (client),
+// a server channel's once the program has seen the close (holdNextCaller()).
 // Note: releasePort() is NOT called here.
 // For server channels the listen socket must remain active so that a new client can connect.
 // The port map entry is only torn down by resetChannel().
@@ -2414,4 +2600,5 @@ closeRemoteSocket(ChannelP chanP, int errnum)
     chanP->control_flags &= ~(CNTL_CONNECTED | CNTL_TFULL);
     last_error = chanP->last_err =
         IO_ERR_FLAG | IO_ERR_LOST | (errnum?(IO_ERR_ERRNO | ((errnum & 0377) << 4)):0);
+    holdNextCaller(chanP);
 }

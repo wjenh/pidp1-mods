@@ -1,0 +1,368 @@
+T17: DCS2 HANG-UP KEEPS WHAT THE CALLER SENT
+/*
+ * T17.am1 -- DCS2: what a caller sends before it hangs up is still read, and
+ *            the program sees the close before the next caller.
+ *
+ * Harness required:
+ *   ./dcstestharness hangup-client 127.0.0.1 2117
+ *   Start the harness AFTER this program is running and waiting for a
+ *   connection (typewriter will print "T17 listening" when ready).
+ *
+ *   The harness plays two callers (see modeHangupClient):
+ *     Caller 1 sends "half" and hangs up at once (its FIN right behind the
+ *       characters), before this program has read anything.
+ *     Caller 2 dials right after caller 1 hangs up.  DCS2 takes it only
+ *       once this program has read caller 1's last character and seen the
+ *       close.  It then sends 'z' and hangs up the same way.
+ *
+ * What the program does:
+ *   1. Opens channel 0 as a TCP server (dcftel, no echo, no Flexo) on port
+ *      2117, and prints "T17 listening" on the typewriter.
+ *   2. For each caller: waits for the connection, waits about 1.5 s so the
+ *      characters and the hang-up have both arrived, then reads until the
+ *      channel shows closed.  The read loop tests dsfcls before dsfrdy, as
+ *      Am1Includes/DCS/getach.ac does, so a close shown while a character
+ *      is still unread loses that character.
+ *   3. SCBCLEAR closes channel 0.
+ *
+ * Tests:
+ *   T17-1  Caller 1's characters are exactly "half" when the close shows.
+ *          Characters lost at the hang-up fail it; so does a close the
+ *          program missed, since caller 2's 'z' would then be read as more
+ *          of caller 1's.
+ *   T17-2  Once the close shows, no character is left ready (dsfrdy clear).
+ *   T17-3  Caller 2's character is exactly 'z' when its close shows.
+ *   T17-4  Channel closes cleanly after SCBCLEAR.
+ *   A failure ends the run at that test.
+ *
+ * Assembler: am1 v1.28+
+ * Assemble:  am1 -b T17.am1
+ */
+
+#include <DCS/dcs2defs.ah>
+#include <TESTUTIL/reportResult.ah>
+
+octal
+
+#define ch_h    0150
+#define ch_a    0141
+#define ch_l    0154
+#define ch_f    0146
+#define ch_z    0172
+#define maxch   10          // 8 characters kept per caller, more is a failure anyway
+
+100/
+
+begin,
+    jsp resetResults        // clear pass/fail/skip counters before each run
+    lio [scbrst]
+    scb
+
+// ---- open server channel 0 ------------------------------------------------
+
+    lio [scbset ctl17]
+    scb
+    lai
+    and [dserr]
+    sza
+    jmp halterr             // server open failed (port in use?)
+
+    lac [rdymsg]
+    jda typetext
+
+// ---- caller 1 ----------------------------------------------------------------
+
+    lac [lbl1]              // a wait that fails, fails T17-1
+    dac curlbl
+    jsp waitcon
+    jsp rdall               // AC: characters read, buf: the characters
+    sad [4]
+    jmp c1n
+    jmp fail1
+c1n,
+    lac buf
+    sad [ch_h]
+    jmp c1a
+    jmp fail1
+c1a,
+    lac buf+1
+    sad [ch_a]
+    jmp c1l
+    jmp fail1
+c1l,
+    lac buf+2
+    sad [ch_l]
+    jmp c1f
+    jmp fail1
+c1f,
+    lac buf+3
+    sad [ch_f]
+    jmp c1ok
+    jmp fail1
+c1ok,
+    lac [lbl1]
+    jda passit
+
+    lac rdst                // T17-2: the status that showed the close
+    and [dsfrdy]
+    sza
+    jmp fail2
+    lac [lbl2]
+    jda passit
+
+// ---- caller 2, taken by DCS2 once the close was seen ------------------------
+
+    lac [lbl3]              // a wait that fails, fails T17-3
+    dac curlbl
+    jsp waitcon
+    jsp rdall
+    sad [1]
+    jmp c2n
+    jmp fail3
+c2n,
+    lac buf
+    sad [ch_z]
+    jmp c2ok
+    jmp fail3
+c2ok,
+    lac [lbl3]
+    jda passit
+
+// ---- T17-4: SCBCLEAR and verify closed -------------------------------------
+
+    lio [0]                 // SCBCLEAR takes the channel from IO
+    scb
+
+waitclosed,
+    lio [0]
+    rcs
+    lai
+    and [dsfopn]
+    sza
+    jmp waitclosed
+    lac [lbl4]
+    jda passit
+
+// ---- cleanup and halt ------------------------------------------------------
+
+finish,
+    lio [scbrst]
+    scb
+
+    jsp printSummary
+    hlt
+    jmp begin
+
+halterr,
+    hlt
+    jmp begin
+
+// ---- failures: report the test, then end the run ---------------------------
+
+fail1,
+    lac [lbl1]
+    jmp failit
+fail2,
+    lac [lbl2]
+    jmp failit
+fail3,
+    lac [lbl3]
+    jmp failit
+
+failit,
+    lio [REPORT_FAIL]
+    jda reportResult
+    jmp finish
+
+// ---- passit: report a PASS for the label whose address is in AC -----------
+//
+// Called by lac [label], jda passit.  AC and IO are not preserved.
+
+passit,
+    0                       // the label address, stored by jda
+    dap passx
+    lio [REPORT_PASS]
+    lac passit
+    jda reportResult
+passx,
+    jmp .
+
+// ---- waitcon: wait for a caller, then make channel 0 current --------------
+//
+// Called by jsp waitcon.  A socket error, or no caller within the wait's
+// timeout, fails the current test (curlbl).  AC and IO are not preserved.
+
+waitcon,
+    dap wcx
+    jsp arm
+wcpoll,
+    lio [0]
+    rcs
+    lai
+    and [dsfser]
+    sza
+    jmp curfail
+    lio [0]
+    rcs
+    lai
+    and [dsfcon]
+    sza
+    jmp wcon
+    jsp tick
+    jmp wcpoll
+wcon,
+    lio [0]
+    roc
+    lai
+    and [dserr]
+    sza
+    jmp curfail
+wcx,
+    jmp .
+
+// ---- curfail: fail the current test, whose label address is in curlbl -----
+
+curfail,
+    lac curlbl
+    jmp failit
+
+// ---- arm, tick: a wait's timeout, about 15 s or more of polls -------------
+//
+// jsp arm starts it; jsp tick counts one poll and, once the timeout is spent,
+// fails the current test.  AC is not preserved, IO is.
+
+arm,
+    dap armx
+    law i 1750              // 1000 polls
+    dac tkin
+    law i 310               // times 200
+    dac tkout
+armx,
+    jmp .
+
+tick,
+    dap tkx
+    isp tkin
+    jmp tkx
+    law i 1750
+    dac tkin
+    isp tkout
+    jmp tkx
+    jmp curfail
+tkx,
+    jmp .
+
+curlbl, 0                   // the label of the test under way
+tkin,   0
+tkout,  0
+
+// ---- rdall: wait 1.5 s, then read channel 0 until it shows closed ----------
+//
+// Called by jsp rdall.  Returns in AC the number of characters read, the
+// first maxch of them in buf, and in rdst the status word that showed the
+// close.  dsfcls is tested before dsfrdy.  A socket error ends the read as the
+// close does: DCS2 closing a socket with the caller's bytes unread draws a reset.
+// A read error, or no close within the wait's timeout, fails the current test
+// (curlbl).  IO is not preserved.
+
+rdall,
+    dap rdx
+    law i 144               // 100 units of about 15 ms
+    dac dlout
+rddo,
+    law i 1750              // 1000 passes, about 15 ms
+    dac dlin
+rddi,
+    isp dlin
+    jmp rddi
+    isp dlout
+    jmp rddo
+
+    cla
+    dac rdn
+    law buf
+    dap rdput
+    jsp arm
+rdpoll,
+    lio [0]
+    rcs
+    lai
+    dac rdst
+    and [dsfcls dsfser]     // a reset shows as a socket error, taken as the close
+    sza
+    jmp rdend               // closed: whatever is still unread is lost here
+    lac rdst
+    and [dsfrdy]
+    sza
+    jmp rdone
+    jsp tick
+    jmp rdpoll
+
+rdone,
+    rch rchclr
+    lai
+    and [dserr]
+    sza
+    jmp curfail
+    lac rdn
+    sad [maxch]
+    jmp rdcnt               // buf is full, count it only
+    lai
+rdput,
+    dac .
+    idx rdput
+rdcnt,
+    idx rdn
+    jmp rdpoll
+rdend,
+    lac rdn
+rdx,
+    jmp .
+
+rdn,    0                   // characters read from this caller
+rdst,   0                   // the status word that showed the close
+dlin,   0
+dlout,  0
+buf,    0                   // room for maxch characters
+        0
+        0
+        0
+        0
+        0
+        0
+        0
+        0
+        0
+
+// ---- labels and strings ----------------------------------------------------
+
+rdymsg,
+    text "T17 listening on 2117\n"
+    013
+
+lbl1,
+    text "T17-1 caller 1 half"
+    013
+lbl2,
+    text "T17-2 caller 1 close"
+    013
+lbl3,
+    text "T17-3 caller 2 z"
+    013
+lbl4,
+    text "T17-4 chan closed"
+    013
+
+// ---- channel control block (server, telnet, channel 0, port 2117) ---------
+
+ctl17,
+    dcfsrv dcftel
+decimal
+    2117
+octal
+
+#include <TYO/typetext.ac>
+#include <TESTUTIL/reportResult.ac>
+constants
+
+start begin

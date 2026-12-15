@@ -546,6 +546,43 @@ T16-3 chan closed pass
 
 ---
 
+## T17 -- Hang-up (port 2117)
+
+**What it tests:** what a caller sends before it hangs up is still read, and
+the program sees the close before the next caller:
+
+- caller 1 sends "half" and hangs up at once, before T17 reads anything;
+  T17 still reads all four, and only then does the channel show closed
+  (T17-1), with nothing left ready (T17-2);
+- T17 tests dsfcls before dsfrdy, as `Am1Includes/DCS/getach.ac` does, so a
+  close shown while a character is unread loses it;
+- caller 2 dials while caller 1's characters are unread: DCS2 takes it only
+  once T17 has read them and seen the close, so its 'z' is not read as more
+  of caller 1's (T17-3).
+
+**Harness:**
+```
+./dcstestharness hangup-client 127.0.0.1 2117
+```
+Start AFTER the program prints `T17 listening on 2117`.  Each caller hangs
+up with `shutdown()`, so it can still read DCS2's close.  The harness exits
+0 only if both callers saw the greeting and then the close, with nothing
+sent between; T17 judges what it read.
+
+**Load:** `T17.rim`
+
+**Expected output:**
+```
+T17 listening on 2117
+T17-1 caller 1 half pass
+T17-2 caller 1 close pass
+T17-3 caller 2 z pass
+T17-4 chan closed pass
+4 PASS, 0 FAIL, 0 SKIP
+```
+
+---
+
 ## Legacy tests
 
 `dcstest.am1` and `dcsecho.c` are the original interactive tests and remain
@@ -579,6 +616,7 @@ Load `dcstest.rim`, type characters on the typewriter; they are echoed back.
 | `T14.am1` | Telnet negotiation |
 | `T15.am1` | Clean start per connection |
 | `T16.am1` | Telnet newlines, CR NUL |
+| `T17.am1` | Hang-up keeps what the caller sent |
 | `dcstestharness.c` | C test peer (all modes) |
 | `dcstest.am1` | Legacy interactive client test |
 | `dcsecho.c` | Legacy simple echo server |

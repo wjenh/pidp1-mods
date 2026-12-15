@@ -6,9 +6,9 @@ It covers the directives, the overlay manager the program includes, the loader *
 each costs.
 *UsingAM1.md* is the assembler itself and *UsingType23Drum.md* is the drum.
 
-This is version 2.0 and covers up through am1 version 5.15; it will be updated as needed.\
+This is version 2.1 and covers up through am1 version 5.15; it will be updated as needed.\
 Edit date 15-Dec-2026
-Add nested calls, OV_NEST, and reloadable mode
+Add an example of nested calls
 
 ## What are overlays?
 
@@ -40,7 +40,7 @@ Two rules shape everything else:
   that makes the call, see *Nested calls*.
 - **An overlay is read-only unless it declares otherwise.**
   Each load starts from the words **am1** assembled.
-  Anything it changes in its own code while it rans is lost when another overlay takes the window.
+  Anything it changes in its own code while it runs is lost when another overlay takes the window.
   State that must last belongs in the root or the overlay must be declared *persistent*.
   It will then be written back to the drum before it is replaced.
 
@@ -151,7 +151,7 @@ must not overlap another window of the same bank, and in bank 0 must end at or b
 Its addresses cannot be tagged with another bank.
 
 *twopass* makes the swapping of its persistent overlays a write and then a read instead
-of a swap, allowing more efficient use of drum saace, see *The swap and the
+of a swap, allowing more efficient use of drum space, see *The swap and the
 twopass window*.\
 It changes nothing for a window with no persistent overlay, and **am1** warns of that.
 
@@ -188,7 +188,7 @@ Inside an overlay:
   defines it before or after the overlay.
   A root global of another bank is reached as usual, as *name:N* under extended mode,
   *UsingAM1.md*, *Bank and cross-bank references*.
-- **An overlay's label cannnot have the same name as a root global of its bank.**
+- **An overlay's label cannot have the same name as a root global of its bank.**
   It would be the usual redefinition, and it keeps root names unambiguous inside every overlay.
 - ***export*** names the symbols the root can reach: the entry points it calls with *%%ovcall*, and the
   data it loads with *%%ovload*.
@@ -370,11 +370,11 @@ the symbol's address in place of calling an entry:
 3. if a *persistent* overlay is in the window, swaps the two in one transfer, or, in a *twopass*
    window, writes it back to its drum location first, see *The swap and the twopass window*;
 4. reads the overlay into its window, waiting for the drum to be idle before it starts so a transfer
-   initiated by thh program's use of the drum finishes first;
+   initiated by the program's use of the drum finishes first;
 5. retries a transfer that ended in error again, up to *OV_TRIES* transfers in all, 4 by default,
     stopping at *ovErrDrum* if all fail.
    An ad1 stop, the STOP switch, or a single step during a transfer ends it in error.
-   A read-only tranfer is automatically repeated.
+   A read-only transfer is automatically repeated.
    For a persistent swap it is a fatal error and not retried.
    Instead, it stops at *ovErrSwap*;
 6. checks the overlay's header against the table, and stops at *ovErrStamp* if the drum holds another
@@ -403,7 +403,7 @@ The value is read in the program's radix, octal unless it says otherwise, so 8 t
 ### Nested calls
 
 By default an entry cannot reach another *%%ovcall*.
-Define *OV_NEST* before the manager is included before anything else includes
+Define *OV_NEST* before the manager is included and before anything else includes
 *DRUM/overlay.ah* and it can, through a root routine.
 *OV_NEST* is the most calls that can be running at once, in the program's radix:
 
@@ -427,14 +427,14 @@ With it:
   An overlay that is in a window but not running is evicted as always.
 - **Each return makes the overlay of the level below resident again** if a deeper call evicted it
   before it returns.
-  The reload is a drum read, a swa , or a write-back and read, as any load is.
+  The reload is a drum read, a swap, or a write-back and read, as any load is.
   A halt during it completes the return when continued.
 - ***%%ovload*** is allowed at any depth, but it has no return to bring an overlay back.
   One whose window holds a running overlay stops at *ovErrNest*, *reloadable* or not.
 
 **Reloadable.**
 A reload copies back the overlay from the drum, even if it is currently running.
-If it was peristent, it will be the state it had when written out, otherwise the original code.
+If it was persistent, it will be the state it had when written out, otherwise the original code.
 An overlay that is not persistent and keeps a return or any other live state in its own code loses it when a read-only
 copy is read again.
 
@@ -448,6 +448,80 @@ The manual's example entry is not reloadable: it keeps its return in *plusX*, in
 A reloadable entry keeps its return in the root on a stack if it can be reached again while it runs.
 A persistent overlay is written back with the words it holds at the eviction, so its own data
 survives, but it must still be declared *reloadable* to be evicted while running.
+
+**An example.**
+Two overlays share one window.
+*outer* calls the root routine *twice*, and *twice* makes the *%%ovcall* to *inner*:
+
+```
+nestdemo: an overlay that calls another through the root
+bank 0
+100/
+#define OV_NEST 4                       // up to 4 calls running at once
+#include <DRUM/overlay.ac>
+
+go,     jsp ovInit
+        lio [5]
+        %%ovcall outer, outerRun        // AC 13, 2 x 5 + 1
+        dac r1
+        hlt
+
+r1,     0
+        constants
+
+bank 1
+100/
+outerRet, 0                             // outer's return, kept in the root
+twiceRet, 0
+
+twice,  dac twiceRet                    // the root routine outer calls, IO the argument
+        %%ovcall inner, innerRun        // evicts outer, and the return reads it again
+        jmp i twiceRet                  // AC the result, extended mode on
+        constants
+
+%%window work, 2000, 3777
+
+%%overlay outer, work, reloadable
+        export outerRun
+outerRun, dac outerRet                  // the return goes in the root, not in outer
+        jsp twice                       // IO is still the argument
+        add [1]
+        eem
+        jmp i outerRet
+%%endoverlay
+
+%%overlay inner, work
+        export innerRun
+innerRun, dac innerX
+        dio innerArg
+        lac innerArg
+        add innerArg
+        eem
+        jmp i innerX
+innerX, 0
+innerArg, 0
+%%endoverlay
+
+bank 0
+%%ovtable
+        start go
+```
+
+The call from *go* reads *outer* into the window and enters it.
+The *%%ovcall* in *twice* is the second level.
+Its window holds *outer*, which is running and *reloadable*, so the manager reads *inner* over it.
+When *inner* returns, the manager reads *outer* again before it returns to *twice*.
+*twice* then returns into the fresh copy of *outer*, at the instruction after its *jsp twice*.
+
+*outer* is read-only, so the reload brings back the words **am1** assembled.
+A return kept in *outer* would be lost, so *outerRet* is a root word.
+*inner* is never running when it is evicted, so it can keep its return in *innerX* as before.
+*outer* is not reached again while it runs, so one root word holds its return.
+An entry that can be reached again keeps its returns on a stack in the root.
+
+Each call of *outer* reads the drum three times, *outer*, *inner*, and *outer* again.
+With *inner* in a window of its own nothing is evicted, nothing is read again, and *outer* need not be
+*reloadable*.
 
 **Re-entry.**
 An overlay reached again while it runs, X calling a root routine that calls X, runs from the same
@@ -479,7 +553,7 @@ and every return.
 ### Sequence breaks
 
 Every drum transfer ends with a sequence break request on the drum's channel, the manager's included,
-see, *UsingType23Drum.md*, "Interrupts".
+see *UsingType23Drum.md*, "Interrupts".
 The manager does not use breaks, it always polls the drum's status itself.
 If sbs is enabled, it restores it when complete.
 
@@ -516,7 +590,7 @@ is checked, on any error, whether it halts or goes to *ovErrHook*, and by *ovIni
 The manager waits for the drum to be idle then makes its own transfers.
 Your program can use the drum also, but with these cautions:
 
-- Reserve tracks with *%%drumreserve* so no overlay uses track you are using.
+- Reserve tracks with *%%drumreserve* so no overlay uses a track you are using.
 - A *dra* read after an *%%ovcall* reports the manager's transfer, not yours.
 
 ## Read-only and persistent overlays
@@ -526,8 +600,8 @@ Each load uses the data as it was originally loaded.
 Its *var*s and other words start with the original values at every load, unlike those in core memory.
 A *var* in a read-only overlay gets an *overlay* warning during assembly.
 
-A **persistent** overlay written back to its drum location
-before another overlay ise loaded into its window.
+A **persistent** overlay is written back to its drum location
+before another overlay is loaded into its window.
 Any changes made while in memory are preserved.
 
 A halt during the swapping can leave both the memory version and the drum version in an inconsistent state.
@@ -583,7 +657,7 @@ Starting the program again from its start address after such a halt instead of c
 outgoing overlay's words the same way.
 
 Use persistent overlays for a program you will not stop while it is swapping, or
-whose persistent overlays can stand losing their words after a stop,
+whose persistent overlays can stand losing their words after a stop.
 Otherwise, declare the window *twopass*.
 
 Take care while debugging with ad1!
@@ -793,7 +867,7 @@ It then loads the program's tape as **fastload** does.
 
 - *-i drumfile*: the drum file, by default */opt/pidp1-mods/pdp23drum*.
 - *-n*: write the drum only, load no program; no tape is read, so the stamp is not checked.
-- *-t tape*: the tape to load; by default the *.ovl* name matching the *.rim or *.bin* name.
+- *-t tape*: the tape to load; by default the *.rim* or *.bin* with the *.ovl*'s name.
 - *-h host[:port]*: the pidp-1 to load into over the debugger link, by default
   *localhost:1044*.
 - *-y*: start the program once it is loaded, without asking.
@@ -890,7 +964,7 @@ Track 3: overlay two of prog.ovl, drum 0000-0003, window wa in bank 1, 3 words, 
 and **ovlload** gives tracks in octal.
 The drum range is the overlay's span.
 The last field is *current*, *differs* (a word of a read-only overlay, padding included), or *stamp
-differs*, a different header word, another build's overlay, or overlay.
+differs*, a different header word, another build's overlay, or no overlay.
 More than one *.ovl* can be given; one that cannot be read is reported and left out.
 **drumlist** writes nothing; *ovlload -c* is the check for a script.
 
@@ -904,7 +978,7 @@ ovlload -p tapefile [-n | -t tape] file.ovl
 The pdp-1 reads it in and writes the overlays to the drum, then, without -n, loads the program and starts it.
 The tape holds am1's loader, a small drum writer program, each overlay with its span and a
 checksum, and then, unless *-n* is given, the program tape.
-The writer reads each overlay's span into its windo and writes it to the overlay's drum address.
+The writer reads each overlay's span into its window and writes it to the overlay's drum address.
 
 The *.ovl* is checked as always and, without *-n* the stamp is also checked.
 *-i*, *-c*, *-h*, *-y*, *-m* and *-M* mean nothing for a tape and are refused.

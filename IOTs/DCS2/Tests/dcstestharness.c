@@ -41,7 +41,8 @@
  *   reconnect-client <host> <port>
  *       Round-trip 1: connect, send 0x41, receive one byte, verify == 0x41,
  *                     close.
- *       Sleep 500 ms (gives PDP-1 time to issue SCBREBIND).
+ *       Sleep REBIND_WAIT_MS, 10 s, so T07 has typed its results and
+ *       issued SCBREBIND before the second connect.
  *       Round-trip 2: connect again, send 0x42, receive one byte, verify
  *                     == 0x42, close.
  *       Exit 0 if both round-trips verified, 1 otherwise.
@@ -107,6 +108,7 @@
  *       (see modeTelnetReconnectClient): a half-read subnegotiation across
  *       DCS2's own re-accept, the option state, and a byte stashed by the
  *       cr/lf lookahead across a rebind.  The last caller sends the verdict.
+ *       Each byte and close is waited for RECONNECT_WAIT_MS, 15 s.
  *       Exit code: 0 if every caller saw what it expected, 1 otherwise.
  *       Used by: T15 (clean start per connection).
  *
@@ -178,16 +180,22 @@
  * connection alive before closing, allowing the PDP-1 to observe it. */
 #define HOLD_MS         500
 
+/* How long (ms) reconnect-client waits after its first round trip before it
+ * connects again.  T07 types two result lines, about 5.5 s at 10 characters a
+ * second, before its SCBREBIND.  A caller that connects earlier is taken by
+ * DCS2 once T07 has seen the close, and the rebind then hangs it up. */
+#define REBIND_WAIT_MS  10000
+
 /* Timeouts (seconds) used by echo-toggle-client: waiting for a marker
  * covers the typewriter output T13 does between some markers; waiting
  * for an echo with no marker behind it is how a missing echo is seen. */
 #define ECHO_TOGGLE_MARKER_S    20
 #define ECHO_TOGGLE_ECHO_S      2
 
-/* Timeouts (ms) used by telnet-negotiate-client, telnet-reconnect-client and
- * telnet-newline-client:
- * each expected byte must arrive within TELNET_BYTE_MS (it covers the typing
- * T15 does between reads), a close within TELNET_CLOSE_MS.  TELNET_SPLIT_MS
+/* Timeouts (ms) used by telnet-negotiate-client and telnet-newline-client:
+ * each expected byte must arrive within TELNET_BYTE_MS, a close within
+ * TELNET_CLOSE_MS.  telnet-reconnect-client waits RECONNECT_WAIT_MS instead,
+ * for the typing T15 does between reads.  TELNET_SPLIT_MS
  * is the pause inside a split telnet sequence, long enough for DCS2's poll
  * to read the first half on its own.  TELNET_REDIAL_MS is how long caller 2
  * waits after caller 1 closes, so T15 sees the close before DCS2 re-accepts
@@ -200,6 +208,11 @@
 /* hangup-client waits this long for each close: T17 types two result lines,
  * about 5 s at 10 characters a second, and waits 1.5 s before it reads caller 2. */
 #define HANGUP_CLOSE_MS     15000
+
+/* telnet-reconnect-client waits this long for each byte and close: T15 types
+ * up to two result lines, about 5.5 s, between a caller's greeting and the read
+ * that echoes its byte. */
+#define RECONNECT_WAIT_MS   15000
 
 /* -------------------------------------------------------------------------
  * Global state
@@ -858,10 +871,10 @@ modeReconnectClient(const char *hostP, int port)
     }
 
     /* Pause to give the PDP-1 time to detect the close and issue SCBREBIND. */
-    fprintf(stdout, "%s: reconnect-client: pausing 500 ms before reconnect\n",
-            progName);
+    fprintf(stdout, "%s: reconnect-client: pausing %d ms before reconnect\n",
+            progName, REBIND_WAIT_MS);
     fflush(stdout);
-    sleepMs(500);
+    sleepMs(REBIND_WAIT_MS);
 
     if( doOneRoundTrip(hostP, port, 0x42, 2) != 0 )
     {
@@ -1443,13 +1456,13 @@ readByteWithin(const char *modeP, int fd, unsigned char *byteP, int timeoutMs)
     return(-2);
 }
 
-// Read exactly n bytes from fd, each within TELNET_BYTE_MS, and compare them
+// Read exactly n bytes from fd, each within timeoutMs, and compare them
 // with wantP.  A missing byte, a close, or the first byte that differs ends the
 // read, since the stream is out of step after it; what was received is printed.
 // Returns 0 if all n bytes matched, 1 otherwise.
 static int
-expectExact(const char *modeP, const char *labelP, int fd,
-            const unsigned char *wantP, int n)
+expectExactWithin(const char *modeP, const char *labelP, int fd,
+                  const unsigned char *wantP, int n, int timeoutMs)
 {
     unsigned char   got[64];
     int             k;
@@ -1464,7 +1477,7 @@ expectExact(const char *modeP, const char *labelP, int fd,
 
     for( k = 0; k < n; k++ )
     {
-        r = readByteWithin(modeP, fd, &(got[k]), TELNET_BYTE_MS);
+        r = readByteWithin(modeP, fd, &(got[k]), timeoutMs);
 
         if( r != 1 )
         {
@@ -1498,6 +1511,14 @@ expectExact(const char *modeP, const char *labelP, int fd,
 
     fprintf(stderr, "\n");
     return(1);
+}
+
+// expectExactWithin() with TELNET_BYTE_MS, the telnet modes' wait.
+static int
+expectExact(const char *modeP, const char *labelP, int fd,
+            const unsigned char *wantP, int n)
+{
+    return(expectExactWithin(modeP, labelP, fd, wantP, n, TELNET_BYTE_MS));
 }
 
 // Wait at most timeoutMs for the server to close fd.  A byte arriving
@@ -1829,11 +1850,12 @@ modeTelnetReconnectClient(const char *hostP, int port)
         return(1);
     }
 
-    if( expectExact(modeP, "caller 1 greeting", fd, telnetGreeting, (int)sizeof(telnetGreeting)) ||
+    if( expectExactWithin(modeP, "caller 1 greeting", fd, telnetGreeting, (int)sizeof(telnetGreeting),
+                          RECONNECT_WAIT_MS) ||
         sendBytes(modeP, fd, c1Data, (int)sizeof(c1Data)) ||
-        expectExact(modeP, "caller 1 a", fd, c1Echo, (int)sizeof(c1Echo)) ||
+        expectExactWithin(modeP, "caller 1 a", fd, c1Echo, (int)sizeof(c1Echo), RECONNECT_WAIT_MS) ||
         sendBytes(modeP, fd, c1Sub, (int)sizeof(c1Sub)) ||
-        expectExact(modeP, "caller 1 wont 46", fd, c1Reply, (int)sizeof(c1Reply)) )
+        expectExactWithin(modeP, "caller 1 wont 46", fd, c1Reply, (int)sizeof(c1Reply), RECONNECT_WAIT_MS) )
     {
         close(fd);
         return(1);
@@ -1848,12 +1870,13 @@ modeTelnetReconnectClient(const char *hostP, int port)
         return(1);
     }
 
-    if( expectExact(modeP, "caller 2 greeting", fd, telnetGreeting, (int)sizeof(telnetGreeting)) ||
+    if( expectExactWithin(modeP, "caller 2 greeting", fd, telnetGreeting, (int)sizeof(telnetGreeting),
+                          RECONNECT_WAIT_MS) ||
         sendBytes(modeP, fd, c2Data, (int)sizeof(c2Data)) ||
-        expectExact(modeP, "caller 2 b", fd, c2Echo, (int)sizeof(c2Echo)) ||
+        expectExactWithin(modeP, "caller 2 b", fd, c2Echo, (int)sizeof(c2Echo), RECONNECT_WAIT_MS) ||
         sendBytes(modeP, fd, c2Cr, (int)sizeof(c2Cr)) ||
-        expectExact(modeP, "caller 2 cr", fd, c2CrEcho, (int)sizeof(c2CrEcho)) ||
-        expectClose(modeP, "caller 2 rebind close", fd) )
+        expectExactWithin(modeP, "caller 2 cr", fd, c2CrEcho, (int)sizeof(c2CrEcho), RECONNECT_WAIT_MS) ||
+        expectCloseWithin(modeP, "caller 2 rebind close", fd, RECONNECT_WAIT_MS) )
     {
         close(fd);
         return(1);
@@ -1869,12 +1892,13 @@ modeTelnetReconnectClient(const char *hostP, int port)
 
     verdict = 'P';
 
-    if( expectExact(modeP, "caller 3 greeting", fd, telnetGreeting, (int)sizeof(telnetGreeting)) ||
+    if( expectExactWithin(modeP, "caller 3 greeting", fd, telnetGreeting, (int)sizeof(telnetGreeting),
+                          RECONNECT_WAIT_MS) ||
         sendBytes(modeP, fd, c3Data, (int)sizeof(c3Data)) ||
-        expectExact(modeP, "caller 3 c", fd, c3Data, (int)sizeof(c3Data)) ||
+        expectExactWithin(modeP, "caller 3 c", fd, c3Data, (int)sizeof(c3Data), RECONNECT_WAIT_MS) ||
         sendBytes(modeP, fd, &verdict, 1) ||
-        expectExact(modeP, "verdict echo", fd, &verdict, 1) ||
-        expectClose(modeP, "close", fd) )
+        expectExactWithin(modeP, "verdict echo", fd, &verdict, 1, RECONNECT_WAIT_MS) ||
+        expectCloseWithin(modeP, "close", fd, RECONNECT_WAIT_MS) )
     {
         close(fd);
         return(1);

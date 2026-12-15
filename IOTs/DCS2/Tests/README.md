@@ -193,8 +193,9 @@ a full round trip.
 ./dcstestharness reconnect-client 127.0.0.1 2107
 ```
 Start harness AFTER the program prints `T07 listening on 2107`.
-The harness does two sequential round trips (0x41, then 0x42) with a 500 ms
-pause between.  Exit 0 if both echoes match.
+The harness does two sequential round trips (0x41, then 0x42) with a 10 s
+pause between, so T07 has typed its results and rebound the channel before
+the second connect.  Exit 0 if both echoes match.
 
 **Load:** `T07.rim`
 
@@ -482,7 +483,9 @@ three callers, and each must get the full greeting:
 ./dcstestharness telnet-reconnect-client 127.0.0.1 2115
 ```
 Start AFTER the program prints `T15 listening on 2115`.  Caller 2 connects
-500 ms after caller 1 closes, so T15 sees the close first.  The harness exits
+500 ms after caller 1 closes, so T15 sees the close first.  Each byte and
+close is waited for 15 s, the time T15 may spend typing results between a
+caller's greeting and the read that echoes its byte.  The harness exits
 0 only if every caller saw what it expected.  A failure closes the current
 caller, and T15 then ends its run at the failed step.
 

@@ -32,6 +32,8 @@ f1_unknown|fail||names wstart, which has no value yet
 f1_dupwindow|fail||window w1 is already declared
 f1_dupoverlay|fail||overlay edit is already declared
 f1_badmode|fail||overlay print: 'resident' is not a valid mode
+f1_badmode2|fail||overlay print: 'resident' is not a valid mode; the modes are persistent and reloadable
+f1_dupmode|fail||overlay print: mode persistent is given twice
 f1_ovtablein|fail||the table is in the root
 f1_ovtabletwice|fail||%%ovtable is given twice
 f1_ovtableearly|fail||%%ovtable comes before any overlay
@@ -329,3 +331,24 @@ f13_inoverlay|fail||%%ovresident alpha is inside overlay gamma; only the root as
 f13_undeclared|fail||%%ovresident names overlay delta, which is not declared
 f13_notable|fail||this program has overlays and no %%ovtable
 f13_nooverlays|fail||%%ovresident names overlay beta, which is not declared
+f14_reload|okgrep||^000205 022000$
+f14_reload|okgrep||^000211 422000$
+f14_reload|okgrep||^000215 423000$
+f14_reload|okgrep||^000221 423000$
+f14_reload|okgrep||^000206 000201$
+f14_reload|okgrep||^000212 000201$
+f14_reload|okgrep||^000216 400202$
+f14_reload|okgrep||^000222 400202$
+f14_reload|pairs||000205 000300 1
+f14_reload|pairs||000211 000301 1
+f14_reload|pairs||000215 000302 1
+f14_reload|pairs||000221 000303 1
+f14_reload|outgrep|-S|^overlay plain, number 1: .*, read-only$
+f14_reload|outgrep|-S|^overlay rel, number 2: .*, read-only, reloadable$
+f14_reload|outgrep|-S|^overlay both, number 3: .*, persistent, reloadable$
+f14_reload|outgrep|-S|^overlay both2, number 4: .*, persistent, reloadable$
+f14_reload|lstgrep|bin -l|^// Overlay rel, number 2, in window w1, bank 2, 2000-2777, read-only, reloadable$
+f14_reload|lstgrep|bin -l|%%overlay both2, w2, persistent, reloadable
+f14_reload|srccheck||
+f14_manager|ok||
+f14_manager|ok|bin|

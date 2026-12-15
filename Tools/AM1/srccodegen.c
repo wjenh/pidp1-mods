@@ -4008,7 +4008,8 @@ bool first;
 
     case OVERLAYDECL:
         ovP = (OverlayContextP)(nodeP->value.ptr);
-        putf("\t%%%%overlay %s, %s%s", ovP->nameP, ovP->windowP->nameP, (ovP->persistent)?", persistent":"");
+        putf("\t%%%%overlay %s, %s%s%s", ovP->nameP, ovP->windowP->nameP, (ovP->persistent)?", persistent":"",
+            (ovP->reloadable)?", reloadable":"");
         break;
 
     case ENDOVERLAY:

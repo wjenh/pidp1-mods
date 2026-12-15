@@ -8,8 +8,8 @@
 
 #include "symtab.h"
 
-#define AM1VERSION "am1 v5.14 14-Dec-2026"
-#define AM1SHORTVERSION "am1 v5.14"
+#define AM1VERSION "am1 v5.15 15-Dec-2026"
+#define AM1SHORTVERSION "am1 v5.15"
 #define SYMFILEVERSION "V3"             // used for import to check proper version, must match listSymtab.c
 
 #define AM1INCDIR "/opt/pidp1-mods/Am1Includes"
@@ -238,6 +238,8 @@ typedef struct overlaycontext
     int number;             // 1 up, in source order; 0 means the root
     WindowP windowP;
     bool persistent;        // written back to the drum when evicted
+    bool reloadable;        // keeps nothing in its own words: a nested call may
+                            // evict it while it runs, and its return read it again
     BankContext ctx;        // its location counter, symbols, constants and
                             // variables.
                             // ctx.bank is the window's bank,

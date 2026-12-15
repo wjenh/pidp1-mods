@@ -179,6 +179,7 @@
  * 24-Nov-2026 claude - optflow.c: the comment on counting isb as an enable gives the measured reason
  * 25-Nov-2026 claude/wje - \n, \\ and an upper-case character are no longer misplaced or dropped
  * 14-Dec-2026 wje - add lch, dch, idc support
+ * 15-Dec-2026 wje - allow overlays to call overlays
 */
 #include <unistd.h>
 #include <stdlib.h>

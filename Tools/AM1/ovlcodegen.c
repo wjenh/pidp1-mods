@@ -29,6 +29,7 @@
 #define OVL_DRUMREAD    0400000     // the dia word's read bit, drmrd; OV_DIA_READ in overlay.ah
 #define OVL_PERSISTENT  0400000     // set in an entry's resident-word address; OV_PERSIST
 #define OVL_TWOPASS     0200000     // and for an overlay of a twopass window; OV_TWOPASS
+#define OVL_RELOAD      0400000     // set in an entry's dcl word for a reloadable overlay; OV_RELOAD
 #define OVL_WORDSPERLINE 8          // words on a line of the .ovl file
 
 extern int lineno;
@@ -695,8 +696,10 @@ OverlayContextP ovP;
         // OV_ENT_DWC: the overlay's length, header included; a whole-bank
         // window's 4096 is 0, a whole track, as dwc takes it.
         ovTableWordsP[i++] = ovP->length & ADDRMASK;
-        // OV_ENT_DCL: the window's first core address.
-        ovTableWordsP[i++] = (ovP->windowP->bank << 12) | ovP->windowP->first;
+        // OV_ENT_DCL: the window's first core address, and the reloadable bit,
+        // which the manager masks off before it gives the word to dcl.
+        ovTableWordsP[i++] = (ovP->windowP->bank << 12) | ovP->windowP->first |
+            ((ovP->reloadable)?OVL_RELOAD:0);
         // OV_ENT_RES: the full address of the window's resident word, the
         // persistent bit, and the two-pass bit, from which the manager chooses how
         // to write the overlay back.
@@ -754,10 +757,11 @@ OverlayContextP ovP;
 
     for( ovP = overlaysP; ovP; ovP = ovP->nextP )
     {
-        fprintf(outfP, "%soverlay %s, number %d: track %o, drum %04o-%04o, window %s in bank %d, %o words, %s\n",
+        fprintf(outfP, "%soverlay %s, number %d: track %o, drum %04o-%04o, window %s in bank %d, %o words, %s%s\n",
             prefixP, ovP->nameP, ovP->number, ovP->track, ovP->drum, ovP->drum + ovP->span - 1,
             ovP->windowP->nameP, ovP->windowP->bank, ovP->length,
-            (!ovP->persistent)?"read-only":((ovP->windowP->twopass)?"persistent, two-pass":"persistent"));
+            (!ovP->persistent)?"read-only":((ovP->windowP->twopass)?"persistent, two-pass":"persistent"),
+            (ovP->reloadable)?", reloadable":"");
     }
 }
 

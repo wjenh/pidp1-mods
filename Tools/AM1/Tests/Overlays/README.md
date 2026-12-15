@@ -15,7 +15,7 @@ the am1 directory):
 ./run_tests.sh -i /path/to/Am1Includes f1_valid f7_manager
 ```
 
-A clean run reports **330** pass and **0** fail. The include root defaults to
+A clean run reports **353** pass and **0** fail. The include root defaults to
 the checkout's `Am1Includes`, four levels up, so that `DRUM/overlay.ah` and
 `DRUM/overlay.ac` come from the tree under test and never from an installed
 copy; `-i` names another. Fixture names after the options run only their
@@ -55,7 +55,7 @@ the generator, never copied from am1's output.
 
 | Fixtures | What they hold |
 |---|---|
-| `f1_valid` and its 37 variants, `f8_varro` | the directives: `f1_valid` is the control, two windows and three overlays, and must assemble with the words its lines name; each variant makes one change and must fail, or warn, with the one message its line names |
+| `f1_valid` and its 39 variants, `f8_varro` | the directives: `f1_valid` is the control, two windows and three overlays, and must assemble with the words its lines name; each variant makes one change and must fail, or warn, with the one message its line names |
 | `f2_valid` and its 13 variants | `%%ovcall`, references between the root and the overlays, and a root word in a window, in the same way |
 | `f3_ovcall` | the words `%%ovcall` assembles, against `f3_ovcall.ref` |
 | `f4_layout`, `f4_fit`, `f4_full` | the drum layout `-S` prints: tracks, windows and banks; 32 overlays fit and a 33rd does not |
@@ -68,6 +68,7 @@ the generator, never copied from am1's output.
 | `f11_shrink`, `f11_full`, `f11_roomy` | relayout in an overlay's view: `f11_shrink`'s deletion moves only the overlay's words, its `%%ovcall` entry word, table and stamp with them, its files equal to its hand build's; `f11_full`'s unroll does not fit its window and is refused for the budget, and `f11_roomy`'s, with exactly the room, is taken |
 | the 11 `f12_` fixtures | the packed drum layout and the `twopass` window (am1 v5.2): the design's example, a swap window and the drum address it shares, a `twopass` window, a track's end, `%%drumreserve`, and the errors and warning, each place worked out by hand |
 | `f13_resident`, `f13_lowcode` and 4 error variants | `%%ovresident` (am1 v5.4): its three words and what its two pool words hold, worked out by hand, asked from another bank before the overlays are declared and from the table's bank after; the same under `-O1`; `f13_lowcode`, where `-O1` deletes a word below the query, so that code moves over the address the query's number looks like, and the table moves; the `-O=source` round trip; and the errors, each a one-change variant of `f13_resident`, which is their control |
+| `f14_reload`, `f14_manager` | the `reloadable` mode and the nesting manager (am1 v5.15): `f14_reload`'s table words for a plain overlay, a reloadable one, and two persistent and reloadable in either order, worked out by hand, with `overlay.ah`'s `OV_RELOAD` built beside them; the `-S` line, the listing and the `-O=source` round trip; `f14_manager` is `f7_manager` with `OV_NEST` defined and its overlay reloadable. The mode's two errors are F1 variants, `f1_badmode2` and `f1_dupmode` |
 
 ## What it does not cover
 

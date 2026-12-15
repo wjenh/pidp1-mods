@@ -913,12 +913,12 @@ WindowP winP;
 
     ovP = (OverlayContextP)(nodeP->value.ptr);
     winP = ovP->windowP;
-    output(outfP, doOutput, "// Overlay %s, number %d, in window %s, bank %d, %04o-%04o, %s\n",
+    output(outfP, doOutput, "// Overlay %s, number %d, in window %s, bank %d, %04o-%04o, %s%s\n",
         ovP->nameP, ovP->number, winP->nameP, winP->bank, winP->first, winP->last,
-        (ovP->persistent)?"persistent":"read-only");
+        (ovP->persistent)?"persistent":"read-only", (ovP->reloadable)?", reloadable":"");
     startLine(true, outfP, nodeP);
-    output(outfP, doOutput, "%%%%overlay %s, %s%s", ovP->nameP, winP->nameP,
-        (ovP->persistent)?", persistent":"");
+    output(outfP, doOutput, "%%%%overlay %s, %s%s%s", ovP->nameP, winP->nameP,
+        (ovP->persistent)?", persistent":"", (ovP->reloadable)?", reloadable":"");
 
     // The header words, which ovlcodegen.c made; the statement's terminator
     // ends the last line.

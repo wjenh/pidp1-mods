@@ -1,0 +1,32 @@
+f14_reload: reloadable alone and with persistent in either order, beside a plain overlay
+#include <DRUM/overlay.ah>
+bank 2
+%%window w1, 2000, 2777
+%%window w2, 3000, 3077
+%%overlay plain, w1
+        export plainRun
+plainRun, jmp .
+%%endoverlay
+%%overlay rel, w1, reloadable
+        export relRun
+relRun, jmp .
+%%endoverlay
+%%overlay both, w2, persistent, reloadable
+        export bothRun
+bothRun, jmp .
+%%endoverlay
+%%overlay both2, w2, reloadable, persistent
+        export both2Run
+both2Run, jmp .
+%%endoverlay
+bank 0
+100/
+go,     hlt
+200/
+%%ovtable
+300/
+        (2 << OV_BANK_SHIFT) | (2000 & OV_DCL_ADDR)
+        OV_RELOAD | (2 << OV_BANK_SHIFT) | (2000 & OV_DCL_ADDR)
+        OV_RELOAD | (2 << OV_BANK_SHIFT) | (3000 & OV_DCL_ADDR)
+        OV_RELOAD | (2 << OV_BANK_SHIFT) | (3000 & OV_DCL_ADDR)
+        start go

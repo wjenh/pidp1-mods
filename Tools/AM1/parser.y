@@ -129,7 +129,7 @@ PNodeP closeSpeedRegion(void);
 PNodeP markInline(char *nameP);
 PNodeP markCeiling(PNodeP exprP);
 PNodeP declareWindow(char *nameP, PNodeP firstP, PNodeP lastP, char *modeP);
-PNodeP openOverlay(char *nameP, char *windowNameP, char *modeP);
+PNodeP openOverlay(char *nameP, char *windowNameP, char *modeP, char *mode2P);
 PNodeP closeOverlay(void);
 PNodeP placeOvTable(void);
 PNodeP ovCall(char *ovNameP, char *entryNameP, bool load);
@@ -891,11 +891,15 @@ one_stmt        : expr
                 }
                 | OVERLAYDECL ovIdent LOCATION ovIdent
                 {
-                    $$ = openOverlay($2, $4, NILP);
+                    $$ = openOverlay($2, $4, NILP, NILP);
                 }
                 | OVERLAYDECL ovIdent LOCATION ovIdent LOCATION ovIdent
                 {
-                    $$ = openOverlay($2, $4, $6);
+                    $$ = openOverlay($2, $4, $6, NILP);
+                }
+                | OVERLAYDECL ovIdent LOCATION ovIdent LOCATION ovIdent LOCATION ovIdent
+                {
+                    $$ = openOverlay($2, $4, $6, $8);
                 }
                 | ENDOVERLAY
                 {
@@ -3105,13 +3109,14 @@ PNodeP nodeP;
     return(nodeP);
 }
 
-// Open an overlay of the named window, persistent when modeP says so.
+// Open an overlay of the named window, persistent or reloadable or both as modeP
+// and mode2P say, either NILP.
 // Until %%endoverlay, every word, label, constant and variable goes into the
 // overlay's context, in the window's bank, from the window's first address
 // past the header words.
 // Returns the OVERLAYDECL node, the overlay in value.ptr.
 PNodeP
-openOverlay(char *nameP, char *windowNameP, char *modeP)
+openOverlay(char *nameP, char *windowNameP, char *modeP, char *mode2P)
 {
 int line;
 WindowP winP;
@@ -3152,9 +3157,21 @@ PNodeP nodeP;
         verrorl(line, "overlay %s names window %s, which is not declared", nameP, windowNameP);
     }
 
-    if( modeP && strcmp(modeP, "persistent") )
+    if( modeP && strcmp(modeP, "persistent") && strcmp(modeP, "reloadable") )
     {
-        verrorl(line, "overlay %s: '%s' is not a valid mode", nameP, modeP);
+        verrorl(line, "overlay %s: '%s' is not a valid mode; the modes are persistent and reloadable",
+            nameP, modeP);
+    }
+
+    if( mode2P && strcmp(mode2P, "persistent") && strcmp(mode2P, "reloadable") )
+    {
+        verrorl(line, "overlay %s: '%s' is not a valid mode; the modes are persistent and reloadable",
+            nameP, mode2P);
+    }
+
+    if( modeP && mode2P && !strcmp(modeP, mode2P) )
+    {
+        verrorl(line, "overlay %s: mode %s is given twice", nameP, modeP);
     }
 
     if( !(ovP = (OverlayContextP)calloc(1, sizeof(OverlayContext))) ||
@@ -3166,7 +3183,10 @@ PNodeP nodeP;
     ovP->nameP = nameP;
     ovP->number = ++overlayCount;
     ovP->windowP = winP;
-    ovP->persistent = (modeP != NILP);
+    ovP->persistent = ((modeP && !strcmp(modeP, "persistent")) ||
+        (mode2P && !strcmp(mode2P, "persistent")));
+    ovP->reloadable = ((modeP && !strcmp(modeP, "reloadable")) ||
+        (mode2P && !strcmp(mode2P, "reloadable")));
     ovP->lineNo = line;
     ovP->ctx.bank = winP->bank;
     ovP->ctx.cur_pc = winP->first + OVHEADERWORDS;

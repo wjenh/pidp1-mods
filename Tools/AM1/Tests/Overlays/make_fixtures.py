@@ -33,6 +33,10 @@ declared and from the table's bank after; the same words under -O1, and
 f13_lowcode, where -O1 moves bank 0 code over the address a query's number
 names and moves the table; the -O=source round trip; and the errors, each a
 one-change variant of f13_resident.
+F14 is the reloadable mode and the nesting manager (am1 v5.15): f14_reload's
+table words, worked out by hand above F14, and overlay.ah's OV_RELOAD beside
+them, the -S line, the listing and the -O=source round trip; f14_manager is
+f7_manager with OV_NEST defined.  The mode's two errors are F1 variants.
 
 Run it from anywhere: it writes beside itself.  The fixtures are regenerated,
 not edited: change the base or a variant here and run it again.
@@ -139,6 +143,10 @@ VARIANTS = [
         ["fail||overlay edit is already declared"]),
     ("f1_badmode", [("%%overlay print, w1, persistent\n", "%%overlay print, w1, resident\n")],
         ["fail||overlay print: 'resident' is not a valid mode"]),
+    ("f1_badmode2", [("%%overlay print, w1, persistent\n", "%%overlay print, w1, persistent, resident\n")],
+        ["fail||overlay print: 'resident' is not a valid mode; the modes are persistent and reloadable"]),
+    ("f1_dupmode", [("%%overlay print, w1, persistent\n", "%%overlay print, w1, persistent, persistent\n")],
+        ["fail||overlay print: mode persistent is given twice"]),
 
     # The table
     ("f1_ovtablein", [("        lac count\n", "        lac count\n%%ovtable\n")],
@@ -1504,6 +1512,80 @@ def family(base, variants, control, manifest, names):
             manifest.append(name + "|" + line)
 
 
+# F14: the reloadable mode and the nesting manager (am1 v5.15).
+# f14_reload has four overlays: plain, reloadable alone, and reloadable with
+# persistent in either order.  Its table is at 0200 in bank 0: the stamp, the two
+# windows' words at 0201 and 0202, then four words an overlay from 0203.  Each
+# dcl word, the third of an entry, is the window's bank and first address, with
+# OV_RELOAD, 0400000, for a reloadable overlay; each resident word the window's
+# word's address, with OV_PERSIST for a persistent one.  At 0300, overlay.ah's
+# defines build the four dcl words beside am1's, for the pairs.
+F14_RELOAD = """\
+f14_reload: reloadable alone and with persistent in either order, beside a plain overlay
+#include <DRUM/overlay.ah>
+bank 2
+%%window w1, 2000, 2777
+%%window w2, 3000, 3077
+%%overlay plain, w1
+        export plainRun
+plainRun, jmp .
+%%endoverlay
+%%overlay rel, w1, reloadable
+        export relRun
+relRun, jmp .
+%%endoverlay
+%%overlay both, w2, persistent, reloadable
+        export bothRun
+bothRun, jmp .
+%%endoverlay
+%%overlay both2, w2, reloadable, persistent
+        export both2Run
+both2Run, jmp .
+%%endoverlay
+bank 0
+100/
+go,     hlt
+200/
+%%ovtable
+300/
+        (2 << OV_BANK_SHIFT) | (2000 & OV_DCL_ADDR)
+        OV_RELOAD | (2 << OV_BANK_SHIFT) | (2000 & OV_DCL_ADDR)
+        OV_RELOAD | (2 << OV_BANK_SHIFT) | (3000 & OV_DCL_ADDR)
+        OV_RELOAD | (2 << OV_BANK_SHIFT) | (3000 & OV_DCL_ADDR)
+        start go
+"""
+
+F14_RELOAD_LINES = [
+    "okgrep||^000205 022000$",          # plain: bank 2, 02000
+    "okgrep||^000211 422000$",          # rel: and OV_RELOAD
+    "okgrep||^000215 423000$",          # both: bank 2, 03000, OV_RELOAD
+    "okgrep||^000221 423000$",          # both2: the same, the modes the other way round
+    "okgrep||^000206 000201$",          # plain's resident word: w1's word
+    "okgrep||^000212 000201$",          # rel's: reloadable is not in it
+    "okgrep||^000216 400202$",          # both's: w2's word, OV_PERSIST
+    "okgrep||^000222 400202$",          # both2's
+    "pairs||000205 000300 1",
+    "pairs||000211 000301 1",
+    "pairs||000215 000302 1",
+    "pairs||000221 000303 1",
+    "outgrep|-S|^overlay plain, number 1: .*, read-only$",
+    "outgrep|-S|^overlay rel, number 2: .*, read-only, reloadable$",
+    "outgrep|-S|^overlay both, number 3: .*, persistent, reloadable$",
+    "outgrep|-S|^overlay both2, number 4: .*, persistent, reloadable$",
+    "lstgrep|bin -l|^// Overlay rel, number 2, in window w1, bank 2, 2000-2777, read-only, reloadable$",
+    "lstgrep|bin -l|%%overlay both2, w2, persistent, reloadable",
+    "srccheck||",
+]
+
+# The manager with OV_NEST, f7_manager's program with alpha reloadable: it must
+# assemble, and with a tape, in bank 1 called from bank 1 and bank 0.
+F14_MANAGER = F7_MANAGER.replace(
+    "f7_manager: overlay.ac in bank 1, called from bank 1 and bank 0",
+    "f14_manager: f7_manager with OV_NEST and a reloadable overlay").replace(
+    "#include <DRUM/overlay.ac>", "#define OV_NEST 10\n#include <DRUM/overlay.ac>").replace(
+    "%%overlay alpha, wa\n", "%%overlay alpha, wa, reloadable\n")
+
+
 def main():
     names = []
     manifest = ["# name|expect|flags|text -- written by make_fixtures.py; see run_tests.sh"]
@@ -1615,6 +1697,16 @@ def main():
         text = name + ": f13_resident with one fault\n" + text.split("\n", 1)[1]
         write(name + ".am1", text)
         manifest.append(name + "|" + line)
+
+    # F14: the reloadable mode, and the manager with OV_NEST.
+    write("f14_reload.am1", F14_RELOAD)
+    for line in F14_RELOAD_LINES:
+        manifest.append("f14_reload|" + line)
+    assert F14_MANAGER.count("#define OV_NEST 10\n") == 1
+    assert F14_MANAGER.count("%%overlay alpha, wa, reloadable\n") == 1
+    write("f14_manager.am1", F14_MANAGER)
+    manifest.append("f14_manager|ok||")
+    manifest.append("f14_manager|ok|bin|")
 
     write("MANIFEST", "\n".join(manifest) + "\n")
 

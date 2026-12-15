@@ -2,9 +2,9 @@
 
 This document describes the **am1** macro assembler and how to use it.
 
-This is version 3.10 and covers up through am1 version 5.14; it will be updated as needed.\
-Edit date 13-Dec-2026\
-Add lch, dch, idc
+This is version 3.11 and covers up through am1 version 5.15; it will be updated as needed.\
+Edit date 15-Dec-2026\
+Add the reloadable overlay mode, nested overlay calls
 
 ## What is **am1**?
 
@@ -1635,7 +1635,7 @@ Overlays are kept on the Type 23 drum and loaded when called.
 %%drumreserve 20                // tracks the overlays may not use
 bank 1
 %%window work, 2000, 3777       // core the overlays of work take turns in
-%%overlay plus, work            // or: %%overlay plus, work, persistent
+%%overlay plus, work            // or with persistent, reloadable, or both
         export plusRun
 plusRun, ...
 %%endoverlay
@@ -1655,14 +1655,19 @@ bank 0
   and then a read, not one swap.
 - *%%overlay name, window* and *%%endoverlay* bracket an overlay, assembled at its window's first
   address plus 2 in the window's bank.
-  *export* inside it names the symbols the root can reach, entries or data.
+  *persistent* after the window causes the overlay to be written back to the drum when it is evicted.
+  *reloadable* says it keeps no state in its code, a nested call can evict it while it runs.
+  Either or both may be given, in either order.
+  *export* inside it gives the symbols the root can access, entries or data.
   An overlay's labels are private to it and a symbol it does not define is in its bank's globals.
 - *%%ovcall overlay, entry* is the root's call of an overlay's entry.
   It is not allowed inside an overlay and must be on its own line.
+  An entry can still reach another *%%ovcall* through a root routine when the manager is
+  assembled with *OV_NEST*, see *UsingOverlays.md*, "Nested calls".
 - *%%ovload overlay, symbol*, the overlay is made
   resident and AC will have the full address of *symbol* which the overlay exports.
 - *%%ovtable* emits the table the manager uses.
-  Give it once, after every window and overlay had been specified.
+  Give it once after every window and overlay had been specified.
 
 The overlays are written to *file.ovl*, not to the tape.
 *-O*, *-O1* and *-O2* will also optimize a program with overlays.

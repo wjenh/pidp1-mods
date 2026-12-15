@@ -1,8 +1,7 @@
 // The drum overlay manager.
 // It loads an overlay into its window from the drum when
 // it is called and the overlay is not resident, then calls the entry.
-// This is specifically for use with am1's %%ovcall,
-// see Docs/UsingOverlays.md.
+// This is specifically for use with am1's %%ovcall, see Docs/UsingOverlays.md.
 // For am1's %%ovload it loads the overlay the same way and calls nothing,
 // returning the address of the symbol named in AC.
 //
@@ -12,41 +11,47 @@
 // Each transfer polls cks for the drum's end with breaks left as they are.
 // The drum automatically requests a break at the end of every transfer, so a program running with
 // breaks on needs a handler for the drum's channel or turn it off before using %%ovcall.
-// Such a handler can tell a break that may be the drum's by ovLoading being nonzero.
+// Such a handler can tell a break that can be the drum's by ovLoading being nonzero.
 //
-// Defines ovEnter, ovFetch, ovInit, the in-an-overlay flag ovActive, the retry count
+// It defines ovEnter, ovFetch, ovInit, the in-an-overlay flag ovActive, the retry count
 // ovRetries, the error hook ovErrHook, the loading word ovLoading, and the error halts ovErrNest,
 // ovErrStamp, ovErrDrum and ovErrSwap, each stopping with its OV_ERR_ number in AC.
 // A program that must not halt sets ovErrHook to a full address and on an error
 // the manager jumps there instead of halting.
 // See Docs/UsingOverlays.md, "When the manager halts".
 //
-// A persistent overlay is written back when it is evicted, in one of two ways, chosen
+// A persistent overlay is written back when it is evicted in one of two ways, chosen
 // per window by its %%window line:
 // - a swap, the default, one transfer reads the incoming overlay as it writes the
-//   outgoing one, using the drum's simultaneous read and write;
+//   outgoing one using the drum's simultaneous read and write;
 // - in a window declared twopass, the outgoing overlay is written back in a transfer of
 //   its own, then the incoming one is read.
-// Slower, but each transfer is made again
-//   after a halt, so a stop mid-eviction loses nothing.
+//   Slower, but each transfer is made again after a halt, so a stop mid-eviction loses nothing.
 // The outgoing overlay's table entry says which, by OV_TWOPASS.
-// OV_TWO_PASS, which once chose two passes for a whole program, is an error.
 //
 // A call to a resident overlay reads only the entry's resident word and touches neither IO
 // nor the drum; the first entry's address is found at the first call and kept.
 //
-// 12-Oct-2026 Claude: written, with am1's drum overlays.
-// 12-Oct-2026 Claude: the error hook, ovErrHook.
-// 12-Oct-2026 Claude: the single-pass swap, OV_SINGLE_PASS.
-// 19-Oct-2026 wje rework to deal with the Type 340 display dra overlap.
-// 19-Oct-2026 wje single pass, i.e. simultaneous read/write, now the default.
-// 21-Oct-2026 Claude: ovFetch, for am1's %%ovload.
-// 22-Oct-2026 Claude: both evictions, chosen per window by twopass; OV_TWO_PASS is an error.
-// 22-Oct-2026 Claude: the resident path about halved: the tail chosen by dap, the first
-//    entry found once, IO kept only on the load path, the entry's other words read only for
-//    a transfer, dra's error tested in IO.
-// 23-Oct-2026 wje cleanup
-// 25-Oct-2026 Claude: ovLoading, nonzero only while loading.
+// Nested calls, with OV_NEST defined before the first include of overlay.ah, allows an entry
+// to call another %%ovcall through a root routine, up to OV_NEST calls running at once.
+// Each call pushes its return and its overlay's number on ovStack and each return makes the
+// overlay of the level below resident again if a deeper call evicted it.
+// A call can evict a running overlay only if its table entry has OV_RELOAD, %%overlay's
+// reloadable, and an %%ovload never.
+// ovUnwind sets the depth back, for C's longjmp.
+// Without OV_NEST the manager is as it was, a call made while an entry runs stopping at ovErrNest.
+//
+// 12-Oct-2026 Claude - written, with am1's drum overlays.
+// 12-Oct-2026 Claude - the error hook, ovErrHook.
+// 12-Oct-2026 Claude - the single-pass swap, OV_SINGLE_PASS.
+// 19-Oct-2026 wje - rework to deal with the Type 340 display dra overlap.
+// 19-Oct-2026 wje - single pass, i.e. simultaneous read/write, now the default.
+// 21-Oct-2026 Claude - ovFetch, for am1's %%ovload.
+// 22-Oct-2026 Claude - both evictions, chosen per window by twopass; OV_TWO_PASS is an error.
+// 22-Oct-2026 Claude - optimize the footprint and overhead.
+// 23-Oct-2026 wje - cleanup
+// 25-Oct-2026 Claude - ovLoading, nonzero only while loading.
+// 15-Dec-2026 wje - support overlays calling overlays
 
 #ifndef OVERLAY_AC
 #define OVERLAY_AC
@@ -73,7 +78,12 @@
         ovXfer, ovXferStart, ovXferIdle, ovXferBusy, ovXferX, ovXferBad, \
         ovXDia, ovXDwc, ovXDcl, ovTries, \
         ovFailNest, ovFailStamp, ovFailDrum, ovErrTo, ovErrToX, ovErrHooked
-    addlocal ovFailSwap, ovSwapN, ovWriteBack
+    addlocal ovFailSwap, ovSwapN, ovWriteBack, ovBeginRes, ovFailNestX
+#ifdef OV_NEST
+    addlocal ovStack, ovPushR, ovPushN, ovPopR, ovPopN, ovRetX, ovRestore, ovUnwN, \
+        ovCheck, ovCheckL, ovCheckRun, ovCheckY, ovCheckX, ovSvAC, ovEvN, ovCnt, \
+        ovFetchTail, ovRetTail
+#endif
 
 // The %%ovcall entry.
 // Makes the overlay resident if it is not, then calls the entry point.
@@ -105,9 +115,11 @@ ovFetch,
     // Nothing up to the resident test touches IO.
 ovBegin,
     dap ovRun
+#ifndef OV_NEST
     lac ovActive
     sza
     jmp ovFailNest
+#endif
     eem
 
     // The two data words; ovRtn becomes the return.
@@ -131,6 +143,8 @@ ovBegin,
     // The window's word, through the entry's OV_ENT_RES.
     // Resident already: take the tail.
     // None resident: load it.
+    // A return's reload, ovRestore, comes in here with ovWant and ovEnt set.
+ovBeginRes,
     law OV_ENT_RES
     add ovEnt
     dac ovPtr
@@ -142,6 +156,10 @@ ovBegin,
     dio ovArg
     sza i                   // skip if another
     jmp ovLoad
+#ifdef OV_NEST
+    dac ovEvN               // the jsp takes AC
+    jsp ovCheck             // halts unless it can be evicted
+#endif
 
     // Another is resident, its number in AC.
     // Persistent, write it back from its entry first, the read bit dropped,
@@ -163,6 +181,7 @@ ovEvict,
     dac ovSwapN
     idx ovPtr
     lac i ovPtr
+    and [OV_DCL_WHERE]      // OV_RELOAD dropped
     dac ovXDcl
     idx ovPtr
     lac i ovPtr
@@ -228,6 +247,7 @@ ovLoad,
     dac ovXDwc
     idx ovPtr
     lac i ovPtr
+    and [OV_DCL_WHERE]      // OV_RELOAD dropped
     dac ovXDcl
     jsp ovXfer
 
@@ -252,11 +272,142 @@ ovLoaded,
 ovRun,
     jmp .
 ovRunCall,
+#ifndef OV_NEST
     idx ovActive            // 0 to 1, the nesting check having passed
     jsp i ovEntry
     dzm ovActive
     eem
     jmp i ovRtn
+#else
+    // The call's return and its overlay's number pushed at the next level,
+    // two words a level.
+    lac ovActive
+    sad [OV_NEST]           // skip unless the stack is full
+    jmp ovFailNestX
+    ral 1s
+    add [ovStack]
+    dap ovPushR
+    add [1]
+    dap ovPushN
+    lac ovRtn
+ovPushR,
+    dac .
+    lac ovWant
+ovPushN,
+    dac .
+    idx ovActive
+    jsp i ovEntry
+
+    // Returned, AC and IO the entry's results.
+    // The level popped, its return back in ovRtn; at a level still running, its
+    // overlay made resident again, the return then taken by ovRetX.
+    dac ovSvAC
+    dio ovArg
+    eem
+    lac ovActive
+    sub [1]
+    dac ovActive            // the depth once this call is over
+    ral 1s
+    add [ovStack]
+    dap ovPopR
+    sub [1]
+    dap ovPopN              // the number at the level below, if there is one
+ovPopR,
+    lac .
+    dac ovRtn
+    lac ovActive
+    sza i                   // skip if an entry is still running
+    jmp ovRetX
+    law ovRetX
+    dap ovRun
+ovPopN,
+    lac .
+
+// Makes the overlay numbered in AC resident again, then takes the tail ovRun holds.
+// It goes the way a call does from the resident test on, so a halt's Continue
+// finishes the reload and the tail.
+// IO is kept in ovArg.
+ovRestore,
+    dac ovWant
+    sub [1]
+    ral 2s                  // OV_ENT_WORDS words an entry
+    add ovFirst
+    dac ovEnt
+    jmp ovBeginRes
+
+    // A return or an unwind complete: AC and IO as the entry left them.
+ovRetX,
+    lio ovArg
+    lac ovSvAC
+    eem
+    jmp i ovRtn
+
+// Sets the depth back to one saved earlier and makes the overlay running at that
+// level resident again, for C's longjmp.
+// Entry: AC the jsp return; IO the depth, a value ovActive held while the call
+// the program goes back into was running, and that call still running.
+// Exit: IO preserved, AC not, eem on.
+// Called via jsp, or eem and jsp i from another bank.
+ovUnwind,
+    dac ovRtn
+    dio ovArg
+    dio ovActive
+    eem
+    law ovRetX
+    dap ovRun
+    lac ovActive
+    sza i                   // skip if an entry is to be running
+    jmp ovRetX
+    ral 1s
+    add [ovStack]
+    sub [1]
+    dap ovUnwN
+ovUnwN,
+    lac .                   // the number at that level
+    jmp ovRestore
+
+// Whether the overlay resident in the window can be evicted, its number in ovEvN.
+// One that no running level holds can be.
+// A running one can be only for a call or a return's reload, not an %%ovload, and only
+// if its entry's dcl word has OV_RELOAD; else ovErrNest.
+// Exit: AC the number, IO not touched.
+// Called via jsp, from this bank only, with eem on.
+ovCheck,
+    dap ovCheckX
+    lac ovActive
+    sza i                   // skip if an entry is running
+    jmp ovCheckY
+    cma
+    dac ovCnt               // minus the depth, for isp
+    law ovStack+1           // level 1's number
+    dap ovCheckL
+ovCheckL,
+    lac .
+    sad ovEvN               // skip unless that level runs it
+    jmp ovCheckRun
+    idx ovCheckL
+    idx ovCheckL
+    isp ovCnt               // skip past the last level
+    jmp ovCheckL
+    jmp ovCheckY
+ovCheckRun,
+    lac ovRun
+    sad ovFetchTail         // skip unless an %%ovload
+    jmp ovFailNestX
+    lac ovEvN
+    sub [1]
+    ral 2s                  // OV_ENT_WORDS words an entry
+    add ovFirst
+    add [OV_ENT_DCL]
+    dac ovPtr
+    lac i ovPtr
+    sma                     // skip if OV_RELOAD, the sign
+    jmp ovFailNestX
+ovCheckY,
+    lac ovEvN
+ovCheckX,
+    jmp .
+#endif
 
     // An %%ovload.
 ovFetched,
@@ -366,6 +517,11 @@ ovErrToX,
 ovErrHooked,
     dzm ovActive
     lio ovRtn
+#ifdef OV_NEST
+    lac ovRun
+    sad ovRetTail           // skip unless a return's or an unwind's reload
+    cli                     // no call failed
+#endif
     lac ovErrTo
     eem
     jmp i ovErrHook
@@ -374,9 +530,12 @@ ovErrHooked,
 // its OV_ERR_ number in AC.
 // An %%ovcall or %%ovload while an overlay runs; there is no going on.
 // It has not yet stepped ovRtn past the two data words, as the others have.
+// With OV_NEST, a call past OV_NEST deep, or evicting a running overlay it can not,
+// comes in at ovFailNestX, ovRtn stepped.
 ovFailNest,
     idx ovRtn
     idx ovRtn
+ovFailNestX,
     law OV_ERR_NEST
     jda ovErrTo
 ovErrNest,
@@ -410,7 +569,7 @@ ovErrSwap,
     hlt
     jmp ovLoad
 
-// The in-an-overlay flag, and every transfer made again since ovInit.
+// The in-an-overlay flag, with OV_NEST the depth, and every transfer made again since ovInit.
 ovActive, 0
 ovRetries, 0
 // The error hook: 0 to halt on an error, else the full address to go to.
@@ -435,6 +594,16 @@ ovXDwc, 0
 ovXDcl, 0
 ovTries, 0
 ovSwapN, 0                  // the outgoing length, then the swap's count
+#ifdef OV_NEST
+ovSvAC, 0                   // AC as an entry returned it
+ovEvN, 0                    // ovCheck's overlay
+ovCnt, 0                    // ovCheck's count of levels
+ovFetchTail, jmp ovFetched  // ovRun's word for an %%ovload
+ovRetTail, jmp ovRetX       // and for a return's or an unwind's reload
+// Level k's return and overlay number at ovStack+2(k-1).
+ovStack,
+    table OV_NEST*2
+#endif
     endloc
 
 #undef _OVL_dia

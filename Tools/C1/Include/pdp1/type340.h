@@ -136,14 +136,14 @@
 // Inter-character spacing.
 // The vertical padding is on the top, but only for multiline characters that use newline or carriage return.
 #define T340_CHAR_VPAD 2
-#define T340_CHAR_VSIZE (CHAR_HEIGHT + CHAR_VPAD)
+#define T340_CHAR_VSIZE (T340_CHAR_HEIGHT + T340_CHAR_VPAD)
 
 // The horizontal padding is on the right.
 // Note that descenders and super/subscripting extends a character above/below its intrinsic CHAR_HEIGHT size.
 // A descender lowers the baseline by 2, super/subscripts raise/lower by CHAR_VSIZE / 2.
 // A linefeed lowers by one CHAR_HSIZE.
 #define T340_CHAR_HPAD 2
-#define T340_CHAR_HSIZE (CHAR_WIDTH + CHAR_HPAD)
+#define T340_CHAR_HSIZE (T340_CHAR_WIDTH + T340_CHAR_HPAD)
 
 void t340_start(int *list);     // run list, from its first word
 void t340_stop(void);           // stop whatever list is running

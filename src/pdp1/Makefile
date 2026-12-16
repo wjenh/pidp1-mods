@@ -1,7 +1,13 @@
-CC=gcc -O3 -Wall
-#CC=gcc -g -Wall
-
 INC=-I../common
+
+# Environment CC/CFLAGS win, which is what lets a packaging build's flags reach every
+# compile and link; the defaults are what this directory has always used, and what it
+# requires is appended with +=. See src/pdp1/Makefile.
+ifeq ($(origin CC),default)
+CC = gcc
+endif
+CFLAGS ?= -O3 -Wall
+CFLAGS += $(INC)
 
 # Detect SDL3 here,  a plain "make" in this directory will build the correct version of audio.c and link properly.
 # pkg-config is used rather than dpkg-query (which is what install.sh uses for the same check)
@@ -32,16 +38,16 @@ all: pdp1
 
 # symbol-exports.ldr lists what the plugins may call, so a change to it alone relinks.
 pdp1: $(OBJS) symbol-exports.ldr
-	$(CC) -Wl,--dynamic-list=symbol-exports.ldr -o $@ $(OBJS) $(LIBS)
+	$(CC) $(CFLAGS) -Wl,--dynamic-list=symbol-exports.ldr -o $@ $(OBJS) $(LIBS)
 
 # Compile rule for sources in this directory.
 %.o: %.c
-	$(CC) -c $< $(INC) -MMD -MP -o $@
+	$(CC) $(CFLAGS) -c $< -MMD -MP -o $@
 
 # Compile rule for sources living in ../common. The object still lands here, since
 # that's where the final link step looks for it.
 %.o: ../common/%.c
-	$(CC) -c $< $(INC) -MMD -MP -o $@
+	$(CC) $(CFLAGS) -c $< -MMD -MP -o $@
 
 # audio.c's #include of sdl3.h has to see a current copy, not a stale one from a previous build
 # under different SDL availability.

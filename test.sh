@@ -1,3 +1,16 @@
+#!/bin/bash
+#
+# Drive the PiDP-1 hardware front panel by hand: a light sweep, then the switches,
+# then the joystick, so dead lamps and stuck switches can be found without a
+# simulator running. The panel driver is started here rather than by pdp1control,
+# and this script owns it.
+#
+# The programs are found next to this script, so a checkout works wherever it
+# lives (an install in /opt/pidp1-mods included); PIDP1_ROOT names the tree when
+# the script has been moved somewhere else.
+
+PIDP1_ROOT="${PIDP1_ROOT:-$(dirname "$(readlink -f "${BASH_SOURCE[0]}")")}"
+
 echo Starting PiDP-1 test program
 echo
 echo stopping pdp-1 simulation, if it is running...
@@ -9,7 +22,7 @@ sleep 2
 echo
 echo starting pidp-1 panel driver...
 
-sudo /opt/pidp1-mods/bin/panel_pidp1&
+sudo "$PIDP1_ROOT/bin/panel_pidp1"&
 
 echo ...started panel driver
 sleep 1
@@ -39,7 +52,7 @@ echo "Joystick test: press each button"
 echo "--> check for a change in output"
 echo
 
-/opt/pidp1-mods/bin/pidp1_test
+"$PIDP1_ROOT/bin/pidp1_test"
 
 echo
 echo test program has ended

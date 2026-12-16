@@ -1,5 +1,11 @@
-CC=gcc
-CFLAGS=-Wall -Wextra -std=c99 -O2
+# Environment CC/CFLAGS win, which is what lets a packaging build's flags reach every
+# compile and link; the defaults are what this directory has always used, and what it
+# requires is appended with +=. See src/pdp1/Makefile.
+ifeq ($(origin CC),default)
+CC = gcc
+endif
+CFLAGS ?= -Wall -Wextra -O2
+CFLAGS += -std=c99 -I../common
 TARGET3=pdp1_usb_monitor
 SOURCE3=pdp1_usb_monitor.c
 LIBS=-ludev

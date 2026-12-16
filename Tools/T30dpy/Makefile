@@ -1,8 +1,17 @@
-GCC=gcc -O3 -march=native -Wall -Wextra -Wno-unused-result -Wno-implicit-fallthrough -Wno-switch \
+# Environment CC/CFLAGS win, which is what lets a packaging build's flags reach every
+# compile and link; the defaults are what this directory has always used, and what it
+# requires is appended with +=. See src/pdp1/Makefile.
+ifeq ($(origin CC),default)
+CC = gcc
+endif
+CFLAGS ?= -O3 -Wall -Wextra
+
+# ARCHFLAGS is separate because a build made for someone else's machine must not bake in
+# the build machine's ISA: -march=native for a developer's own build, ARCHFLAGS= for a
+# package's.
+ARCHFLAGS ?= -march=native
+CFLAGS += $(ARCHFLAGS) -I../../src/common -Wno-unused-result -Wno-implicit-fallthrough -Wno-switch \
     -Wno-unused-parameter
-#GCC=gcc -g -Og -march=native -Wall -Wextra -Wno-unused-result -Wno-implicit-fallthrough -Wno-switch \
-    -fsanitize=address,undefined
-#GCC=gcc -g -Og -march=native -Wall -Wextra -Wno-unused-result -Wno-implicit-fallthrough -Wno-switch
 
 # Build only the versions whose SDL is present, and install the SDL3 one as t30dpy when it is.
 # pkg-config is used, as in the emulator's Makefile. Without pkg-config SDL3 can't be detected,
@@ -36,27 +45,30 @@ install: installdpy3
 else
 install: t30dpy
 	cp t30dpy ../../bin
+# NO_STRIP keeps the symbols for a build that ships its own debug information.
+ifndef NO_STRIP
 	strip ../../bin/t30dpy
+endif
 endif
 endif
 
 t30dpy:	t30dpy.o
-	$(GCC) $^ -o t30dpy -lSDL2 -lSDL2main -lm
+	$(CC) $(CFLAGS) $^ -o t30dpy -lSDL2 -lSDL2main -lm
 
 t30dpy.o: t30dpy.c wincompat.h penCursor.h
-	$(GCC) -c t30dpy.c
+	$(CC) $(CFLAGS) -c t30dpy.c
 
 t30dpy3:	t30dpy3.o
-	$(GCC) $^ -o t30dpy3 -lSDL3 -lm
+	$(CC) $(CFLAGS) $^ -o t30dpy3 -lSDL3 -lm
 
 t30dpy3.o: t30dpy3.c wincompat.h penCursor.h
-	$(GCC) -c t30dpy3.c
+	$(CC) $(CFLAGS) -c t30dpy3.c
 
 dpytester:	dpytester.o
-	$(GCC) $^ -o dpytester
+	$(CC) $(CFLAGS) $^ -o dpytester
 
 dpytester.o: dpytester.c
-	$(GCC) -c dpytester.c
+	$(CC) $(CFLAGS) -c dpytester.c
 
 clean:
 	@rm *.o t30dpy t30dpy3 dpytester 2>/dev/null || true
@@ -64,6 +76,9 @@ clean:
 # The SDL3 version, installed under the SDL2 version's name so everything that starts t30dpy gets it.
 installdpy3: t30dpy3
 	cp t30dpy3 ../../bin/t30dpy
+# NO_STRIP keeps the symbols for a build that ships its own debug information.
+ifndef NO_STRIP
 	strip ../../bin/t30dpy
+endif
 
 .PHONY: all install installdpy3 clean

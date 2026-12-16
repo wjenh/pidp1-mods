@@ -235,6 +235,7 @@ void *panelthread(void *arg);
 void sighandler(int sig);
 void sigReconfigure(int sig);
 int initGPIO(void);
+static void gpioVerbose(const char *msg);
 
 // Create/attach the shared Panel segment, initialize GPIO, then run the panel
 // thread which never returns under normal operation.
@@ -659,7 +660,7 @@ u64 lastCycleCount;
 u64 currentCycleCount;
 u64 expectedCycles;
 u64 currentTime, dbgLastTime;       // used for timing data
-u64 compStart, compEnd, compUs;     // used for compute-loop timing data
+u64 compStart = 0, compEnd = 0, compUs;     // used for compute-loop timing data
 PanelLightsP lightsP;
 PanelP panelP;
 struct sched_param sp;
@@ -857,7 +858,7 @@ void*
 panelthread(void *arg)
 {
 int rt = 0;
-u64 startTime, lastTime, now, delta, elapsed, loopCount;    // timing data
+u64 startTime = 0, lastTime, now, delta, elapsed, loopCount;    // timing data
 u64 loopUs, loopMin, loopMax;
 pthread_t th;
 PanelLights panel;
@@ -1088,6 +1089,17 @@ struct sched_param params;
     exit(0);
 }
 
+// gpiolib verbose callback (PIDP1_GPIO_VERBOSE): to stderr, newline-terminated
+// whichever backend wrote the message - gpiolib.c ends its own with \n, the
+// libgpiod backend's do not.
+static void
+gpioVerbose(const char *msg)
+{
+    size_t n = strlen(msg);
+
+    fprintf(stderr, "%s%s", msg, (n && (msg[n - 1] == '\n')) ? "" : "\n");
+}
+
 // SIGINT/SIGTERM handler: requests a clean shutdown of panelthread()'s main loop.
 void
 sighandler(int sig)
@@ -1109,15 +1121,31 @@ sigReconfigure(int sig)
 int
 initGPIO(void)
 {
+    // PIDP1_GPIO_VERBOSE=1 shows which chip the driver picked, or why it
+    // turned each one down - the only way to see that, since a driver that
+    // finds no panel otherwise just exits.
+    if( getenv("PIDP1_GPIO_VERBOSE") && strcmp(getenv("PIDP1_GPIO_VERBOSE"), "0") )
+    {
+        gpiolib_set_verbose(gpioVerbose);
+    }
+
     int ngpio = gpiolib_init();
 
+    // Both failures used to return silently, and test.sh and pdp1control
+    // start this in the background - a panel that never lit said nothing.
     if(ngpio <= 0)
     {
+        fprintf(stderr, "panel_pidp1: no usable GPIO controller found (%s); "
+            "rerun with PIDP1_GPIO_VERBOSE=1 for the chip probe, and compare "
+            "gpiodetect and ls -l /dev/gpiochip*\n",
+            ngpio < 0 ? "GPIO setup failed" : "no GPIOs");
         return(1);
     }
 
     if(gpiolib_mmap())
     {
+        fprintf(stderr, "panel_pidp1: cannot map the GPIO registers and no "
+            "libgpiod chip was claimed; rerun with PIDP1_GPIO_VERBOSE=1\n");
         return(1);
     }
 
@@ -1140,7 +1168,7 @@ initGPIO(void)
     return(0);
 }
 
-// Get our settings from the common config file, /opt/pidp1-mods/pidp1.config
+// Get our settings from the common config file, /etc/pidp1-mods/pidp1.config
 void
 loadConfig()
 {

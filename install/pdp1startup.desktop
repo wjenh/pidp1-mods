@@ -1,9 +1,9 @@
 [Desktop Entry]
 Name=pidp1-startup
 Comment=Start up PiDP-1
-Exec=bash pdp1control start
+Exec=@PIDP1_DIR@/bin/pdp1control.sh start
 Terminal=false
 Type=Application
-Icon=/opt/pidp1-mods/install/pdp1control.svg
+Icon=pdp1control
 Categories=X-PDP1;
 StartupNotify=true

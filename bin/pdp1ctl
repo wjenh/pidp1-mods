@@ -1,8 +1,28 @@
 #!/bin/bash
 # sucks that we need bash here
-PDP1_DIR="$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)/.."
+#
+# Feed a boot configuration to the machine, one line at a time: pdp1 should be able to
+# handle multiple lines itself, but it cannot.
+#
+# Each line goes to the engine's command port, 1040, and to the front end's, 1050
+# (pdp1_periphES, tapevis or pdpsrv), when one is running.
+#
+# The engine is the machine, so a line it does not take is a failure. A front end is
+# optional -- a headless machine has none -- so 1050 is sent quietly and its refusal is
+# not a failure; the exit status then says whether 1040 took every line. Before that,
+# the loop's status was the last ncat's, which was 1050's, and feeding a configuration
+# to a machine with no front end always "failed".
+#
+# PDP1_DIR is the token the boot configuration files use for the directory the tapes
+# live in, the tree root; PIDP1_ROOT names the tree when this script is not in bin/.
+
+PDP1_DIR="${PIDP1_ROOT:-$(cd "$(dirname "${BASH_SOURCE[0]}")/.." && pwd)}"
+
 # a bit crappy. pdp1 should be able to handle multiple lines
+rc=0
 while IFS= read -r line; do
-	echo "$line" | sed "s:PDP1_DIR:${PDP1_DIR}:g" | ncat -w 1 localhost 1040 
-	echo "$line" | sed "s:PDP1_DIR:${PDP1_DIR}:g" | ncat -w 1 localhost 1050 
+	line=$(printf '%s\n' "$line" | sed "s:PDP1_DIR:${PDP1_DIR}:g")
+	printf '%s\n' "$line" | ncat -w 1 localhost 1040 || rc=1
+	printf '%s\n' "$line" | ncat -w 1 localhost 1050 >/dev/null 2>&1
 done
+exit $rc

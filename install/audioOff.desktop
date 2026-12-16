@@ -1,10 +1,10 @@
 [Desktop Entry]
 Name=PDP Audio off
 Comment=Disable audio on PiDP-1
-Exec=/opt/pidp1-mods/Tools/pdp1audio off
+Exec=@PIDP1_DIR@/bin/pdp1audio off
 Terminal=false
 Type=Application
-Icon=/opt/pidp1-mods/install/pdp1icon2.svg
+Icon=pdp1
 Categories=X-PDP1;
 StartupNotify=false
 Name[en_US]=PDP audio Off

@@ -8,16 +8,23 @@
 // (ESC [ K), the clear (ESC [ H ESC [ J), SGR 0, 1 and 7, nothing else.
 // The bottom-right cell is never sent since writing it would scroll a VT100.
 // A range reaching a row's trailing blanks ends with EL.
+// At -O alone a run of plain cells is sent by the console's block write,
+// console_write.
+// The bytes sent are the same.
 //
 // The defines _CURSES_CONTROL_CORNER and _CURSES_CONTROL_NOATEXIT break a
 // rule on purpose, for testing only.
 // The first sends the bottom-right cell; the second sets no atexit function.
 //
 // 07-Dec-2026 wje - edited for release.
+// 16-Dec-2026 claude - comments cleaned for the release.
 
 #include "../cursescore/cursescore.h"
 #include <stdio.h>
 #include <stdlib.h>
+#ifdef __C1_OPT_SPEED
+#include <pdp1/console.h>
+#endif
 
 #define ESC 033
 
@@ -57,20 +64,14 @@ sendCsi(const char *sP)
     }
 }
 
-// The bytes sendNumber sends for n, 1 to COLS.
-static int
-numberBytes(int n)
-{
-    return ( (n >= 10)?2:1 );
-}
-
 // The bytes of a step of n, more than 0: ESC [ A for 1, ESC [ n A for
-// more.
-static int
-stepBytes(int n)
-{
-    return ( (n == 1)?3:(3 + numberBytes(n)) );
-}
+// 2 to 9, ESC [ n n A for more.
+#define STEP_BYTES(n) ( ((n) == 1)?3:(((n) >= 10)?5:4) )
+
+// Moving left, up to this many backspaces take no more bytes than the step.
+#define BS_MOST 4
+
+#define CUP_SHORTEST 6          // ESC [ r ; c H
 
 // Send a step of n, more than 0, in the direction final names: A up, B
 // down, C right, D left.
@@ -95,44 +96,72 @@ sendStep(int n, int final)
 static void
 sendMove(int y, int x)
 {
+int termY;
+int termX;
 int rows;
+int rowFinal;               // the row step's final, A up or B down
 int cols;
-int stepped;
+int colFinal;               // C right, D left, 0 for backspaces
+int stepped;                // the steps' bytes
 
     if( (gScreen.termY == y) && (gScreen.termX == x) )
     {
         return;
     }
-    if( (gScreen.termY >= 0) && (gScreen.termX >= 0) )
+    termY = gScreen.termY;
+    termX = gScreen.termX;
+    if( (termY >= 0) && (termX >= 0) )
     {
-        rows = ( (y > gScreen.termY)?(y - gScreen.termY):(gScreen.termY - y) );
-        cols = ( (x > gScreen.termX)?(x - gScreen.termX):(gScreen.termX - x) );
+        // Each step's direction and byte count are found once, here.
         stepped = 0;
+        rowFinal = 'B';
+        rows = (y - termY);
+        if( rows < 0 )
+        {
+            rowFinal = 'A';
+            rows = -rows;
+        }
         if( rows > 0 )
         {
-            stepped = stepBytes(rows);
+            stepped = STEP_BYTES(rows);
         }
-        if( x > gScreen.termX )
+        colFinal = 'C';
+        cols = (x - termX);
+        if( cols < 0 )
         {
-            stepped += stepBytes(cols);
+            colFinal = 0;
+            cols = -cols;
+            if( cols > BS_MOST )
+            {
+                colFinal = 'D';
+            }
         }
-        else if( x < gScreen.termX )
+        if( colFinal != 0 )
         {
-            stepped += ( (cols <= stepBytes(cols))?cols:stepBytes(cols) );
+            if( cols > 0 )
+            {
+                stepped += STEP_BYTES(cols);
+            }
         }
-        if( stepped < (4 + numberBytes(y + 1) + numberBytes(x + 1)) )
+        else
+        {
+            stepped += cols;
+        }
+        // The CUP is ESC [ ; H and the two numbers, y + 1 and x + 1, so it
+        // is never fewer than CUP_SHORTEST bytes.
+        // Its exact count is worked out only when the steps reach that many.
+        if( (stepped < CUP_SHORTEST) || (stepped < (CUP_SHORTEST + ((y >= 9)?1:0) + ((x >= 9)?1:0))) )
         {
             if( rows > 0 )
             {
-                sendStep(rows, ((y < gScreen.termY)?'A':'B'));
+                sendStep(rows, rowFinal);
             }
-            if( x > gScreen.termX )
+            if( colFinal != 0 )
             {
-                sendStep(cols, 'C');
-            }
-            else if( (x < gScreen.termX) && (cols > stepBytes(cols)) )
-            {
-                sendStep(cols, 'D');
+                if( cols > 0 )
+                {
+                    sendStep(cols, colFinal);
+                }
             }
             else
             {
@@ -202,6 +231,8 @@ restore(void)
     gScreen.termY = -1;
     sendMove(LINES - 1, 0);
     gScreen.ended = 1;
+    // The console's settings go back too, as endwin puts them back.
+    __curs_tioback();
 }
 
 // For initscr, mark the terminal's cursor unknown and its attributes off,
@@ -241,8 +272,6 @@ __curs_clear(void)
     gScreen.termX = 0;
 }
 
-#define CUP_SHORTEST 6          // ESC [ r ; c H
-
 // Nonzero when the terminal's cursor is at (y, x), plain, and the blanks
 // from x to the row's next char are fewer than CUP_SHORTEST, so sending
 // them costs less than a CUP past them.
@@ -265,6 +294,40 @@ int n;
     }
     return 1;
 }
+
+#ifdef __C1_OPT_SPEED
+#define RUN_LEAST 5             // the fewest cells the block write pays for
+
+// Sends n plain cells of the image from cellP, by the block write when
+// there are RUN_LEAST or more, else by putchar.
+// Notes:
+// - The block write is console_write, not the library's __c1_conputs,
+//   since a cell may hold a NUL, which putchar sends and __c1_conputs stops at.
+// - A run cut short by the DCS2 caller's hang-up goes on from the next cell,
+//   as putchar a char at a time would.
+//   The rest goes to the next caller when SIGHUP's handler called
+//   console_dcs, else the lost line drops it.
+static void
+sendCells(const unsigned char *cellP, int n)
+{
+int done;
+
+    if( n < RUN_LEAST )
+    {
+        for( ; n > 0; n-- )
+        {
+            putchar(*cellP);
+            cellP++;
+        }
+        return;
+    }
+    done = 0;
+    do
+    {
+        done = (done + console_write(((const char *)cellP + done), (n - done)));
+    } while( done < n );
+}
+#endif
 
 #define BLANK_PAIR 0040040u     // two plain blanks, a word of the image
 
@@ -301,6 +364,10 @@ void
 __curs_row(int y, int first, int last, int clearing)
 {
 unsigned char *cellP;
+#ifdef __C1_OPT_SPEED
+unsigned char *runP;        // a run's first cell
+int runFrom;                // the last column a run may start in
+#endif
 unsigned cell;
 unsigned place;             // the cursor is placed before the next char
 int blankFrom;
@@ -321,6 +388,9 @@ int x;
     stop = ( (blankFrom <= last)?(blankFrom - 1):last );
     cellP = &__curs_image[y][first];
     place = 1;
+#ifdef __C1_OPT_SPEED
+    runFrom = (stop - (RUN_LEAST - 1));
+#endif
     for( x = first; x <= stop; x++ )
     {
         cell = *cellP;
@@ -342,6 +412,36 @@ int x;
         {
             sendAttrs(cell & A_ATTRIBUTES);
         }
+#ifdef __C1_OPT_SPEED
+        // A plain char with RUN_LEAST cells left in the range starts a run.
+        // The run is that char and the plain cells after it up to stop,
+        // sent from the image by the block write.
+        // A blank is in the run only where the loop would send that blank too.
+        if( (x <= runFrom) && (cell < A_BOLD) )
+        {
+            runP = (cellP - 1);
+            for( ; x < stop; x++ )
+            {
+                cell = *cellP;
+                if( cell >= A_BOLD )
+                {
+                    break;
+                }
+                if( clearing && (cell == BLANK) )
+                {
+                    gScreen.termX = (x + 1);
+                    if( !shortGap(y, (x + 1)) )
+                    {
+                        break;
+                    }
+                }
+                cellP++;
+            }
+            sendCells(runP, (int)(cellP - runP));
+            gScreen.termX = (x + 1);
+            continue;
+        }
+#endif
         putchar(cell & A_CHARTEXT);
         gScreen.termX = (x + 1);
     }

@@ -22,9 +22,11 @@
 // never a mix.
 // The old list is left where it is.
 // New lists are taken from the free words above every list, and when those
-// run out the loop is stopped and the lists in use moved down to the
-// room's start, which frees the rest at once (the 340 is in none of them
-// then).
+// run out the lists in use are moved down to the room's start, which frees
+// the rest at once.
+// The loop keeps running while they move.
+// Each row is hidden while its list moves, and the copy waits until the 340
+// is in none of the words it touches.
 // When the screen needs more words than the pool holds, the loop stays
 // stopped and wgetch's wait draws the screen itself, row by row, each row
 // built from the image into the room with a halt and started by dla, until
@@ -36,6 +38,7 @@
 // only, writing a row's new list over its old one.
 //
 // 07-Dec-2026 wje - edited for release.
+// 16-Dec-2026 claude - comments cleaned for the release.
 
 #include "../cursescore/cursescore.h"
 #include <stdio.h>
@@ -297,20 +300,61 @@ int x;
     return (p + 2);
 }
 
-// Stop the loop and move the lists in use down to the room's start, in
-// address order, so the free words are one run at its top.
+// Makes row y blank on the screen, so its list is not reached.
+// Notes:
+// - The 340 may have read the row's old jump word just before and not yet
+//   jumped.
+//   It is then at the master list's next word, so that word is waited out.
+static void
+hideRow(int y)
+{
+int *nextP;
+
+    gD.poolP[MASTER_ROW(y)] = blankJump(y);
+    nextP = &gD.poolP[MASTER_ROW(y) + 1];
+    while( gD.running && (t340_where() == nextP) )
+    {
+    }
+}
+
+// Waits, while the loop runs, until the 340 is at none of the words from
+// lowP up to highP, highP not counted.
+static void
+waitOutside(int *lowP, int *highP)
+{
+int *whereP;
+
+    while( gD.running )
+    {
+        whereP = t340_where();
+        if( (whereP < lowP) || (whereP >= highP) )
+        {
+            break;
+        }
+    }
+}
+
+// Moves the lists in use down to the room's start, in address order, so the
+// free words are one run at its top.
 // A list holds no address inside itself, so a list moved needs only its
 // row's jump word changed.
+// Notes:
+// - While the loop runs, a list's row is hidden while the list moves.
+//   The copy waits until the 340 is in none of the words from the list's
+//   new place to its old end.
+//   No row's word reaches them then, so the 340 cannot return.
+// - The free words are waited out last, so the next list built there is not
+//   drawn while it is written.
 static void
 compact(void)
 {
 int *toP;
 int *fromP;
+int *startP;
 int low;
 int n;
 int y;
 
-    stopLoop();
     toP = gD.roomP;
     for( ;; )
     {
@@ -327,16 +371,28 @@ int y;
             break;
         }
         fromP = gD.rowP[low];
+        n = gD.rowWords[low];
         gD.rowP[low] = toP;
-        gD.poolP[MASTER_ROW(low)] = (T340_JUMP | ADDR(toP));
-        for( n = gD.rowWords[low]; n > 0; n-- )
+        if( fromP == toP )
+        {
+            // The list is already in place, so nothing moves and the row
+            // stays lit.
+            toP += n;
+            continue;
+        }
+        startP = toP;
+        hideRow(low);
+        waitOutside(toP, (fromP + n));
+        for( ; n > 0; n-- )
         {
             *toP = *fromP;
             toP++;
             fromP++;
         }
+        gD.poolP[MASTER_ROW(low)] = (T340_JUMP | ADDR(startP));
     }
     gD.topP = toP;
+    waitOutside(toP, gD.endP);
 }
 
 // Build row y's new list in the room's free words and show it by its jump
@@ -362,11 +418,18 @@ int *endP;
     endP = buildRow(y, gD.topP, gD.endP, 0);
     if( !endP )
     {
-        // The loop stops to move the lists, so row y's old list is not
-        // shown and need not be kept.
-        gD.rowP[y] = NULL;
+        // The lists are moved down with row y's old list still shown.
+        // Only when the new list still does not fit is the old one given up
+        // and the lists moved again.
         compact();
         endP = buildRow(y, gD.topP, gD.endP, 0);
+        if( !endP && gD.rowP[y] )
+        {
+            hideRow(y);
+            gD.rowP[y] = NULL;
+            compact();
+            endP = buildRow(y, gD.topP, gD.endP, 0);
+        }
         if( !endP )
         {
             return 0;
@@ -563,8 +626,14 @@ int y;
     t340_wait();
 }
 
+#ifdef __C1_ALARM
+// The alarm's test in c1's run-time, which raises SIGALRM when it is due.
+void __c1_alwait(void);
+#endif
+
 // Under overflow, draw the screen by the CPU until a key waits or the
 // caller is lost; otherwise the loop keeps it lit.
+// Under __C1_ALARM each screen drawn ends with the alarm's test.
 void
 __curs_wait(void)
 {
@@ -575,6 +644,9 @@ __curs_wait(void)
     while( !console_ready() )
     {
         drawRows();
+#ifdef __C1_ALARM
+        __c1_alwait();
+#endif
     }
 }
 

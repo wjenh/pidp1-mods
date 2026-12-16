@@ -2,35 +2,55 @@
 //
 // The screen is one image of LINES by COLS cells, a 9-bit char each: 7
 // bits of ASCII, A_BOLD and A_REVERSE, 960 words.
-// Winchnstr and waddchnstr copy a row's cells by a pointer into the image,
-// a cell a load and a store/
-// BlankRow's clearing and waddnstr's plain chars walk a row the same way.
-// Each row keeps the first and last column changed since the last
-// refresh, so between refreshes the device shows the image outside those
-// ranges; a refresh hands each range to the output package and clears it.
+// Stdscr is the image.
+// A window reaches its cells by its table of row pointers, so every call
+// here works on stdscr and on window.c's windows alike, in the window's size.
+// A window's changes are marked in its root, the window owning the cells.
+// Winchnstr and waddchnstr copy a row's cells by a pointer into its row,
+// a cell a load and a store.
+// Waddnstr's plain chars walk a row the same way.
+// BlankRow's clearing walks a row two cells a word.
+// Each row of a root keeps the first and last column changed since the
+// last refresh, so between refreshes the device shows the image outside
+// stdscr's ranges.
+// A refresh copies a window's changes into the image by window.c's copy,
+// then hands each of stdscr's ranges to the output package and clears it.
 // The first and last rows changed are kept too so a refresh walks only
 // those between.
 // The output package's functions do the rest: clear the device, send a row,
 // show the cursor, and ending.
 //
-// Keys are read one at a time from <pdp1/console.h>'s console_getc,using
-// console_ready to check for one..
+// Keys are read one at a time from <pdp1/console.h>'s console_getc, using
+// console_ready to check for one.
 // A ^C goes to console_intr which acts on it the same way getchar does.
 // A keypad key is an ESC followed by its remaining characters but only if
 // they arrive in ESCDELAY ms, 100 by default.
 // This distinguishes a typed ESC from an arrow's sequence.
 //
-// 07-Dec-2026 wje - editied for release
+// The console's termios settings follow the curses' modes, so getchar and
+// read agree with them.
+// Initscr keeps the settings it found and clears ECHO, as curses echoes in
+// wgetch itself.
+// Cbreak clears ICANON, and raw clears ICANON, ISIG and ICRNL.
+// Endwin and the end's restore put the settings found back, and a refresh
+// after endwin sets the curses settings again.
+//
+// The define _CURSES_CONTROL_BLANKSHORT breaks a rule on purpose, for
+// testing only.
+// It makes blankRow skip the row's last word.
+//
+// 07-Dec-2026 wje - edited for release
+// 16-Dec-2026 claude - comments cleaned for the release.
 
 #include "cursescore.h"
 #include <stdio.h>
 #include <stdlib.h>
 #include <pdp1/clock.h>
 #include <pdp1/console.h>
+#include <termios.h>
 
 #define CTRL_C 003
 #define ESC 033
-#define NO_RANGE COLS           // a row's first column when nothing changed
 
 // The screen's modes and the keys read ahead.
 typedef struct Screen
@@ -40,70 +60,198 @@ typedef struct Screen
     int rawKeys;                // raw: a ^C is data
     int backCount;              // keys read ahead under keypad, to return
     int back[2];                // the next is back[backCount - 1]
+    int tioSaved;               // tioShell holds the settings before initscr
+    int tioOut;                 // endwin put tioShell back, and no refresh since
+    int curY;                   // the screen's cursor, the last refreshed window's
+    int curX;
+    tcflag_t tioL;              // c_lflag's bits the curses clear
+    tcflag_t tioI;              // c_iflag's
+    struct termios tioShell;    // the console's settings before initscr
 } Screen;
 
 unsigned char __curs_image[LINES][COLS];
+static unsigned char *gRows[LINES];     // the image's rows, stdscr's
 static int gFirst[LINES];       // NO_RANGE when the row has no change
 static int gLast[LINES];
-static int gTop;                // the first row changed, LINES when none
-static int gBottom;             // the last row changed, -1 when none
 static Screen gScreen;
-static WINDOW gStd;
-static WINDOW gCur;
+
+// Stdscr and curscr, both on the screen's rows.
+// Initscr sets their fields that a run changes.
+// Stdscr's _top and _bottom are the screen's rows changed.
+static WINDOW gStd = { 0, 0, A_NORMAL, 0, LINES, COLS, 0, 0, -1, -1, 0, 0,
+                       gRows, &gStd, NULL, 0, gFirst, gLast, LINES, -1 };
+static WINDOW gCur = { 0, 0, A_NORMAL, 0, LINES, COLS, 0, 0, -1, -1, 0, 0,
+                       gRows, &gStd, NULL, 0, gFirst, gLast, LINES, -1 };
 
 WINDOW *stdscr;
 WINDOW *curscr;
 int ESCDELAY = 100;
+void (*__curs_copy)(WINDOW *win);
 
-// Mark cell (y, x) changed.
-static void
-touch(int y, int x)
+// Marks columns first to last of win's row y changed, in its root's ranges,
+// which hold the root's columns and rows.
+// At -O alone stdscr's ranges are reached directly, with no root or offsets.
+void
+__curs_touch(WINDOW *win, int y, int first, int last)
 {
-    if( x < gFirst[y] )
+WINDOW *rootP;
+int *fP;
+int *lP;
+
+#ifdef __C1_OPT_SPEED
+    if( win == &gStd )
     {
-        gFirst[y] = x;
+        if( first < gFirst[y] )
+        {
+            gFirst[y] = first;
+        }
+        if( last > gLast[y] )
+        {
+            gLast[y] = last;
+        }
+        if( y < gStd._top )
+        {
+            gStd._top = y;
+        }
+        if( y > gStd._bottom )
+        {
+            gStd._bottom = y;
+        }
+        return;
     }
-    if( x > gLast[y] )
+#endif
+    rootP = win->_root;
+    y += win->_offy;
+    first += win->_offx;
+    last += win->_offx;
+    fP = (rootP->_first + y);
+    lP = (rootP->_last + y);
+    if( first < *fP )
     {
-        gLast[y] = x;
+        *fP = first;
     }
-    if( y < gTop )
+    if( last > *lP )
     {
-        gTop = y;
+        *lP = last;
     }
-    if( y > gBottom )
+    if( y < rootP->_top )
     {
-        gBottom = y;
+        rootP->_top = y;
+    }
+    if( y > rootP->_bottom )
+    {
+        rootP->_bottom = y;
     }
 }
 
-// Store cell (y, x), marking it changed only when it changes.
+// Stores cell (y, x) of win, marking it changed only when it changes.
+// At -O alone a cell of stdscr is stored in the image and marked there with
+// no call, since a curses program stores most of its cells this way.
 static void
-setCell(int y, int x, unsigned cell)
+setCell(WINDOW *win, int y, int x, unsigned cell)
 {
-    if( __curs_image[y][x] != cell )
+unsigned char *cellP;
+
+#ifdef __C1_OPT_SPEED
+    if( win == &gStd )
     {
-        __curs_image[y][x] = cell;
-        touch(y, x);
+        if( __curs_image[y][x] != cell )
+        {
+            __curs_image[y][x] = cell;
+            if( x < gFirst[y] )
+            {
+                gFirst[y] = x;
+            }
+            if( x > gLast[y] )
+            {
+                gLast[y] = x;
+            }
+            if( y < gStd._top )
+            {
+                gStd._top = y;
+            }
+            if( y > gStd._bottom )
+            {
+                gStd._bottom = y;
+            }
+        }
+        return;
+    }
+#endif
+    cellP = &win->_rows[y][x];
+    if( *cellP != cell )
+    {
+        *cellP = cell;
+        __curs_touch(win, y, x, x);
     }
 }
 
-// Blank row y from column x to its end, plain.
+// Blanks win's row y from column x to the window's right edge, plain.
 // A cell is stored only where it differs, and the row's changed range is
 // widened once for the call: a cell by setCell cost a call, and clearing
 // a screen is 1,920 of them.
+// Notes:
+// - A root's row starts on a word, so a cell is the low half of its word
+//   when its column in the root is odd.
+//   Past such a first cell the row is compared a word at a time against two
+//   blanks, since a byte load is a call and a word load one instruction.
+//   A last cell in a high half, the window's edge inside a word, is taken
+//   alone.
+// - A word that differs is stored whole, and the range takes only the
+//   columns that changed in it, so a refresh sends the same bytes as a cell
+//   at a time would.
 static void
-blankRow(int y, int x)
+blankRow(WINDOW *win, int y, int x)
 {
 unsigned char *cellP;
+unsigned *wP;
+unsigned *endP;
+unsigned w;
+int end;
 int first;
 int last;
 
     first = NO_RANGE;
     last = -1;
-    cellP = &__curs_image[y][x];
-    while( x < COLS )
+    end = win->_cols;
+    cellP = &win->_rows[y][x];
+    if( (((win->_offx + x) & 1) != 0) && (x < end) )
     {
+        if( *cellP != BLANK )
+        {
+            *cellP = BLANK;
+            first = x;
+            last = x;
+        }
+        cellP++;
+        x++;
+    }
+    wP = (unsigned *)cellP;
+    endP = (wP + ((end - x) / 2));
+#ifdef _CURSES_CONTROL_BLANKSHORT
+    if( wP != endP )
+    {
+        endP--;
+    }
+#endif
+    while( wP != endP )
+    {
+        w = *wP;
+        if( w != BLANK2 )
+        {
+            *wP = BLANK2;
+            if( last < 0 )
+            {
+                first = ( ((w >> 9) == BLANK)?(x + 1):x );
+            }
+            last = ( ((w & 0777u) == BLANK)?x:(x + 1) );
+        }
+        wP++;
+        x += 2;
+    }
+    if( (end - x) == 1 )
+    {
+        cellP = (unsigned char *)wP;
         if( *cellP != BLANK )
         {
             *cellP = BLANK;
@@ -113,36 +261,79 @@ int last;
             }
             last = x;
         }
-        cellP++;
-        x++;
     }
     if( last >= 0 )
     {
-        touch(y, first);
-        touch(y, last);
+        __curs_touch(win, y, first, last);
     }
 }
 
 // Store a cell at the window's cursor and move the cursor on, wrapping at
-// the right margin.
-// Returns ERR at the bottom-right corner, where the cell is stored and the
+// the window's right margin.
+// Returns ERR at its bottom-right corner, where the cell is stored and the
 // cursor stays, since nothing scrolls.
 static int
 putCell(WINDOW *win, unsigned cell)
 {
-    setCell(win->_cury, win->_curx, cell);
-    if( win->_curx < (COLS - 1) )
+    // At -O alone stdscr's margins are the constants, with no loads through
+    // the window.
+#ifdef __C1_OPT_SPEED
+    if( win == &gStd )
+    {
+        setCell(&gStd, gStd._cury, gStd._curx, cell);
+        if( gStd._curx < (COLS - 1) )
+        {
+            gStd._curx++;
+            return OK;
+        }
+        if( gStd._cury < (LINES - 1) )
+        {
+            gStd._cury++;
+            gStd._curx = 0;
+            return OK;
+        }
+        return ERR;
+    }
+#endif
+    setCell(win, win->_cury, win->_curx, cell);
+    if( win->_curx < (win->_cols - 1) )
     {
         win->_curx++;
         return OK;
     }
-    if( win->_cury < (LINES - 1) )
+    if( win->_cury < (win->_lines - 1) )
     {
         win->_cury++;
         win->_curx = 0;
         return OK;
     }
     return ERR;
+}
+
+// Sets the console's settings to those initscr found less the bits the
+// curses clear, so getchar and read follow the curses' modes.
+static void
+tioCurses(void)
+{
+struct termios t;
+
+    t = gScreen.tioShell;
+    t.c_lflag = (t.c_lflag & ~gScreen.tioL);
+    t.c_iflag = (t.c_iflag & ~gScreen.tioI);
+    tcsetattr(0, TCSANOW, &t);
+    gScreen.tioOut = 0;
+}
+
+// Puts back the console's settings initscr found, for endwin and the
+// VT100's restore at the end.
+void
+__curs_tioback(void)
+{
+    if( gScreen.tioSaved )
+    {
+        tcsetattr(0, TCSANOW, &gScreen.tioShell);
+        gScreen.tioOut = 1;
+    }
 }
 
 // Start the curses, the screen blank, the whole of it sent at the first
@@ -168,63 +359,93 @@ int y;
     }
     stdscr = &gStd;
     curscr = &gCur;
-    gTop = LINES;
-    gBottom = -1;
-    for( y = 0; y < LINES; y++ )
-    {
-        gFirst[y] = NO_RANGE;
-        gLast[y] = -1;
-        blankRow(y, 0);
-    }
     gStd._cury = 0;
     gStd._curx = 0;
     gStd._attrs = A_NORMAL;
     gStd._flags = 0;
+    gStd._top = LINES;
+    gStd._bottom = -1;
+    for( y = 0; y < LINES; y++ )
+    {
+        gRows[y] = &__curs_image[y][0];
+        gFirst[y] = NO_RANGE;
+        gLast[y] = -1;
+        blankRow(&gStd, y, 0);
+    }
+    gScreen.curY = 0;
+    gScreen.curX = 0;
     gScreen.clearNext = 1;
     gScreen.echoKeys = 1;
     gScreen.rawKeys = 0;
     gScreen.backCount = 0;
+    // The settings found are kept at the first initscr alone, so a second
+    // initscr does not take the curses settings as the program's.
+    if( !gScreen.tioSaved )
+    {
+        tcgetattr(0, &gScreen.tioShell);
+        gScreen.tioSaved = 1;
+    }
+    gScreen.tioL = ECHO;
+    gScreen.tioI = 0;
+    tioCurses();
     __curs_start();
     return stdscr;
 }
 
-// Leave the curses for now, the device put back; a refresh resumes them.
+// Leaves the curses for now, the device and the console's settings put
+// back.
+// A refresh resumes them.
 int
 endwin(void)
 {
     __curs_end();
+    __curs_tioback();
     return OK;
 }
 
-// Leave raw, so a ^C is acted on again.
+// Leaves raw, so a ^C is acted on again.
+// Getchar and read take a char at a time.
 int
 cbreak(void)
 {
     gScreen.rawKeys = 0;
+    gScreen.tioL = (gScreen.tioL | ICANON);
+    tioCurses();
     return OK;
 }
 
-// Leave raw, as cbreak does; keys are still read a char at a time.
+// Leaves raw, as cbreak does.
+// Wgetch still reads a char at a time, getchar and read a line.
 int
 nocbreak(void)
 {
     gScreen.rawKeys = 0;
+    gScreen.tioL = (gScreen.tioL & ~(tcflag_t)ICANON);
+    tioCurses();
     return OK;
 }
 
-// Make a ^C data, read as any other key.
+// Makes a ^C data, read as any other key, and a Return a CR.
+// Getchar and read take a char at a time.
 int
 raw(void)
 {
     gScreen.rawKeys = 1;
+    gScreen.tioL = (gScreen.tioL | ICANON | ISIG);
+    gScreen.tioI = (gScreen.tioI | ICRNL);
+    tioCurses();
     return OK;
 }
 
-// Leave raw, as cbreak does.
+// Leaves raw, as cbreak does.
+// Getchar and read stay as cbreak or nocbreak left them.
 int
 noraw(void)
 {
     gScreen.rawKeys = 0;
+    gScreen.tioL = (gScreen.tioL & ~(tcflag_t)ISIG);
+    gScreen.tioI = 0;
+    tioCurses();
     return OK;
 }
 
@@ -274,11 +495,28 @@ nodelay(WINDOW *win, bool bf)
     return OK;
 }
 
-// The next refresh makes the device blank and sends the whole screen.
+// Sets whether the device is made blank and the whole screen sent.
+// For a window on the screen's cells that is at the next refresh, and for
+// any other window at that window's refresh, as ncurses does.
+static void
+setClear(WINDOW *win, int bf)
+{
+    if( win->_root == &gStd )
+    {
+        gScreen.clearNext = bf;
+    }
+    else
+    {
+        win->_flags = ( bf?(win->_flags | _CURS_CLEAR):(win->_flags & ~(unsigned)_CURS_CLEAR) );
+    }
+}
+
+// Sets whether a refresh makes the device blank and sends the whole screen,
+// as setClear says.
 int
 clearok(WINDOW *win, bool bf)
 {
-    gScreen.clearNext = bf;
+    setClear(win, bf);
     return OK;
 }
 
@@ -311,8 +549,8 @@ int status;
     }
     if( c == '\n' )
     {
-        blankRow(win->_cury, win->_curx);
-        if( win->_cury == (LINES - 1) )
+        blankRow(win, win->_cury, win->_curx);
+        if( win->_cury == (win->_lines - 1) )
         {
             return ERR;
         }
@@ -353,16 +591,18 @@ unsigned char *cellP;
 unsigned c;
 unsigned cell;
 int x;
+int end;
 int first;
 int last;
 
+    end = (win->_cols - 1);
     while( (n != 0) && (*sP != '\0') )
     {
         first = NO_RANGE;
         last = -1;
         x = win->_curx;
-        cellP = &__curs_image[win->_cury][x];
-        while( (n != 0) && (x < (COLS - 1)) )
+        cellP = &win->_rows[win->_cury][x];
+        while( (n != 0) && (x < end) )
         {
             c = (unsigned char)*sP;
             if( ((c & A_CHARTEXT) < ' ') || ((c & A_CHARTEXT) == 0177) )
@@ -387,8 +627,7 @@ int last;
         win->_curx = x;
         if( last >= 0 )
         {
-            touch(win->_cury, first);
-            touch(win->_cury, last);
+            __curs_touch(win, win->_cury, first, last);
         }
         if( (n != 0) && (*sP != '\0') )
         {
@@ -416,14 +655,16 @@ waddchnstr(WINDOW *win, const chtype *chstr, int n)
 unsigned char *cellP;
 unsigned cell;
 int x;
+int end;
 int first;
 int last;
 
     first = NO_RANGE;
     last = -1;
     x = win->_curx;
-    cellP = &__curs_image[win->_cury][x];
-    while( (n != 0) && (x < COLS) && (*chstr != 0) )
+    end = win->_cols;
+    cellP = &win->_rows[win->_cury][x];
+    while( (n != 0) && (x < end) && (*chstr != 0) )
     {
         cell = (*chstr & (A_CHARTEXT | A_ATTRIBUTES));
         if( *cellP != cell )
@@ -442,18 +683,32 @@ int last;
     }
     if( last >= 0 )
     {
-        touch(win->_cury, first);
-        touch(win->_cury, last);
+        __curs_touch(win, win->_cury, first, last);
     }
     return OK;
 }
 
 // Move the window's cursor to (y, x).
-// Returns ERR when (y, x) is off the screen, the cursor left where it was.
+// Returns ERR when (y, x) is outside the window, the cursor left where it
+// was.
 int
 wmove(WINDOW *win, int y, int x)
 {
-    if( (y < 0) || (y >= LINES) || (x < 0) || (x >= COLS) )
+    // At -O alone stdscr's bounds are the constants, since every mvaddch
+    // passes here.
+#ifdef __C1_OPT_SPEED
+    if( win == &gStd )
+    {
+        if( (y < 0) || (y >= LINES) || (x < 0) || (x >= COLS) )
+        {
+            return ERR;
+        }
+        gStd._cury = y;
+        gStd._curx = (x + 0);
+        return OK;
+    }
+#endif
+    if( (y < 0) || (y >= win->_lines) || (x < 0) || (x >= win->_cols) )
     {
         return ERR;
     }
@@ -468,7 +723,7 @@ wmove(WINDOW *win, int y, int x)
 chtype
 winch(WINDOW *win)
 {
-    return __curs_image[win->_cury][win->_curx];
+    return win->_rows[win->_cury][win->_curx];
 }
 
 // Copy up to n cells from the cursor to the right margin into chstr, all
@@ -482,12 +737,12 @@ unsigned char *cellP;
 int count;
 int i;
 
-    count = (COLS - win->_curx);
+    count = (win->_cols - win->_curx);
     if( (n >= 0) && (n < count) )
     {
         count = n;
     }
-    cellP = &__curs_image[win->_cury][win->_curx];
+    cellP = &win->_rows[win->_cury][win->_curx];
     for( i = count; i > 0; i-- )
     {
         *chstr = *cellP;
@@ -498,27 +753,27 @@ int i;
     return count;
 }
 
-// Blank the screen, plain, the cursor at the top left.
+// Blanks the window, plain, the cursor at its top left.
 int
 werase(WINDOW *win)
 {
 int y;
 
-    for( y = 0; y < LINES; y++ )
+    for( y = 0; y < win->_lines; y++ )
     {
-        blankRow(y, 0);
+        blankRow(win, y, 0);
     }
     win->_cury = 0;
     win->_curx = 0;
     return OK;
 }
 
-// werase, and the device made blank at the next refresh.
+// werase, and the device made blank at a refresh, as setClear says.
 int
 wclear(WINDOW *win)
 {
     werase(win);
-    gScreen.clearNext = 1;
+    setClear(win, 1);
     return OK;
 }
 
@@ -526,37 +781,67 @@ wclear(WINDOW *win)
 int
 wclrtoeol(WINDOW *win)
 {
-    blankRow(win->_cury, win->_curx);
+    blankRow(win, win->_cury, win->_curx);
     return OK;
 }
 
-// Blank the rest of the cursor's row and every row below it.
+// Blanks the rest of the cursor's row and every row of the window below it.
 int
 wclrtobot(WINDOW *win)
 {
 int y;
 
-    blankRow(win->_cury, win->_curx);
-    for( y = (win->_cury + 1); y < LINES; y++ )
+    blankRow(win, win->_cury, win->_curx);
+    for( y = (win->_cury + 1); y < win->_lines; y++ )
     {
-        blankRow(y, 0);
+        blankRow(win, y, 0);
     }
     return OK;
 }
 
-// Bring the device up to the screen, each changed row's range and then the
-// cursor where the program left it.
+// Does the window's part of a refresh, the screen's cursor made the window's.
+// A window whose root is not stdscr has its changes copied into the image
+// by window.c's copy and its clear taken.
+// Notes:
+// - Curscr makes the device blank and keeps stdscr's cursor.
+void
+__curs_prepare(WINDOW *win)
+{
+    if( win == curscr )
+    {
+        gScreen.clearNext = 1;
+        win = stdscr;
+    }
+    else if( win->_root != &gStd )
+    {
+        (*__curs_copy)(win);
+        if( win->_flags & _CURS_CLEAR )
+        {
+            gScreen.clearNext = 1;
+            win->_flags = (win->_flags & ~(unsigned)_CURS_CLEAR);
+        }
+    }
+    gScreen.curY = (win->_begy + win->_cury);
+    gScreen.curX = (win->_begx + win->_curx);
+}
+
+// Brings the device up to the image, each changed row's range and then the
+// screen's cursor.
 // After a clear (wclear, clearok, the first refresh, or curscr named) the
 // device is made blank and every row is sent whole; otherwise only the rows
-// from gTop to gBottom are looked at, since every writer of the image marks
-// its row there by touch.
-int
-wrefresh(WINDOW *win)
+// from stdscr's _top to _bottom are looked at, since every writer of the
+// image marks its row there by __curs_touch.
+void
+__curs_send(void)
 {
 int y;
 int bottom;
 
-    if( gScreen.clearNext || (win == curscr) )
+    if( gScreen.tioOut )
+    {
+        tioCurses();
+    }
+    if( gScreen.clearNext )
     {
         __curs_clear();
         for( y = 0; y < LINES; y++ )
@@ -569,8 +854,8 @@ int bottom;
     }
     else
     {
-        bottom = gBottom;
-        for( y = gTop; y <= bottom; y++ )
+        bottom = gStd._bottom;
+        for( y = gStd._top; y <= bottom; y++ )
         {
             if( gFirst[y] <= gLast[y] )
             {
@@ -580,21 +865,67 @@ int bottom;
             }
         }
     }
-    gTop = LINES;
-    gBottom = -1;
-    __curs_done(gStd._cury, gStd._curx);
+    gStd._top = LINES;
+    gStd._bottom = -1;
+    __curs_done(gScreen.curY, gScreen.curX);
+}
+
+// Brings the device up to the window, by its part and then the sending.
+// At -O alone stdscr's part, its cursor alone, is taken here, so its
+// refresh is one call.
+int
+wrefresh(WINDOW *win)
+{
+#ifdef __C1_OPT_SPEED
+    if( win == &gStd )
+    {
+        gScreen.curY = gStd._cury;
+        gScreen.curX = gStd._curx;
+        __curs_send();
+        return OK;
+    }
+#endif
+    __curs_prepare(win);
+    __curs_send();
     return OK;
 }
 
-// Nonzero when the screen differs from the device: a clear to come, a
-// changed row, or the cursor elsewhere.
+// Returns nonzero when the screen or win differs from the device, by a clear
+// to come, a changed row of the screen or of win's root, or the cursor
+// elsewhere than win's, else 0.
 static int
-changed(void)
+changed(WINDOW *win)
 {
-    return ( gScreen.clearNext || (gTop <= gBottom) || __curs_moved(gStd._cury, gStd._curx) );
+WINDOW *rootP;
+
+    // At -O alone stdscr, being its own root, skips the root's tests.
+#ifdef __C1_OPT_SPEED
+    if( win == &gStd )
+    {
+        return ( gScreen.clearNext || (gStd._top <= gStd._bottom) || __curs_moved(gStd._cury, gStd._curx) );
+    }
+#endif
+    rootP = win->_root;
+    if( gScreen.clearNext || (gStd._top <= gStd._bottom) )
+    {
+        return 1;
+    }
+    if( (rootP != &gStd) && ((rootP->_top <= rootP->_bottom) || (win->_flags & _CURS_CLEAR)) )
+    {
+        return 1;
+    }
+    return __curs_moved((win->_begy + win->_cury), (win->_begx + win->_curx));
 }
 
+#ifdef __C1_ALARM
+// The alarm's time left, at most 8191 ms, and its test, which raises SIGALRM
+// when it is due, both in c1's run-time.
+int __c1_alleft(void);
+void __c1_alwait(void);
+#endif
+
 // The next char from the caller within ESCDELAY ms, or -1.
+// Under __C1_ALARM each pass tests the alarm.
 static int
 keyWithin(void)
 {
@@ -615,6 +946,9 @@ int c;
         {
             return -1;
         }
+#ifdef __C1_ALARM
+        __c1_alwait();
+#endif
     }
 }
 
@@ -695,7 +1029,7 @@ wgetch(WINDOW *win)
 {
 int c;
 
-    if( changed() )
+    if( changed(win) )
     {
         wrefresh(win);
     }
@@ -720,7 +1054,9 @@ int c;
 int
 wattrset(WINDOW *win, int attrs)
 {
-    win->_attrs = (attrs & A_ATTRIBUTES);
+    // The int is masked as an int, so its result is known not to be
+    // negative and its conversion to attr_t costs nothing.
+    win->_attrs = (attr_t)(attrs & (int)A_ATTRIBUTES);
     return OK;
 }
 
@@ -756,14 +1092,35 @@ int
 napms(int ms)
 {
 int n;
+#ifdef __C1_ALARM
+int left;
+#endif
 
     while( ms > 0 )
     {
         n = ( (ms > COUNTDOWN_MOST)?COUNTDOWN_MOST:ms );
+        // Under __C1_ALARM no piece outlasts the alarm, and each ends with
+        // its test, as clk_delay's pieces do.
+#ifdef __C1_ALARM
+        left = __c1_alleft();
+        if( left < n )
+        {
+            n = left;
+        }
+        if( n > 0 )
+        {
+            clk_start(n);
+            while( !clk_done() )
+            {
+            }
+        }
+        __c1_alwait();
+#else
         clk_start(n);
         while( !clk_done() )
         {
         }
+#endif
         ms -= n;
     }
     return OK;

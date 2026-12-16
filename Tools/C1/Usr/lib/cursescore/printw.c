@@ -3,10 +3,11 @@
 // Each call formats into one buffer of a row's width using vsnprintf, then
 // adds the text by waddnstr, so a call writes at most COLS chars, the
 // rest are dropped.
-// This is a separate file so a program that never prints through curses links
-// doen't link it unnecessarily.
+// This is a separate file so a program that never prints through curses
+// doesn't link it unnecessarily.
 //
 // 07-Dec-2026 wje - edited for release.
+// 16-Dec-2026 claude - comments cleaned for the release.
 
 #include "cursescore.h"
 #include <stdio.h>
@@ -63,6 +64,24 @@ int status;
     }
     va_start(ap, fmtP);
     status = vwprintw(stdscr, fmtP, ap);
+    va_end(ap);
+    return status;
+}
+
+// wprintw at win's (y, x).
+// Returns ERR when the move fails, else as wprintw.
+int
+mvwprintw(WINDOW *win, int y, int x, const char *fmtP, ...)
+{
+va_list ap;
+int status;
+
+    if( wmove(win, y, x) == ERR )
+    {
+        return ERR;
+    }
+    va_start(ap, fmtP);
+    status = vwprintw(win, fmtP, ap);
     va_end(ap);
     return status;
 }

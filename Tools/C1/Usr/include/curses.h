@@ -5,7 +5,7 @@
    A program that defines CURSES_340 before including this, preferably via the command line
    -DCURSES_340, so every source file will have the proper define, renders on the Type 340
    instead curses340.
-   Keystrokes still from the DCS2 telnet connection..
+   Keystrokes still from the DCS2 telnet connection.
    The screen is then the 342's own characters at scale 1, 80 by 24 in a
    960 by 432 area centered on the screen.
    A_BOLD brighter, A_REVERSE brighter and underlined are supported,
@@ -19,7 +19,17 @@
 
    The screen is a fixed 80 by 24 VT100 on a DCS2 console, its telnet session's terminal.
    Initscr on the typewriter or the punch writes a message and ends the program with status 1.
-   There is one window, stdscr.
+   Stdscr is the screen itself.
+   Newwin makes a window with cells of its own.
+   Subwin and derwin make a window that shares its parent's cells.
+   A window's refresh copies its changes onto the screen at its place, so the stdscr cells
+   beneath it are overwritten, and touchwin(stdscr) cannot bring them back.
+   A window whose cells are stdscr's, stdscr or a subwindow of it, sends every change of the screen at its refresh.
+   Delwin refuses a window that has subwindows, and stdscr.
+   Box and wborder draw a 0 as |, - or +.
+   Scrollok accepts FALSE and returns ERR for TRUE.
+   Baudrate returns 9600.
+   Mvcur moves the cursor immediately.
    Curscr is a name only, wrefresh(curscr) clears the terminal and sends the entire screen again.
 
    A cell holds a char of 7 bits and two attributes, A_BOLD and A_REVERSE.
@@ -30,6 +40,7 @@
    as ^X, two cells, and wraps at the right margin.
    A char stored at the bottom-right corner is kept but never sent, the VT100 would scroll,
    and waddch at that position returns ERR, nothing ever scrolls.
+   The same holds at a window's bottom-right corner, and waddch wraps at the window's right margin.
 
    A row can be copied by one call.
    Winchnstr gets up to n cells from the cursor to the right margin, or all
@@ -39,19 +50,26 @@
    Neither moves the cursor.
 
    Keys are read a char at a time, unedited.
-   Echo, the default, echos each one using waddch.
+   Echo, the default, echoes each one using waddch.
    For the keypad, ESC [ A to D and ESC O A to D arriving within ESCDELAY ms, 100 by default are the arrow keys,
    BS and DEL are KEY_BACKSPACE, and an ESC alone is 033.
    A ^C, octal 003 or sense switch 3 raises SIGINT as getchar does unless raw mode is on.
-   Nocbreak changes nothing else.
+   Nocbreak changes nothing else in wgetch.
    Wgetch refreshes the screen first if it has changed.
    A lost connection gives ERR.
 
-   On the VT100, initscr sets an atexit function that puts the terminal back into it normal mode,
-   its attributes off and the cursor on the last row, so a program that ends by exit, main's return or
-   a ^C leaves it clean, endwin or not.
+   Getchar and read follow the modes through the console's termios settings.
+   Initscr keeps the settings it finds and turns the console's echo off.
+   Cbreak reads a char at a time, nocbreak a line, and raw also makes a ^C data and a Return a CR.
+   Endwin puts back the settings initscr found.
+   A refresh after endwin sets the curses settings again.
 
-   07-Dec-2026 wje - editied for release.
+   On the VT100, initscr sets an atexit function that puts the terminal back into its normal mode,
+   its attributes off and the cursor on the last row, and the console's settings back,
+   so a program that ends by exit, main's return or a ^C leaves it clean, endwin or not.
+
+   07-Dec-2026 wje - edited for release.
+   16-Dec-2026 claude - comments cleaned for the release.
 */
 
 #ifndef _CURSES_H
@@ -63,7 +81,7 @@
 
 // The output package, which links cursescore and the desired output device.
 // The packages' files define _CURSES_PACKAGE.
-// Define CURSES_340 before any curses include, saftest is to define it on the c1 command line.
+// Define CURSES_340 before any curses include, safest is to define it on the c1 command line.
 #ifndef _CURSES_PACKAGE
 #ifdef CURSES_340
 #pragma library(curses340)
@@ -75,16 +93,37 @@
 typedef unsigned chtype;
 typedef unsigned attr_t;
 
+// A window's cells are reached by its rows, and its root keeps what changed.
+// The root is the window that owns the cells.
+// It is stdscr for the screen's image, the window itself for a newwin window,
+// and the parent's root for a subwindow.
 typedef struct _curs_window
 {
     int _cury;
     int _curx;
     attr_t _attrs;              // the attributes waddch adds
-    unsigned _flags;            // _CURS_KEYPAD, _CURS_NODELAY
+    unsigned _flags;            // _CURS_KEYPAD, _CURS_NODELAY, _CURS_CLEAR
+    int _lines;                 // the window's size
+    int _cols;
+    int _begy;                  // its top left on the screen
+    int _begx;
+    int _pary;                  // its place in its parent, -1 for none
+    int _parx;
+    int _offy;                  // its place in its root
+    int _offx;
+    unsigned char **_rows;      // each row's first cell
+    struct _curs_window *_root;
+    struct _curs_window *_parent;
+    int _nsub;                  // the subwindows made of it
+    int *_first;                // in the root, each row's changed columns
+    int *_last;
+    int _top;                   // in the root, the first and last rows changed
+    int _bottom;
 } WINDOW;
 
 #define _CURS_KEYPAD 1
 #define _CURS_NODELAY 2
+#define _CURS_CLEAR 4           // the screen cleared at the window's refresh
 
 #define LINES 24
 #define COLS 80
@@ -96,12 +135,15 @@ typedef struct _curs_window
 #define FALSE 0
 #endif
 
-#define A_NORMAL 0
-#define A_CHARTEXT 0177
-#define A_BOLD 0200
-#define A_REVERSE 0400
+// These are unsigned, as chtype and attr_t are, so a ~ on one inverts its bits.
+// On this ones' complement machine a signed int's ~ converted to unsigned
+// is the inverted bits plus 1, and `a &= ~A_BOLD` would keep A_BOLD.
+#define A_NORMAL 0u
+#define A_CHARTEXT 0177u
+#define A_BOLD 0200u
+#define A_REVERSE 0400u
 #define A_STANDOUT A_REVERSE
-#define A_ATTRIBUTES 0600
+#define A_ATTRIBUTES 0600u
 
 #define KEY_DOWN 0402
 #define KEY_UP 0403
@@ -146,7 +188,21 @@ int napms(int ms);
 int printw(const char *fmtP, ...);
 int wprintw(WINDOW *win, const char *fmtP, ...);
 int mvprintw(int y, int x, const char *fmtP, ...);
+int mvwprintw(WINDOW *win, int y, int x, const char *fmtP, ...);
 int vwprintw(WINDOW *win, const char *fmtP, va_list ap);
+WINDOW *newwin(int lines, int cols, int y, int x);
+WINDOW *subwin(WINDOW *orig, int lines, int cols, int y, int x);
+WINDOW *derwin(WINDOW *orig, int lines, int cols, int y, int x);
+int delwin(WINDOW *win);
+int touchwin(WINDOW *win);
+int wborder(WINDOW *win, chtype ls, chtype rs, chtype ts, chtype bs,
+            chtype tl, chtype tr, chtype bl, chtype br);
+int box(WINDOW *win, chtype verch, chtype horch);
+int wnoutrefresh(WINDOW *win);
+int doupdate(void);
+int scrollok(WINDOW *win, bool bf);
+int baudrate(void);
+int mvcur(int oldrow, int oldcol, int newrow, int newcol);
 
 #ifdef CURSES_340
 // Stop the Type 340's loop (the screen fades), and start it again, every
@@ -173,6 +229,9 @@ int __curs340_pool[CURSES340_POOL];
 #endif
 
 #define getyx(win, y, x) ((y) = (win)->_cury, (x) = (win)->_curx)
+#define getmaxyx(win, y, x) ((y) = (win)->_lines, (x) = (win)->_cols)
+#define getbegyx(win, y, x) ((y) = (win)->_begy, (x) = (win)->_begx)
+#define getparyx(win, y, x) ((y) = (win)->_pary, (x) = (win)->_parx)
 
 #define waddstr(win, sP) waddnstr((win), (sP), -1)
 #define wattron(win, a) wattr_on((win), (attr_t)(a), (void *)0)
@@ -212,5 +271,15 @@ int __curs340_pool[CURSES340_POOL];
 #define mvaddchnstr(y, x, chstr, n) ((wmove(stdscr, (y), (x)) == ERR) ? ERR : waddchnstr(stdscr, (chstr), (n)))
 #define mvaddchstr(y, x, chstr) ((wmove(stdscr, (y), (x)) == ERR) ? ERR : waddchnstr(stdscr, (chstr), -1))
 #define mvgetch(y, x)((wmove(stdscr, (y), (x)) == ERR) ? ERR : wgetch(stdscr))
+
+#define mvwaddch(win, y, x, ch) ((wmove((win), (y), (x)) == ERR) ? ERR : waddch((win), (ch)))
+#define mvwaddstr(win, y, x, sP) ((wmove((win), (y), (x)) == ERR) ? ERR : waddnstr((win), (sP), -1))
+#define mvwaddnstr(win, y, x, sP, n) ((wmove((win), (y), (x)) == ERR) ? ERR : waddnstr((win), (sP), (n)))
+#define mvwinch(win, y, x) ((wmove((win), (y), (x)) == ERR) ? (chtype)ERR : winch(win))
+#define mvwinchnstr(win, y, x, chstr, n) ((wmove((win), (y), (x)) == ERR) ? ERR : winchnstr((win), (chstr), (n)))
+#define mvwinchstr(win, y, x, chstr) ((wmove((win), (y), (x)) == ERR) ? ERR : winchnstr((win), (chstr), -1))
+#define mvwaddchnstr(win, y, x, chstr, n) ((wmove((win), (y), (x)) == ERR) ? ERR : waddchnstr((win), (chstr), (n)))
+#define mvwaddchstr(win, y, x, chstr) ((wmove((win), (y), (x)) == ERR) ? ERR : waddchnstr((win), (chstr), -1))
+#define mvwgetch(win, y, x) ((wmove((win), (y), (x)) == ERR) ? ERR : wgetch(win))
 
 #endif

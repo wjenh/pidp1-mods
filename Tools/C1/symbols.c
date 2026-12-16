@@ -65,7 +65,8 @@ static NameMap gFileNames;      // file scope's bindings
 static NameMap gFileTags;       // file scope's tags
 static NameMap gLinkedNames;    // gLinkedP
 
-// The slot nameP holds in a map with room, or the empty one it would take.
+// Returns the slot nameP holds in a map with room, or the empty slot it
+// would take.
 static unsigned
 mapSlot(const NameMap *mP, const char *nameP)
 {
@@ -83,7 +84,7 @@ unsigned i;
     return i;
 }
 
-// nameP's value in the map, or NULL.
+// Returns nameP's value in the map, or NULL.
 static void *
 mapGet(const NameMap *mP, const char *nameP)
 {
@@ -97,7 +98,7 @@ unsigned i;
     return ( mP->keysPP[i]?mP->valuesPP[i]:NULL );
 }
 
-// Make valueP nameP's value in the map, which grows at half full.
+// Makes valueP nameP's value in the map, which grows at half full.
 static void
 mapPut(NameMap *mP, const char *nameP, void *valueP)
 {
@@ -145,7 +146,7 @@ int k;
     mP->valuesPP[i] = valueP;
 }
 
-// Empty a map, keeping its room.
+// Empties a map, keeping its room.
 static void
 mapClear(NameMap *mP)
 {
@@ -156,8 +157,8 @@ mapClear(NameMap *mP)
     mP->count = 0;
 }
 
-// Forget every scope and linked symbol, for the next translation unit.
-// Interned names are kept; they are only text.
+// Forgets every scope and linked symbol, for the next translation unit.
+// Interned names are kept, since they are only text.
 void
 symReset(void)
 {
@@ -170,7 +171,7 @@ symReset(void)
     mapClear(&gLinkedNames);
 }
 
-// The interned copy of the len characters at textP.
+// Returns the interned copy of the len characters at textP.
 // Equal names share one pointer, so names compare with ==.
 const char *
 symIntern(const char *textP, int len)
@@ -201,7 +202,7 @@ Name *nP;
     return nP->textP;
 }
 
-// Open a new innermost scope.
+// Opens a new innermost scope.
 void
 symPushScope(void)
 {
@@ -214,7 +215,7 @@ symPushScope(void)
     gScopes[gLevel].tagsP = NULL;
 }
 
-// Close the innermost scope.
+// Closes the innermost scope.
 void
 symPopScope(void)
 {
@@ -224,14 +225,14 @@ symPopScope(void)
     }
 }
 
-// The depth of the innermost scope; FILE_SCOPE is 0.
+// Returns the depth of the innermost scope, FILE_SCOPE being 0.
 int
 symLevel(void)
 {
     return gLevel;
 }
 
-// The binding of nameP in the scope at level, or NULL.
+// Returns the binding of nameP in the scope at level, or NULL.
 static Symbol *
 symFindIn(int level, const char *nameP)
 {
@@ -251,7 +252,7 @@ Binding *bP;
     return NULL;
 }
 
-// The visible ordinary identifier nameP, innermost first, or NULL.
+// Returns the visible ordinary identifier nameP, innermost first, or NULL.
 Symbol *
 symLookup(const char *nameP)
 {
@@ -269,15 +270,15 @@ Symbol *symP;
     return NULL;
 }
 
-// nameP declared in the innermost scope itself, or NULL.
+// Returns nameP declared in the innermost scope itself, or NULL.
 Symbol *
 symLookupCurrent(const char *nameP)
 {
     return symFindIn(gLevel, nameP);
 }
 
-// The symbol with linkage named nameP declared anywhere in this file so
-// far, visible or not, or NULL.
+// Returns the symbol with linkage named nameP declared anywhere in this
+// file so far, visible or not, or NULL.
 Symbol *
 symLookupLinked(const char *nameP)
 {
@@ -297,7 +298,7 @@ Linked *lP;
     return NULL;
 }
 
-// A new symbol, not yet bound in any scope.
+// Returns a new symbol, not yet bound in any scope.
 Symbol *
 symNew(const char *nameP, SymKind kind, Type *typeP, SrcLoc loc)
 {
@@ -312,7 +313,7 @@ Symbol *symP;
     return symP;
 }
 
-// Bind the symbol in the innermost scope.
+// Binds the symbol in the innermost scope.
 void
 symBind(Symbol *symP)
 {
@@ -328,7 +329,7 @@ Binding *bP;
     }
 }
 
-// Record a symbol with linkage on the file's list.
+// Records a symbol with linkage on the file's list.
 void
 symAddLinked(Symbol *symP)
 {
@@ -341,8 +342,8 @@ Linked *lP;
     mapPut(&gLinkedNames, symP->nameP, symP);
 }
 
-// Nonzero when nameP is visible as a typedef name; the lexer asks, to tell
-// a TYPE_NAME from an IDENTIFIER.
+// Returns nonzero when nameP is visible as a typedef name.
+// The lexer asks, to tell a TYPE_NAME from an IDENTIFIER.
 int
 symIsTypedefName(const char *nameP)
 {
@@ -352,7 +353,7 @@ Symbol *symP;
     return ( symP && (symP->kind == SYM_TYPEDEF) );
 }
 
-// The tag in the scope at level, or NULL.
+// Returns the tag in the scope at level, or NULL.
 static Tag *
 symFindTagIn(int level, const char *nameP)
 {
@@ -372,7 +373,7 @@ TagBinding *bP;
     return NULL;
 }
 
-// The visible tag nameP, innermost first, or NULL.
+// Returns the visible tag nameP, innermost first, or NULL.
 Tag *
 symLookupTag(const char *nameP)
 {
@@ -390,14 +391,14 @@ Tag *tagP;
     return NULL;
 }
 
-// The tag nameP declared in the innermost scope itself, or NULL.
+// Returns the tag nameP declared in the innermost scope itself, or NULL.
 Tag *
 symLookupTagCurrent(const char *nameP)
 {
     return symFindTagIn(gLevel, nameP);
 }
 
-// Bind a named tag in the innermost scope.
+// Binds a named tag in the innermost scope.
 void
 symBindTag(Tag *tagP)
 {

@@ -1,26 +1,32 @@
 // overlays.c - c1's drum overlays.
 // It reads the pragmas that declare windows and overlays, puts each function
-// in its overlay, and checks the overlay manager's rules on the call graph,
-// so that what the manager would halt on (ovErrNest) is refused at compile
-// time instead.
+// in its overlay, and checks the overlay manager's rules on the call graph.
+// What the manager would halt on, ovErrNest, is refused at compile time
+// instead.
 // It also makes the automatic overlays when a program declares none.
 //
-// An overlay's code runs in its window, read from the drum by the manager
-// (Am1Includes/DRUM/overlay.ac) when the root calls it by am1's %%ovcall.
-// Only one overlay is ever in a call chain.
-// An overlay function may call the root and its overlay, and nothing it
-// reaches through the root may call into any overlay, its own included,
-// since the manager is then already running one.
+// An overlay's code runs in its window.
+// The manager, Am1Includes/DRUM/overlay.ac, reads it from the drum when the
+// root calls it by am1's %%ovcall.
+// An overlay function can call the root and its overlay.
+// Nothing it reaches through the root can call into any overlay, its own
+// included, since the manager is then already running one.
+// The exception is a nested entry, a function #pragma nested names.
+// It can be called while an overlay runs, directly from another overlay
+// through its stub in the root, or through root functions.
+// The manager, assembled with OV_NEST, then runs the two calls
+// simultaneously.
 // banks.c places the overlays and writes them.
 
+#include <stdio.h>
 #include <stdlib.h>
 #include <string.h>
 
 #include "gen.h"
 
 // Where an overlay starts or ends in a file.
-// From line on, definitions are in ovlP's overlay, or in none for NULL
-// (#pragma endoverlay).
+// From line on, definitions are in ovlP's overlay.
+// A NULL ovlP, from #pragma endoverlay, puts them in none.
 typedef struct OvlRange
 {
     const char *fileP;
@@ -48,10 +54,17 @@ typedef struct Resident
 
 static Resident *gResidentsP = NULL;
 
+// The #pragma nested(fn) lines, kept in the same form.
+static Resident *gNestedP = NULL;
+
 static void resolveResidents(void);
+static void resolveNested(void);
+static void markStubs(void);
+static int placeable(FuncInfo *fnP);
 
 // Reading the pragmas.
 
+// Returns pP moved past any spaces and tabs.
 static const char *
 skipBlanks(const char *pP)
 {
@@ -62,7 +75,7 @@ skipBlanks(const char *pP)
     return pP;
 }
 
-// Nonzero when the line has nothing left but blanks.
+// Returns nonzero when the line has nothing left but blanks.
 static int
 atEnd(const char *pP)
 {
@@ -70,7 +83,8 @@ atEnd(const char *pP)
     return ( (*pP == '\n') || (*pP == '\0') );
 }
 
-// Nonzero when textP starts with the word, not followed by a name char.
+// Returns nonzero when textP starts with the word, not followed by a name
+// char.
 static int
 isWord(const char *textP, const char *wordP)
 {
@@ -86,8 +100,8 @@ char c;
     return !( ((c >= 'a') && (c <= 'z')) || ((c >= 'A') && (c <= 'Z')) || ((c >= '0') && (c <= '9')) || (c == '_') );
 }
 
-// Read a name at *pPP into an interned string, moving past it; NULL when
-// there is none.
+// Reads a name at *pPP into an interned string, moving past it.
+// Returns NULL when there is none.
 static const char *
 readName(const char **pPP)
 {
@@ -108,8 +122,8 @@ const char *pP;
     return symIntern(startP, (int)(pP - startP));
 }
 
-// Read a number written as C writes it (0 for octal, 0x for hex) at *pPP,
-// moving past it.
+// Reads a number at *pPP written as C writes it, 0 for octal and 0x for
+// hex, moving past it.
 // Returns nonzero when there is one.
 static int
 readNumber(const char **pPP, long *valueP)
@@ -127,7 +141,8 @@ char *endP;
     return 1;
 }
 
-// Expect the character c at *pPP, moving past it.
+// Moves *pPP past the character c.
+// Returns nonzero when c is there, else 0.
 static int
 expect(const char **pPP, char c)
 {
@@ -142,6 +157,7 @@ const char *pP;
     return 1;
 }
 
+// Returns the window named nameP, or NULL.
 static Window *
 findWindow(const char *nameP)
 {
@@ -157,6 +173,7 @@ Window *wP;
     return NULL;
 }
 
+// Returns the overlay named nameP, or NULL.
 static Overlay *
 findOverlay(const char *nameP)
 {
@@ -172,6 +189,7 @@ Overlay *oP;
     return NULL;
 }
 
+// Records that ovlP's overlay, or none for NULL, starts at loc.
 static void
 addRange(SrcLoc loc, Overlay *ovlP)
 {
@@ -192,8 +210,8 @@ OvlRange *rP;
     gRangeTailP = rP;
 }
 
-// The overlay open at loc in its file, from the last range started before
-// it; NULL for none.
+// Returns the overlay open at loc in its file, from the last range started
+// before it, or NULL for none.
 static Overlay *
 openAt(SrcLoc loc)
 {
@@ -211,8 +229,7 @@ Overlay *ovlP;
     return ovlP;
 }
 
-// #pragma window(name, bank, first, last) or (name, bank, first, last,
-// twopass).
+// Reads #pragma window(name, bank, first, last), with an optional twopass last.
 // ovlCheck checks the bank against -banks and the other windows, once every
 // pragma is read.
 static void
@@ -283,17 +300,20 @@ int twopass;
     gWindowTailP = wP;
 }
 
-// #pragma overlay(name, window) or (name, window, persistent).
+// Reads #pragma overlay(name, window), then am1's modes persistent and
+// reloadable in either order, each at most once.
 // The functions defined after it in its file are the overlay's.
-// Its window may be declared later, or in another file.
+// Notes:
+// - Its window can be declared later, or in another file.
 static void
 overlayPragma(SrcLoc loc, const char *pP)
 {
-static const char *const usageP = "#pragma overlay needs (name, window), and may end in persistent";
+static const char *const usageP = "#pragma overlay needs (name, window), and may end in persistent, reloadable or both";
 const char *nameP;
 const char *windowP;
 Overlay *oP;
 int persistent;
+int reloadable;
 
     if( !expect(&pP, '(') || !(nameP = readName(&pP)) || !expect(&pP, ',') || !(windowP = readName(&pP)) )
     {
@@ -301,16 +321,25 @@ int persistent;
         return;
     }
     persistent = 0;
-    if( expect(&pP, ',') )
+    reloadable = 0;
+    while( expect(&pP, ',') )
     {
         pP = skipBlanks(pP);
-        if( !isWord(pP, "persistent") )
+        if( isWord(pP, "persistent") && !persistent )
+        {
+            persistent = 1;
+            pP += 10;
+        }
+        else if( isWord(pP, "reloadable") && !reloadable )
+        {
+            reloadable = 1;
+            pP += 10;
+        }
+        else
         {
             diagError(loc, "%s", usageP);
             return;
         }
-        persistent = 1;
-        pP += 10;
     }
     if( !expect(&pP, ')') || !atEnd(pP) )
     {
@@ -332,6 +361,7 @@ int persistent;
     oP->nameP = nameP;
     oP->windowNameP = windowP;
     oP->persistent = persistent;
+    oP->reloadable = reloadable;
     oP->loc = loc;
     if( gOverlayTailP )
     {
@@ -345,7 +375,7 @@ int persistent;
     addRange(loc, oP);
 }
 
-// #pragma endoverlay.
+// Reads #pragma endoverlay.
 // Definitions after it in its file are the root's.
 static void
 endPragma(SrcLoc loc, const char *pP)
@@ -368,8 +398,8 @@ endPragma(SrcLoc loc, const char *pP)
     addRange(loc, NULL);
 }
 
-// #pragma drumreserve(list), the tracks the overlays may not use, as am1's
-// %%drumreserve reads them (octal tracks and ranges, 0 to 37).
+// Reads #pragma drumreserve(list), the tracks the overlays cannot use, as
+// am1's %%drumreserve reads them, octal tracks and ranges, 0 to 37.
 // Several are joined.
 static void
 reservePragma(SrcLoc loc, const char *pP)
@@ -411,28 +441,37 @@ char *newP;
     gReserveP = newP;
 }
 
-// #pragma resident(fn), which keeps fn and what it calls in the root under
-// automatic overlays.
-// ovlCheck resolves it, once every function is known.
+// Reads #pragma resident(fn), keeping fn and its callees in the root under
+// automatic overlays, or, with nested set, #pragma nested(fn), a nested entry.
+// ovlCheck resolves them, once every function is known.
 static void
-residentPragma(SrcLoc loc, const char *pP)
+residentPragma(SrcLoc loc, const char *pP, int nested)
 {
 Resident *rP;
 const char *nameP;
 
     if( !expect(&pP, '(') || !(nameP = readName(&pP)) || !expect(&pP, ')') || !atEnd(pP) )
     {
-        diagError(loc, "#pragma resident needs (function)");
+        diagError(loc, "#pragma %s needs (function)", nested?"nested":"resident");
         return;
     }
     rP = treeAlloc(sizeof(Resident));
     rP->nameP = nameP;
     rP->loc = loc;
-    rP->nextP = gResidentsP;
-    gResidentsP = rP;
+    if( nested )
+    {
+        rP->nextP = gNestedP;
+        gNestedP = rP;
+    }
+    else
+    {
+        rP->nextP = gResidentsP;
+        gResidentsP = rP;
+    }
 }
 
-// Read textP, a #pragma line's text after "pragma", reporting errors at loc.
+// Reads textP, a #pragma line's text after "pragma", reporting errors at
+// loc.
 // Returns nonzero when it is one of the overlay pragmas.
 int
 ovlPragma(SrcLoc loc, const char *textP)
@@ -442,7 +481,12 @@ const char *pP;
     pP = skipBlanks(textP);
     if( isWord(pP, "resident") )
     {
-        residentPragma(loc, pP + 8);
+        residentPragma(loc, pP + 8, 0);
+        return 1;
+    }
+    if( isWord(pP, "nested") )
+    {
+        residentPragma(loc, pP + 6, 1);
         return 1;
     }
     if( isWord(pP, "window") )
@@ -470,15 +514,15 @@ const char *pP;
 
 // What the rest of c1 asks.
 
-// Nonzero when the program declares an overlay, which takes it to the
-// placement over several banks whatever its size.
+// Returns nonzero when the program declares an overlay, which takes it to
+// the placement over several banks whatever its size.
 int
 ovlDeclared(void)
 {
     return ( gOverlaysP != NULL );
 }
 
-// Nonzero when an overlay holds a reachable function.
+// Returns nonzero when an overlay holds a reachable function.
 // The program then has the manager, its start-up call and the overlay table.
 int
 ovlUsed(void)
@@ -495,35 +539,37 @@ Overlay *oP;
     return 0;
 }
 
+// Returns the list of windows, NULL when there is none.
 Window *
 ovlWindows(void)
 {
     return gWindowsP;
 }
 
+// Returns the list of overlays, NULL when there is none.
 Overlay *
 ovlOverlays(void)
 {
     return gOverlaysP;
 }
 
-// The #pragma drumreserve lists, joined, or NULL.
+// Returns the #pragma drumreserve lists, joined, or NULL.
 const char *
 ovlDrumReserve(void)
 {
     return gReserveP;
 }
 
-// The operands of am1's %%ovcall for a call from callerP to calleeP.
-// NULL when the call is a plain jsp, as it is when the callee is in the root
-// or in the caller's overlay.
+// Returns the operands of am1's %%ovcall for a call from callerP to calleeP,
+// or NULL for a plain jsp, to a callee in the root or the caller's overlay,
+// or through the callee's stub.
 const char *
 ovlCallText(FuncInfo *callerP, FuncInfo *calleeP)
 {
 char *textP;
 size_t size;
 
-    if( !calleeP->ovlP || (calleeP->ovlP == callerP->ovlP) )
+    if( !calleeP->ovlP || (calleeP->ovlP == callerP->ovlP) || ovlStubCallee(callerP, calleeP) )
     {
         return NULL;
     }
@@ -531,6 +577,23 @@ size_t size;
     textP = treeAlloc(size);
     snprintf(textP, size, "%s, %s", calleeP->ovlP->nameP, calleeP->labelP);
     return textP;
+}
+
+// Returns calleeP when a call from callerP to it goes through its stub,
+// F<n>v in its window bank's root, else NULL.
+// Notes:
+// - That is a call from code in an overlay, a copy's included, to a nested
+//   entry in another overlay.
+// - Only the root can make an %%ovcall, so the stub makes it.
+FuncInfo *
+ovlStubCallee(FuncInfo *callerP, FuncInfo *calleeP)
+{
+    if( !calleeP || !calleeP->nestedEntry || !calleeP->ovlP || (calleeP->ovlP == callerP->ovlP)
+        || !(callerP->ovlP || callerP->copied) )
+    {
+        return NULL;
+    }
+    return calleeP;
 }
 
 // The checks.
@@ -542,12 +605,9 @@ static int gNestDepth = 0;
 static int gNestMark = 0;
 static int *gNestSeenP = NULL;
 
-// From fnP, a root function, find a call into any overlay through root
-// functions.
-// Returns nonzero on finding one, with gNestPathP holding the path to the
-// overlay's function.
-// gNestSeenP keeps the walk from visiting a callee twice, so it ends on the
-// call graph's cycles (recursion) too.
+// Finds a call into any overlay from fnP, a root function, through root
+// functions, and returns nonzero on finding one, the path in gNestPathP.
+// gNestSeenP stops the walk visiting a callee twice, so it ends on cycles.
 static int
 findNest(FuncInfo *fnP)
 {
@@ -562,6 +622,12 @@ CallEdge *eP;
     gNestDepth++;
     for( eP = fnP->callsP; eP; eP = eP->nextP )
     {
+        if( eP->calleeP->ovlP && eP->calleeP->nestedEntry )
+        {
+            // A call to a nested entry is a nested call, which the manager
+            // runs on top of the one running.
+            continue;
+        }
         if( eP->calleeP->ovlP )
         {
             gNestPathP[gNestDepth] = eP->calleeP;
@@ -577,7 +643,7 @@ CallEdge *eP;
     return 0;
 }
 
-// The path in gNestPathP after fromP, as "from -> a -> b -> f".
+// Returns the path in gNestPathP after fromP, as "from -> a -> b -> f".
 static const char *
 nestText(FuncInfo *fromP)
 {
@@ -600,9 +666,9 @@ int i;
     return textP;
 }
 
-// Resolve the windows, put each function in its overlay, and refuse what
+// Resolves the windows, puts each function in its overlay, and refuses what
 // the overlay manager cannot do.
-// Errors are reported; the driver stops on gErrorCount.
+// Errors are reported, and the driver stops on gErrorCount.
 void
 ovlCheck(void)
 {
@@ -612,8 +678,10 @@ Overlay *oP;
 Window *wP;
 Window *xP;
 FuncInfo *lastP;
+Resident *rP;
 
     resolveResidents();
+    resolveNested();
     if( !gWindowsP && !gOverlaysP )
     {
         return;
@@ -701,7 +769,7 @@ FuncInfo *lastP;
         {
             if( eP->calleeP->ovlP )
             {
-                if( eP->calleeP->ovlP != fnP->ovlP )
+                if( (eP->calleeP->ovlP != fnP->ovlP) && !eP->calleeP->nestedEntry )
                 {
                     diagError(eP->loc, "'%s' in overlay '%s' calls '%s' in overlay '%s': an overlay may call only the root and its own overlay",
                               fnP->nameP, fnP->ovlP->nameP, eP->calleeP->nameP, eP->calleeP->ovlP->nameP);
@@ -709,7 +777,8 @@ FuncInfo *lastP;
                 continue;
             }
             // A root callee that reaches any overlay would call the manager
-            // while it runs this one, which it halts on (ovErrNest).
+            // while it runs this one, which the manager halts on with
+            // ovErrNest.
             gNestMark++;
             gNestDepth = 0;
             if( findNest(eP->calleeP) )
@@ -720,13 +789,85 @@ FuncInfo *lastP;
             }
         }
     }
+    for( rP = gNestedP; rP; rP = rP->nextP )
+    {
+        for( fnP = gProgram.funcsP; fnP; fnP = fnP->nextP )
+        {
+            if( fnP->nestedEntry && fnP->reachable && !fnP->ovlP && (strcmp(fnP->nameP, rP->nameP) == 0) )
+            {
+                diagWarning(rP->loc, "#pragma nested(%s): '%s' is in no overlay, so the pragma does nothing for it", rP->nameP,
+                            fnP->nameP);
+            }
+        }
+    }
+    markStubs();
     if( gErrorCount == 0 )
     {
         ovlLoopWarnings();
     }
 }
 
-// Give each #pragma resident its functions, every one of that name,
+// Marks each nested entry another overlay's code calls, which then has a
+// stub, as ovlStubCallee decides.
+static void
+markStubs(void)
+{
+FuncInfo *fnP;
+CallEdge *eP;
+
+    for( fnP = gProgram.funcsP; fnP; fnP = fnP->nextP )
+    {
+        if( !placeable(fnP) )
+        {
+            continue;
+        }
+        for( eP = fnP->callsP; eP; eP = eP->nextP )
+        {
+            if( ovlStubCallee(fnP, eP->calleeP) )
+            {
+                eP->calleeP->stubbed = 1;
+            }
+        }
+    }
+}
+
+// Gives each #pragma nested its functions, as resolveResidents does, and
+// refuses one in a cycle, since a nested entry's stub has one return word
+// and its overlay one copy in the window, serving one call at a time.
+static void
+resolveNested(void)
+{
+Resident *rP;
+FuncInfo *fnP;
+int found;
+
+    for( rP = gNestedP; rP; rP = rP->nextP )
+    {
+        found = 0;
+        for( fnP = gProgram.funcsP; fnP; fnP = fnP->nextP )
+        {
+            // A break level's copy, made by callgraph.c, stays resident, as
+            // the break handler's.
+            if( !fnP->defP || (strcmp(fnP->nameP, rP->nameP) != 0) || (fnP->atBreak && fnP->twinP) )
+            {
+                continue;
+            }
+            found = 1;
+            fnP->nestedEntry = 1;
+            if( fnP->reachable && fnP->recursive )
+            {
+                diagError(rP->loc, "#pragma nested(%s): '%s' is recursive, and a nested entry cannot be in a cycle of calls", rP->nameP,
+                          fnP->nameP);
+            }
+        }
+        if( !found )
+        {
+            diagError(rP->loc, "#pragma nested(%s): no function '%s' is defined", rP->nameP, rP->nameP);
+        }
+    }
+}
+
+// Gives each #pragma resident its functions, every one of that name,
 // including a static one in each file.
 static void
 resolveResidents(void)
@@ -766,14 +907,18 @@ int found;
 // root calls, holding what that function reaches that is not in the root.
 // A function reached from two overlays stays in the root, unless it is small
 // and calls only the root, when it is copied into each.
-// Anything a function in an overlay reaches through the root stays in the
-// root too, so no call into an overlay is ever made while one runs.
-// These rules keep each cycle of recursive functions whole.
+// Anything a function in an overlay reaches through the root also stays in
+// the root, so no call into an overlay is ever made while one runs.
+// A nested entry is the exception to both rules.
+// Unless something else keeps it resident, it roots an overlay of its own,
+// whoever calls it, and the calls into it while an overlay runs are nested
+// calls.
+// These rules keep each cycle of recursive functions intact.
 // One member in the root keeps every member there, and a cycle reached from
 // two overlays is never copied, since its members call one another.
-// banks.c then sizes the overlays, chooses the windows, and splits an
-// overlay too big for its window by keeping its root function resident
-// (keepResident) and asking again.
+// banks.c then sizes the overlays and chooses the windows.
+// It splits an overlay too big for its window by setting keepResident on
+// the overlay's root function and asking again.
 
 // A function at most this many words, calling only the root, is copied into
 // each overlay that reaches it rather than kept in the root.
@@ -783,14 +928,14 @@ static int gAutoMade = 0;
 static int *gSeenP = NULL;
 static int gSeenMark = 0;
 
-// Nonzero when c1 made the overlays (automatic overlays).
+// Returns nonzero when c1 made the overlays, the automatic overlays.
 int
 ovlAutomatic(void)
 {
     return gAutoMade;
 }
 
-// The words fnP's code takes in an overlay, with its pool.
+// Returns the words fnP's code takes in an overlay, with its pool.
 // Its frame is not counted, since the frame stays in the root.
 static int
 codeWords(FuncInfo *fnP)
@@ -798,14 +943,15 @@ codeWords(FuncInfo *fnP)
     return ( (fnP->words - layoutFrameWords(fnP)) + fnP->poolBound );
 }
 
-// Nonzero for a function the partition places, one defined in C and reached.
+// Returns nonzero for a function the partition places, one defined in C
+// and reached.
 static int
 placeable(FuncInfo *fnP)
 {
     return ( fnP->defP && fnP->reachable );
 }
 
-// Forget the last partition and its windows.
+// Forgets the last partition and its windows.
 // The lists then hold nothing, since a program with automatic overlays
 // declares none.
 void
@@ -825,10 +971,19 @@ FuncInfo *fnP;
         fnP->copied = 0;
         fnP->autoRootP = NULL;
         fnP->autoShared = 0;
+        fnP->stubbed = 0;
     }
 }
 
-// Claim fnP, and what it reaches outside the root, for the overlay rooted
+// Returns nonzero when fnP is a nested entry rooting its own automatic
+// overlay, which the other overlays' rules stop at.
+static int
+ownRoot(FuncInfo *fnP)
+{
+    return ( fnP->nestedEntry && placeable(fnP) && !fnP->resident );
+}
+
+// Claims fnP, and what it reaches outside the root, for the overlay rooted
 // at rootP.
 // A function reached from two roots is marked shared.
 static void
@@ -836,7 +991,7 @@ claim(FuncInfo *fnP, FuncInfo *rootP)
 {
 CallEdge *eP;
 
-    if( !placeable(fnP) || fnP->resident || (gSeenP[fnP->number] == gSeenMark) )
+    if( !placeable(fnP) || fnP->resident || (gSeenP[fnP->number] == gSeenMark) || (ownRoot(fnP) && (fnP != rootP)) )
     {
         return;
     }
@@ -855,7 +1010,7 @@ CallEdge *eP;
     }
 }
 
-// Keep in the root fnP and everything it reaches.
+// Keeps in the root fnP and everything it reaches.
 // Returns nonzero when that changed anything.
 static int
 keepAll(FuncInfo *fnP)
@@ -863,7 +1018,7 @@ keepAll(FuncInfo *fnP)
 CallEdge *eP;
 int changed;
 
-    if( !placeable(fnP) || (gSeenP[fnP->number] == gSeenMark) )
+    if( !placeable(fnP) || (gSeenP[fnP->number] == gSeenMark) || ownRoot(fnP) )
     {
         return 0;
     }
@@ -877,7 +1032,8 @@ int changed;
     return changed;
 }
 
-// Nonzero when fnP is called from the root, so it roots an overlay.
+// Returns nonzero when fnP is called from the root, or is a nested entry,
+// so it roots an overlay.
 static int
 isAutoRoot(FuncInfo *fnP)
 {
@@ -887,6 +1043,10 @@ CallEdge *eP;
     if( !placeable(fnP) || fnP->resident )
     {
         return 0;
+    }
+    if( ownRoot(fnP) )
+    {
+        return 1;
     }
     for( callerP = gProgram.funcsP; callerP; callerP = callerP->nextP )
     {
@@ -905,7 +1065,7 @@ CallEdge *eP;
     return 0;
 }
 
-// Nonzero when fnP may be copied into each overlay reaching it.
+// Returns nonzero when fnP can be copied into each overlay reaching it.
 // It must be small, called only from overlays, and calling only the root.
 static int
 copyable(FuncInfo *fnP)
@@ -926,7 +1086,7 @@ CallEdge *eP;
     return 1;
 }
 
-// Add fnP to the copies oP holds, once.
+// Adds fnP to the copies oP holds, once.
 static void
 addCopy(Overlay *oP, FuncInfo *fnP)
 {
@@ -952,7 +1112,7 @@ int i;
     oP->copyCount++;
 }
 
-// Put in oP every function its root reaches outside the root.
+// Puts in oP every function its root reaches outside the root.
 // Those it alone reaches become its functions, and the copied ones its
 // copies.
 static void
@@ -960,7 +1120,7 @@ gather(FuncInfo *fnP, Overlay *oP)
 {
 CallEdge *eP;
 
-    if( !placeable(fnP) || fnP->resident || (gSeenP[fnP->number] == gSeenMark) )
+    if( !placeable(fnP) || fnP->resident || (gSeenP[fnP->number] == gSeenMark) || (ownRoot(fnP) && (fnP != oP->rootP)) )
     {
         return;
     }
@@ -977,6 +1137,7 @@ CallEdge *eP;
     }
 }
 
+// Returns a new automatic overlay named nameP, added after the others.
 static Overlay *
 newOverlay(const char *nameP)
 {
@@ -999,9 +1160,8 @@ Overlay *oP;
     return oP;
 }
 
-// Partition the program, its functions measured (words and poolBound).
-// Sets each function's resident, copied and ovlP, and makes the overlays,
-// their windows not yet chosen.
+// Partitions the program, whose words and poolBound are measured, sets each
+// function's resident, copied and ovlP, and makes the overlays without windows.
 // Returns how many overlays there are.
 int
 ovlPartition(void)
@@ -1035,9 +1195,15 @@ int count;
             fnP->copied = 0;
         }
 
-        // Each function the root calls claims what it reaches.
+        // Each function the root calls claims what it reaches, and so does
+        // each nested entry, which can be called only from overlays.
         for( fnP = gProgram.funcsP; fnP; fnP = fnP->nextP )
         {
+            if( ownRoot(fnP) )
+            {
+                gSeenMark++;
+                claim(fnP, fnP);
+            }
             if( !placeable(fnP) || !fnP->resident )
             {
                 continue;
@@ -1052,7 +1218,8 @@ int count;
             }
         }
 
-        // One reached from two overlays is copied into each, or kept.
+        // A function reached from two overlays is copied into each, or kept
+        // in the root.
         for( fnP = gProgram.funcsP; fnP; fnP = fnP->nextP )
         {
             if( !placeable(fnP) || fnP->resident || !fnP->autoShared )
@@ -1103,10 +1270,12 @@ int count;
             count++;
         }
     }
+    markStubs();
     gAutoMade = (count > 0);
     return count;
 }
 
+// Adds an automatic window and returns it.
 Window *
 ovlAddWindow(const char *nameP, int bank, int first, int last)
 {
@@ -1132,21 +1301,21 @@ Window *wP;
 
 // The loops.
 //
-// Each loop of a root function is kept with the overlays a pass of it may
+// Each loop of a root function is kept with the overlays a pass of it can
 // load, called in it directly or through root functions.
-// Two of them in one window may evict each other on every pass.
+// Two of them in one window can evict each other on every pass.
 
 typedef struct LoopSet
 {
     Node *loopP;
-    unsigned char *ovlsP;       // by overlay index, nonzero when it may load
+    unsigned char *ovlsP;       // by overlay index, nonzero when it can load
     struct LoopSet *nextP;
 } LoopSet;
 
 static int gOvlCount = 0;
 static unsigned char **gLoadsPP = NULL;
 
-// Count the overlays and index them.
+// Counts the overlays and indexes them.
 static void
 indexOverlays(void)
 {
@@ -1160,7 +1329,8 @@ Overlay *oP;
     }
 }
 
-// The overlays a call to root function fnP may load, kept per function.
+// Returns the overlays a call to root function fnP can load, kept per
+// function.
 static unsigned char *
 loadsOf(FuncInfo *fnP)
 {
@@ -1194,7 +1364,8 @@ int i;
     return setP;
 }
 
-// The loops of root functions that may load two overlays or more.
+// Returns the loops of root functions, each with the overlays it can load.
+// A loop that can load fewer than two has its loopP set to NULL.
 static LoopSet *
 findLoops(void)
 {
@@ -1264,8 +1435,519 @@ int i;
     return listP;
 }
 
-// Nonzero when some loop may load two automatic overlays, which a second
-// window keeps apart.
+// Nested calls.
+//
+// While an overlay runs, its code can reach a nested entry of another
+// overlay, directly or through the root, and that entry's code can reach
+// another, every one of them running simultaneously.
+// A call that loads an overlay into the window of one still running evicts
+// it, and the return reads it again.
+
+// What one overlay's run can load, by overlay index.
+// Each entry holds the first call found loading that overlay, with its
+// path.
+typedef struct NestLoad
+{
+    CallEdge *edgeP;            // the call, NULL when it loads none
+    const char *pathP;          // "f -> g -> h", from the running function
+} NestLoad;
+
+static NestLoad *gLoadP = NULL;
+static int gLoadCount = 0;
+static int *gWalkSeenP = NULL;
+static int gWalkMark = 0;
+
+// Returns the path in gNestPathP, then calleeP, as "f -> g -> h".
+static const char *
+pathText(FuncInfo *calleeP)
+{
+char *textP;
+size_t size;
+int i;
+
+    size = strlen(calleeP->nameP) + 8;
+    for( i = 0; i < gNestDepth; i++ )
+    {
+        size += strlen(gNestPathP[i]->nameP) + 4;
+    }
+    textP = treeAlloc(size);
+    textP[0] = '\0';
+    for( i = 0; i < gNestDepth; i++ )
+    {
+        strcat(textP, gNestPathP[i]->nameP);
+        strcat(textP, " -> ");
+    }
+    strcat(textP, calleeP->nameP);
+    return textP;
+}
+
+// Walks what fnP reaches while overlay runP runs, recording in gLoadP each
+// other overlay loaded by a call into it from code outside it.
+// The walk goes on into the overlays it loads, whose calls run while runP does.
+static void
+nestWalk(FuncInfo *fnP, Overlay *runP)
+{
+CallEdge *eP;
+FuncInfo *calleeP;
+Overlay *toP;
+
+    if( !placeable(fnP) || (gWalkSeenP[fnP->number] == gWalkMark) || (gNestDepth >= MAX_NEST_PATH) )
+    {
+        return;
+    }
+    gWalkSeenP[fnP->number] = gWalkMark;
+    gNestPathP[gNestDepth] = fnP;
+    gNestDepth++;
+    for( eP = fnP->callsP; eP; eP = eP->nextP )
+    {
+        calleeP = eP->calleeP;
+        toP = calleeP->ovlP;
+        // The message names the earliest such call in its file, of those
+        // found.
+        if( toP && (toP != fnP->ovlP) && (toP != runP)
+            && (!gLoadP[toP->index].edgeP
+                || ((gLoadP[toP->index].edgeP->loc.fileP == eP->loc.fileP) && (eP->loc.line < gLoadP[toP->index].edgeP->loc.line))) )
+        {
+            gLoadP[toP->index].edgeP = eP;
+            gLoadP[toP->index].pathP = pathText(calleeP);
+        }
+        nestWalk(calleeP, runP);
+    }
+    gNestDepth--;
+}
+
+// Fills gLoadP for runP's run, from each of its functions and copies.
+static void
+walkOverlay(Overlay *runP)
+{
+FuncInfo *fnP;
+int i;
+
+    if( gLoadCount < (gOvlCount + 1) )
+    {
+        gLoadCount = gOvlCount + 1;
+        gLoadP = treeAlloc(gLoadCount * sizeof(NestLoad));
+    }
+    memset(gLoadP, 0, (gLoadCount * sizeof(NestLoad)));
+    if( !gWalkSeenP )
+    {
+        gWalkSeenP = treeAlloc((gProgram.funcCount + 2) * sizeof(int));
+        memset(gWalkSeenP, 0, ((gProgram.funcCount + 2) * sizeof(int)));
+    }
+    gWalkMark++;
+    gNestDepth = 0;
+    for( fnP = gProgram.funcsP; fnP; fnP = fnP->nextP )
+    {
+        if( fnP->ovlP == runP )
+        {
+            nestWalk(fnP, runP);
+        }
+    }
+    for( i = 0; i < runP->copyCount; i++ )
+    {
+        nestWalk(runP->copiesPP[i], runP);
+    }
+}
+
+// Returns nonzero when some overlay's run can load another.
+static int
+anyNestedLoad(void)
+{
+Overlay *oP;
+int i;
+
+    if( !gNestedP )
+    {
+        return 0;
+    }
+    indexOverlays();
+    for( oP = gOverlaysP; oP; oP = oP->nextP )
+    {
+        walkOverlay(oP);
+        for( i = 0; i < gOvlCount; i++ )
+        {
+            if( gLoadP[i].edgeP )
+            {
+                return 1;
+            }
+        }
+    }
+    return 0;
+}
+
+// Returns the most calls into overlays running simultaneously on a chain
+// from fnP, counting each call into an overlay from code outside it.
+// Notes:
+// - The result is memoized by the call graph's components in depthP, -1
+//   for one not yet known.
+//   firstPP and nextPP list each component's members.
+// - No cycle holds a call into an overlay.
+//   A cycle in one overlay calls within it.
+//   One through the root into an overlay is refused, by ovlCheck for an
+//   overlay function and by resolveNested for a nested entry.
+static int
+chainDepth(FuncInfo *fnP, int *depthP, FuncInfo **firstPP, FuncInfo **nextPP)
+{
+FuncInfo *mP;
+CallEdge *eP;
+int best;
+int d;
+int c;
+
+    c = fnP->component;
+    if( (c <= 0) || (c > gProgram.funcCount) )
+    {
+        return 0;
+    }
+    if( depthP[c] >= 0 )
+    {
+        return depthP[c];
+    }
+    depthP[c] = 0;
+    best = 0;
+    for( mP = firstPP[c]; mP; mP = nextPP[mP->number] )
+    {
+        for( eP = mP->callsP; eP; eP = eP->nextP )
+        {
+            d = ( (eP->calleeP->ovlP && (eP->calleeP->ovlP != mP->ovlP))?1:0 );
+            if( eP->calleeP->component != c )
+            {
+                d += chainDepth(eP->calleeP, depthP, firstPP, nextPP);
+            }
+            if( d > best )
+            {
+                best = d;
+            }
+        }
+    }
+    depthP[c] = best;
+    return best;
+}
+
+// Returns the most calls into overlays that can run simultaneously, the
+// manager's OV_NEST, counted from main, a call through a pointer reaching
+// every address-taken function, and 1 or 0 when the overlays never nest.
+// Notes:
+// - The atexit functions run inside exit, which can be called that deep.
+int
+ovlNestDepth(void)
+{
+FuncInfo **firstPP;
+FuncInfo **nextPP;
+FuncInfo *fnP;
+int *depthP;
+int count;
+int depth;
+int c;
+
+    if( !gOverlaysP || !gProgram.mainP )
+    {
+        return 0;
+    }
+    count = gProgram.funcCount + 2;
+    depthP = treeAlloc(count * sizeof(int));
+    firstPP = treeAlloc(count * sizeof(FuncInfo *));
+    nextPP = treeAlloc(count * sizeof(FuncInfo *));
+    memset(firstPP, 0, (count * sizeof(FuncInfo *)));
+    memset(nextPP, 0, (count * sizeof(FuncInfo *)));
+    for( c = 0; c < count; c++ )
+    {
+        depthP[c] = -1;
+    }
+    for( fnP = gProgram.funcsP; fnP; fnP = fnP->nextP )
+    {
+        c = fnP->component;
+        if( fnP->reachable && (c > 0) && (c < count) && (fnP->number < count) )
+        {
+            nextPP[fnP->number] = firstPP[c];
+            firstPP[c] = fnP;
+        }
+    }
+    depth = chainDepth(gProgram.mainP, depthP, firstPP, nextPP);
+    if( gProgram.atexitP )
+    {
+        depth += chainDepth(gProgram.atexitP, depthP, firstPP, nextPP);
+    }
+    return depth;
+}
+
+// Returns nonzero when oP's code is written in c1's form alone, or its
+// pragma says reloadable.
+// Notes:
+// - c1 does not know what an overlay's __asm words do, so an overlay
+//   holding __asm is read again only when its pragma says reloadable.
+// - It looks at the generated code, so it answers after generation.
+static int
+plainCode(Overlay *oP)
+{
+FuncInfo *fnP;
+Insn *iP;
+int i;
+
+    if( oP->reloadable )
+    {
+        return 1;
+    }
+    for( fnP = gProgram.funcsP; fnP; fnP = fnP->nextP )
+    {
+        if( fnP->ovlP != oP )
+        {
+            continue;
+        }
+        for( iP = fnP->codeP; iP; iP = iP->nextP )
+        {
+            if( !iP->deleted && iP->raw )
+            {
+                return 0;
+            }
+        }
+    }
+    for( i = 0; i < oP->copyCount; i++ )
+    {
+        for( iP = oP->copiesPP[i]->codeP; iP; iP = iP->nextP )
+        {
+            if( !iP->deleted && iP->raw )
+            {
+                return 0;
+            }
+        }
+    }
+    return 1;
+}
+
+// Returns nonzero when oP is written reloadable.
+// In a program whose overlays nest, every overlay c1 writes is, but one
+// holding __asm only when its pragma says so.
+int
+ovlReloadable(Overlay *oP)
+{
+    return ( (ovlNestDepth() > 1) && plainCode(oP) );
+}
+
+// Returns the reason a resident nested entry is kept in the root, for its
+// warning.
+static const char *
+keptReason(FuncInfo *fnP)
+{
+Resident *rP;
+
+    if( fnP == gProgram.mainP )
+    {
+        return "it is main";
+    }
+    if( fnP->atBreak )
+    {
+        return "the break handler reaches it";
+    }
+    if( fnP->sigSet )
+    {
+        return "a signal handler reaches it";
+    }
+    if( fnP->addrTaken )
+    {
+        return "its address is taken";
+    }
+    if( fnP->pin >= 0 )
+    {
+        return "#pragma bank places it";
+    }
+    for( rP = gResidentsP; rP; rP = rP->nextP )
+    {
+        if( strcmp(rP->nameP, fnP->nameP) == 0 )
+        {
+            return "#pragma resident names it";
+        }
+    }
+    return "its overlay does not fit in a window";
+}
+
+// Returns the place of the #pragma nested that named the nested entry eP
+// calls, for a warning at its line, or eP's line when none did.
+static SrcLoc
+nestedPragmaLoc(CallEdge *eP)
+{
+Resident *rP;
+
+    for( rP = gNestedP; rP; rP = rP->nextP )
+    {
+        if( strcmp(rP->nameP, eP->calleeP->nameP) == 0 )
+        {
+            return rP->loc;
+        }
+    }
+    return eP->loc;
+}
+
+// Gives the share warning once for each overlay toP that a nested call can
+// load over overlays still running in its window.
+// The warning is at the line of the pragma naming the entry called, and
+// lists the running overlays.
+// sharesP[toP * count + oP] is set when toP can be loaded over oP.
+// Notes:
+// - A warning for each call would name the same overlays once for every
+//   chain, over a hundred lines for a large program.
+//   ovlMapNestLoads lists each call in -map instead.
+static void
+shareWarnings(const char *sharesP, CallEdge **edgePP)
+{
+Overlay *toP;
+Overlay *oP;
+char *listP;
+size_t size;
+int n;
+
+    for( toP = gOverlaysP; toP; toP = toP->nextP )
+    {
+        size = 1;
+        n = 0;
+        for( oP = gOverlaysP; oP; oP = oP->nextP )
+        {
+            if( sharesP[(toP->index * gOvlCount) + oP->index] )
+            {
+                size += strlen(oP->nameP) + 2;
+                n++;
+            }
+        }
+        if( n == 0 )
+        {
+            continue;
+        }
+        listP = treeAlloc(size);
+        listP[0] = '\0';
+        for( oP = gOverlaysP; oP; oP = oP->nextP )
+        {
+            if( sharesP[(toP->index * gOvlCount) + oP->index] )
+            {
+                if( listP[0] )
+                {
+                    strcat(listP, ", ");
+                }
+                strcat(listP, oP->nameP);
+            }
+        }
+        diagWarning(nestedPragmaLoc(edgePP[toP->index]), "#pragma nested(%s): a call may load overlay '%s' over %d overlay%s still running in window '%s' (%s): each such call reads '%s' from the drum, and its return the running one again; -map lists the calls",
+                    edgePP[toP->index]->calleeP->nameP, toP->nameP, n, (n == 1)?"":"s", toP->windowP->nameP, listP, toP->nameP);
+    }
+}
+
+// Writes -map's lines for nested calls that can load an overlay over one
+// still running in its window, for each running overlay, with each such
+// overlay, the chain and the call's line.
+void
+ovlMapNestLoads(void)
+{
+Overlay *oP;
+Overlay *toP;
+int i;
+
+    if( ovlNestDepth() < 2 )
+    {
+        return;
+    }
+    indexOverlays();
+    for( oP = gOverlaysP; oP; oP = oP->nextP )
+    {
+        if( !oP->used || !oP->windowP )
+        {
+            continue;
+        }
+        walkOverlay(oP);
+        for( toP = gOverlaysP; toP; toP = toP->nextP )
+        {
+            i = toP->index;
+            if( gLoadP[i].edgeP && (toP->windowP == oP->windowP) )
+            {
+                printf("  overlay %s may be loaded over %s, running in window %s: %s, %s:%d\n", toP->nameP, oP->nameP,
+                       oP->windowP->nameP, gLoadP[i].pathP, gLoadP[i].edgeP->loc.fileP, gLoadP[i].edgeP->loc.line);
+            }
+        }
+    }
+}
+
+// Checks the placed program's nested calls, once the windows are chosen and
+// the code generated.
+// Notes:
+// - Under automatic overlays, a nested entry kept resident is warned of,
+//   since the pragma then does nothing.
+// - A call that can load an overlay into the window of one still running is
+//   warned of by shareWarnings, since each such call reads both from the
+//   drum.
+// - Such a call is refused when the running overlay is not reloadable,
+//   which the manager would halt on with ovErrNest.
+void
+ovlNestChecks(void)
+{
+Resident *rP;
+FuncInfo *fnP;
+Overlay *oP;
+Overlay *toP;
+CallEdge **edgePP;
+char *sharesP;
+int i;
+
+    if( gAutoMade )
+    {
+        for( rP = gNestedP; rP; rP = rP->nextP )
+        {
+            for( fnP = gProgram.funcsP; fnP; fnP = fnP->nextP )
+            {
+                if( fnP->nestedEntry && placeable(fnP) && fnP->resident && (strcmp(fnP->nameP, rP->nameP) == 0) )
+                {
+                    diagWarning(rP->loc, "#pragma nested(%s): '%s' stays in the root, since %s, so the pragma does nothing for it",
+                                rP->nameP, fnP->nameP, keptReason(fnP));
+                }
+            }
+        }
+    }
+    if( ovlNestDepth() < 2 )
+    {
+        return;
+    }
+    indexOverlays();
+    sharesP = treeAlloc((gOvlCount * gOvlCount) + 1);
+    memset(sharesP, 0, ((gOvlCount * gOvlCount) + 1));
+    edgePP = treeAlloc((gOvlCount + 1) * sizeof(CallEdge *));
+    memset(edgePP, 0, ((gOvlCount + 1) * sizeof(CallEdge *)));
+    for( oP = gOverlaysP; oP; oP = oP->nextP )
+    {
+        if( !oP->used || !oP->windowP )
+        {
+            continue;
+        }
+        walkOverlay(oP);
+        for( toP = gOverlaysP; toP; toP = toP->nextP )
+        {
+            i = toP->index;
+            if( !gLoadP[i].edgeP || (toP->windowP != oP->windowP) )
+            {
+                continue;
+            }
+            if( plainCode(oP) )
+            {
+                sharesP[(i * gOvlCount) + oP->index] = 1;
+                if( !edgePP[i] )
+                {
+                    edgePP[i] = gLoadP[i].edgeP;
+                }
+            }
+            else if( oP->automatic )
+            {
+                diagError(gLoadP[i].edgeP->loc, "this call may load overlay '%s' over overlay '%s', still running in window '%s': %s; '%s' holds __asm, so c1 cannot read it again on the return",
+                          toP->nameP, oP->nameP, oP->windowP->nameP, gLoadP[i].pathP, oP->nameP);
+            }
+            else
+            {
+                diagError(gLoadP[i].edgeP->loc, "this call may load overlay '%s' over overlay '%s', still running in window '%s': %s; '%s' holds __asm, so it is read again on the return only when its #pragma overlay says reloadable",
+                          toP->nameP, oP->nameP, oP->windowP->nameP, gLoadP[i].pathP, oP->nameP);
+            }
+        }
+    }
+    shareWarnings(sharesP, edgePP);
+}
+
+// Returns nonzero when some loop can load two automatic overlays, or some
+// overlay's run can load another, either of which a second window keeps
+// apart.
 int
 ovlNeedTwoWindows(void)
 {
@@ -1278,60 +1960,153 @@ LoopSet *lP;
             return 1;
         }
     }
-    return 0;
+    return anyNestedLoad();
 }
 
-// Put each automatic overlay in a window, all in firstP when secondP is
-// NULL.
-// Otherwise each goes where it shares a loop with the fewest overlays
-// already there, the first window on a tie, as it has the most room.
+// Returns nonzero when oP is the overlay a nested entry roots.
+static int
+nestedOverlay(Overlay *oP)
+{
+    return ( oP->rootP && oP->rootP->nestedEntry );
+}
+
+// Puts oP in the window of the two where it clashes with fewest overlays
+// already placed, the first on a tie, as it has the most room.
+// Notes:
+// - It clashes with those sharing a loop with it and, by loadsP, those
+//   whose run can load it or its run can load.
+// - loadsP is by overlay index, gOvlCount entries a row.
+static void
+assignOne(Overlay *oP, LoopSet *listP, const unsigned char *loadsP, Window *firstP, Window *secondP)
+{
+LoopSet *lP;
+Overlay *xP;
+int clash[2];
+
+    clash[0] = 0;
+    clash[1] = 0;
+    for( lP = listP; lP; lP = lP->nextP )
+    {
+        if( !lP->loopP || !lP->ovlsP[oP->index] )
+        {
+            continue;
+        }
+        for( xP = gOverlaysP; xP; xP = xP->nextP )
+        {
+            if( (xP != oP) && xP->windowP && lP->ovlsP[xP->index] )
+            {
+                clash[(xP->windowP == firstP)?0:1]++;
+            }
+        }
+    }
+    for( xP = gOverlaysP; loadsP && xP; xP = xP->nextP )
+    {
+        if( (xP != oP) && xP->windowP
+            && (loadsP[(xP->index * gOvlCount) + oP->index] || loadsP[(oP->index * gOvlCount) + xP->index]) )
+        {
+            clash[(xP->windowP == firstP)?0:1]++;
+        }
+    }
+    oP->windowP = (clash[1] < clash[0])?secondP:firstP;
+    oP->windowNameP = oP->windowP->nameP;
+}
+
+// Puts each automatic overlay in a window, all in firstP when secondP is
+// NULL, else where it shares a loop with fewest overlays, the first on a tie.
+// Notes:
+// - A nested entry's overlay goes after the others, once the overlays whose
+//   runs load it are placed.
+// - It goes in the window holding fewest of those and of those it loads,
+//   so in the other window when they all share one.
 void
 ovlAssignWindows(Window *firstP, Window *secondP)
 {
 LoopSet *listP;
-LoopSet *lP;
 Overlay *oP;
 Overlay *xP;
-int clash[2];
-int w;
+unsigned char *loadsP;
+int ready;
+int left;
+int i;
 
     listP = findLoops();
     for( oP = gOverlaysP; oP; oP = oP->nextP )
     {
         oP->windowP = NULL;
     }
+    loadsP = NULL;
+    if( secondP && gNestedP )
+    {
+        loadsP = treeAlloc((gOvlCount * gOvlCount) + 1);
+        memset(loadsP, 0, ((gOvlCount * gOvlCount) + 1));
+        for( oP = gOverlaysP; oP; oP = oP->nextP )
+        {
+            walkOverlay(oP);
+            for( i = 0; i < gOvlCount; i++ )
+            {
+                loadsP[(oP->index * gOvlCount) + i] = (gLoadP[i].edgeP != NULL);
+            }
+        }
+    }
     for( oP = gOverlaysP; oP; oP = oP->nextP )
     {
-        oP->windowNameP = firstP->nameP;
-        oP->windowP = firstP;
         if( !secondP )
         {
-            continue;
+            oP->windowP = firstP;
+            oP->windowNameP = firstP->nameP;
         }
-        clash[0] = 0;
-        clash[1] = 0;
-        for( lP = listP; lP; lP = lP->nextP )
+        else if( !(loadsP && nestedOverlay(oP)) )
         {
-            if( !lP->loopP || !lP->ovlsP[oP->index] )
+            assignOne(oP, listP, loadsP, firstP, secondP);
+        }
+    }
+    if( !loadsP )
+    {
+        return;
+    }
+    do
+    {
+        // The next placed is the first nested overlay whose loaders are all
+        // placed, else the first left.
+        left = 0;
+        for( oP = gOverlaysP; oP; oP = oP->nextP )
+        {
+            left += !oP->windowP;
+        }
+        for( oP = gOverlaysP; oP; oP = oP->nextP )
+        {
+            if( oP->windowP )
             {
                 continue;
             }
-            for( xP = gOverlaysP; xP != oP; xP = xP->nextP )
+            ready = 1;
+            for( xP = gOverlaysP; xP; xP = xP->nextP )
             {
-                if( lP->ovlsP[xP->index] )
+                if( !xP->windowP && (xP != oP) && loadsP[(xP->index * gOvlCount) + oP->index] )
                 {
-                    clash[(xP->windowP == firstP)?0:1]++;
+                    ready = 0;
                 }
             }
+            if( ready )
+            {
+                break;
+            }
         }
-        w = (clash[1] < clash[0])?1:0;
-        oP->windowP = w?secondP:firstP;
-        oP->windowNameP = oP->windowP->nameP;
-    }
+        if( !oP )
+        {
+            for( oP = gOverlaysP; oP && oP->windowP; oP = oP->nextP )
+            {
+            }
+        }
+        if( oP )
+        {
+            assignOne(oP, listP, loadsP, firstP, secondP);
+        }
+    } while( left > 1 );
 }
 
-// Warn of each loop that may load two overlays sharing a window, since every
-// pass may then read both from the drum.
+// Warns of each loop that can load two overlays sharing a window, since
+// every pass can then read both from the drum.
 void
 ovlLoopWarnings(void)
 {

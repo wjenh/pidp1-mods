@@ -1,10 +1,11 @@
 // emit.c - c1's am1 writer.
 // gen.c builds each function's code here as a list of instructions and
-// labels; the peephole pass then deletes the obvious waste, and the list is
-// written as am1 text.
+// labels.
+// The peephole pass then deletes the obvious waste, and the list is written
+// as am1 text.
 // Nothing here knows C.
 // An instruction is a mnemonic, an operand, whether it can skip, and its
-// flags, with their decoding (ir.c) beside them.
+// flags, along with their decoding by ir.c.
 //
 // Every peephole rule keeps one hazard in view.
 // An instruction that follows a skip is the skip's target, so deleting it,
@@ -23,6 +24,7 @@
 #include <string.h>
 
 #include "emit.h"
+#include "opt.h"
 #include "tree.h"
 
 int gEmitFacts = 1;
@@ -37,18 +39,22 @@ int gEmitFlags = 0;
 static Insn *gFirstP = NULL;
 static Insn *gLastP = NULL;
 static const char *gPendingCommentP = NULL;
+static Insn *gHeldFirstP = NULL;
+static Insn *gHeldLastP = NULL;
 
-// Start a new list.
+// Starts a new list.
 void
 emitBegin(void)
 {
     gFirstP = NULL;
     gLastP = NULL;
     gPendingCommentP = NULL;
+    gHeldFirstP = NULL;
+    gHeldLastP = NULL;
     irBeginFunction();
 }
 
-// Append one entry to the list.
+// Appends one entry to the list.
 static void
 emitLink(Insn *iP)
 {
@@ -63,12 +69,22 @@ emitLink(Insn *iP)
     gLastP = iP;
 }
 
-// Append one entry, after the comment waiting for the next code, if any.
+// Appends one entry, after the comments held for the next code and the one
+// waiting for it, if any.
 static void
 emitAppend(Insn *iP)
 {
 Insn *cP;
+Insn *nextP;
 
+    for( cP = gHeldFirstP; cP; cP = nextP )
+    {
+        nextP = cP->nextP;
+        cP->nextP = NULL;
+        emitLink(cP);
+    }
+    gHeldFirstP = NULL;
+    gHeldLastP = NULL;
     if( gPendingCommentP )
     {
         cP = treeAlloc(sizeof(Insn));
@@ -79,7 +95,7 @@ Insn *cP;
     emitLink(iP);
 }
 
-// A comment for the code that follows.
+// Adds a comment for the code that follows.
 // It is written before the next label or instruction, and dropped when
 // another comment comes first or the list ends, so a statement that makes
 // no code leaves none.
@@ -89,7 +105,70 @@ emitComment(const char *textP)
     gPendingCommentP = treeStrdup(textP);
 }
 
-// A label for the next instruction.
+// Keeps the comment waiting for the next code, if any, through the comments
+// that come before that code, which are written after it.
+// Returns the held comment, for emitCommentDrop, or NULL when none waits.
+// Notes:
+// - An inlined call's line is held this way, because its body's first line
+//   comes next and would replace it when the call's statement has written
+//   no code yet.
+Insn *
+emitCommentHold(void)
+{
+Insn *cP;
+
+    if( !gPendingCommentP )
+    {
+        return NULL;
+    }
+    cP = treeAlloc(sizeof(Insn));
+    cP->commentP = gPendingCommentP;
+    gPendingCommentP = NULL;
+    if( gHeldLastP )
+    {
+        gHeldLastP->nextP = cP;
+    }
+    else
+    {
+        gHeldFirstP = cP;
+    }
+    gHeldLastP = cP;
+    return cP;
+}
+
+// Drops heldP, a comment emitCommentHold kept, if no code has come since,
+// as a comment not held would be.
+// Notes:
+// - No code has come since when the inlined body wrote none.
+// - The comments held after it were held for code inside that body, so
+//   they are dropped with it.
+void
+emitCommentDrop(Insn *heldP)
+{
+Insn *cP;
+
+    if( !heldP )
+    {
+        return;
+    }
+    if( gHeldFirstP == heldP )
+    {
+        gHeldFirstP = NULL;
+        gHeldLastP = NULL;
+        return;
+    }
+    for( cP = gHeldFirstP; cP; cP = cP->nextP )
+    {
+        if( cP->nextP == heldP )
+        {
+            cP->nextP = NULL;
+            gHeldLastP = cP;
+            return;
+        }
+    }
+}
+
+// Appends a label for the next instruction.
 void
 emitLabel(const char *labelP)
 {
@@ -100,7 +179,8 @@ Insn *iP;
     emitAppend(iP);
 }
 
-// Append an instruction; isSkip says whether it can skip the next one.
+// Appends an instruction, isSkip saying whether it can skip the next one.
+// Returns the instruction.
 static Insn *
 emitInsn(const char *opP, const char *argP, int isSkip)
 {
@@ -116,10 +196,11 @@ char form[16];
     iP->nodeP = gIrNodeP;
     irDecode(iP);
     // A pool constant that AC or IO can load with no memory reference is
-    // loaded so (cla, law n, law i n; cli for IO's 0), saving the pool
-    // word and 5 us.
+    // loaded that way, by cla, law n or law i n, or by cli for IO's 0.
+    // That saves the pool word and 5 us.
     // Every generated load passes here, so no generator needs to choose the
-    // form itself; an __asm line does not (emitRaw).
+    // form itself.
+    // An __asm line does not pass here (emitRaw).
     if( iP->operandP && (iP->operandP->kind == OPND_CONST) && !iP->operandP->indirect )
     {
         if( (strcmp(opP, "lac") == 0) && irLoadForm(iP->operandP->bits, &formP, form, sizeof(form)) )
@@ -139,8 +220,8 @@ char form[16];
     return iP;
 }
 
-// Change an instruction's mnemonic and operand (a rule's rewrite), its
-// decoding with them, so the record never disagrees with the text.
+// Changes an instruction's mnemonic and operand for a rule's rewrite, and
+// its decoding with them, so the record never disagrees with the text.
 void
 emitSetInsn(Insn *iP, const char *opP, const char *argP)
 {
@@ -149,8 +230,8 @@ emitSetInsn(Insn *iP, const char *opP, const char *argP)
     irDecode(iP);
 }
 
-// Rename an instruction's operand, its record's name to baseP with it.
-// It serves the break level's run-time labels (gen.c), which change no kind.
+// Renames an instruction's operand, and its record's name to baseP with it.
+// It serves gen.c's break-level run-time labels, which change no kind.
 void
 emitRenameArg(Insn *iP, const char *argP, const char *baseP)
 {
@@ -161,21 +242,22 @@ emitRenameArg(Insn *iP, const char *argP, const char *baseP)
     }
 }
 
-// An instruction that never skips.
+// Appends an instruction that never skips.
 void
 emitOp(const char *opP, const char *argP)
 {
     emitInsn(opP, argP, 0);
 }
 
-// An instruction that may skip the next one (a skip, sad, sas, isp, div).
+// Appends an instruction that may skip the next one, such as a skip, sad,
+// sas, isp or div.
 void
 emitSkip(const char *opP, const char *argP)
 {
     emitInsn(opP, argP, 1);
 }
 
-// A tail call's jump to the entry labelP.
+// Appends a tail call's jump to the entry labelP.
 void
 emitTail(const char *labelP)
 {
@@ -185,18 +267,18 @@ Insn *iP;
     iP->flags |= INSN_TAIL;
 }
 
-// A word of data in the code, an address expression.
+// Appends a word of data in the code, an address expression.
 // Its mnemonic is the empty string and its operand the expression, which
 // banks.c gives its bank as an address used as a value.
-// The routine called just before reads it (stack.am1's frame words after
-// jsp __push).
+// The routine called just before reads it, as stack.am1 reads the frame
+// words after jsp __push.
 void
 emitWord(const char *textP)
 {
     emitInsn("", textP, 0);
 }
 
-// A line of an __asm statement, written as it stands.
+// Appends a line of an __asm statement, written as it stands.
 // words is 1 for a machine word, 0 for the block's local or endloc.
 // usesP lists the C objects it names.
 void
@@ -211,14 +293,14 @@ Insn *iP;
     emitAppend(iP);
 }
 
-// The last entry appended, so a label can later be put after it.
+// Returns the last entry appended, so a label can later be put after it.
 Insn *
 emitLast(void)
 {
     return gLastP;
 }
 
-// Put a label in the list just after afterP, an entry already appended.
+// Puts a label in the list just after afterP, an entry already appended.
 void
 emitLabelAfter(Insn *afterP, const char *labelP)
 {
@@ -234,9 +316,10 @@ Insn *iP;
     }
 }
 
-// Put an instruction that never skips in a finished list just after afterP,
-// decoded as an appended one is, with no flags and no tree node.
-// It is a pass's new store (opt.c); returns it.
+// Puts an instruction that never skips in a finished list just after
+// afterP, decoded as an appended one is, with no flags and no tree node.
+// It serves a pass of opt.c that adds a store.
+// Returns the instruction.
 Insn *
 emitInsertAfter(Insn *afterP, const char *opP, const char *argP)
 {
@@ -251,7 +334,7 @@ Insn *iP;
     return iP;
 }
 
-// The finished list.
+// Returns the finished list.
 Insn *
 emitEnd(void)
 {
@@ -261,15 +344,17 @@ Insn *firstP;
     gFirstP = NULL;
     gLastP = NULL;
     gPendingCommentP = NULL;
+    gHeldFirstP = NULL;
+    gHeldLastP = NULL;
     return firstP;
 }
 
 // The cost table.
 
-// The microseconds an instruction takes, from the opcode table (ir.c).
+// Returns the microseconds an instruction takes, from ir.c's opcode table.
 // That is its time direct, 5 more through an "i W" operand.
-// Returns -1 for an instruction the table gives no time (an __asm line, an
-// iot, a data word, an overlay call).
+// Returns -1 for an instruction the table gives no time, an __asm line, an
+// iot, a data word or an overlay call.
 int
 emitTime(const Insn *iP)
 {
@@ -289,29 +374,29 @@ int time;
 
 // The rules.
 
-// Nonzero for a comment entry.
+// Returns nonzero for a comment entry.
 static int
 isComment(const Insn *iP)
 {
     return ( iP->commentP != NULL );
 }
 
-// Nonzero for a label entry.
+// Returns nonzero for a label entry.
 static int
 isLabel(const Insn *iP)
 {
     return ( !iP->opP && !iP->commentP );
 }
 
-// Nonzero when no rule may delete, merge or move the instruction.
+// Returns nonzero when no rule may delete, merge or move the instruction.
 static int
 kept(const Insn *iP)
 {
     return ( (iP->flags & INSN_KEEP) && !gEmitIgnoreKeep );
 }
 
-// The next entry not deleted, label or instruction; comments are passed
-// over.
+// Returns the next entry not deleted, label or instruction, passing over
+// comments.
 static Insn *
 nextLive(Insn *iP)
 {
@@ -321,14 +406,14 @@ nextLive(Insn *iP)
     return iP;
 }
 
-// Nonzero when the operand strings are equal.
+// Returns nonzero when the operand strings are equal.
 static int
 sameArg(const char *aP, const char *bP)
 {
     return ( aP && bP && (strcmp(aP, bP) == 0) );
 }
 
-// Nonzero for an unconditional transfer.
+// Returns nonzero for an unconditional transfer.
 // Nothing after it runs unless it is a label or the transfer itself was
 // skipped.
 static int
@@ -337,7 +422,7 @@ isJump(Insn *iP)
     return ( iP->opP && !iP->raw && ((strcmp(iP->opP, "jmp") == 0) || (strcmp(iP->opP, "jmp i") == 0)) );
 }
 
-// One pass of the rules every level keeps.
+// Runs one pass of the rules every level keeps.
 // Returns the number of instructions deleted.
 static int
 peepholePass(Insn *firstP)
@@ -349,7 +434,7 @@ int deleted;
 int prevSkips;
 
     deleted = 0;
-    // prevP tracks the last live instruction (not label), whose skip
+    // prevP tracks the last live instruction, not a label, whose skip
     // decides what may be touched after it.
     prevP = NULL;
     for( iP = firstP; iP; iP = iP->nextP )
@@ -384,8 +469,9 @@ int prevSkips;
             }
         }
 
-        // A load of the word just stored; never a volatile word's (it may
-        // have changed), which -O0 keeps too.
+        // A load of the word just stored.
+        // A volatile word's load is never deleted, since the word may have
+        // changed, and -O0 also keeps it.
         nP = nextLive(iP);
         if( !prevSkips && nP && nP->opP && !nP->raw && !kept(iP) && !kept(nP) && (strcmp(iP->opP, "dac") == 0) && (strcmp(nP->opP, "lac") == 0) && sameArg(iP->argP, nP->argP) )
         {
@@ -407,8 +493,8 @@ int prevSkips;
     return deleted;
 }
 
-// The inverse of a skip the generator writes, or NULL for one that cannot
-// be inverted.
+// Returns the inverse of a skip the generator writes, or NULL for one that
+// cannot be inverted.
 // The operate group's skips invert by their i bit, sad and sas by each
 // other.
 // isp and div skip on what they compute, a jsp on what its routine finds.
@@ -445,8 +531,8 @@ int i;
     return NULL;
 }
 
-// The first instruction at label labelP of the list, passing over labels
-// and comments; NULL when the label is not in the list.
+// Returns the first instruction at label labelP of the list, passing over
+// labels and comments, or NULL when the label is not in the list.
 static Insn *
 insnAtLabel(Insn *firstP, const char *labelP)
 {
@@ -465,7 +551,7 @@ Insn *iP;
     return NULL;
 }
 
-// One pass of the skip and jump rules.
+// Runs one pass of the skip and jump rules.
 // Returns the number of instructions deleted or changed.
 static int
 jumpPass(Insn *firstP)
@@ -497,11 +583,43 @@ int found;
             continue;
         }
 
+        // A skip that only reads and the jmp it passes over to the labels
+        // just after that jmp both go, since either way reaches the same
+        // word.
+        // The rounds' skipJumpNext does this.
+        // Here it takes the pairs the tail merge leaves after the rounds,
+        // which -fno-jmpnext keeps.
+        if( gOptJmpNext && iP->isSkip && !(prevP && prevP->isSkip) && !kept(iP) && iP->infoP
+            && !(iP->infoP->flags & (OPF_CALL | OPF_IOT | OPF_JUMP)) && optSkipReadsOnly(iP->infoP->nameP) )
+        {
+            jP = nextLive(iP);
+            if( jP && jP->opP && !jP->raw && !kept(jP) && !(jP->flags & INSN_TAIL) && (strcmp(jP->opP, "jmp") == 0) && jP->argP )
+            {
+                found = 0;
+                for( nP = nextLive(jP); nP && isLabel(nP); nP = nextLive(nP) )
+                {
+                    if( sameArg(nP->labelP, jP->argP) )
+                    {
+                        found = 1;
+                        break;
+                    }
+                }
+                if( found )
+                {
+                    // prevP stays the instruction before the skip.
+                    iP->deleted = 1;
+                    jP->deleted = 1;
+                    changed += 2;
+                    continue;
+                }
+            }
+        }
+
         // A skip, a jmp L, one instruction that is not a skip, then L
         // becomes the skip inverted with the jmp deleted.
         // The skip must not itself be a skip's target, and the instruction
-        // must be one word that stays one word (no data words after it, no
-        // tail call that may become an overlay call).
+        // must be one word that stays one word, with no data words after it
+        // and not a tail call that may become an overlay call.
         if( iP->isSkip && !(prevP && prevP->isSkip) && !kept(iP) && (invP = invertedSkip(iP)) )
         {
             jP = nextLive(iP);
@@ -600,14 +718,14 @@ static const char **gKeepWordsPP = NULL;
 static int gKeepWordCount = 0;
 static int gKeepWordCap = 0;
 
-// A value number no fact holds yet.
+// Returns a value number no fact holds yet.
 static int
 freshVal(void)
 {
     return gNextVal++;
 }
 
-// The value number of a constant by its key.
+// Returns the value number of a constant by its key.
 static int
 constVal(const char *keyP)
 {
@@ -630,7 +748,7 @@ int i;
     return gConsts[gConstCount - 1].val;
 }
 
-// The value number of an 18-bit pattern.
+// Returns the value number of an 18-bit pattern.
 static int
 bitsVal(unsigned long bits)
 {
@@ -640,7 +758,8 @@ char key[24];
     return constVal(key);
 }
 
-// Nonzero when textP is all octal digits; *bitsP their value.
+// Returns nonzero when textP is all octal digits, with their value in
+// *bitsP.
 static int
 octalText(const char *textP, unsigned long *bitsP)
 {
@@ -654,8 +773,8 @@ char *endP;
     return ( *endP == '\0' );
 }
 
-// The value a pool literal "[...]" holds, by its bits for a number, else by
-// its text as a key.
+// Returns the value a pool literal "[...]" holds, by its bits for a number,
+// else by its text as a key.
 static int
 literalVal(const char *argP)
 {
@@ -679,8 +798,8 @@ size_t len;
     return constVal(key);
 }
 
-// The value law loads.
-// That is n, the complement of n for "i n", an address for a symbol.
+// Returns the value law loads.
+// That is n, the complement of n for "i n", or an address for a symbol.
 static int
 lawVal(const char *argP)
 {
@@ -699,9 +818,9 @@ unsigned long bits;
     return constVal(key);
 }
 
-// Nonzero for an operand naming one word by a symbol, with a word offset
-// or not.
-// Any other operand (an expression) may alias any word.
+// Returns nonzero for an operand naming one word by a symbol, with a word
+// offset or not.
+// Any other operand, an expression, may alias any word.
 static int
 plainWord(const char *argP)
 {
@@ -723,7 +842,7 @@ const char *pP;
     return ( *pP == '\0' );
 }
 
-// Nonzero for a word a fact may name.
+// Returns nonzero for a word a fact may name.
 // That is a plain word, never a volatile word nor one a break handler
 // shares.
 static int
@@ -752,7 +871,7 @@ int i;
     return 1;
 }
 
-// The fact about word W, 0 when none.
+// Returns the fact about word W, or 0 when there is none.
 static int
 memGet(Facts *fP, const char *wordP)
 {
@@ -768,7 +887,7 @@ int i;
     return 0;
 }
 
-// Forget the fact about word W.
+// Forgets the fact about word W.
 static void
 memDrop(Facts *fP, const char *wordP)
 {
@@ -785,7 +904,7 @@ int i;
     }
 }
 
-// Word W holds val.
+// Records that word W holds val.
 static void
 memSet(Facts *fP, const char *wordP, int val)
 {
@@ -798,7 +917,7 @@ memSet(Facts *fP, const char *wordP, int val)
     }
 }
 
-// Nothing known.
+// Clears every fact.
 static void
 factsClear(Facts *fP)
 {
@@ -807,7 +926,7 @@ factsClear(Facts *fP)
     fP->count = 0;
 }
 
-// Keep in *fP only what *otherP knows too.
+// Keeps in *fP only what *otherP also knows.
 // It gives the state after an instruction a skip may have passed over.
 static void
 factsMeet(Facts *fP, const Facts *otherP)
@@ -836,7 +955,8 @@ int i;
     }
 }
 
-// Nonzero when opP is the mnemonic, or the mnemonic followed by " i".
+// Returns nonzero when opP is the mnemonic, or the mnemonic followed by
+// " i".
 static int
 isOp(const char *opP, const char *nameP)
 {
@@ -846,7 +966,7 @@ size_t len;
     return ( (strncmp(opP, nameP, len) == 0) && ((opP[len] == '\0') || (strcmp(opP + len, " i") == 0)) );
 }
 
-// Apply a load of word or constant argP into a register *regP.
+// Applies a load of word or constant argP into a register *regP.
 // Returns nonzero when the register already holds it.
 static int
 factLoad(Facts *fP, int *regP, const char *argP, int keep)
@@ -883,7 +1003,7 @@ int val;
     return 0;
 }
 
-// Apply a store of register *regP to word argP.
+// Applies a store of register *regP to word argP.
 // Returns nonzero when the word already holds what the register does.
 static int
 factStore(Facts *fP, int *regP, const char *argP, int keep)
@@ -923,7 +1043,7 @@ int val;
     return 0;
 }
 
-// Apply instruction iP to the facts.
+// Applies instruction iP to the facts.
 // Returns nonzero when it changes nothing they know, so it may be deleted.
 static int
 factApply(Facts *fP, Insn *iP)
@@ -1081,7 +1201,8 @@ int i;
     return 0;
 }
 
-// The words the list's volatile instructions name, which no fact may.
+// Collects the words the list's volatile instructions name, which no fact
+// may name.
 static void
 collectKeepWords(Insn *firstP)
 {
@@ -1114,7 +1235,7 @@ const char *argP;
     }
 }
 
-// One pass of the AC and IO facts over each straight-line run.
+// Runs one pass of the AC and IO facts over each straight-line run.
 // Returns the number of instructions deleted.
 static int
 factsPass(Insn *firstP)
@@ -1175,7 +1296,7 @@ int deleted;
     return deleted;
 }
 
-// Run the peephole rules until none applies.
+// Runs the peephole rules until none applies.
 // Returns the number of instructions deleted or changed.
 int
 emitPeephole(Insn *firstP)
@@ -1200,7 +1321,7 @@ int count;
     return total;
 }
 
-// Run the rules of every level and the skip and jump rules, without the
+// Runs the rules of every level and the skip and jump rules, without the
 // facts, until none changes anything, for a pass on the finished code.
 // Returns the number of instructions deleted or changed.
 int
@@ -1224,7 +1345,7 @@ int count;
     return total;
 }
 
-// Write the list as am1 text.
+// Writes the list as am1 text.
 void
 emitWriteCode(FILE *outP, Insn *firstP)
 {

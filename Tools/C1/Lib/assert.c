@@ -7,14 +7,15 @@
 // fprintf, so a program that asserts pays for no formatter.
 //
 // 07-Dec-2026 claude - function definitions and locals laid out to the standard.
+// 16-Dec-2026 claude - comments cleaned for the release.
 
 #include <stdio.h>
 #include <stdlib.h>
 #include <assert.h>
 
-// Write n, not negative, in decimal on stderr.
-// Its digits are found lowest first, a / 10 and a % 10 sharing one div,
-// then written highest first; an int has at most 6 digits.
+// Writes n, not negative, in decimal on stderr.
+// Its digits are found lowest first, n / 10 and n % 10 sharing one div,
+// then written highest first, at most 6 for an int.
 static void
 putDecimal(int n)
 {
@@ -35,8 +36,8 @@ int i;
     }
 }
 
-// Write the message for the false assertion exprP, at line of fileP, then
-// abort.
+// Writes the message for the false assertion exprP, at line of fileP, then
+// aborts.
 void
 __assert(const char *exprP, const char *fileP, int line)
 {

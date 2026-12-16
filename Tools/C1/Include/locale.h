@@ -1,11 +1,15 @@
 /* locale.h - c1's localization, which has only the "C" locale.
-   setlocale of "C" or "" (the native locale, which is "C") returns "C",
-   as does a NULL query; any other name returns NULL and changes nothing.
+   setlocale of "C" or "", the native locale, which is "C", returns "C",
+   as does a NULL query.
+   Any other name returns NULL and changes nothing.
    localeconv returns the "C" locale's values, decimal_point ".", the
    other strings "", and the char members CHAR_MAX, meaning not
    available.
    The categories' values and the order of struct lconv's members are
-   glibc's; POSIX's LC_MESSAGES is not C's and is left out.
+   glibc's.
+   POSIX's LC_MESSAGES is not C's and is left out.
+
+   16-Dec-2026 claude - comments cleaned for the release.
 */
 
 #ifndef _C1_LOCALE_H

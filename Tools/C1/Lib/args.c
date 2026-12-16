@@ -2,19 +2,21 @@
 // calls in place of main when the program names #pragma args or main
 // takes (int, char **).
 // It sets argv[0] to the program's name.
-// Under the pragma, on a console with input (the typewriter or DCS2, not
-// the punch), it writes the prompt, reads one line through the line
-// editor (stdio.c's getchar), splits it into words, and calls main with
-// them.
+// Under the pragma, on a console with input, it writes the prompt, reads
+// one line through the line editor, stdio.c's getchar, splits it into
+// words, and calls main with them.
+// The typewriter and DCS2 have input, and the punch does not.
 // The prompt is the pragma's, or for the bare pragma "> ", the name and a
 // blank.
 // It returns main's result, which the start-up code keeps as the
 // program's status.
 //
-// main.c compiles the library with __C1_ARGS_MAIN (main's parameters,
-// 0 or 2) when the program needs this file, __C1_ARGS_READ under the
-// pragma, __C1_ARGS_NAME (argv[0]) and __C1_ARGS_PROMPT (the pragma's
-// prompt, when it names one) as C literals.
+// main.c defines these when it compiles the library for a program that
+// needs this file:
+//     __C1_ARGS_MAIN     main's parameters, 0 or 2
+//     __C1_ARGS_READ     defined under the pragma
+//     __C1_ARGS_NAME     argv[0], a C literal
+//     __C1_ARGS_PROMPT   the pragma's prompt, a C literal, when it names one
 // Without __C1_ARGS_MAIN the file is empty, so a program without either
 // form pays nothing.
 //
@@ -29,6 +31,7 @@
 // restart without reloading included, reads and splits a separate line.
 //
 // 07-Dec-2026 claude - function definitions and locals laid out to the standard.
+// 16-Dec-2026 claude - comments cleaned for the release.
 
 #ifdef __C1_ARGS_MAIN
 
@@ -55,8 +58,8 @@ static char *gArgv[ARGS_WORDS];
 
 static char gArgsLine[ARGS_LINE];
 
-// Write the prompt and read one line of the console into gArgsLine, to its
-// newline, which is not kept.
+// Writes the prompt and reads one line of the console into gArgsLine, to
+// its newline, which is not kept.
 // Chars past the line's room, which the line editor never gives, are
 // dropped.
 static void
@@ -87,9 +90,9 @@ int len;
     gArgsLine[len] = 0;
 }
 
-// gArgsLine's words into gArgv from argv[1], each made in place, its
-// quotes and backslashes taken out (the shell's rules, above).
-// Returns argc, the words and argv[0].
+// Splits gArgsLine's words into gArgv from argv[1], each made in place,
+// its quotes and backslashes taken out by the shell's rules above.
+// Returns argc, which counts the words and argv[0].
 static int
 argsSplit(void)
 {
@@ -156,7 +159,8 @@ int c;
         }
         if( *sP != 0 )
         {
-            // the blank or tab that ended the word, overwritten next
+            // Steps past the blank or tab that ended the word, which the
+            // word's 0 can overwrite.
             sP++;
         }
         *dP = 0;
@@ -165,8 +169,8 @@ int c;
 }
 #endif
 
-// The start-up code's call of main (crt0.am1's C1_ARGS), with its
-// command line.
+// Calls main with its command line, for the start-up code's C1_ARGS call
+// in crt0.am1.
 // Returns main's result.
 int
 __c1_argsmain(void)

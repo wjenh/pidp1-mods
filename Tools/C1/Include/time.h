@@ -1,12 +1,12 @@
 /* time.h - c1's dates and times, on the Chrono-Log time-of-day clock
    (IOT 70).
-   time_t is a long (36 bits) counting seconds since 1 Jan 1970 00:00:00
+   time_t is a 36-bit long counting seconds since 1 Jan 1970 00:00:00
    of the proleptic Gregorian calendar.
    The Chrono-Log gives the host's local time and no time zone, so
    localtime and gmtime give the same result, the clock's time, and %z and
    %Z format as nothing.
-   Daylight saving time is never in effect; every struct tm the library
-   fills has tm_isdst 0.
+   Daylight saving time is never in effect.
+   Every struct tm the library fills has tm_isdst 0.
    gmtime, localtime, asctime and ctime return pointers to static results
    that the next call of any of them overwrites.
    clock gives the milliseconds since the program started, by the BBN
@@ -16,6 +16,8 @@
    minutes.
    It is the machine's time, not the processor's, since the program has
    the machine to itself, and a halt at the console counts.
+
+   16-Dec-2026 claude - comments cleaned for the release.
 */
 
 #ifndef _C1_TIME_H

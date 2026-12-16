@@ -3,7 +3,7 @@
 //     __dpy(x, y)          draw the point (x, y) and wait for it
 //     __dpy(x, y, level)   the same at an intensity level 0 to 7
 //     __dpyi(x, y)         draw it and return, no wait
-//     __dpyi(x, y, level)  the same at an intensity level 0 7
+//     __dpyi(x, y, level)  the same at an intensity level 0 to 7
 //
 // x and y run from T30_MIN to T30_MAX, (0, 0) at the center of the
 // screen, y upward.
@@ -19,9 +19,9 @@
 // 0 otherwise; the hit also sets program flag 3.
 // __dpyi is void since a point drawn without the wait is never seen by the pen.
 // A point drawn without waiting for the last to complete will not be drawn.
-// A __dpy less than 35 microseconds after  a __dpyi loses the __dpyi's point,
+// A __dpy less than 35 microseconds after a __dpyi loses the __dpyi's point,
 // so be sure there are enough intervening instructions, using __dpyi is the safest method.
-// The pen's aperture is the pen_apertures from  <pdp1/lightpen.h>.
+// The pen's aperture is the pen_apertures from <pdp1/lightpen.h>.
 // The Type 30 must be continuously refreshed, a program has to redraw its points continuously
 // for them to remain visible.
 //
@@ -34,7 +34,7 @@
 //                          __dpy expects them at a level of 0 (normal) to 3
 //                          (brightest), or 4, drawn but not seen.
 //     t33_space()          One character's place to the right;
-//     t33_glyph(left, right)  One character drawn from the left and right  words as the
+//     t33_glyph(left, right)  One character drawn from the left and right words as the
 //                          Type 33 gpl and gpr IOTs expect them.
 //                          (T33_SUBSCRIPT in the left word lowers it two dot pitches;
 //     t33_putc(c)          Display an ASCII character, 040 to 0177.
@@ -47,18 +47,19 @@
 //
 // This automatically #includes <LIGHTPEN/lightpen.h> and.
 //
-// if there was a pen hit on a glyph, a character, or in a string , 1 is returned by the respective
+// If there was a pen hit on a glyph, a character, or in a string, 1 is returned by the respective
 // functions, 0 otherwise.
-// The lighpen position function defined in its file can be used to get the exact coordinates.
+// The lightpen position function defined in its file can be used to get the exact coordinates.
 //
-// The pen sees a character only at its bottom center or bottom/ right dot.
+// The pen sees a character only at its bottom center or bottom right dot.
 //
-// t33_at uses the sdb IOT, which needs the emulator's sdb setting/ on, which is the default.
+// t33_at uses the sdb IOT, which needs the emulator's sdb setting on, which is the default.
 //
-// The glyphs of t33_putc and t33_puts are Am1Include'ss SYMGEN/ascchars.ac's,
+// The glyphs of t33_putc and t33_puts are Am1Includes SYMGEN/ascchars.ac's,
 // linked only when one of the two character functions is called.
 //
-// 07-Dec-2026 wje - editied for release
+// 07-Dec-2026 wje - edited for release
+// 16-Dec-2026 claude - comments cleaned for the release.
 
 
 #ifndef _C1_PDP1_TYPE30_H

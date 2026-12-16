@@ -7,17 +7,17 @@
 // wherever the case changes.
 // At least one stop code follows the text in the text's words, the last
 // word is filled with more, and a word 013 follows.
-// So a reader stops at the first stop code and never mistakes the end
-// word's leading codes, two spaces, for text, and Am1Includes' typetext
-// still finds the word it ends on.
+// A reader stops at the first stop code and never mistakes the end word's
+// leading codes, two spaces, for text.
+// Am1Includes' typetext still finds the word it ends on.
 // A stop code typed prints nothing.
 
 #include "fiodec.h"
 
 #define FIO_NONE 0300       // an entry for a character with no code
-#define FIO_CASE 0300       // an entry's case bits: 0100 lower, 0200 upper
+#define FIO_CASE 0300       // an entry's case bits, 0100 lower and 0200 upper
 
-// Each ASCII character's entry, as runtime/console.am1's __fiotab holds it,
+// Each ASCII character's entry, as Runtime/console.am1's __fiotab holds it,
 // the case bits, then the 6-bit code.
 // The codes are the emulator's ASCII-to-concise converters', except that
 // newline (012) is the carriage return 077 and return (015) has no code.
@@ -41,7 +41,7 @@ static const unsigned short gFioTab[128] =
     0127, 0130, 0131, 0300, 0256, 0300, 0203, 0300      // 170: x y z { | } ~ DEL
 };
 
-// The entry of character c, FIO_NONE above 0177.
+// Returns the entry of character c, FIO_NONE above 0177.
 static unsigned int
 fioEntry(unsigned int c)
 {
@@ -52,8 +52,8 @@ fioEntry(unsigned int c)
     return gFioTab[c];
 }
 
-// The index of the first character with no FIODEC code, or -1 when every
-// one has one.
+// Returns the index of the first character with no FIODEC code, or -1 when
+// every character has one.
 // '\0' has none.
 int
 fiodecBadChar(const unsigned short *charsP, int len)
@@ -70,7 +70,7 @@ int i;
     return -1;
 }
 
-// Add one code to the block being packed, written to wordsP when it is
+// Adds one code to the block being packed, written to wordsP when it is
 // not NULL and counted either way.
 static void
 fioPut(unsigned int *wordsP, int *countP, unsigned int code)
@@ -89,8 +89,8 @@ int word;
     (*countP)++;
 }
 
-// Pack len characters, every one with a code (fiodecBadChar), as a block,
-// into wordsP when it is not NULL.
+// Packs len characters, each with a code as fiodecBadChar checks, as a
+// block into wordsP when it is not NULL.
 // Returns the count of words, the end word included.
 int
 fiodecPack(const unsigned short *charsP, int len, unsigned int *wordsP)

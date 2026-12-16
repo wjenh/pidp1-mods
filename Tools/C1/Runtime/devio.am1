@@ -1,9 +1,10 @@
-// devio.am1 - c1's run-time halves of the device drivers, the IOTs the
-// library's descriptor layer (lib/fd.c) cannot write in C.
+// devio.am1 -- c1's run-time halves of the device drivers.
+// They hold the IOTs that the library's descriptor layer (Lib/fd.c) cannot
+// write in C.
 // Each is a function by the C convention, with its parameters in
 // __<name>_p<k>, the return address in AC at entry and its result in AC.
 // c1 copies this file into bank 0 when the program reaches any of them,
-// and assembles each section only when one of its functions is reached.
+// and assembles each section only when one of its functions is reached:
 //   C1_TTYIO   the typewriter
 //   C1_PTPIO   the punch
 //   C1_PTRIO   the reader
@@ -11,15 +12,19 @@
 //   C1_DRUMIO  the raw drum and the overlays' tracks
 //   C1_MTIO    the raw microtape
 //   C1_FSIO    the calls into the file system's library, which is outside
-//              bank 0
-// Bank 0, extend mode on; uses the PDP-1D's lai.
+//              bank 0, and under C1_FSDISK the disk's layer for it
+//   C1_DISKIO  the IBM 1301 disk's commands through the 7631 and the 131D
+//              channel
+// Needs bank 0 and extend mode on, and uses the PDP-1D's lai.
+// 16-Dec-2026 claude - comments cleaned for the release.
 
 #include <DCS/dcs2defs.ah>
 
 #ifdef C1_TTYIO
-// int __c1_ttyput(int c) -- c on the typewriter, whatever the console, by
-// console.am1's putchar with the console made the typewriter for the one
-// character, so the case shift is shared with it.
+// int __c1_ttyput(int c) -- writes c on the typewriter, whatever the
+// console.
+// It calls console.am1's putchar with the console made the typewriter for
+// the one character, so the case shift is shared with putchar.
 // Exit:  AC = c.
 // AC is the result, IO is not preserved.
 c___c1_ttyput,
@@ -44,8 +49,9 @@ ____c1_ttyput_p1,
     lac ____c1_ttyput_p1
     jmp i __dvrtn
 
-// int __c1_ttyget(void) -- the next key typed on the typewriter, waiting
-// for it, unedited, whatever the console (console.am1's __c1_getc).
+// int __c1_ttyget(void) -- waits for the next key typed on the typewriter
+// and returns it unedited, whatever the console.
+// It calls console.am1's __c1_getc.
 // Exit:  AC = the ASCII character, RETURN as '\n', or 003 when sense
 //        switch 3 fires, as __c1_getc gives them.
 // AC is the result, IO is not preserved.
@@ -62,8 +68,9 @@ c___c1_ttyget,
     lac __dvch
     jmp i __dvrtn
 
-// int __c1_ttyrdy(void) -- 1 when a key has been struck and not yet read
-// (program flag 1), else 0.
+// int __c1_ttyrdy(void) -- returns 1 when a key has been struck and not
+// yet read, else 0.
+// Program flag 1 is set while such a key waits.
 // AC is the result, IO is preserved.
 c___c1_ttyrdy,
     dac __dvrtn
@@ -72,7 +79,7 @@ c___c1_ttyrdy,
     law 1
     jmp i __dvrtn
 
-// int __c1_ttyopen(void) -- forget any key struck before the open.
+// int __c1_ttyopen(void) -- forgets any key struck before the open.
 // Program flag 1 may be left set from before the program, and tyi would
 // then read the typewriter's buffer, the last code printed.
 // Exit:  AC = 0.
@@ -91,7 +98,7 @@ __dvch, 0
 #endif
 
 #ifdef C1_PTPIO
-// int __c1_ptpput(int c) -- c's low 8 bits punched as one frame.
+// int __c1_ptpput(int c) -- punches c's low 8 bits as one frame.
 // Exit:  AC = c.
 // AC is the result, IO is not preserved.
 c___c1_ptpput,
@@ -111,13 +118,15 @@ ____c1_ptpput_p1, 0
 #endif
 
 #ifdef C1_PTRIO
-// int __c1_ptrget(int ms) -- the next frame from the reader, every frame a
-// byte (rpa without its wait, then cks's reader flag, then rrb), waiting
-// about ms milliseconds for it, or for ever when ms is 0.
+// int __c1_ptrget(int ms) -- reads the next frame from the reader, every
+// frame a byte.
+// It issues rpa without its wait, tests the reader flag by cks, then reads
+// the frame by rrb.
+// It waits about ms milliseconds for the frame, or forever when ms is 0.
 // The real reader and the emulator's give no signal when a tape runs out,
 // so the caller treats a frame that does not come as the end.
-// A request still pending from a wait that ended is not made again;
-// __prpend notes it, and the start-up code clears it.
+// A request still pending from a wait that ended is not made again.
+// __prpend notes such a request, and the start-up code clears it.
 // Exit:  AC = the frame, 0 to 0377, or -1 when none came in time.
 // AC is the result, IO is not preserved.
 
@@ -180,9 +189,9 @@ __prn, 0
 #endif
 
 #ifdef C1_DCSIO
-// int __c1_dcsrst(void) -- reset DCS2, closing every channel any program
-// left open, unless this program has done so already (__dcsrsd, which the
-// start-up code clears).
+// int __c1_dcsrst(void) -- resets DCS2, closing every channel any program
+// left open, unless this program has done so already.
+// __dcsrsd notes the reset, and the start-up code clears it.
 // Exit:  AC = 0.
 // AC is the result, IO is not preserved.
 // Also called via jsp from dcs.am1.
@@ -199,8 +208,9 @@ __dvz,
     cla
     jmp i __dvrtn
 
-// int __c1_dcsset(int chan, int port, int mode) -- open channel chan as a
-// server on port, mode's bits 1 telnet, 2 DCS2's echo, 4 FIODEC.
+// int __c1_dcsset(int chan, int port, int mode) -- opens channel chan as a
+// server on port.
+// mode's bits are 1 for telnet, 2 for DCS2's echo and 4 for FIODEC.
 // Exit:  AC = 0, or -1 when DCS2 refused it.
 // AC is the result, IO is not preserved.
 c___c1_dcsset,
@@ -243,8 +253,9 @@ __dvs8,
     scb
     jmp __dvres
 
-// int __c1_dcsmod(int chan, int mode) -- DCS2's echo for channel chan on
-// when mode has bit 2, else off, by a general modify request.
+// int __c1_dcsmod(int chan, int mode) -- turns DCS2's echo for channel
+// chan on when mode has bit 2, and off otherwise, by a general modify
+// request.
 // Exit:  AC = 0, or -1 when DCS2 refused it.
 // AC is the result, IO is not preserved.
 c___c1_dcsmod,
@@ -268,9 +279,9 @@ __dvm,
     scb
     jmp __dvres
 
-// int __c1_dcsscb(int word) -- scb with IO the word, a channel's number to
-// clear it, or scbbnd and the number to hang its caller up and listen
-// again.
+// int __c1_dcsscb(int word) -- issues scb with IO the word.
+// The word is a channel's number to clear the channel, or scbbnd and the
+// number to hang its caller up and listen again.
 // Exit:  AC = 0, or -1 when DCS2 refused it.
 // AC is the result, IO is not preserved.
 c___c1_dcsscb,
@@ -290,8 +301,8 @@ __dvres,
     law i 1
     jmp i __dvrtn
 
-// int __c1_dcsstat(int chan) -- channel chan's status from rcs, its low 12
-// bits (dsfopn to dsfcur).
+// int __c1_dcsstat(int chan) -- returns channel chan's status from rcs,
+// its low 12 bits (dsfopn to dsfcur).
 // AC is the result, IO is not preserved.
 c___c1_dcsstat,
 #ifdef C1_JDA_DCSSTAT
@@ -305,12 +316,13 @@ ____c1_dcsstat_p1,
     and [07777]
     jmp i __dvrtn
 
-// int __c1_dcsrd(int chan) -- one character from channel chan, read by roc,
-// which makes it the current channel whatever the scanner holds, then rch
-// and rsc.
+// int __c1_dcsrd(int chan) -- reads one character from channel chan.
+// roc makes chan the current channel whatever the scanner holds, then rch
+// reads the character and rsc follows.
 // rsc changes IO, so the character is kept first.
-// Exit:  AC = the character, 0 to 0377; -1 when none was waiting; -2 on
-//        any other error (the caller lost among them).
+// Exit:  AC = the character, 0 to 0377.
+//        AC = -1 when none was waiting.
+//        AC = -2 on any other error, a lost caller among them.
 // AC is the result, IO is not preserved.
 c___c1_dcsrd,
 #ifdef C1_JDA_DCSRD
@@ -338,10 +350,11 @@ __dvr2,
     law i 2
     jmp i __dvrtn
 
-// int __c1_dcswr(int chan, int c) -- c sent on channel chan, made the send
-// channel first (ssb).
-// Exit:  AC = 0 when sent; 1 when the send buffer is full and c was not
-//        sent; -1 on any other error (the caller lost among them).
+// int __c1_dcswr(int chan, int c) -- sends c on channel chan, made the
+// send channel first by ssb.
+// Exit:  AC = 0 when sent.
+//        AC = 1 when the send buffer is full and c was not sent.
+//        AC = -1 on any other error, a lost caller among them.
 // AC is the result, IO is not preserved.
 c___c1_dcswr,
 #ifdef C1_JDA_DCSWR
@@ -394,7 +407,7 @@ ____c1_dcswr_p2, 0
 __dcsrsd, 0
 __dvch2, 0
 
-// A channel request block for __c1_dcsset, a modify block for
+// A channel request block for __c1_dcsset, and a modify block for
 // __c1_dcsmod.
 __dvblk,
     0
@@ -405,17 +418,21 @@ __dvblk,
 #include <DRUM/drum.ah>
 
 // int __c1_drio(int write, int track, int addr, int count, int core) --
-// one transfer by the drum's IOTs (type23alt.ah's t23 names, which keep
-// clear of the Type 340's dra and dss).
+// does one transfer by the drum's IOTs.
+// They are type23alt.ah's t23 names, which keep clear of the Type 340's
+// dra and dss.
 // It moves count words, 1 to 010000, between drum track track, from word
-// addr, and core from the 16-bit address core, read when write is 0, else
-// written.
+// addr, and core from the 16-bit address core.
+// It reads when write is 0, and writes otherwise.
 // The caller keeps the run within the track and within core's bank, since
-// a transfer wraps within each (DRUM/drblock.ac does the same).
-// Sequence breaks are off during it and on again after only if they were
-// on, clearing the end break it requests (FS_SBS_OFF, FS_SBS_RESTORE).
-// Exit:  AC = 0, or -1 when dra reports an error (a halt cut it short, or
-//        the host could not write the drum file).
+// a transfer wraps within each.
+// DRUM/drblock.ac does the same.
+// Sequence breaks are off during the transfer, and on again after only if
+// they were on, clearing the end break it requests (FS_SBS_OFF,
+// FS_SBS_RESTORE).
+// Exit:  AC = 0, or -1 when dra reports an error.
+//        A halt that cut the transfer short is an error, as is a drum file
+//        the host could not write.
 // AC is the result, IO is not preserved.
 c___c1_drio,
 #ifdef C1_JDA_DRIO
@@ -477,8 +494,9 @@ __drwt,
     law i 1
     jmp i __dvrtn
 
-// int __c1_ovcount(void) -- the overlays in the program's table (am1's
-// ovTable), whose tracks the drum driver refuses; 0 without overlays.
+// int __c1_ovcount(void) -- returns the number of overlays in the
+// program's table, am1's ovTable, whose tracks the drum driver refuses.
+// It returns 0 without overlays.
 // AC is the result, IO is preserved.
 c___c1_ovcount,
     dac __dvrtn
@@ -489,9 +507,11 @@ c___c1_ovcount,
 #endif
     jmp i __dvrtn
 
-// int __c1_ovtrack(int k) -- overlay k's drum track, k from 0 to
-// __c1_ovcount() - 1, read at run time from its dia word in the table,
-// since am1 chooses the tracks; -1 without overlays.
+// int __c1_ovtrack(int k) -- returns overlay k's drum track, k from 0 to
+// __c1_ovcount() - 1.
+// The track is read at run time from the overlay's dia word in the table,
+// since am1 chooses the tracks.
+// It returns -1 without overlays.
 // AC is the result, IO is preserved.
 c___c1_ovtrack,
 #ifdef C1_JDA_OVTRACK
@@ -533,12 +553,12 @@ __drv2, 0
 #include <MICROTAPE/mtblock.ac>
 
 // int __c1_mtio(int write, int drive, int block, int count, int core) --
-// count whole blocks of 0400 words, from block on drive 1 to 8, read into
-// or written from core, a 16-bit address, by mtblock.ac's mtbRead or
-// mtbWrite (a read when write is 0).
+// reads or writes count whole blocks of 0400 words, from block on drive 1
+// to 8, into or from core, a 16-bit address.
+// It calls mtblock.ac's mtbRead when write is 0, and mtbWrite otherwise.
 // The tape moves with breaks off, up to about 30 s for a search.
-// The block layer's checksum adds may leave the overflow flag set, which
-// c1's code keeps clear since its comparisons read the flag, so it is
+// The block layer's checksum adds may leave the overflow flag set.
+// c1's code keeps the flag clear, since its comparisons read it, so it is
 // cleared after the call.
 // Exit:  AC = the block layer's status, 0 (FS_OK) or an FS_E code.
 // AC is the result, IO is not preserved.
@@ -566,16 +586,16 @@ __mtrd,
     lac [__mtpb]
     jda mtbRead
 __mtend,
-    szo                         // clears the flag; skips if it was clear
+    szo                         // clears the flag, skips if it was clear
     nop
     jmp i __dvrtn
 
-// int __c1_mtmount(int drive, int name) -- mount the tape image named by
+// int __c1_mtmount(int drive, int name) -- mounts the tape image named by
 // the packed string at the 16-bit word address name on drive 1 to 8 by
-// mmt, or unmount the drive when name is 0.
+// mmt, or unmounts the drive when name is 0.
 // The name must end in the bank it starts in.
-// Exit:  AC = 0 (mtmok) mounted, 1 (mtmlck) mounted write-locked, -1
-//        (mtmerr) refused.
+// Exit:  AC = 0 (mtmok) when mounted, 1 (mtmlck) when mounted
+//        write-locked, or -1 (mtmerr) when refused.
 // AC is the result, IO is not preserved.
 c___c1_mtmount,
 #ifdef C1_JDA_MTMOUNT
@@ -616,22 +636,41 @@ __mtpb,
 #ifdef C1_FSIO
 #include <FILESYSTEM/fs.ah>
 
-// int __c1_fscall(int fn, int *pb) -- one call into the file system's
-// library (Am1Includes' FILESYSTEM, with the device layers C1_FSDRUM and
-// C1_FSMT name), which c1 places outside bank 0 and which is reached by
-// farjda.
-// pb is the call's parameter block, a word address in any bank, eight
-// words, the call's parameters from word 0, and word 7 set to IO as the
-// call left it, its result.
-// fn is the call, one of these.
+#ifdef C1_FSDISK
+// The disk's device code in a handle's FS_HDEV, defined here when fs.ah
+// does not define it.
+#ifndef FS_DEVDISK
+#define FS_DEVDISK 3
+#endif
+assert FS_DEVDISK == 3
+// The layer sets the handle's device words in order.
+assert FS_HBREAD == FS_HDEV + 1
+assert FS_HBWRITE == FS_HDEV + 2
+assert FS_HBLKS == FS_HDEV + 3
+assert FS_DDEVW == 4
+#endif
+
+// int __c1_fscall(int fn, int *pb) -- makes one call into the file
+// system's library, which c1 places outside bank 0 and reaches by farjda.
+// The library is Am1Includes' FILESYSTEM, with the device layers that
+// C1_FSDRUM and C1_FSMT name, and the disk's layer below under C1_FSDISK.
+// pb is the call's parameter block, eight words at a word address in any
+// bank.
+// It holds the call's parameters from word 0, and word 7 is set to IO as
+// the call left it, its result.
+// fn is the call, one of these:
 //   1 fsOpenName   2 fsCreate   3 fsClose (AC pb[0])   4 fsRead
 //   5 fsWrite      6 fsSeek     7 fsTrim   8 fsRename  9 fsDelete (AC pb[0])
 //  10 fsFree      11 drMount   12 drFormat 13 mtMount 14 mtFormat
+//  15 the disk's mount         16 the disk's format
+// The disk's calls take pb's words 0 to 5 as the handle, its FS_HUNIT, the
+// first track, the tracks, the volume's blocks and, for the format, force.
+// FS_HUNIT is the module times 10000 plus the first track.
 // Breaks are off while blocks move, as the library requires.
-// The block layers' checksum adds may leave the overflow flag set, which
-// c1's code keeps clear, so it is cleared after the call.
-// Exit:  AC = the call's status, 0 (FS_OK) or an FS_E code; -1 for an fn
-//        this program's library does not have.
+// The block layers' checksum adds may leave the overflow flag set.
+// c1's code keeps the flag clear, so it is cleared after the call.
+// Exit:  AC = the call's status, 0 (FS_OK) or an FS_E code.
+//        AC = -1 for an fn this program's library does not have.
 // AC is the result, IO is not preserved.
 c___c1_fscall,
 #ifdef C1_JDA_FSCALL
@@ -673,6 +712,12 @@ ____c1_fscall_p1,
     jmp __fs13
     sad [016]
     jmp __fs14
+#endif
+#ifdef C1_FSDISK
+    sad [017]
+    jmp __fs15
+    sad [020]
+    jmp __fs16
 #endif
     law i 1
     jmp i __dvrtn
@@ -717,6 +762,158 @@ __fs10,
     lac __fspb
     farjda(fsFree:*)
     jmp __fsend
+#ifdef C1_FSDISK
+// 15, the disk's mount, works as drMount does.
+// It turns breaks off, sets the handle and calls fsRdDir.
+// A directory whose first track is another is refused (FS_ENOFS).
+// The handle is then not mounted, and the descriptors of an earlier mount
+// on it are refused.
+__fs15,
+    FS_SBS_OFF(__dfsbm)
+    jsp __dfset
+    lac __dfh
+    farjda(fsRdDir:*)
+    sza                         // skip if the directory was read
+    jmp __dfmx
+    lac __dfh
+    add [FS_HDIR+FS_DDEV]
+    dac __dfq
+    lac i __dfq
+    sas __dff                   // skip if this first track
+    jmp __dfbad
+    cla
+    jmp __dfmx
+__dfbad,
+    lac __dfh
+    add [FS_HSTATE]
+    dac __dfq
+    dzm i __dfq
+    lac __dfh
+    add [FS_HMOUNT]
+    dac __dfq
+    idx i __dfq
+    law FS_ENOFS
+__dfmx,
+    FS_SBS_RESTORE(__dfsbm)
+    jmp __fsend
+
+// 16, the disk's format, sets the handle, then calls fsFormatVol with IO
+// force.
+// fsFormatVol turns breaks off and on itself.
+__fs16,
+    jsp __dfset
+    lac __fspb
+    add [5]
+    dac __dfq
+    lio i __dfq
+    lac __dfh
+    farjda(fsFormatVol:*)
+    jmp __fsend
+
+// __dfset -- sets the handle at pb's word 0 for the disk volume pb names.
+// It sets FS_HUNIT, FS_HDEV to FS_DEVDISK, the two entries below, FS_HBLKS,
+// and the directory header's device words.
+// Those are the first track, the tracks, 0 and 0.
+// Exit:  __dfh = the handle, __dff = the first track.
+// AC and IO are not preserved.
+// Called via jsp.
+__dfset,
+    dap __dfsx
+    lac __fspb
+    dac __dfq
+    lac i __dfq                 // the handle
+    dac __dfh
+    idx __dfq
+    lac i __dfq
+    dac i __dfh                 // FS_HUNIT
+    idx __dfq
+    lac i __dfq                 // the first track
+    dac __dff
+    lac __dfh
+    add [FS_HDEV]
+    dac __dfp
+    law FS_DEVDISK
+    dac i __dfp
+    idx __dfp
+    lac [__dfrd]
+    dac i __dfp                 // FS_HBREAD
+    idx __dfp
+    lac [__dfwr]
+    dac i __dfp                 // FS_HBWRITE
+    idx __dfp
+    lac __fspb
+    add [4]
+    dac __dfq
+    lac i __dfq                 // the volume's blocks
+    dac i __dfp                 // FS_HBLKS
+    lac __dfh
+    add [FS_HDIR+FS_DDEV]
+    dac __dfp
+    lac __dff
+    dac i __dfp
+    idx __dfp
+    lac __fspb
+    add [3]
+    dac __dfq
+    lac i __dfq                 // the tracks
+    dac i __dfp
+    idx __dfp
+    dzm i __dfp
+    idx __dfp
+    dzm i __dfp
+__dfsx,
+    jmp .
+
+// The handle's block read and write for a disk volume.
+// fsblock.ac's bdGo enters them as it enters any device's, with the FS_B
+// block's address in the entry word, then a jsp to the word after it, so
+// AC is the return.
+// Each gives the block and the direction to the library's __c1_dkfsblock
+// (fd.c), which moves the blocks through the raw driver.
+// The raw driver stores its return in __dvrtn, __c1_fscall's return word,
+// so __dfrv keeps that word around the call.
+// The flag is cleared first, since c1's code keeps it clear and the
+// library's adds may leave it set.
+// Exit:  AC = FS_OK, FS_ERANGE for blocks not all on the volume, or
+//        FS_EXFER for a transfer that failed.
+// IO is not preserved.
+__dfrd, 0
+    dac __dfrt
+    lac __dfrd
+#ifdef C1_FARDKFS
+    dac i [C1_DKFSP1]
+    dzm i [C1_DKFSP2]
+#else
+    dac C1_DKFSP1
+    dzm C1_DKFSP2
+#endif
+    jmp __dfgo
+__dfwr, 0
+    dac __dfrt
+    lac __dfwr
+#ifdef C1_FARDKFS
+    dac i [C1_DKFSP1]
+    law 1
+    dac i [C1_DKFSP2]
+#else
+    dac C1_DKFSP1
+    law 1
+    dac C1_DKFSP2
+#endif
+__dfgo,
+    szo                         // clears the flag, skips if it was clear
+    nop
+    lac __dvrtn
+    dac __dfrv
+#ifdef C1_FARDKFS
+    jsp i [C1_DKFS]
+#else
+    jsp C1_DKFS
+#endif
+    lio __dfrv
+    dio __dvrtn
+    jmp i __dfrt
+#endif
 #ifdef C1_FSDRUM
 __fs11,
     lac __fspb
@@ -741,7 +938,7 @@ __fs14,
 __fsend,
     dac __fsst
     dio __fsv
-    szo                         // clears the flag; skips if it was clear
+    szo                         // clears the flag, skips if it was clear
     nop
     lac __fspb
     add [7]
@@ -759,6 +956,216 @@ __fspb, 0
 __fsst, 0
 __fsv, 0
 __fsq, 0
+#ifdef C1_FSDISK
+__dfh, 0
+__dff, 0
+__dfp, 0
+__dfq, 0
+__dfsbm, 0
+__dfrt, 0
+__dfrv, 0
+#endif
+#endif
+
+#ifdef C1_DISKIO
+#include <IBM1301/ibm1301defs.ah>
+#include <FILESYSTEM/fs.ah>
+
+// int __c1_dkio(int op, unsigned *blkP, int count, int core) -- runs one
+// command sequence on the IBM 1301 (Docs/UsingIBM1301Disk.md).
+// Every wait polls S_DEN alone, never cks, so ibm1301cks does not matter.
+// op 0 resets the adapter and the 7631 and makes the mode six-bit.
+// A reset alone keeps the mode the program before set.
+// op 1 answers whatever is left up, then seeks by the DSEK order in blkP's
+// words 0 to 3 and waits for its end and the access's attention.
+// It then gives the prepare-to-verify or format order in words 4 to 7, and
+// reads count words, 1 to 07777, into core, a 16-bit word address.
+// op 2 does the same, but writes from core.
+// op 3 is op 2 with no seek, the order in words 4 to 7 given straight
+// after the command before it.
+// A write check's DWRC must follow the write it checks with no other order
+// between.
+// blkP's twelve words, and core's count, must each lie within one bank,
+// since the channel wraps within its bank.
+// On an unusual end, or a command refused, the sense's four words go to
+// blkP's words 8 to 11, the status word's ten characters.
+// Sequence breaks are off during the sequence, and on again after only if
+// they were on, clearing the requests the disk made meanwhile.
+// FS_SBS_OFF and FS_SBS_RESTORE do this, as in the drum's __c1_drio.
+// Exit:  AC = the words the channel moved, 0 for op 0, or -1 after an
+//        unusual end.
+// AC is the result, IO is not preserved.
+c___c1_dkio,
+#ifdef C1_JDA_DKIO
+____c1_dkio_p1,
+    0
+#endif
+    dac __dvrtn
+    FS_SBS_OFF(__dksbm)
+    lac [S_AEND]
+    dac __dkatt
+    lac ____c1_dkio_p1
+    sza                         // skip for the reset
+    jmp __dksk
+
+    // The reset, then DSBM in eight-bit packing when the mode is eight-bit.
+    S_DRS
+    lai
+    and [S_ASIX]
+    sza                         // skip in eight-bit mode
+    jmp __dkok
+    law 1
+    dac __dkn
+    lac [S_DCT]
+    dac __dkiot
+    lio [__dkm8]
+    jsp __dkc
+__dkok,
+    cla
+    jmp __dkend
+
+    // The seek.
+    // Anything left up is answered first, so an earlier attention is not
+    // taken for this seek's.
+__dksk,
+    lac ____c1_dkio_p1
+    sad [3]
+    jmp __dkpv                  // op 3, the order with no seek
+    S_DEN
+    law 4
+    dac __dkn
+    lac [S_DCT]
+    dac __dkiot
+    lac [S_AATTN]
+    dac __dkatt
+    lio ____c1_dkio_p2
+    jsp __dkc
+
+    // The prepare-to-verify, format or write check order, four words by
+    // S_DCT.
+    // The IOT and count are set here, since op 3 comes with no seek and
+    // the last call left the write's IOT and count.
+__dkpv,
+    law 4
+    dac __dkn
+    lac [S_DCT]
+    dac __dkiot
+    lac [S_AEND]
+    dac __dkatt
+    lac ____c1_dkio_p2
+    add [4]
+    dac __dkv
+    lio __dkv
+    jsp __dkc
+
+    // The data, read or written.
+    lac ____c1_dkio_p3
+    dac __dkn
+    lac [S_DRD]
+    dac __dkiot
+    lac ____c1_dkio_p1
+    sas [1]                     // skip for a read, op 1
+    jmp __dkwr
+    jmp __dkdo
+__dkwr,
+    lac [S_DWR]
+    dac __dkiot
+__dkdo,
+    lio ____c1_dkio_p4
+    jsp __dkc
+
+    // The words moved, the channel's next address less core's, both
+    // within one bank, so taken modulo 010000.
+    S_RLD
+    lai
+    and [07777]
+    dac __dkv
+    lac ____c1_dkio_p4
+    and [07777]
+    cma
+    add __dkv
+    spa                         // skip unless the channel wrapped
+    add [010000]
+    and [07777]
+    jmp __dkend
+
+    // An unusual end, or a command refused, reads the sense into blkP's
+    // words 8 to 11.
+    // Its end is waited for by S_DEN alone.
+__dkbad,
+    lac ____c1_dkio_p2
+    add [010]
+    dac __dkv
+    lio __dkv
+    S_SID
+    lio [4]
+    S_SWD
+    S_DSN
+__dkbl,
+    S_DEN
+    lai
+    and [S_AEND|S_AUEND]
+    sza i                       // skip once the sense has ended
+    jmp __dkbl
+    law i 1
+
+    // AC is the result.
+__dkend,
+    dac __dkv
+    FS_SBS_RESTORE(__dksbm)
+    lac __dkv
+    jmp i __dvrtn
+
+// __dkc -- issues the command whose IOT is in __dkiot, with the channel at
+// IO's address for __dkn words.
+// It waits by S_DEN until the command's end and the __dkatt bit, S_AATTN
+// for a seek, have both been seen.
+// An unusual end, or the command refused, goes to __dkbad.
+// AC and IO are not preserved.
+// Called via jsp.
+__dkc,
+    dap __dkcx
+    S_SID
+    lio __dkn
+    S_SWD
+    dzm __dkacc
+    xct __dkiot
+    lai
+    and [S_AREFUSED]
+    sza                         // skip when the command started
+    jmp __dkbad
+__dkcl,
+    S_DEN
+    lai
+    ior __dkacc
+    dac __dkacc
+    and [S_AUEND]
+    sza                         // skip unless it ended unusually
+    jmp __dkbad
+    lac __dkacc
+    and [S_AEND]
+    sza i                       // skip once it has ended
+    jmp __dkcl
+    lac __dkacc
+    and __dkatt
+    sza i                       // skip once the access has come to rest
+    jmp __dkcl
+__dkcx,
+    jmp .
+
+#ifndef C1_JDA_DKIO
+____c1_dkio_p1, 0
+#endif
+____c1_dkio_p2, 0
+____c1_dkio_p3, 0
+____c1_dkio_p4, 0
+__dksbm, 0
+__dkatt, 0
+__dkacc, 0
+__dkiot, 0
+__dkn, 0
+__dkv, 0
+__dkm8, S_ORDER28(S_DSBM)
 #endif
 
 __dvrtn, 0

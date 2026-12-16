@@ -1,11 +1,17 @@
-/* numbers.c - floating point on the PDP-1, a table of square roots,
-   logarithms and powers of two, pi three ways, and the mean, median and
-   spread of a list of numbers held in memory from malloc and sorted by
-   qsort, first a built-in list, then numbers typed at the console until
-   an empty line.
+/* numbers.c - floating point on the PDP-1.
+   It prints a table of square roots, logarithms and powers of two, and pi
+   worked three ways.
+   Then it prints the mean, median and spread of a list of numbers held in
+   memory from malloc and sorted by qsort.
+   The first list is built in, and the second is numbers typed at the
+   console until an empty line.
    A double is three words, about ten decimal digits.
    The console is the typewriter while sense switch 6 is on, else DCS2
-   line 0 (telnet to port 2030; the program waits for the call).
+   line 0.
+   For DCS2, telnet to port 2030.
+   The program waits for the call.
+
+   16-Dec-2026 claude - comments cleaned for the release.
 */
 
 #include <stdio.h>
@@ -16,8 +22,8 @@ static double *gListP;
 static int gCount;
 static int gRoom;
 
-// Add x to the list, growing it by realloc eight numbers at a time.
-// Returns 0 when the heap has no room left.
+// Adds x to the list, growing it by realloc eight numbers at a time.
+// Returns 1, or 0 when the heap has no room left.
 static int add(double x)
 {
     double *newP;
@@ -36,7 +42,8 @@ static int add(double x)
     return 1;
 }
 
-// qsort's comparison, for ascending order.
+// Compares two numbers for qsort, for ascending order.
+// Returns -1 when a is below b, 1 when it is above, else 0.
 static int ascending(const void *aP, const void *bP)
 {
     double a = *(const double *)aP;
@@ -49,7 +56,8 @@ static int ascending(const void *aP, const void *bP)
     return (a > b);
 }
 
-// Sort the list, print it, then its mean, median and standard deviation.
+// Sorts the list and prints it, then its mean, median and standard
+// deviation.
 static void summary(void)
 {
     double sum;
@@ -91,7 +99,7 @@ static void summary(void)
         gCount, mean, median, dev);
 }
 
-// Empty the list and give its memory back to the heap.
+// Empties the list and gives its memory back to the heap.
 static void clear(void)
 {
     free(gListP);
@@ -100,6 +108,8 @@ static void clear(void)
     gRoom = 0;
 }
 
+// Prints the tables and pi, then sums up the built-in list and the typed
+// one.
 int main(void)
 {
     static const double sample[] = { 4.5, 7.25, 1.0, 9.75, 3.5, 6.0, 2.25, 8.0, 0.75 };

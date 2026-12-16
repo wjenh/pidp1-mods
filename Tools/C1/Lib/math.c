@@ -4,27 +4,29 @@
 // FCOS and FATN, transcribed step for step from its released
 // FunStuff/Focal/fpfunc.ac.
 // Each operation here is the one the am1 makes, an operator of float.am1's
-// package rounded once, half away from zero, or an exact step (a scaling
-// by a power of two, a truncation), so the results are FOCAL's bit for bit.
+// package rounded once, half away from zero, or an exact step, such as a
+// scaling by a power of two or a truncation, so the results are FOCAL's
+// bit for bit.
 // The constants and series are fncoef.ac's, each written as the shortest
 // literal that reads back to the same three words.
 // Each result is within about 2^-31 of the exact value, not correctly
 // rounded, with two exceptions, both FOCAL's.
-// sin, cos and tan keep that only while |x| is below 2^17 pi/2 (about
-// 205887), past which n pi/2 is not exact and the digits fall away; pow by
-// exp(y log x) is within about 2^-34 |y ln x| more, to some 2^-24 at the
-// range's edge.
+// sin, cos and tan keep that only while |x| is below 2^17 pi/2, about
+// 205887, past which n pi/2 is not exact and the digits fall away.
+// pow by exp(y log x) is within about 2^-34 |y ln x| more, to some 2^-24
+// at the range's edge.
 // The rest of C89's functions are built on these.
 //
 // C99's functions follow C89's, written in C over them and checked against
 // the host's to the format's precision, not bit for bit with any am1
 // source, since none exists for them.
-// The exact ones (copysign, fdim, fmax, fmin, trunc, round and its kin,
-// remainder, remquo, nextafter, logb, ilogb, scalbn) are exact steps; the
-// rest are within about 2^-30 of the exact value, tgamma and erfc a little
-// less where a product of many factors or a difference near 1 costs it.
-// fma is lib/fma.c's, exact, and the float and long double forms are
-// lib/mathfl.c's.
+// copysign, fdim, fmax, fmin, trunc, round and its kin, remainder, remquo,
+// nextafter, logb, ilogb and scalbn are exact steps.
+// The rest are within about 2^-30 of the exact value, tgamma and erfc a
+// little less where a product of many factors or a difference near 1 costs
+// it.
+// fma is Lib/fma.c's, exact, and the float and long double forms are
+// Lib/mathfl.c's.
 //
 // A double's sign and zero are read from its middle word, not by the
 // package's compare.
@@ -35,14 +37,16 @@
 // The arithmetic is still the package's, so every result is the same as by
 // the compare.
 //
-// A domain error sets errno to EDOM and returns 0; a result past the range
-// sets ERANGE and returns HUGE_VAL with its sign; one below it returns 0; a
-// pole (log(0), atanh(1), lgamma at a non-positive integer) is ERANGE and
-// HUGE_VAL, signed as the function's side of it.
+// A domain error sets errno to EDOM and returns 0.
+// A result past the range sets ERANGE and returns HUGE_VAL with its sign,
+// and one below the range returns 0.
+// A pole, such as log(0), atanh(1) or lgamma at a non-positive integer, is
+// ERANGE and HUGE_VAL, signed as the function's side of it.
 // Nothing here overflows an operator, so -fpcheck, which governs the
 // operators, never stops in a function.
 //
 // 07-Dec-2026 claude - function definitions and locals laid out to the standard.
+// 16-Dec-2026 claude - comments cleaned for the release.
 
 #include <math.h>
 #include <errno.h>
@@ -67,8 +71,8 @@
 #define SQB 6.86291501e-1               // sqrt's first guess, its slope
 #define SQA 3.431457505e-1              // and its constant
 
-// Constants not from fncoef.ac are pi (exactly twice PIO2's words), 1/ln 10
-// and 2^35.
+// The constants not from fncoef.ac are pi, 1/ln 10 and 2^35.
+// pi is exactly twice PIO2's words.
 #define PI 3.14159265358979323846
 #define INVLN10 0.43429448190325182765
 #define TWO35 34359738368.0
@@ -175,26 +179,26 @@ static const double kStir[4] =
 
 // A double v's words, v an lvalue.
 // EXPW is its exponent, MIDW its middle word, the sign and M's top 17 bits.
+// A v not zero has 2^(e-1) <= |v| < 2^e for its EXPW e, ones' complement.
+// The word is read in place, since a function taking v would copy all
+// three words in to read the first.
+// |v| is MIDW's top bit cleared, a copy's in place of a call of fabs,
+// which copies in and out.
+// v was stored by the package, so its words are normalized or all 0, and a
+// negative v's middle word keeps M's top bit.
 // ISNEG is v < 0 and ISZERO v == 0, each the package's answer for any
 // words v holds, since a middle word of 0 is 0 and any other is normalized
 // with that sign.
-// The words are unsigned, so the tests are of bit patterns (0777777 is -0
-// to an int).
+// The words are unsigned, so the tests are of bit patterns, since 0777777
+// is -0 to an int.
 #define EXPW(v) (*(int *)&(v))
 #define MIDW(v) (((unsigned *)&(v))[1])
 #define ISNEG(v) ((MIDW(v) & 0400000) != 0)
 #define ISZERO(v) (MIDW(v) == 0)
 
-// x's exponent word e, 2^(e-1) <= |x| < 2^e; x is not zero.
-// A double's first word is e, ones' complement.
-static int
-expOf(double x)
-{
-    return *(int *)&x;
-}
-
-// x 2^k, exact, by the exponent word (FOCAL's fnScl); past the range
-// ERANGE and HUGE_VAL with x's sign, below it 0.
+// Returns x 2^k, exact, by the exponent word, as FOCAL's fnScl does.
+// Past the range it sets ERANGE and returns HUGE_VAL with x's sign, and
+// below the range it returns 0.
 static double
 scale(double x, int k)
 {
@@ -228,7 +232,7 @@ int e;
     return x;
 }
 
-// x truncated toward zero, exact (FOCAL's FITR).
+// Returns x truncated toward zero, exact, as FOCAL's FITR does.
 // An x of 2^34 or more is an integer already, and any other fits a long.
 static double
 trunc0(double x)
@@ -239,7 +243,7 @@ int e;
     {
         return x;
     }
-    e = expOf(x);
+    e = EXPW(x);
     if( e >= 35 )
     {
         return x;
@@ -251,8 +255,8 @@ int e;
     return (double)(long)x;
 }
 
-// The series of n coefficients at cP, the highest degree first, at x, by
-// Horner's rule (FOCAL's fnHor).
+// Returns the series of n coefficients at cP, the highest degree first, at
+// x, by Horner's rule as FOCAL's fnHor does.
 static double
 horner(const double *cP, int n, double x)
 {
@@ -267,7 +271,7 @@ int i;
     return p;
 }
 
-// |x|, by clearing the sign bit.
+// Returns |x|, by clearing the sign bit.
 // x, a parameter, was stored by the package, so its words are normalized
 // or all 0, and a negative x's middle word keeps M's top bit.
 double
@@ -277,7 +281,7 @@ fabs(double x)
     return x;
 }
 
-// FOCAL's FSQT.
+// Returns the square root of x, as FOCAL's FSQT computes it.
 // With x = f 2^k, k even and f in [1/4, 1), a straight line's guess at
 // sqrt f, three Newton steps y = (f/y + y)/2, then y 2^(k/2).
 double
@@ -301,9 +305,10 @@ int i;
     {
         k++;
     }
-    // Each scaling stays in the range (x's to an exponent of 0 or -1, the
-    // steps' halving of a value near 1, the last to within 2^+-1025), so
-    // each changes the exponent word in place.
+    // Each scaling stays in the range, so each changes the exponent word in
+    // place.
+    // x goes to an exponent of 0 or -1, each step halves a value near 1, and
+    // the last scaling stays within 2^+-1025.
     EXPW(x) = (EXPW(x) - k);
     y = ((x * SQB) + SQA);
     for( i = 0; i < 3; i++ )
@@ -315,7 +320,7 @@ int i;
     return y;
 }
 
-// FOCAL's FEXP.
+// Returns e^x, as FOCAL's FEXP computes it.
 // n = x/ln 2 rounded, r = x - n ln 2, e^r by its series, then times 2^n,
 // which may still pass the range at its edges.
 double
@@ -356,7 +361,7 @@ double r;
     return scale(horner(kExp, 9, r), (int)n);
 }
 
-// FOCAL's FLOG.
+// Returns the natural logarithm of x, as FOCAL's FLOG computes it.
 // With x = m 2^e, m in [1/sqrt 2, sqrt 2), and s = (m - 1)/(m + 1), log m
 // = 2 s P(s^2) by its series, then e ln 2 added.
 double
@@ -378,7 +383,8 @@ int e;
         errno = EDOM;
         return 0;
     }
-    // m = x 2^-e, in [1/2, 1); below 1/sqrt 2, twice that and e one less
+    // m = x 2^-e, in [1/2, 1).
+    // Below 1/sqrt 2, m is doubled and e is one less.
     e = EXPW(x);
     m = x;
     EXPW(m) = 0;
@@ -399,8 +405,9 @@ int e;
     return ((en * LN2A) + p);
 }
 
-// FOCAL's FSIN and FCOS (fn 0 and 1), and tan's quotient of the two from
-// one reduction (fn 2); from |x| = 2^31 on, 0.
+// Returns FOCAL's FSIN for fn 0 and FCOS for fn 1, and for fn 2 tan's
+// quotient of the two from one reduction.
+// From |x| = 2^31 on, each is 0.
 static double
 trig(double x, int fn)
 {
@@ -412,7 +419,8 @@ double p;
 double c;
 int q;
 
-    a = fabs(x);
+    a = x;
+    MIDW(a) = (MIDW(a) & 0377777);
     if( ISZERO(a) )
     {
         return ( (fn == 1)?1.0:0.0 );
@@ -422,15 +430,15 @@ int q;
         return 0;
     }
     // r = a - n pi/2, pi/2 in three parts.
-    // n is 0 or more, so its low two bits are n mod 4; q adds 1 for the
-    // cosine.
+    // n is 0 or more, so its low two bits are n mod 4.
+    // q adds 1 for the cosine.
     n = trunc0(((a * TWOOPI) + HALF));
     q = ((int)((long)n & 3L) + (fn == 1));
     r = (a - (n * PIO2A));
     r = (r - (n * PIO2B));
     r = (r - (n * PIO2C));
-    // sin r or cos r by its series, negated in quadrants 2 and 3; the sine
-    // takes x's sign at the end.
+    // sin r or cos r by its series, negated in quadrants 2 and 3.
+    // The sine takes x's sign at the end.
     u = (r * r);
     if( (q & 1) != 0 )
     {
@@ -479,27 +487,30 @@ int q;
     return (p / c);
 }
 
+// Returns the sine of x.
 double
 sin(double x)
 {
     return trig(x, 0);
 }
 
+// Returns the cosine of x.
 double
 cos(double x)
 {
     return trig(x, 1);
 }
 
+// Returns the tangent of x.
 double
 tan(double x)
 {
     return trig(x, 2);
 }
 
-// FOCAL's FATN.
-// t = |x|; above 1, pi/2 - atan(1/t); then above tan(pi/12), pi/6 +
-// atan((t sqrt 3 - 1)/(t + sqrt 3)); then t P(t^2), with x's sign.
+// Returns the arc tangent of x, as FOCAL's FATN computes it, from t = |x|.
+// Above 1 it is pi/2 - atan(1/t), then above tan(pi/12) pi/6 +
+// atan((t sqrt 3 - 1)/(t + sqrt 3)), then t P(t^2), with x's sign.
 double
 atan(double x)
 {
@@ -514,7 +525,8 @@ int off;
         return x;
     }
     neg = ISNEG(x);
-    t = fabs(x);
+    t = x;
+    MIDW(t) = (MIDW(t) & 0377777);
     inv = 0;
     off = 0;
     if( t > 1.0 )
@@ -543,14 +555,15 @@ int off;
     return p;
 }
 
-// atan(x / sqrt(1 - x^2)), 1 - x^2 as (1 - |x|)(1 + |x|), the first
-// exact, so x near 1 keeps its digits.
+// Returns atan(x / sqrt(1 - x^2)), with 1 - x^2 as (1 - |x|)(1 + |x|), the
+// first factor exact, so x near 1 keeps its digits.
 double
 asin(double x)
 {
 double a;
 
-    a = fabs(x);
+    a = x;
+    MIDW(a) = (MIDW(a) & 0377777);
     if( a > 1.0 )
     {
         errno = EDOM;
@@ -563,7 +576,8 @@ double a;
     return atan((x / sqrt(((1.0 - a) * (1.0 + a)))));
 }
 
-// 2 atan(sqrt((1 - x)/(1 + x))), which keeps its digits at both ends.
+// Returns 2 atan(sqrt((1 - x)/(1 + x))), which keeps its digits at both
+// ends.
 double
 acos(double x)
 {
@@ -579,7 +593,7 @@ acos(double x)
     return (2.0 * atan(sqrt(((1.0 - x) / (1.0 + x)))));
 }
 
-// The angle of (x, y), atan of the smaller over the larger, so the
+// Returns the angle of (x, y), atan of the smaller over the larger, so the
 // quotient never overflows, put in its quadrant.
 // Both zero is EDOM.
 double
@@ -606,7 +620,8 @@ double t;
     return ( ISNEG(y)?(-PIO2 - t):(PIO2 - t) );
 }
 
-// Below 1/2 by its series, x P(x^2); else (e - 1/e)/2, e = exp(|x|).
+// Returns sinh x, below 1/2 by its series x P(x^2), else (e - 1/e)/2 with
+// e = exp(|x|).
 double
 sinh(double x)
 {
@@ -614,7 +629,8 @@ double a;
 double e;
 double s;
 
-    a = fabs(x);
+    a = x;
+    MIDW(a) = (MIDW(a) & 0377777);
     if( a < HALF )
     {
         s = (horner(kSinh, 6, (a * a)) * a);
@@ -634,7 +650,7 @@ double s;
     return ( ISNEG(x)?-s:s );
 }
 
-// (e + 1/e)/2, e = exp(|x|).
+// Returns cosh x, (e + 1/e)/2 with e = exp(|x|).
 double
 cosh(double x)
 {
@@ -648,8 +664,8 @@ double e;
     return ((e + (1.0 / e)) * HALF);
 }
 
-// Below 1/2, s / sqrt(1 + s^2), s = sinh x by its series; from 20 on, 1;
-// else 1 - 2/(e + 1), e = exp(2|x|).
+// Returns tanh x, below 1/2 as s / sqrt(1 + s^2) with s = sinh x by its
+// series, from 20 on as 1, and else as 1 - 2/(e + 1) with e = exp(2|x|).
 double
 tanh(double x)
 {
@@ -657,7 +673,8 @@ double a;
 double s;
 double t;
 
-    a = fabs(x);
+    a = x;
+    MIDW(a) = (MIDW(a) & 0377777);
     if( a < HALF )
     {
         s = (horner(kSinh, 6, (a * a)) * a);
@@ -674,7 +691,7 @@ double t;
     return ( ISNEG(x)?-t:t );
 }
 
-// log(x) / ln 10; its errors are log's.
+// Returns log(x) / ln 10, with log's errors.
 double
 log10(double x)
 {
@@ -685,9 +702,9 @@ log10(double x)
     return (log(x) * INVLN10);
 }
 
-// x^y; a negative x without an integer y, or 0^y for y < 0, is EDOM.
+// Returns x^y, EDOM for a negative x without an integer y or 0^y, y < 0.
 // An integer y of at most 1024 whose result is well inside the range
-// multiplies by squares; any other is exp(y log x).
+// multiplies by squares, and any other is exp(y log x).
 double
 pow(double x, double y)
 {
@@ -726,10 +743,10 @@ int ex;
     }
     if( (trunc0(y) == y) && (fabs(y) <= 1024.0) )
     {
-        // x^n within 2^+-2040 when 2^(ex-1) <= x < 2^ex, every square on
-        // the way too
+        // x^n is within 2^+-2040 when 2^(ex-1) <= x < 2^ex, and so is every
+        // square on the way.
         n = (int)fabs(y);
-        ex = expOf(x);
+        ex = EXPW(x);
         if( ((ex >= 1) && (ex <= (2040 / n))) || ((ex < 1) && ((1 - ex) <= (2040 / n))) )
         {
             r = 1.0;
@@ -778,7 +795,7 @@ int ex;
     return ( neg?-r:r );
 }
 
-// x's integer part toward zero, and the fraction, exact.
+// Returns x's fraction, exact, and puts its integer part toward zero in *iP.
 double
 modf(double x, double *iP)
 {
@@ -786,7 +803,7 @@ modf(double x, double *iP)
     return (x - *iP);
 }
 
-// The largest integer not above x.
+// Returns the largest integer not above x.
 double
 floor(double x)
 {
@@ -800,7 +817,7 @@ double t;
     return t;
 }
 
-// The smallest integer not below x.
+// Returns the smallest integer not below x.
 double
 ceil(double x)
 {
@@ -814,7 +831,7 @@ double t;
     return t;
 }
 
-// x - n y with x's sign, |result| < |y|, exact; a y of 0 is EDOM.
+// Returns x - n y with x's sign, |result| < |y|, exact, and EDOM for a y of 0.
 // |y| 2^k is taken away while it fits, each subtraction of two values
 // within a factor of two exact.
 double
@@ -829,21 +846,24 @@ double s;
         errno = EDOM;
         return 0;
     }
-    r = fabs(x);
-    ay = fabs(y);
+    r = x;
+    MIDW(r) = (MIDW(r) & 0377777);
+    ay = y;
+    MIDW(ay) = (MIDW(ay) & 0377777);
     while( r >= ay )
     {
-        s = scale(ay, (expOf(r) - expOf(ay)));
+        s = scale(ay, (EXPW(r) - EXPW(ay)));
         if( s > r )
         {
-            s = scale(ay, ((expOf(r) - expOf(ay)) - 1));
+            s = scale(ay, ((EXPW(r) - EXPW(ay)) - 1));
         }
         r = (r - s);
     }
     return ( ISNEG(x)?-r:r );
 }
 
-// x = m 2^*eP, m in [1/2, 1), 0 for 0, by moving the exponent word out.
+// Returns m with x = m 2^*eP, m in [1/2, 1), or 0 for 0, by moving the
+// exponent word out.
 double
 frexp(double x, int *eP)
 {
@@ -857,6 +877,7 @@ frexp(double x, int *eP)
     return x;
 }
 
+// Returns x 2^k.
 double
 ldexp(double x, int k)
 {
@@ -865,8 +886,9 @@ ldexp(double x, int k)
 
 // C99's functions.
 
-// a b, a result past the range ERANGE and HUGE_VAL with its sign, as scale
-// gives it, so the operator never overflows.
+// Returns a b without the operator overflowing.
+// A result past the range is ERANGE and HUGE_VAL with its sign, as scale
+// gives it.
 static double
 mulChk(double a, double b)
 {
@@ -878,7 +900,7 @@ int e;
     }
     // A product below 2^2046 is formed as it is, any other from the two
     // magnitudes in [1/2, 1) and scaled, the same rounding either way.
-    e = (expOf(a) + expOf(b));
+    e = (EXPW(a) + EXPW(b));
     if( e <= 2046 )
     {
         return (a * b);
@@ -888,7 +910,7 @@ int e;
     return scale((a * b), e);
 }
 
-// a / b, b not zero, past the range as mulChk.
+// Returns a / b, b not zero, past the range as mulChk.
 static double
 divChk(double a, double b)
 {
@@ -898,7 +920,7 @@ int e;
     {
         return 0;
     }
-    e = (expOf(a) - expOf(b));
+    e = (EXPW(a) - EXPW(b));
     if( e <= 2045 )
     {
         return (a / b);
@@ -908,8 +930,9 @@ int e;
     return scale((a / b), e);
 }
 
-// a + b, past the range as mulChk.
-// Two values below 2^2046 cannot pass it; any other pair is halved first.
+// Returns a + b, past the range as mulChk.
+// Two values below 2^2046 cannot pass it, and any other pair is halved
+// first.
 static double
 addChk(double a, double b)
 {
@@ -917,24 +940,26 @@ addChk(double a, double b)
     {
         return (a + b);
     }
-    if( (expOf(a) < 2047) && (expOf(b) < 2047) )
+    if( (EXPW(a) < 2047) && (EXPW(b) < 2047) )
     {
         return (a + b);
     }
     return scale((scale(a, -1) + scale(b, -1)), 1);
 }
 
-// |x| with y's sign; there is no -0, so a y of 0 gives |x|.
+// Returns |x| with y's sign.
+// There is no -0, so a y of 0 gives |x|.
 double
 copysign(double x, double y)
 {
 double a;
 
-    a = fabs(x);
+    a = x;
+    MIDW(a) = (MIDW(a) & 0377777);
     return ( ISNEG(y)?-a:a );
 }
 
-// x - y when x > y, else 0.
+// Returns x - y when x > y, else 0.
 double
 fdim(double x, double y)
 {
@@ -945,25 +970,28 @@ fdim(double x, double y)
     return addChk(x, -y);
 }
 
+// Returns the larger of x and y.
 double
 fmax(double x, double y)
 {
     return ( (x < y)?y:x );
 }
 
+// Returns the smaller of x and y.
 double
 fmin(double x, double y)
 {
     return ( (x > y)?y:x );
 }
 
+// Returns x truncated toward zero.
 double
 trunc(double x)
 {
     return trunc0(x);
 }
 
-// The nearest integer, a half away from zero.
+// Returns the nearest integer, a half away from zero.
 // The fraction is taken exactly, never added to, so a value just below a
 // half stays below.
 double
@@ -988,29 +1016,31 @@ double f;
     return t;
 }
 
-// The only rounding is the package's, to the nearest with a tie away
-// from zero, so rint and nearbyint are round.
+// Returns round(x), since the package's only rounding is to the nearest
+// with a tie away from zero.
 double
 rint(double x)
 {
     return round(x);
 }
 
+// Returns round(x), as rint does.
 double
 nearbyint(double x)
 {
     return round(x);
 }
 
-// round(x) as a long; past a long's range ERANGE and LONG_MAX with the
-// sign, the conversion never reached.
+// Returns round(x) as a long.
+// Past a long's range it is ERANGE and LONG_MAX with the sign, the
+// conversion never reached.
 long
 lround(double x)
 {
 double r;
 
     r = round(x);
-    if( !ISZERO(r) && (expOf(r) >= 36) )
+    if( !ISZERO(r) && (EXPW(r) >= 36) )
     {
         errno = ERANGE;
         return ( ISNEG(r)?-LONG_MAX:LONG_MAX );
@@ -1018,15 +1048,16 @@ double r;
     return (long)r;
 }
 
+// Returns lround(x), as rint is round.
 long
 lrint(double x)
 {
     return lround(x);
 }
 
-// x - n y, n the integer nearest x/y with a tie to the even one, exact;
-// *quoP takes n's low 16 bits with x/y's sign.
-// A y of 0 is EDOM.
+// Returns x - n y, exact, n the integer nearest x/y with a tie to the even
+// one.
+// *quoP takes n's low 16 bits with x/y's sign, and a y of 0 is EDOM.
 double
 remquo(double x, double y, int *quoP)
 {
@@ -1043,14 +1074,16 @@ int k;
         errno = EDOM;
         return 0;
     }
-    r = fabs(x);
-    ay = fabs(y);
+    r = x;
+    MIDW(r) = (MIDW(r) & 0377777);
+    ay = y;
+    MIDW(ay) = (MIDW(ay) & 0377777);
     q = 0;
-    // fmod's subtractions give |x| mod |y| and n's bits; then one more |y|
-    // when the rest is past half of it.
+    // fmod's subtractions give |x| mod |y| and n's bits.
+    // One more |y| is taken when the rest is past half of it.
     while( r >= ay )
     {
-        k = (expOf(r) - expOf(ay));
+        k = (EXPW(r) - EXPW(ay));
         s = scale(ay, k);
         if( s > r )
         {
@@ -1082,6 +1115,7 @@ int k;
     return r;
 }
 
+// Returns remquo's result, its quotient bits dropped.
 double
 remainder(double x, double y)
 {
@@ -1090,8 +1124,8 @@ int q;
     return remquo(x, y, &q);
 }
 
-// The next double after x toward y, one more or one less in M's last place,
-// a carry or borrow moving the exponent.
+// Returns the next double after x toward y, one more or one less in M's
+// last place, a carry or borrow moving the exponent.
 // From 0 the next is DBL_MIN, below it 0, past DBL_MAX ERANGE and HUGE_VAL.
 double
 nextafter(double x, double y)
@@ -1169,15 +1203,15 @@ int up;
     return x;
 }
 
-// long double is double.
+// Returns nextafter(x, y), since long double is double.
 double
 nexttoward(double x, long double y)
 {
     return nextafter(x, y);
 }
 
-// k with 2^k <= |x| < 2^(k+1), as a double; 0 is ERANGE and -HUGE_VAL,
-// as log(0).
+// Returns k with 2^k <= |x| < 2^(k+1), as a double.
+// 0 is ERANGE and -HUGE_VAL, as log(0) is.
 double
 logb(double x)
 {
@@ -1186,10 +1220,10 @@ logb(double x)
         errno = ERANGE;
         return -HUGE_VAL;
     }
-    return (double)(expOf(x) - 1);
+    return (double)(EXPW(x) - 1);
 }
 
-// logb's k as an int; 0 is FP_ILOGB0.
+// Returns logb's k as an int, FP_ILOGB0 for 0.
 int
 ilogb(double x)
 {
@@ -1197,16 +1231,18 @@ ilogb(double x)
     {
         return FP_ILOGB0;
     }
-    return (expOf(x) - 1);
+    return (EXPW(x) - 1);
 }
 
+// Returns x 2^n.
 double
 scalbn(double x, int n)
 {
     return scale(x, n);
 }
 
-// scale holds its count within 5000 itself; a long one is held first.
+// Returns x 2^n.
+// scale holds its count within 5000 itself, and a long n is held first.
 double
 scalbln(double x, long n)
 {
@@ -1227,6 +1263,7 @@ int k;
     return scale(x, k);
 }
 
+// Returns the cube root of x.
 // With |x| = f 2^(3k), f in [1/8, 1), a straight line's guess at cbrt f,
 // four Newton steps y += (f/y^2 - y)/3, then y 2^k with x's sign.
 double
@@ -1242,7 +1279,8 @@ int i;
     {
         return x;
     }
-    f = fabs(x);
+    f = x;
+    MIDW(f) = (MIDW(f) & 0377777);
     e = EXPW(f);
     k = (e / 3);
     if( (e - (3 * k)) > 0 )
@@ -1262,7 +1300,8 @@ int i;
     return ( ISNEG(x)?-y:y );
 }
 
-// a sqrt(1 + (b/a)^2), a the larger magnitude, so no square overflows.
+// Returns a sqrt(1 + (b/a)^2), a the larger magnitude, so no square
+// overflows.
 double
 hypot(double x, double y)
 {
@@ -1271,8 +1310,10 @@ double b;
 double t;
 double r;
 
-    a = fabs(x);
-    b = fabs(y);
+    a = x;
+    MIDW(a) = (MIDW(a) & 0377777);
+    b = y;
+    MIDW(b) = (MIDW(b) & 0377777);
     if( a < b )
     {
         t = a;
@@ -1287,8 +1328,8 @@ double r;
     return mulChk(a, sqrt((1.0 + (r * r))));
 }
 
-// 2^n exp(f ln 2), x = n + f with n the nearest integer, f exact, so the
-// product's rounding is of a small value, not of x ln 2.
+// Returns 2^n exp(f ln 2), x = n + f with n the nearest integer, f exact,
+// so the product's rounding is of a small value, not of x ln 2.
 double
 exp2(double x)
 {
@@ -1309,8 +1350,8 @@ double f;
     return scale(exp((f * LN2)), (int)n);
 }
 
-// Below 1/2 by its series, x P(x), no 1 to lose digits against; else
-// exp(x) - 1.
+// Returns e^x - 1, below 1/2 by its series x P(x), with no 1 to lose
+// digits against, and else as exp(x) - 1.
 double
 expm1(double x)
 {
@@ -1328,9 +1369,9 @@ double e;
     return (e - 1.0);
 }
 
-// Where 1 + x is in [1/sqrt 2, sqrt 2), log's series in s = x/(x + 2), the
-// sum 1 + x never formed; else log(1 + x).
-// -1 is ERANGE and -HUGE_VAL, below it EDOM.
+// Returns log(1 + x), by log's series in s = x/(x + 2), the sum 1 + x never
+// formed, where 1 + x is in [1/sqrt 2, sqrt 2).
+// -1 is ERANGE and -HUGE_VAL, and below it is EDOM.
 double
 log1p(double x)
 {
@@ -1358,8 +1399,8 @@ double s;
     return log((1.0 + x));
 }
 
-// e + log(m)/ln 2, x = m 2^e with m in [1/sqrt 2, sqrt 2); e is exact, so
-// a power of two is exact, and the errors are log's.
+// Returns e + log(m)/ln 2, x = m 2^e with m in [1/sqrt 2, sqrt 2).
+// e is exact, so a power of two is exact, and the errors are log's.
 double
 log2(double x)
 {
@@ -1371,7 +1412,7 @@ int e;
     {
         return log(x);
     }
-    e = expOf(x);
+    e = EXPW(x);
     m = x;
     EXPW(m) = 0;
     if( m < RSQRT2 )
@@ -1387,8 +1428,9 @@ int e;
     return ((double)e + r);
 }
 
-// log1p(a + a^2/(1 + sqrt(1 + a^2))), which is log(a + sqrt(a^2 + 1))
-// with no 1 to lose a small a's digits against; from 2^20, log(a) + ln 2.
+// Returns asinh x, log(a + sqrt(a^2 + 1)) with a = |x| and x's sign.
+// It is formed as log1p(a + a^2/(1 + sqrt(1 + a^2))), with no 1 to lose a
+// small a's digits against, and from 2^20 as log(a) + ln 2.
 double
 asinh(double x)
 {
@@ -1396,7 +1438,8 @@ double a;
 double aa;
 double r;
 
-    a = fabs(x);
+    a = x;
+    MIDW(a) = (MIDW(a) & 0377777);
     if( a >= TWO20 )
     {
         r = (log(a) + LN2);
@@ -1409,9 +1452,9 @@ double r;
     return ( ISNEG(x)?-r:r );
 }
 
-// log(x + sqrt(x^2 - 1)); below 2 as log1p(t + sqrt(t (t + 2))), t = x - 1
-// exact, so x near 1 keeps its digits; from 2^20, log(x) + ln 2.
-// Below 1 EDOM.
+// Returns log(x + sqrt(x^2 - 1)), and below 1 EDOM.
+// Below 2 it is log1p(t + sqrt(t (t + 2))), t = x - 1 exact, so x near 1
+// keeps its digits, and from 2^20 it is log(x) + ln 2.
 double
 acosh(double x)
 {
@@ -1434,15 +1477,16 @@ double t;
     return log((x + sqrt(((x * x) - 1.0))));
 }
 
-// log1p(2a/(1 - a))/2 with x's sign; past 1 EDOM, at 1 ERANGE and
-// HUGE_VAL.
+// Returns log1p(2a/(1 - a))/2 with a = |x| and x's sign.
+// Past 1 it is EDOM, and at 1 ERANGE and HUGE_VAL.
 double
 atanh(double x)
 {
 double a;
 double r;
 
-    a = fabs(x);
+    a = x;
+    MIDW(a) = (MIDW(a) & 0377777);
     if( a > 1.0 )
     {
         errno = EDOM;
@@ -1457,8 +1501,8 @@ double r;
     return ( ISNEG(x)?-r:r );
 }
 
-// e^-(a^2), a >= 0, as e^-(h^2) e^-((a - h)(a + h)) with h a's top 17
-// bits, so h^2 is exact and exp's argument keeps its digits.
+// Returns e^-(a^2), a >= 0, as e^-(h^2) e^-((a - h)(a + h)) with h a's top
+// 17 bits, so h^2 is exact and exp's argument keeps its digits.
 static double
 expMinusSq(double a)
 {
@@ -1471,8 +1515,8 @@ double l;
     return (exp(-(h * h)) * exp(-(l * (a + h))));
 }
 
-// erfc(a), a >= 1, by the even part of Laplace's continued fraction
-// (Abramowitz and Stegun 7.1.14), n levels from the deepest up:
+// Returns erfc(a), a >= 1, by the even part of Laplace's continued fraction
+// (Abramowitz and Stegun 7.1.14), n levels from the deepest up.
 // erfc a = 2a e^-(a^2) / (sqrt pi (2a^2 + 1 - 1.2/(2a^2 + 5 - 3.4/...))).
 static double
 erfcFrac(double a, int n)
@@ -1491,7 +1535,7 @@ int k;
     return (((expMinusSq(a) * RSQPI) * (a + a)) / t);
 }
 
-// The fraction's levels that keep erfc(a) within 2^-34, a >= 1.
+// Returns the fraction's levels that keep erfc(a) within 2^-34, a >= 1.
 static int
 erfcLevels(double a)
 {
@@ -1514,14 +1558,15 @@ erfcLevels(double a)
     return 6;
 }
 
-// Below 1 by its series, from 1 as 1 - erfc, from 6 the value 1.
+// Returns erf x, below 1 by its series, from 1 as 1 - erfc, and from 6 as 1.
 double
 erf(double x)
 {
 double a;
 double r;
 
-    a = fabs(x);
+    a = x;
+    MIDW(a) = (MIDW(a) & 0377777);
     if( a < 1.0 )
     {
         r = (horner(kErf, 17, (a * a)) * a);
@@ -1537,15 +1582,17 @@ double r;
     return ( ISNEG(x)?-r:r );
 }
 
-// Below 1 as 1 - erf, from 1 by the fraction, from 64 the value 0 (it is
-// below the range from about 38); a negative x 2 - erfc(-x).
+// Returns erfc x, below 1 as 1 - erf, from 1 by the fraction, and from 64
+// as 0, since it is below the range from about 38.
+// A negative x gives 2 - erfc(-x).
 double
 erfc(double x)
 {
 double a;
 double r;
 
-    a = fabs(x);
+    a = x;
+    MIDW(a) = (MIDW(a) & 0377777);
     if( a < 1.0 )
     {
         r = (horner(kErf, 17, (a * a)) * a);
@@ -1562,16 +1609,17 @@ double r;
     return ( ISNEG(x)?(2.0 - r):r );
 }
 
-// lgamma(2 + t), |t| <= 1/2, by its series; 0 at t = 0, so lgamma(1) and
-// lgamma(2) are exact.
+// Returns lgamma(2 + t), |t| <= 1/2, by its series.
+// It is 0 at t = 0, so lgamma(1) and lgamma(2) are exact.
 static double
 lg2(double t)
 {
     return (horner(kLg2, 20, t) * t);
 }
 
-// lgamma(x), x >= 10, by Stirling's series: (x - 1/2)(log x - 1) +
-// ln(2 pi)/2 - 1/2 + S(1/x), past the range ERANGE and HUGE_VAL.
+// Returns lgamma(x), x >= 10, by Stirling's series, (x - 1/2)(log x - 1) +
+// ln(2 pi)/2 - 1/2 + S(1/x).
+// Past the range it is ERANGE and HUGE_VAL.
 static double
 stirling(double x)
 {
@@ -1591,8 +1639,8 @@ double s;
     return (p + (HLN2PIM + s));
 }
 
-// lgamma(x), x > 0; below 2.5 from the series at 2 + t, t exact, by
-// Gamma(x + 1) = x Gamma(x); to 10 by the factors down to [1.5, 2.5);
+// Returns lgamma(x), x > 0, below 2.5 from the series at 2 + t, t exact, by
+// Gamma(x + 1) = x Gamma(x), to 10 by the factors down to [1.5, 2.5), and
 // from 10 by Stirling's series.
 static double
 lgammaPos(double x)
@@ -1626,8 +1674,8 @@ double z;
     return stirling(x);
 }
 
-// sin(pi f), x = n + f with n the nearest integer (*nP) and f exact, so
-// the product's rounding is of |f| <= 1/2.
+// Returns sin(pi f), with x = n + f, n the nearest integer, put in *nP,
+// and f exact, so the product's rounding is of |f| <= 1/2.
 // sin(pi x) is (-1)^n times it.
 static double
 sinPiFrac(double x, double *nP)
@@ -1641,7 +1689,7 @@ double f;
     return sin((PI * f));
 }
 
-// log|Gamma(x)|; a non-positive integer is a pole, ERANGE and HUGE_VAL.
+// Returns log|Gamma(x)|, with ERANGE and HUGE_VAL at a non-positive integer.
 // Below -1/2 by the reflection, log(pi/|sin(pi x)|) - log w - lgamma(w)
 // with w = -x exact, where 1 - x would round.
 double
@@ -1669,9 +1717,9 @@ double w;
     return lgammaPos(x);
 }
 
-// Gamma(w) = p 2^*kP, 1/2 <= w < 322; below 1.5 from the series at 2 + t,
-// else the factors down to [1.5, 2.5), their product's exponent moved out
-// to *kP whenever it passes 1000, so it never overflows.
+// Returns p with Gamma(w) = p 2^*kP, 1/2 <= w < 322, below 1.5 from the
+// series at 2 + t, else by the factors down to [1.5, 2.5), whose product's
+// exponent moves out to *kP whenever it passes 1000, so it never overflows.
 static double
 gammaParts(double w, int *kP)
 {
@@ -1691,9 +1739,9 @@ int k;
     {
         z = (z - 1.0);
         p = (p * z);
-        if( expOf(p) > 1000 )
+        if( EXPW(p) > 1000 )
         {
-            k = (k + expOf(p));
+            k = (k + EXPW(p));
             EXPW(p) = 0;
         }
     }
@@ -1701,9 +1749,12 @@ int k;
     return (exp(lg2((z - 2.0))) * p);
 }
 
-// Gamma(x); 0 is a pole, ERANGE and HUGE_VAL, and a negative integer EDOM.
-// Positive, past the range from about 301.6; below -1/2 by the reflection
-// pi/(sin(pi x) w Gamma(w)), w = -x, below the range under -320.
+// Returns Gamma(x), with ERANGE and HUGE_VAL at the pole 0, and EDOM at a
+// negative integer.
+// Notes:
+// - A positive x passes the range from about 301.6.
+// - Below -1/2 it is the reflection pi/(sin(pi x) w Gamma(w)), w = -x, and
+//   below -320 it is below the range.
 double
 tgamma(double x)
 {
@@ -1758,7 +1809,8 @@ int k;
     return scale((PI / ((s * w) * p)), -k);
 }
 
-// With no NaN, C99 has nan return 0; the text is not read.
+// Returns 0, which C99 allows when there is no NaN.
+// The text is not read.
 double
 nan(const char *tagP)
 {

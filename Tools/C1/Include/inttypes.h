@@ -9,11 +9,14 @@
    type after the default promotions, so a char's is the int's.
    An SCN macro is the conversion scanf stores its type through, hh for a
    char, none for an int or unsigned, l for a long, j for the greatest
-   width; a value past the type's range saturates there.
+   width.
+   A value past the type's range saturates there.
 
-   imaxabs and imaxdiv are labs and ldiv on intmax_t, which is long;
+   imaxabs and imaxdiv are labs and ldiv on intmax_t, which is long.
    strtoimax and strtoumax are strtol and strtoul, the same range errors
    included.
+
+   16-Dec-2026 claude - comments cleaned for the release.
 */
 
 #ifndef _C1_INTTYPES_H

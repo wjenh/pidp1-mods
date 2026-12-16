@@ -2,22 +2,31 @@
 // gen.c generates an inlined call by walking the callee's checked tree again
 // inside the caller.
 // This file chooses the calls, on each callee's size once its passes are
-// done; genAll runs callees first, so a caller is chosen for just before its
+// done.
+// genAll runs callees first, so a caller is chosen for just before its
 // passes and generated again with its choices.
 //
 // By level, above -O0 only:
-// - the default and -Os: a function called from one place (its copy then
-//   not written), and a callee whose body is no more words than the call it
-//   replaces (the arguments' stores and the jsp); no caller grown past
-//   -inline-limit words (2048, half a bank, so banks.c can still place
-//   it); and a function declared inline of 64 words or fewer, each caller
-//   growing by at most 256 words through these (the author's hint).
-// - -O: also a callee of 24 words or fewer, within the same 256 words.
-// Never a member of a cycle, a variadic callee, main, the break handler,
-// the library's close routine (the run-time enters them by their labels),
-// a function #pragma bank pins, one in an author's overlay or a call made
-// from one; and nothing at all in a program given c1's overlays
-// (inlineAllow), whose partition rests on the calls as written.
+// - The default and -Os inline a function called from one place, whose
+//   copy is then not written.
+//   They inline a callee whose body is no more words than the call it
+//   replaces, the arguments' stores and the jsp.
+//   No caller grows past -inline-limit words, 2048 by default, half a bank,
+//   so banks.c can still place it.
+//   As the author's hint, they inline a function declared inline of 64
+//   words or fewer, each caller growing by at most 256 words through these.
+// - -O also inlines a callee of 24 words or fewer, within the same 256
+//   words.
+// At every level, a call whose body would nest more than INLINE_DEPTH_MAX
+// bodies in its caller is kept, so a long chain of calls is inlined in runs
+// of that many.
+// The run-time enters main, the break handler and the library's close
+// routine by their labels, so they are never inlined.
+// Neither is a member of a cycle, a variadic callee, a function
+// #pragma bank pins, a function in an author's overlay, or a call made from
+// one.
+// Nothing at all is inlined in a program given c1's overlays, whose
+// partition rests on the calls as written (inlineAllow).
 //
 // A choice is a call node and its callee, so the break level's copy of a
 // caller chooses for itself.
@@ -82,13 +91,15 @@ static int gSiteCount = 0;
 static int gSiteCap = 0;
 static FuncInfo *gCallerP = NULL;
 
+// Returns the hash bucket of a call node.
 static unsigned
 markHash(const Node *callP)
 {
     return (unsigned)( ((size_t)callP >> 4) % MARK_BUCKETS );
 }
 
-// Forget every choice, for the program generated again (several banks).
+// Forgets every choice, before a program of several banks is generated
+// again.
 void
 inlineReset(void)
 {
@@ -100,12 +111,13 @@ FuncInfo *fnP;
     for( fnP = gProgram.funcsP; fnP; fnP = fnP->nextP )
     {
         fnP->inlineWords = -1;
+        fnP->inlineDepth = 0;
         fnP->inlinedSites = 0;
         fnP->dropped = 0;
     }
 }
 
-// Allow inlining or not.
+// Turns inlining on or off.
 // banks.c turns it off for a program whose inlined code does not fit its
 // banks, and generates it again.
 void
@@ -114,21 +126,21 @@ inlineAllow(int on)
     gAllowed = on;
 }
 
-// Nonzero while inlining is allowed.
+// Returns nonzero while inlining is allowed.
 int
 inlineAllowed(void)
 {
     return gAllowed;
 }
 
-// Nonzero when the last generation inlined any call.
+// Returns nonzero when the last generation inlined any call.
 int
 inlineMade(void)
 {
     return ( gMarksP != NULL );
 }
 
-// Nonzero when the call callP, of calleeP, is to be written as the
+// Returns nonzero when the call callP, of calleeP, is to be written as the
 // callee's body.
 int
 inlineAt(Node *callP, FuncInfo *calleeP)
@@ -145,7 +157,7 @@ Mark *mP;
     return 0;
 }
 
-// The words a list of instructions takes.
+// Returns the words a list of instructions takes.
 // Each instruction and data word not deleted counts, and an __asm line of
 // one word.
 int
@@ -166,8 +178,8 @@ int words;
     return words;
 }
 
-// Nonzero when the tree below nP, nP's followers included, holds a body
-// never inlined.
+// Returns nonzero when the tree below nP, nP's followers included, holds a
+// body never inlined.
 // That is an __asm statement, a call of the built-in __c1_caller(), which
 // reads the function's return word, or a setjmp, whose flow edges and
 // return address are its function's.
@@ -188,7 +200,7 @@ treeHasAsm(Node *nP)
     return 0;
 }
 
-// The words fnP's body takes, from its final code.
+// Returns the words fnP's body takes, from its final code.
 // That is the words from its entry on, less the entry's dac and the last
 // return's jmp i, which an inlined body does not have, plus the words of its
 // jump tables and floating constants, which go with it.
@@ -219,7 +231,7 @@ int words;
     return ( (words > 0)?words:0 );
 }
 
-// Record, once fnP's passes are done, its body's words for its callers'
+// Records, once fnP's passes are done, its body's words for its callers'
 // choices, and its choices' counts.
 void
 inlineSized(FuncInfo *fnP)
@@ -230,7 +242,7 @@ Mark *mP;
 int k;
 
     // An __asm statement's code belongs to its function.
-    // Its lines may name its frame words or jump to its return, and two
+    // Its lines can name its frame words or jump to its return, and two
     // bodies of it in one caller would define its labels twice.
     fnP->inlineWords = treeHasAsm(fnP->defP->aP)?-1:bodyWords(fnP);
     memset(counts, 0, sizeof(counts));
@@ -247,7 +259,7 @@ int k;
     }
 }
 
-// Nonzero when calleeP may be inlined into callerP at all.
+// Returns nonzero when calleeP can be inlined into callerP at all.
 static int
 mayInline(FuncInfo *callerP, FuncInfo *calleeP)
 {
@@ -271,7 +283,7 @@ mayInline(FuncInfo *callerP, FuncInfo *calleeP)
     return 1;
 }
 
-// Add a call of the tree to the caller's sites, in the order written.
+// Adds a call of the tree to the caller's sites, in the order written.
 static void
 addSite(Node *callP)
 {
@@ -301,8 +313,8 @@ FuncInfo *calleeP;
     gSiteCount++;
 }
 
-// Every call in the tree below nP, nP's followers included, arguments
-// before the call (the order genCall writes them, near enough).
+// Adds every call in the tree below nP, nP's followers included, arguments
+// before the call, near enough the order genCall writes them.
 static void
 findSites(Node *nP)
 {
@@ -319,8 +331,8 @@ findSites(Node *nP)
     }
 }
 
-// The words a call of calleeP stores and jumps with, which an inlined body
-// may save.
+// Returns the words a call of calleeP stores and jumps with, which an
+// inlined body can save.
 // They are the jsp and each argument's store, a struct's copy aside, which
 // the body's words need as much.
 static int
@@ -340,7 +352,16 @@ int words;
     return words;
 }
 
-// Choose the site, recording why.
+// Returns nonzero when the site's callee, inlined with the bodies its code
+// nests, would take its caller past INLINE_DEPTH_MAX.
+static int
+tooDeep(const Site *sP)
+{
+    return ( (sP->calleeP->inlineDepth + 1) > INLINE_DEPTH_MAX );
+}
+
+// Chooses the site, recording why, and raises the caller's depth to hold
+// the callee's body.
 static void
 choose(Site *sP, int why)
 {
@@ -348,6 +369,10 @@ Mark *mP;
 unsigned h;
 
     sP->chosen = 1;
+    if( (sP->calleeP->inlineDepth + 1) > gCallerP->inlineDepth )
+    {
+        gCallerP->inlineDepth = sP->calleeP->inlineDepth + 1;
+    }
     mP = treeAlloc(sizeof(Mark));
     mP->callP = sP->callP;
     mP->calleeP = sP->calleeP;
@@ -369,7 +394,7 @@ unsigned h;
     sP->calleeP->inlinedSites++;
 }
 
-// Choose which of callerP's calls to inline, before its passes, once its
+// Chooses which of callerP's calls to inline, before its passes, once its
 // callees' passes are done.
 // Returns nonzero when any is, so the caller is generated again.
 int
@@ -389,8 +414,8 @@ int i;
     gCallerP = callerP;
     gSiteCount = 0;
     findSites(callerP->defP->aP);
-    // Its words as first generated, before its passes, are more than it
-    // will be, so the limit holds.
+    // The caller's words as first generated, before its passes, are more
+    // than its final words, so the limit holds.
     size = inlineCodeWords(callerP->codeP);
     chosen = 0;
     // A function called from one place, its copy then not written.
@@ -398,7 +423,7 @@ int i;
     {
         sP = &gSitesP[i];
         body = sP->calleeP->inlineWords;
-        if( (sP->calleeP->callSites == 1) && !sP->calleeP->addrTaken && ((size + body) <= gInlineLimit) )
+        if( (sP->calleeP->callSites == 1) && !sP->calleeP->addrTaken && ((size + body) <= gInlineLimit) && !tooDeep(sP) )
         {
             choose(sP, WHY_ONCE);
             size += body;
@@ -410,7 +435,7 @@ int i;
     {
         sP = &gSitesP[i];
         body = sP->calleeP->inlineWords;
-        if( !sP->chosen && (body <= callWords(sP->calleeP)) && ((size + body) <= gInlineLimit) )
+        if( !sP->chosen && (body <= callWords(sP->calleeP)) && ((size + body) <= gInlineLimit) && !tooDeep(sP) )
         {
             choose(sP, WHY_SMALL);
             size += body;
@@ -423,7 +448,7 @@ int i;
     {
         sP = &gSitesP[i];
         body = sP->calleeP->inlineWords;
-        if( sP->chosen || ((size + body) > gInlineLimit) || ((growth + body) > GROWTH_WORDS) )
+        if( sP->chosen || ((size + body) > gInlineLimit) || ((growth + body) > GROWTH_WORDS) || tooDeep(sP) )
         {
             continue;
         }
@@ -453,7 +478,7 @@ typedef struct Named
 {
     const char *nameP;
     const FuncInfo *firstP;     // the first function found naming it
-    int others;                 // another function names it too
+    int others;                 // another function also names it
 } Named;
 
 typedef struct NamedSet
@@ -467,7 +492,7 @@ typedef struct NamedSet
     int rawCap;
 } NamedSet;
 
-// Add the name nameP, used by fnP's code.
+// Adds the name nameP, used by fnP's code.
 static void
 namedAdd(NamedSet *sP, const char *nameP, const FuncInfo *fnP)
 {
@@ -477,7 +502,8 @@ unsigned mask;
 unsigned i;
 unsigned k;
 
-    // Kept at most half full; grown, filled again from the old entries.
+    // The table is kept at most half full.
+    // A grown table is filled again from the old entries.
     if( ((sP->count + 1) * 2) > sP->cap )
     {
         oldP = sP->namedP;
@@ -519,8 +545,9 @@ unsigned k;
     sP->count++;
 }
 
-// Gather what the code of every function kept names: each operand's base,
-// and each __asm word, whose text names labels in no operand.
+// Gathers what the code of every function kept names.
+// That is each operand's base, and each __asm word, whose text names
+// labels in no operand.
 static void
 namedGather(NamedSet *sP)
 {
@@ -569,8 +596,9 @@ const Insn *iP;
     }
 }
 
-// Nonzero when an operand in another function's code names fnP's entry,
-// a call no choice took, the functions kept as namedGather found them.
+// Returns nonzero when another function's code names fnP's entry, as a
+// call no choice took.
+// The functions kept are those namedGather found.
 static int
 stillNamed(const NamedSet *sP, const FuncInfo *fnP)
 {
@@ -604,9 +632,9 @@ int k;
     return 0;
 }
 
-// Once every function's passes are done, mark as not written each function
-// every call of which was inlined, whose address is not taken and which no
-// code still names.
+// Marks as not written, once every function's passes are done, each
+// function every call of which was inlined, whose address is not taken and
+// which no code still names.
 void
 inlineDrop(void)
 {
@@ -653,9 +681,9 @@ int any;
     }
 }
 
-// Write -dump-ir's inlining lines.
-// Each call inlined, its caller, its callee, its line and why, in the order
-// chosen, then each function not written.
+// Writes -dump-ir's inlining lines.
+// They are each call inlined, with its caller, its callee, its line and
+// why, in the order chosen, then each function not written.
 void
 inlineDumpWrite(FILE *outP)
 {

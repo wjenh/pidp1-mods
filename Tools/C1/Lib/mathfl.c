@@ -6,10 +6,11 @@
 // here.
 // long double is double, so each l form is the double function.
 // Three are written separately, fmaf, rounded once to float's 27 bits by
-// lib/fma.c's core, and nextafterf and nexttowardf, which step a float's
+// fma.c's core, and nextafterf and nexttowardf, which step a float's
 // last place.
 //
 // 07-Dec-2026 claude - function definitions and locals laid out to the standard.
+// 16-Dec-2026 claude - comments cleaned for the release.
 
 #include <math.h>
 #include <errno.h>
@@ -45,22 +46,23 @@ long double NAME##l(long double x, long double y) \
 double __c1_fmabits(double x, double y, double z, int bits);
 
 // A double v's words, v an lvalue, as math.c reads them.
-// EXPW is its exponent, MIDW its middle word (the sign and M's top 17
-// bits), LOWW its last.
+// EXPW is its exponent, MIDW its middle word, the sign and M's top 17
+// bits, and LOWW its last.
 // A middle word of 0 is 0.
 // The words are unsigned, so the tests are of bit patterns.
 #define EXPW(v) (*(int *)&(v))
 #define MIDW(v) (((unsigned *)&(v))[1])
 #define LOWW(v) (((unsigned *)&(v))[2])
 
-// d as a float, or from FLTOVER on, ERANGE and HUGE_VALF with d's sign.
+// Returns d as a float, or from FLTOVER on, HUGE_VALF with d's sign and
+// ERANGE.
 static float
 toFloat(double d)
 {
     // The tests read d's words, not the package's compares.
     // FLTOVER's words are 255, 0377777 and 0777600, so |d| reaches it past
-    // that exponent, or at it with M's top 24 bits all set; 0 has exponent
-    // 0.
+    // that exponent, or at it with M's top 24 bits all set.
+    // 0 has exponent 0.
     if( (EXPW(d) > 255)
         || ((EXPW(d) == 255) && ((MIDW(d) & 0377777) == 0377777) && ((LOWW(d) & 0777600) == 0777600)) )
     {
@@ -114,31 +116,35 @@ FORMS2(fdim)
 FORMS2(fmax)
 FORMS2(fmin)
 
-// frexp's fraction is in [1/2, 1), a float's exactly.
+// Returns frexp's fraction, in [1/2, 1), which a float holds exactly.
 float
 frexpf(float value, int *expP)
 {
     return (float)frexp(value, expP);
 }
 
+// Returns frexp's fraction, long double being double.
 long double
 frexpl(long double value, int *expP)
 {
     return frexp(value, expP);
 }
 
+// Returns x 2^n as a float, or HUGE_VALF with ERANGE past float's range.
 float
 ldexpf(float x, int n)
 {
     return toFloat(ldexp(x, n));
 }
 
+// Returns x 2^n.
 long double
 ldexpl(long double x, int n)
 {
     return ldexp(x, n);
 }
 
+// Returns value's fraction and stores its integer part at iptrP.
 // Both parts of a float are floats exactly.
 float
 modff(float value, float *iptrP)
@@ -151,6 +157,7 @@ float f;
     return f;
 }
 
+// Returns value's fraction and stores its integer part at iptrP.
 long double
 modfl(long double value, long double *iptrP)
 {
@@ -162,94 +169,107 @@ double f;
     return f;
 }
 
+// Returns x 2^n as a float, or HUGE_VALF with ERANGE past float's range.
 float
 scalbnf(float x, int n)
 {
     return toFloat(scalbn(x, n));
 }
 
+// Returns x 2^n.
 long double
 scalbnl(long double x, int n)
 {
     return scalbn(x, n);
 }
 
+// Returns x 2^n as a float, or HUGE_VALF with ERANGE past float's range.
 float
 scalblnf(float x, long n)
 {
     return toFloat(scalbln(x, n));
 }
 
+// Returns x 2^n.
 long double
 scalblnl(long double x, long n)
 {
     return scalbln(x, n);
 }
 
+// Returns x's binary exponent, as ilogb gives it.
 int
 ilogbf(float x)
 {
     return ilogb(x);
 }
 
+// Returns x's binary exponent, as ilogb gives it.
 int
 ilogbl(long double x)
 {
     return ilogb(x);
 }
 
+// Returns x rounded to a long, as lrint gives it.
 long
 lrintf(float x)
 {
     return lrint(x);
 }
 
+// Returns x rounded to a long, as lrint gives it.
 long
 lrintl(long double x)
 {
     return lrint(x);
 }
 
+// Returns x rounded to a long, as lround gives it.
 long
 lroundf(float x)
 {
     return lround(x);
 }
 
+// Returns x rounded to a long, as lround gives it.
 long
 lroundl(long double x)
 {
     return lround(x);
 }
 
+// Returns remquo's remainder as a float, its quotient bits stored at quoP.
 float
 remquof(float x, float y, int *quoP)
 {
     return toFloat(remquo(x, y, quoP));
 }
 
+// Returns remquo's remainder, its quotient bits stored at quoP.
 long double
 remquol(long double x, long double y, int *quoP)
 {
     return remquo(x, y, quoP);
 }
 
-// 0, as nan gives, there being no NaN.
+// Returns 0, as nan does, since there is no NaN.
 float
 nanf(const char *tagP)
 {
     return 0;
 }
 
+// Returns 0, as nan does, since there is no NaN.
 long double
 nanl(const char *tagP)
 {
     return 0;
 }
 
-// The next float after x toward y.
-// Past FLT_MAX it is HUGE_VALF with ERANGE, below FLT_MIN 0, and from 0
-// FLT_MIN.
+// Returns the next float after x toward y.
+// Past FLT_MAX it returns HUGE_VALF with ERANGE, below FLT_MIN 0, and from
+// 0 FLT_MIN.
 static float
 nextFloat(float x, double y)
 {
@@ -266,8 +286,9 @@ int up;
     {
         return x;
     }
-    // x's zero and sign by its words, y's sign by its middle word; a
-    // float's first word is 0 only for 0
+    // x's zero and sign are read by its words, and y's sign by its middle
+    // word.
+    // A float's first word is 0 only for 0.
     wP = (unsigned *)&x;
     if( wP[0] == 0 )
     {
@@ -316,32 +337,36 @@ int up;
     return x;
 }
 
+// Returns the next float after x toward y.
 float
 nextafterf(float x, float y)
 {
     return nextFloat(x, y);
 }
 
+// Returns the next float after x toward y.
 float
 nexttowardf(float x, long double y)
 {
     return nextFloat(x, y);
 }
 
+// Returns the next long double, a double, after x toward y.
 long double
 nextafterl(long double x, long double y)
 {
     return nextafter(x, y);
 }
 
+// Returns the next long double, a double, after x toward y.
 long double
 nexttowardl(long double x, long double y)
 {
     return nextafter(x, y);
 }
 
-// x y + z rounded once to float's 27 bits, then checked against its
-// range.
+// Returns x y + z rounded once to float's 27 bits, then checked against
+// float's range.
 float
 fmaf(float x, float y, float z)
 {

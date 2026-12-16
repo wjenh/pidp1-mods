@@ -1,6 +1,7 @@
 // negzero.c - which values may be -0.
-// A -0 keeps its bits wherever it goes; the code generator makes it +0 only
-// where a value, not its bits, is used, and only when the value may be -0.
+// A -0 keeps its bits wherever it goes.
+// The code generator makes it +0 only where a value, not its bits, is used,
+// and only when the value may be -0.
 // This pass finds which those are over the whole program.
 // A constant -0 and the bitwise operators may make one, and it may reach a
 // variable, a parameter, a function's result or a word in memory through a
@@ -8,14 +9,14 @@
 // The flags only ever turn on, so the pass repeats over every reachable
 // function until none changes.
 //
-// Only int, short, enum and long hold a -0 that a test could misread (a
-// long's is both words all ones).
+// Only int, short, enum and long hold a -0 that a test could misread.
+// A long's -0 is both words all ones.
 // A character value or a pointer never has its top bit set, and an
 // unsigned's 0777777 is its value UINT_MAX, never made +0, nor is an
 // unsigned long's all ones.
 // A long's low word, a __word or an unsigned, taken as an int, may be -0
-// whatever its value, and an unsigned long taken as a long; so may an int
-// whose compound assignment is done in unsigned.
+// whatever its value, and so may an unsigned long taken as a long.
+// So may an int whose compound assignment is done in unsigned.
 // A store through a pointer or into a struct member, or a braced
 // initializer, is not traced to its object, so one that may leave -0 in
 // memory marks every load through a pointer, every member read, every
@@ -23,7 +24,7 @@
 // Above -O0, a struct member is traced to its struct type instead, unless
 // its word may be reached otherwise (memberOwn).
 // Likewise a -0 stored into, or initializing, a variable whose address is
-// taken or a static (whose address another file may take) marks memory,
+// taken, or a static, whose address another file may take, marks memory,
 // since a pointer may read it.
 // A variable argument that may be -0 counts as such a store, since va_arg
 // reads it through a pointer.
@@ -57,7 +58,7 @@ int gNzArrayClean = 0;
 
 static int gChanged = 0;
 
-// Nonzero for the types whose value may hold -0.
+// Returns nonzero for the types whose value may hold -0.
 static int
 isSignedWord(Type *typeP)
 {
@@ -69,8 +70,8 @@ isSignedWord(Type *typeP)
     return ( (typeP->kind == TY_INT) || (typeP->kind == TY_SHORT) || (typeP->kind == TY_ENUM) || (typeP->kind == TY_LONG) );
 }
 
-// Nonzero for unsigned int and unsigned short, every pattern of whose word
-// is a value.
+// Returns nonzero for unsigned int and unsigned short, every pattern of
+// whose word is a value.
 static int
 isUnsignedWord(Type *typeP)
 {
@@ -82,8 +83,8 @@ isUnsignedWord(Type *typeP)
     return ( (typeP->kind == TY_UINT) || (typeP->kind == TY_USHORT) );
 }
 
-// Nonzero when a word of the type, or of a member or element of it at any
-// depth, holds a signed word a whole-word read takes as a value.
+// Returns nonzero when a word of the type, or of a member or element of it
+// at any depth, holds a signed word a whole-word read takes as a value.
 // A bit-field's read is counted -0 always, so it is not one.
 static int
 holdsSigned(Type *typeP)
@@ -112,10 +113,10 @@ Member *mP;
     return 0;
 }
 
-// Nonzero when a store of the type, or into a member or element of it at
-// any depth, may leave a word all ones without being a signed store: an
-// unsigned, __word or character word, a floating one, a bit-field.
-// A pointer or a _Bool never is.
+// Returns nonzero when a store of the type, or into a member or element of
+// it at any depth, may leave a word all ones without being a signed store.
+// That is an unsigned, __word or character word, a floating one, or a
+// bit-field, never a pointer or a _Bool.
 static int
 holdsOther(Type *typeP)
 {
@@ -155,8 +156,8 @@ Member *mP;
     }
 }
 
-// Nonzero when the type, or a member or element of it at any depth, is a
-// union holding a signed word, so another member's store may make one.
+// Returns nonzero when the type, or a member or element of it at any depth,
+// is a union holding a signed word, so another member's store may make one.
 static int
 holdsSignedUnion(Type *typeP)
 {
@@ -184,7 +185,8 @@ Member *mP;
     return 0;
 }
 
-// Nonzero when the type, or a member or element of it, is a bit-field.
+// Returns nonzero when the type, or a member or element of it, is a
+// bit-field.
 static int
 holdsField(Type *typeP)
 {
@@ -208,8 +210,8 @@ Member *mP;
     return 0;
 }
 
-// Nonzero when a store of the value nP into a word of the type, not a
-// signed word, may leave the word all ones.
+// Returns nonzero when a store of the value nP into a word of the type, not
+// a signed word, may leave the word all ones.
 // Any value may, but a constant none of whose words is all ones, such as
 // text with no char 0777.
 // A floating, struct or union value counts always.
@@ -254,11 +256,12 @@ int i;
     }
 }
 
-// The pun scan's findings over the program, set by findPuns: a pointer
-// to signed words made one to another type (gPunSignedOut), a pointer to
-// a type holding another word made from another type (gPunOtherIn), and a
-// pointer to signed words made from another type or an integer
-// (gPunSignedIn).
+// The pun scan's findings over the program, set by findPuns:
+// - gPunSignedOut, a pointer to signed words made one to another type
+// - gPunOtherIn, a pointer to a type holding another word made from another
+//   type
+// - gPunSignedIn, a pointer to signed words made from another type or an
+//   integer
 // The program may pun, so a store of another type through a pointer may
 // land in a word read as signed, when gPunMay is set.
 static int gPunSignedOut = 0;
@@ -267,17 +270,19 @@ static int gPunSignedIn = 0;
 static int gPunMay = 0;
 
 // A pointer made an integer, the way a device or the run-time is handed an
-// address to write at: any (gPtrToInt), and one to a type holding signed
-// words or to void (gPtrToIntSigned).
+// address to write at.
+// gPtrToInt records any, and gPtrToIntSigned one to a type holding signed
+// words or to void.
 static int gPtrToInt = 0;
 static int gPtrToIntSigned = 0;
 
-// The contexts of scanPuns: a value, or an lvalue (stored into, or its
-// address taken).
+// The contexts of scanPuns, a value, or an lvalue stored into or whose
+// address is taken.
 #define PUN_VALUE 0
 #define PUN_LVALUE 1
 
-// The C name of the function nP calls directly in fnP, or NULL.
+// Returns the C name of the function nP calls directly in fnP, or NULL
+// when it calls none directly.
 static const char *
 calleeName(FuncInfo *fnP, Node *nP)
 {
@@ -290,8 +295,8 @@ FuncInfo *calleeP;
     return calleeP->nameP;
 }
 
-// Nonzero for a conversion of a pointer to a pointer, or of an integer to
-// one, which the pun scan judges.
+// Returns nonzero for a conversion of a pointer to a pointer, or of an
+// integer to one, which the pun scan judges.
 static int
 isPtrConv(Node *nP)
 {
@@ -302,8 +307,8 @@ isPtrConv(Node *nP)
     return ( (nP->op == CV_PTR) || (nP->op == CV_BYTE2WORD) || (nP->op == CV_WORD2BYTE) || (nP->op == CV_INT2PTR) );
 }
 
-// Nonzero when the target type is a pointer or a function, whose words are
-// never all ones and never read as a signed value.
+// Returns nonzero when the target type is a pointer or a function, whose
+// words are never all ones and never read as a signed value.
 static int
 isPtrTarget(Type *typeP)
 {
@@ -311,7 +316,7 @@ isPtrTarget(Type *typeP)
     return ( (typeP->kind == TY_POINTER) || (typeP->kind == TY_FUNCTION) );
 }
 
-// Judge one pointer conversion in fnP (NULL at file scope).
+// Judges one pointer conversion in fnP, NULL at file scope.
 static void
 judgeConv(FuncInfo *fnP, Node *nP)
 {
@@ -376,8 +381,8 @@ int toVoid;
 
 static void scanPuns(FuncInfo *fnP, Node *nP, int ctx);
 
-// The pun scan of one subtree of fnP (NULL at file scope), in the context
-// ctx.
+// Runs the pun scan of one subtree of fnP, NULL at file scope, in the
+// context ctx.
 static void
 scanPunOne(FuncInfo *fnP, Node *nP, int ctx)
 {
@@ -404,8 +409,8 @@ const char *nameP;
     case N_DEREF:
         if( (ctx == PUN_VALUE) && isPtrConv(nP->aP) )
         {
-            // Read through and never stored through (va_arg's
-            // *(T *)ap++), so the conversion itself is not judged.
+            // Read through and never stored through, as va_arg's
+            // *(T *)ap++ is, so the conversion itself is not judged.
             scanPuns(fnP, nP->aP->aP, PUN_VALUE);
             return;
         }
@@ -430,9 +435,9 @@ const char *nameP;
         nameP = calleeName(fnP, nP);
         if( nameP && (!strcmp(nameP, "free") || !strcmp(nameP, "realloc")) )
         {
-            // free's words die; realloc's argument is judged at its
-            // result's conversion.
-            // The rest as any call's.
+            // free's words die.
+            // realloc's argument is judged at its result's conversion.
+            // The rest is scanned as any call's.
             scanPuns(fnP, nP->aP, PUN_VALUE);
             argP = nP->bP;
             if( argP )
@@ -452,7 +457,7 @@ const char *nameP;
     scanPuns(fnP, nP->dP, PUN_VALUE);
 }
 
-// The pun scan of a list of subtrees, each in the context ctx.
+// Runs the pun scan of a list of subtrees, each in the context ctx.
 static void
 scanPuns(FuncInfo *fnP, Node *nP, int ctx)
 {
@@ -462,7 +467,7 @@ scanPuns(FuncInfo *fnP, Node *nP, int ctx)
     }
 }
 
-// Decide whether the program may pun, over every reachable function and
+// Decides whether the program may pun, over every reachable function and
 // every static's initializer.
 static void
 findPuns(void)
@@ -487,8 +492,8 @@ FuncInfo *fnP;
     gPunMay = ( (gPunSignedOut && gPunOtherIn) || gPunSignedIn );
 }
 
-// The data object of a variable with linkage named in the file fileIndex;
-// NULL for any other symbol.
+// Returns the data object of a variable with linkage named in the file
+// fileIndex, or NULL for any other symbol.
 static DataInfo *
 staticData(Symbol *symP, int fileIndex)
 {
@@ -499,8 +504,9 @@ staticData(Symbol *symP, int fileIndex)
     return progDataOf(symP, fileIndex);
 }
 
-// The static array nP subscripts, when nP is *(a + k) with a an array's
-// name, as exprIndex builds a[k], named in the file fileIndex; else NULL.
+// Returns the static array nP subscripts, when nP is *(a + k) with a an
+// array's name, as exprIndex builds a[k], named in the file fileIndex.
+// Returns NULL otherwise.
 static DataInfo *
 subscriptData(Node *nP, int fileIndex)
 {
@@ -518,9 +524,10 @@ Node *decayP;
     return staticData(decayP->aP->symP, fileIndex);
 }
 
-// The NZ_ kind by which a static may be judged by its flag alone, from its
-// type and place (a signed scalar, or an array of them, with linkage,
-// neither volatile nor the run-time's); 0 for none.
+// Returns the NZ_ kind by which a static may be judged by its flag alone,
+// from its type and place, or 0 for none.
+// It may be a signed scalar, or an array of them, with linkage, neither
+// volatile nor the run-time's.
 static int
 ownKind(DataInfo *dP)
 {
@@ -528,7 +535,7 @@ Symbol *symP;
 Type *typeP;
 
     symP = dP->symP;
-    // A static local keeps its symbol's flag (varMay).
+    // A static local keeps its symbol's flag, which varMay reads.
     if( dP->runtimeFileP || !symP || !progIsStatic(symP) || symP->isComplit || !symP->typeP )
     {
         return 0;
@@ -549,9 +556,10 @@ Type *typeP;
     return 0;
 }
 
-// Mark as escaping each static the subtree, in the file fileIndex, reaches
-// other than by its name (a scalar or a struct) or as a subscript's base
-// (an array), such as by its address, a decay to a pointer, or __asm.
+// Marks as escaping each static the subtree, in the file fileIndex,
+// reaches other than by its name, for a scalar or a struct, or as a
+// subscript's base, for an array, such as by its address, a decay to a
+// pointer, or __asm.
 static void
 scanUses(Node *nP, int fileIndex)
 {
@@ -611,10 +619,10 @@ Node *eP;
     }
 }
 
-// Find the statics a pointer or __asm may reach, at every level: the
-// run-time's own, and those a reachable function or a static's
+// Finds the statics a pointer or __asm may reach, at every level.
+// They are the run-time's, and those a reachable function or a static's
 // initializer reaches otherwise than by name or subscript.
-// Then, above -O0 (whose code is the code before the optimizer), mark
+// Then, above -O0, whose code is the code before the optimizer, it marks
 // every candidate that does not escape as judged by its flag alone.
 static void
 findOwn(void)
@@ -647,7 +655,7 @@ FuncInfo *fnP;
     }
 }
 
-// Turn a flag on, noting the change.
+// Turns a flag on, noting the change.
 static void
 setFlag(int *flagP)
 {
@@ -658,7 +666,7 @@ setFlag(int *flagP)
     }
 }
 
-// The flag of fnP's parameter index, made on first use.
+// Returns the flag of fnP's parameter index, made on first use.
 static unsigned char *
 paramFlag(FuncInfo *fnP, int index)
 {
@@ -677,7 +685,7 @@ paramFlag(FuncInfo *fnP, int index)
     return &fnP->paramMayNegZeroP[index];
 }
 
-// Nonzero when the variable, named in fnP, may hold -0.
+// Returns nonzero when the variable, named in fnP, may hold -0.
 static int
 varMay(FuncInfo *fnP, Symbol *symP)
 {
@@ -708,9 +716,9 @@ int taken;
     return ( taken || symP->mayNegZero );
 }
 
-// Nonzero when the variable, named in fnP, may hold -0.
-// This is the answer gen.c trusts for the passes on the IR (dataflow.c's
-// range facts).
+// Returns nonzero when the variable, named in fnP, may hold -0.
+// This is the answer gen.c trusts for the passes on the IR, such as
+// dataflow.c's range facts.
 int
 nzSymMay(FuncInfo *fnP, Symbol *symP)
 {
@@ -731,27 +739,27 @@ int i;
 
 // Above -O0, unless -fno-negzero-conv, a conversion to int of an unsigned,
 // a __word or a long's low word may be -0 only when the word may be all
-// ones, and an unsigned variable, parameter or result carries a flag of its
-// own saying whether it may.
+// ones.
+// An unsigned variable, parameter or result carries a flag saying whether
+// it may.
 int gNzConv = 1;
 
 // The unsigned words in memory that may be all ones, set by a store of an
 // unsigned value that may be, through a pointer or into memory, and by
-// whatever else may leave such a word (a device, __asm, a char or a
-// union's other member).
-// A -0 stored as a signed word counts too (memMayNegZero).
+// whatever else may leave such a word, such as a device, __asm, a char or
+// a union's other member.
+// A -0 stored as a signed word also counts (memMayNegZero).
 static int gMemOnes = 0;
 
-// Nonzero when conversions are judged by their values.
+// Returns nonzero when conversions are judged by their values.
 static int
 convByValue(void)
 {
     return ( gNzConv && (gGenOpt != OPT_O0) );
 }
 
-// Nonzero for the types with a flag of their own saying whether the word
-// may be all ones: unsigned int, unsigned short and unsigned long (its low
-// word).
+// Returns nonzero for the types with a flag saying whether the word may be
+// all ones, unsigned int, unsigned short and unsigned long's low word.
 static int
 isOnesTyped(Type *typeP)
 {
@@ -759,7 +767,7 @@ isOnesTyped(Type *typeP)
     return ( isUnsignedWord(typeP) || (typeP->kind == TY_ULONG) );
 }
 
-// The all-ones flag of fnP's parameter index, made on first use.
+// Returns the all-ones flag of fnP's parameter index, made on first use.
 static unsigned char *
 paramOnesFlag(FuncInfo *fnP, int index)
 {
@@ -778,7 +786,7 @@ paramOnesFlag(FuncInfo *fnP, int index)
     return &fnP->paramOnesMayP[index];
 }
 
-// Turn a char flag on, noting the change.
+// Turns a char flag on, noting the change.
 static void
 setCharFlag(unsigned char *flagP)
 {
@@ -789,7 +797,7 @@ setCharFlag(unsigned char *flagP)
     }
 }
 
-// Nonzero when memory's unsigned words may be all ones.
+// Returns nonzero when memory's unsigned words may be all ones.
 static int
 memOnes(void)
 {
@@ -801,10 +809,12 @@ memOnes(void)
 // store to T.m by any path and every initializer of a T, not by memory's.
 // A T copied whole into a T leaves them true, being the same T.m.
 // T.m falls back to memory's flags where its word may be reached otherwise:
-// its address taken; T in a union; a T * made from or into a pointer of
-// another type or an integer (malloc's, calloc's and realloc's results and
-// free's argument excepted); a T * handed to the run-time's am1; T an
-// object of the run-time's, or named by __asm (as a T, or as a T *).
+// - its address taken
+// - T in a union
+// - a T * made from or into a pointer of another type or an integer,
+//   except malloc's, calloc's and realloc's results and free's argument
+// - a T * handed to the run-time's am1
+// - T an object of the run-time's, or named by __asm, as a T or as a T *
 // Each but the first takes every member of T and of the structs and unions
 // T holds.
 // A union's members are always judged by memory's flags.
@@ -838,14 +848,15 @@ struct NzMemberRef
 static NzMember *gNzMemberKeys[NZ_MEMBER_BUCKETS];
 static NzMemberRef *gNzMemberRefs[NZ_MEMBER_BUCKETS];
 
-// Nonzero when members are judged by flags of their own, not memory's.
+// Returns nonzero when members are judged by their flags, not memory's.
 static int
 memberByType(void)
 {
     return ( gNzMember && (gGenOpt != OPT_O0) );
 }
 
-// The flags of the member memberP of the tag tagP, made on first use.
+// Returns the flags of the member memberP of the tag tagP, made on first
+// use.
 static NzMember *
 memberRec(Tag *tagP, const Member *memberP)
 {
@@ -939,9 +950,9 @@ unsigned keyHash;
     return recP;
 }
 
-// The flags judging the member nP takes (an N_MEMBER), or NULL when
-// memory's judge it (a union's member, one that escapes, or member
-// judging off).
+// Returns the flags judging the member an N_MEMBER nP takes, or NULL when
+// memory's judge it, for a union's member, one that escapes, or with
+// member judging off.
 static NzMember *
 memberOwn(Node *nP)
 {
@@ -961,7 +972,7 @@ NzMember *recP;
     return ( recP->escapes ? NULL : recP );
 }
 
-// The type with its arrays taken off.
+// Returns the type with its arrays taken off.
 static Type *
 elementType(Type *typeP)
 {
@@ -973,8 +984,8 @@ elementType(Type *typeP)
     return typeP;
 }
 
-// Every member of the struct or union typeP (its arrays taken off), and of
-// each struct or union it holds, escapes.
+// Marks as escaping every member of the struct or union typeP, its arrays
+// taken off, and of each struct or union it holds.
 static void
 escapeType(Type *typeP)
 {
@@ -992,7 +1003,7 @@ Member *mP;
     }
 }
 
-// escapeType for what a pointer type points to.
+// Runs escapeType for what a pointer type points to.
 static void
 escapePointee(Type *typeP)
 {
@@ -1004,7 +1015,7 @@ escapePointee(Type *typeP)
 
 static int isDeviceWriter(FuncInfo *fnP, Node *nP);
 
-// Judge one pointer conversion in fnP (NULL at file scope) for the member
+// Judges one pointer conversion in fnP, NULL at file scope, for the member
 // flags.
 // A struct reached as another type, or another type reached as a struct,
 // escapes.
@@ -1049,7 +1060,7 @@ const char *nameP;
     escapeType(fromP);
 }
 
-// Mark as escaping each struct the pointer arguments of callP point to,
+// Marks as escaping each struct the pointer arguments of callP point to,
 // for a call to code the member scan does not see.
 static void
 escapeArgs(Node *callP)
@@ -1064,7 +1075,7 @@ Node *argP;
 
 static void scanMembers(FuncInfo *fnP, Node *nP);
 
-// The member escape scan of one subtree of fnP (NULL at file scope).
+// Runs the member escape scan of one subtree of fnP, NULL at file scope.
 static void
 scanMemberOne(FuncInfo *fnP, Node *nP)
 {
@@ -1136,9 +1147,9 @@ const char *nameP;
         nameP = calleeName(fnP, nP);
         if( nameP && (!strcmp(nameP, "free") || !strcmp(nameP, "realloc")) )
         {
-            // free's words die; realloc's argument is judged at its
-            // result's conversion.
-            // The rest as any call's.
+            // free's words die.
+            // realloc's argument is judged at its result's conversion.
+            // The rest is scanned as any call's.
             scanMembers(fnP, nP->aP);
             argP = nP->bP;
             if( argP )
@@ -1158,7 +1169,7 @@ const char *nameP;
     scanMembers(fnP, nP->dP);
 }
 
-// The member escape scan of a list of subtrees.
+// Runs the member escape scan of a list of subtrees.
 static void
 scanMembers(FuncInfo *fnP, Node *nP)
 {
@@ -1168,7 +1179,7 @@ scanMembers(FuncInfo *fnP, Node *nP)
     }
 }
 
-// Find the members that escape, over every reachable function, every
+// Finds the members that escape, over every reachable function, every
 // static's initializer and the run-time's objects.
 static void
 findMemberEscapes(void)
@@ -1200,9 +1211,9 @@ FuncInfo *fnP;
     }
 }
 
-// Nonzero when the initializer element eP, for the struct member mP, is
-// the member's whole value, a scalar's.
-// A list (a gap is one), or an array's or a struct's value, is not.
+// Returns nonzero when the initializer element eP, for the struct member
+// mP, is the member's entire value, a scalar's.
+// A list, a gap included, or an array's or a struct's value, is not.
 static int
 memberLeaf(Member *mP, Node *eP)
 {
@@ -1216,8 +1227,8 @@ Type *typeP;
     return 1;
 }
 
-// Nonzero when the unsigned variable symP, named in fnP, may hold all
-// ones.
+// Returns nonzero when the unsigned variable symP, named in fnP, may hold
+// all ones.
 static int
 varOnesMay(FuncInfo *fnP, Symbol *symP)
 {
@@ -1246,19 +1257,22 @@ int i;
     return ( (symP->addressTaken && memOnes()) || symP->onesMay );
 }
 
-// Nonzero when nP is a constant above 1 (a division by it halves at
-// least), or for a shift, of 1 or more.
+// Returns nonzero when nP is a constant, its sign bit clear, of least or
+// more.
+// A division asks for 2, since a divisor above 1 at least halves, and a
+// shift asks for 1.
 static int
 constAtLeast(Node *nP, TaBits least)
 {
     return ( nP && (nP->kind == N_CONST) && ((nP->bits & 0777777) >= least) && !(nP->bits & 0400000) );
 }
 
-// Nonzero when the value of nP, computed in fnP, may leave its word (a
-// long's low word) all ones.
-// A char's value never does, and a signed int's does as -1 converted (a
-// -0 is made +0 first).
-// Above -O0 unless -fno-negzero-conv; else any value but a constant may.
+// Returns nonzero when the value of nP, computed in fnP, may leave its
+// word, a long's low word, all ones.
+// A char's value never does, and a signed int's does as -1 converted, a -0
+// being made +0 first.
+// This holds above -O0 unless -fno-negzero-conv, else any value but a
+// constant may.
 static int
 onesValMay(FuncInfo *fnP, Node *nP)
 {
@@ -1361,8 +1375,9 @@ int size;
         }
         if( (nP->op == CV_INT) && isSignedWord(fromP) && (typeSize(fromP) == 2) )
         {
-            // -1 becomes all ones; a value an & with a constant from 0 to
-            // 0377777 leaves is not negative.
+            // -1 becomes all ones.
+            // A value an & with a constant from 0 to 0377777 leaves is not
+            // negative.
             return !( (nP->aP->kind == N_BAND) && (((nP->aP->aP->kind == N_CONST) && !(nP->aP->aP->bits & 0400000)) || ((nP->aP->bP->kind == N_CONST) && !(nP->aP->bP->bits & 0400000))) );
         }
         if( (nP->op == CV_INT) || (nP->op == CV_NONE) )
@@ -1398,9 +1413,10 @@ int size;
     }
 }
 
-// A store in fnP of an unsigned value that may be all ones (may set) into
-// the lvalue lhsP sets the variable's flag, a static array's that no
-// pointer reaches, or memory's.
+// Records a store in fnP of an unsigned value that may be all ones, may
+// set, into the lvalue lhsP.
+// It sets the variable's flag, a static array's that no pointer reaches,
+// or memory's.
 static void
 markOnes(FuncInfo *fnP, Node *lhsP, int may)
 {
@@ -1467,8 +1483,9 @@ NzMember *recP;
 // bits are known clear is never -0, as its sign bit is clear.
 int gNzSign = 1;
 
-// Nonzero when the sign bit of the word nP computes is clear whatever its
-// operands hold: a char widened (but a signed char), a constant below
+// Returns nonzero when the sign bit of the word nP computes is clear
+// whatever its operands hold.
+// Such words are a char widened, except a signed char, a constant below
 // 0400000, an & with such a value, an unsigned >> by 1 or more, and a |, ^
 // or ?: of such values.
 static int
@@ -1505,8 +1522,8 @@ Type *fromP;
         return ( isUnsignedWord(typeP) && constAtLeast(nP->bP, 1) );
     case N_CONV:
     case N_CAST:
-        // A char widens to 0 to 0777 by any conversion that gives a word;
-        // between words only CV_INT and CV_NONE keep the bits.
+        // A char widens to 0 to 0777 by any conversion that gives a word.
+        // Between words only CV_INT and CV_NONE keep the bits.
         fromP = typeUnqualified(nP->aP->typeP);
         if( typeSize(fromP) == 1 )
         {
@@ -1522,23 +1539,23 @@ Type *fromP;
     }
 }
 
-// Nonzero when the | or ^ of aP and bP, a word, is known never -0.
+// Returns nonzero when the | or ^ of aP and bP, a word, is known never -0.
 static int
 orSignClear(Node *aP, Node *bP)
 {
     return ( gNzSign && (gGenOpt != OPT_O0) && signClear(aP) && signClear(bP) );
 }
 
-// Nonzero when nP is a signed bit-field holding part of its word.
-// Read, its top bit spreads, so a field of all ones (31 in five bits) is
-// -0 whatever was stored in it.
+// Returns nonzero when nP is a signed bit-field holding part of its word.
+// Read, its top bit spreads, so a field of all ones, such as 31 in five
+// bits, is -0 whatever was stored in it.
 static int
 isSignedField(Node *nP)
 {
     return ( (nP->kind == N_MEMBER) && typeIsPartField(nP->memberP) && isSignedWord(nP->typeP) );
 }
 
-// Nonzero when the value of nP, computed in fnP, may be -0.
+// Returns nonzero when the value of nP, computed in fnP, may be -0.
 int
 nzMay(FuncInfo *fnP, Node *nP)
 {
@@ -1567,8 +1584,9 @@ Type *fromP;
     case N_PREDEC:
     case N_POSTINC:
     case N_POSTDEC:
-        // A signed field's store leaves the value as read back (gen.c's
-        // fieldStore); a postfix one's is the field's old value.
+        // A signed field's store leaves the value as read back, as gen.c's
+        // fieldStore does.
+        // A postfix one's is the field's old value.
         if( isSignedField(nP->aP) )
         {
             return 1;
@@ -1604,8 +1622,8 @@ Type *fromP;
         }
         return gProgram.memMayNegZero;
     case N_COMPLIT:
-        // A compound literal's words are read as memory (gen.c's
-        // lowerComplits), so its initializer marks memory (visit).
+        // gen.c's lowerComplits makes a compound literal's words read as
+        // memory, so visit marks memory for its initializer.
         return gProgram.memMayNegZero;
     case N_BOR:
     case N_BXOR:
@@ -1618,14 +1636,15 @@ Type *fromP;
         return ( nzMay(fnP, nP->aP) && nzMay(fnP, nP->bP) );
     case N_ROTL:
     case N_ROTR:
-        // A rotate keeps a -0's bits; a char's is 0 to 0777.
+        // A rotate keeps a -0's bits.
+        // A char's is 0 to 0777.
         return ( typeSize(nP->typeP) != 1 );
     case N_ASSIGN:
         return nzMay(fnP, nP->bP);
     case N_OPASSIGN:
         if( (((typeSize(nP->typeP) == 2) && isUnsignedWord(nP->bP->typeP)) || ((typeSize(nP->typeP) == 4) && (typeUnqualified(nP->bP->typeP)->kind == TY_ULONG))) && (nP->op != N_SHL) && (nP->op != N_SHR) )
         {
-            // Done in unsigned or unsigned long (gen.c's genOpAssign), the
+            // gen.c's genOpAssign does it in unsigned or unsigned long, the
             // result's bits kept as the int's or the long's.
             return 1;
         }
@@ -1691,9 +1710,10 @@ Type *fromP;
     }
 }
 
-// A -0 that may reach the variable symP, named in fnP, marks memory too
-// when a pointer may read it, that is when its address is taken or it is a
-// static not judged by its flag alone (another file may take its address).
+// Marks the variable symP, named in fnP, as a -0 may reach it.
+// It also marks memory when a pointer may read the variable, when its
+// address is taken or it is a static not judged by its flag alone, whose
+// address another file may take.
 static void
 markNamed(FuncInfo *fnP, Symbol *symP)
 {
@@ -1714,7 +1734,8 @@ DataInfo *dP;
     }
 }
 
-// A store of a value that may be -0 (may set) into the lvalue lhsP.
+// Records a store of a value that may be -0, may set, into the lvalue
+// lhsP.
 static void
 markStore(FuncInfo *fnP, Node *lhsP, int may)
 {
@@ -1729,9 +1750,9 @@ unsigned char *flagP;
     }
     if( (lhsP->kind == N_MEMBER) && typeIsPartField(lhsP->memberP) )
     {
-        // Its read is counted as -0 always (isSignedField); the word it
-        // shares is read whole only through a union, which, as for a char,
-        // is not traced.
+        // Its read is counted as -0 always (isSignedField).
+        // The word it shares is read whole only through a union, which, as
+        // for a char, is not traced.
         return;
     }
     if( (recP = memberOwn(lhsP)) )
@@ -1775,11 +1796,11 @@ unsigned char *flagP;
     setFlag(&gProgram.memMayNegZero);
 }
 
-// The node an lvalue's member and subscript steps start from, lP less
-// each member taken (s.m, p->m) and each subscript of an array's name
+// Returns the node an lvalue's member and subscript steps start from, lP
+// less each member taken (s.m, p->m) and each subscript of an array's name
 // (a[k], as exprIndex builds it).
-// Sets *inUnionP when a step goes through a union holding a signed word,
-// and *memberArrayP when one subscripts a member's array, whose decay a
+// Sets *inUnionP when a step goes through a union holding a signed word.
+// Sets *memberArrayP when one subscripts a member's array, whose decay a
 // pointer may have taken without the variable's address being marked
 // taken.
 static Node *
@@ -1814,9 +1835,10 @@ Type *aggP;
     }
 }
 
-// Nonzero when the variable symP, named in fnP, may be reached by a
-// pointer: its address taken, a local array (whose decay is not marked),
-// or a static that escapes.
+// Returns nonzero when the variable symP, named in fnP, may be reached by
+// a pointer.
+// That is when its address is taken, when it is a local array, whose decay
+// is not marked, or when it is a static that escapes.
 static int
 symReached(FuncInfo *fnP, Symbol *symP)
 {
@@ -1830,10 +1852,10 @@ DataInfo *dP;
     return ( symP->addressTaken || (typeUnqualified(symP->typeP)->kind == TY_ARRAY) );
 }
 
-// A store in fnP into the lvalue lhsP of a value that may leave its word
-// all ones (may set), not being a signed store, marks memory when the word
-// may be read as signed, as a union's other member, or, when the program
-// may pun, through a pointer.
+// Records a store in fnP into the lvalue lhsP of a value that may leave
+// its word all ones, may set, not being a signed store.
+// It marks memory when the word may be read as signed, as a union's other
+// member, or, when the program may pun, through a pointer.
 static void
 markOther(FuncInfo *fnP, Node *lhsP, int may)
 {
@@ -1851,8 +1873,8 @@ int field;
     {
         return;
     }
-    // A member with flags of its own is a word no signed read but its own
-    // reaches.
+    // A member with its own flags is a word that no signed read reaches
+    // except the member's.
     if( memberOwn(lhsP) )
     {
         return;
@@ -1874,9 +1896,10 @@ int field;
     setFlag(&gProgram.memMayNegZero);
 }
 
-// Nonzero when a store in fnP of valP into lhsP may leave its word all
-// ones.
-// A bit-field's store counts always; an unsigned's is judged by its value.
+// Returns nonzero when a store in fnP of valP into lhsP may leave its word
+// all ones.
+// A bit-field's store counts always.
+// An unsigned's is judged by its value.
 static int
 storeOnesMay(FuncInfo *fnP, Node *lhsP, Node *valP)
 {
@@ -1891,8 +1914,8 @@ storeOnesMay(FuncInfo *fnP, Node *lhsP, Node *valP)
     return onesMay(lhsP->typeP, valP);
 }
 
-// Nonzero when the lvalue lP is a union or a member taken of one, at any
-// step, whose words another member may read.
+// Returns nonzero when the lvalue lP is a union or a member taken of one,
+// at any step, whose words another member may read.
 static int
 anyUnion(Node *lP)
 {
@@ -1910,11 +1933,12 @@ anyUnion(Node *lP)
     return 0;
 }
 
-// A store in fnP into lhsP of a value of another type than unsigned or a
-// signed word, a char's, a floating one's, a bit-field's or a struct's,
-// that may leave a word all ones (may set), marks memory's unsigned words
-// as possibly all ones when the word may be read as unsigned, as a union's
-// member, or through a pointer made from a pointer of another type.
+// Records a store in fnP into lhsP of a value of another type than
+// unsigned or a signed word, a char's, a floating one's, a bit-field's or a
+// struct's, that may leave a word all ones, may set.
+// It marks memory's unsigned words as possibly all ones when the word may
+// be read as unsigned, as a union's member, or through a pointer made from
+// a pointer of another type.
 static void
 markOnesOther(FuncInfo *fnP, Node *lhsP, int may)
 {
@@ -1948,9 +1972,9 @@ int memberArray;
 
 static int initOnesMay(FuncInfo *fnP, Type *typeP, Node *nP);
 
-// Mark memory for an initializer of the variable symP, in fnP (NULL at
-// file scope, where dP is its object), when its words of another type may
-// be read as signed.
+// Marks memory for an initializer of the variable symP, in fnP, when its
+// words of another type may be read as signed.
+// fnP is NULL at file scope, where dP is the variable's object.
 static void
 markOtherInit(FuncInfo *fnP, Symbol *symP, DataInfo *dP, Node *initP)
 {
@@ -1976,20 +2000,21 @@ Type *typeP;
     }
 }
 
-// Nonzero when nP calls a routine that has a device write words it reads
-// at an address it is given: the run-time's drum, microtape and file
-// system calls, and an IOT (IOT 40 reads a host file into memory).
+// Returns nonzero when nP calls a routine that has a device write words it
+// reads at an address it is given.
+// Those are the run-time's drum, microtape, disk and file system calls,
+// and an IOT, since IOT 40 reads a host file into memory.
 static int
 isDeviceWriter(FuncInfo *fnP, Node *nP)
 {
 const char *nameP;
 
     nameP = calleeName(fnP, nP);
-    return ( nameP && (!strcmp(nameP, "__c1_drio") || !strcmp(nameP, "__c1_mtio") || !strcmp(nameP, "__c1_fscall") || !strcmp(nameP, "__c1_iot") || !strcmp(nameP, "__c1_iotac")) );
+    return ( nameP && (!strcmp(nameP, "__c1_drio") || !strcmp(nameP, "__c1_mtio") || !strcmp(nameP, "__c1_fscall") || !strcmp(nameP, "__c1_dkio") || !strcmp(nameP, "__c1_iot") || !strcmp(nameP, "__c1_iotac")) );
 }
 
-// Nonzero when a call passes a pointer to a type holding signed words, or
-// to void.
+// Returns nonzero when a call passes a pointer to a type holding signed
+// words, or to void.
 static int
 signedPtrArg(Node *callP)
 {
@@ -2005,9 +2030,9 @@ Node *argP;
     return 0;
 }
 
-// Nonzero when an initializer of typeP, in fnP or (fnP NULL) at file
-// scope, may put -0 in one of its words that memory's flag judges.
-// A struct member with flags of its own takes its value's instead.
+// Returns nonzero when an initializer of typeP, in fnP or, with fnP NULL,
+// at file scope, may put -0 in one of its words that memory's flag judges.
+// A struct member with its own flags takes its value's instead.
 static int
 initMay(FuncInfo *fnP, Type *typeP, Node *nP)
 {
@@ -2060,14 +2085,15 @@ int any;
     return any;
 }
 
-// Nonzero when an initializer of typeP, in fnP or (fnP NULL) at file
-// scope, may leave a word all ones by a word that is not a signed one,
-// where memory's flags judge it.
-// A leaf counts by onesMay, and a list counts for a type holding a
-// bit-field, whose leaves give no field's width.
-// A struct member with flags of its own takes its value's instead, in an
-// unsigned's all-ones flag; any other's word is read as signed only where
-// it escapes.
+// Returns nonzero when an initializer of typeP, in fnP or, with fnP NULL,
+// at file scope, may leave a word all ones by a word that is not a signed
+// one, where memory's flags judge it.
+// Notes:
+// - A leaf counts by onesMay, and a list counts for a type holding a
+//   bit-field, whose leaves give no field's width.
+// - A struct member with its own flags takes its value's instead, in an
+//   unsigned's all-ones flag.
+//   Any other member's word is read as signed only where it escapes.
 static int
 initOnesMay(FuncInfo *fnP, Type *typeP, Node *nP)
 {
@@ -2123,8 +2149,9 @@ int any;
     return any;
 }
 
-// Mark calleeP's parameters whose arguments, in a call from fnP, may be -0.
-// A variable argument (variadic set) goes to a word of the caller's frame
+// Marks calleeP's parameters whose arguments, in a call from fnP, may be
+// -0.
+// A variable argument, variadic set, goes to a word of the caller's frame
 // that va_arg reads through a pointer, so it marks memory.
 static void
 passArgs(FuncInfo *fnP, FuncInfo *calleeP, Node *callP, int variadic)
@@ -2161,10 +2188,10 @@ int i;
     }
 }
 
-// Mark a variable an __asm line in fnP names, its flags, and memory's when
+// Marks a variable an __asm line in fnP names, its flags, and memory's when
 // a pointer or a member read may reach its words.
 // A local scalar or parameter whose address is never taken is read only by
-// its name, so its own flag is enough (iot.c's and time.c's IOT results).
+// its name, so its flag is enough, as for iot.c's and time.c's IOT results.
 static void
 markAsmNamed(FuncInfo *fnP, Symbol *symP)
 {
@@ -2206,7 +2233,7 @@ int own;
     }
 }
 
-// Mark a declaration's initializer in fnP in an unsigned scalar's flag,
+// Marks a declaration's initializer in fnP in an unsigned scalar's flag,
 // or, for a braced list that may put all ones in a word, in memory's.
 static void
 markOnesInit(FuncInfo *fnP, Symbol *symP, Node *initP)
@@ -2229,7 +2256,7 @@ markOnesInit(FuncInfo *fnP, Symbol *symP, Node *initP)
     }
 }
 
-// One pass over a subtree of fnP's body.
+// Runs one pass over a subtree of fnP's body.
 static void
 visit(FuncInfo *fnP, Node *nP)
 {
@@ -2261,8 +2288,9 @@ Node *eP;
             markOnesOther(fnP, nP->aP, 1);
             break;
         case N_STRING:
-            // A literal's words are memory; one holding a char 0777 may
-            // be all ones, read so through a pointer of another type.
+            // A literal's words are memory.
+            // One holding a char 0777 may be all ones, read that way
+            // through a pointer of another type.
             if( onesMay(nP->typeP, nP) )
             {
                 if( gPunOtherIn )
@@ -2294,7 +2322,7 @@ Node *eP;
             }
             break;
         case N_COMPLIT:
-            // Its words, a scalar's too, are memory.
+            // Its words, even a scalar's, are memory.
             if( !nP->op && initMay(fnP, nP->typeP, nP->aP) )
             {
                 setFlag(&gProgram.memMayNegZero);
@@ -2367,8 +2395,8 @@ Node *eP;
     }
 }
 
-// Find every value of the program that may be -0.
-// Run after progLink, on a program without errors.
+// Finds every value of the program that may be -0.
+// It runs after progLink, on a program without errors.
 void
 nzAnalyze(void)
 {
@@ -2403,14 +2431,14 @@ long owns;
             }
             continue;
         }
-        // A pointer may read this static, so memory may hold -0 too.
+        // A pointer may read this static, so memory may also hold -0.
         if( dP->initP && (dP->initP->kind == N_CONST) && isSignedWord(dP->symP->typeP) && taIsNegZero(typeTaKind(dP->initP->typeP), dP->initP->bits) )
         {
             dP->mayNegZero = 1;
             gProgram.memMayNegZero = 1;
         }
-        // A file-scope compound literal is read only as memory, a scalar
-        // one too.
+        // A file-scope compound literal, even a scalar one, is read only
+        // as memory.
         if( dP->initP && ((dP->initP->kind == N_INITLIST) || (dP->symP && dP->symP->isComplit)) && initMay(NULL, dP->symP->typeP, dP->initP) )
         {
             gProgram.memMayNegZero = 1;

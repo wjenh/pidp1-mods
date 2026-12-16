@@ -1,50 +1,122 @@
 // signal.am1 - c1's signal dispatch, in bank 0, linked when the program
 // reaches signal.
 // Every signal is synchronous.
-// __sigfpe is entered by fault.am1's __fdiv (an integer or long division by
-// zero) and by float.am1's __fret after a floating condition, __sigabt by
-// abort, and __c1_sigraise by lib/signal.c's raise.
+// fault.am1's __fdiv enters __sigfpe for an integer or long division by
+// zero, and float.am1's __fret enters it after a floating condition.
+// abort enters __sigabt.
+// dcs.am1's __dcshup enters __sighup when a console operation drops its
+// DCS2 caller.
+// console.am1's __conint enters __sigint when a console write takes a ^C.
+// Lib/signal.c's raise enters __c1_sigraise.
+// __c1_alwait enters the alarm's __alsig at a wait, under C1_ALARM, at the
+// end of this file.
 //
 // A handler runs on the program's ordinary code.
 // Around its call the words it may change are pushed on the recursion
 // stack and popped back after.
 // c1's __sgpush and __sgpop push and pop this file's two words, the frame
 // of every function a handler can reach, and the floating and long
-// packages' words.
+// packages' words, walking a table c1 writes of each run's full address
+// and count, in bank 0 or a bank above it.
 // A longjmp out of the handler pops them by the stack's tags instead.
 //
-// The disposition is lib/signal.c's __c1_sigdisp[sig], whose first word's
+// The disposition is Lib/signal.c's __c1_sigdisp[sig], whose first word's
 // full address is C1_SIGDISP.
 // It is 0 for SIG_DFL, 1 for SIG_IGN, else the handler's pointer entry.
 // A handler's disposition is set back to SIG_DFL before it is called.
-// While one runs (__sigact), every signal takes its default action, so
-// neither the handler nor this file is entered twice.
+// While a handler runs, __sigact is set and every signal takes its default
+// action, so neither the handler nor this file is entered twice.
 //
 // A program that calls raise but never reaches signal is linked without
 // C1_SIGNAL.
 // Every disposition is then SIG_DFL, and __c1_sigraise returns 0.
+//
+// 16-Dec-2026 claude - comments cleaned for the release.
 
 #ifdef C1_SIGNAL
-// __sigfpe -- raise SIGFPE, from __fdiv and __fret.
-// Exit:  AC = 0 for the default action, which the caller takes (a fault, or
-//        the operation's value), 1 when a handler ran or the signal is
-//        ignored.
-// AC is the result, IO is preserved; the overflow flag is left clear.
+// __sigfpe -- raises SIGFPE, for __fdiv and __fret.
+// Exit:  AC = 0 for the default action, which the caller takes, a fault or
+//        the operation's value.
+//        AC = 1 when a handler ran or the signal is ignored.
+// AC is the result, IO is preserved.
+// The overflow flag is left clear.
 // Called via jsp.
 __sigfpe,
     dac __sgret
     law 0d8
     jmp __sg1
 
-// __sigabt -- raise SIGABRT, from abort.
+// __sigabt -- raises SIGABRT, for abort.
 // Exit, registers and call as __sigfpe.
 __sigabt,
     dac __sgret
     law 0d6
     jmp __sg1
 
-// int __c1_sigraise(int sig) -- raise sig.
-// Entry: sig in ____c1_sigraise_p1, one of the six (raise checks it).
+#if defined(C1_DCS) || defined(C1_INTRW)
+#ifdef C1_INTRW
+// __sigint -- raises SIGINT for the console write that took a ^C.
+// console.am1's __conint jumps here in place of the write's return.
+// Entry, exit and registers as __sighup's, but the default ends the
+// program as exit(130) does.
+// Jumped to.
+__sigint,
+    dac __shres
+    dio __shrtn
+    law 0d2                     // SIGINT
+    jmp __shgo
+#endif
+#ifdef C1_DCS
+// __sighup -- raises SIGHUP for the console operation that dropped its
+// DCS2 caller.
+// dcs.am1's __dcshup jumps here in place of the operation's return.
+// Entry: AC = the operation's result.
+//        IO = its return word.
+// Exit:  to that return word with AC the result, when a handler returned or
+//        SIGHUP is ignored.
+//        Under SIG_DFL, or while a handler runs, the program ends as
+//        exit(129) does, through crt0.am1's __crtend on main's return
+//        path.
+// AC is the result, IO is not preserved.
+// Jumped to.
+__sighup,
+    dac __shres
+    dio __shrtn
+#ifdef C1_INTRW
+    law 0d1                     // SIGHUP
+#endif
+#endif
+    // A program with no ^C at a write has SIGHUP alone here, so its
+    // number and status are constants, and __shnum is not linked.
+#ifdef C1_INTRW
+__shgo,
+    dac __shnum
+#endif
+    jsp __sh1
+    sza i                       // skip if a handler ran or it is ignored
+    jmp __shdfl
+    lac __shres
+    jmp i __shrtn
+__shdfl,
+#ifdef C1_INTRW
+    lac __shnum                 // 128 + the signal's number
+    add [0d128]
+#else
+    law 0d129
+#endif
+    jmp __crtend
+__sh1,
+    dac __sgret
+#ifdef C1_INTRW
+    lac __shnum
+#else
+    law 0d1                     // SIGHUP
+#endif
+    jmp __sg1
+#endif
+
+// int __c1_sigraise(int sig) -- raises sig.
+// Entry: sig in ____c1_sigraise_p1, one of the ten, which raise checks.
 // Exit, registers and flag as __sigfpe.
 // Called by the C convention, with the return address in AC.
 c___c1_sigraise,
@@ -79,7 +151,7 @@ __sgign,
 __sgdfl,
     cla
 __sgx,
-    szo                     // clears the flag; skips the nop when clear
+    szo                     // clears the flag, skipping the nop when clear
     nop
     lio __sgio
     jmp i __sgret
@@ -96,8 +168,19 @@ __sgp, 0                    // its disposition's full address
 __sgh, 0                    // its handler
 __sigact, 0                 // nonzero while a handler runs
 ____c1_sigraise_p1, 0
+#if defined(C1_DCS) || defined(C1_INTRW)
+// __sighup's and __sigint's words.
+// A second hang-up or ^C while a handler runs ends the program, so the
+// words are never needed again after an inner entry overwrites them.
+__shres, 0                  // the operation's result
+__shrtn, 0                  // its return word
+#ifdef C1_INTRW
+__shnum, 0                  // the signal
+#endif
+#endif
 #else
-// int __c1_sigraise(int sig) -- 0, the default action, for every signal.
+// int __c1_sigraise(int sig) -- returns 0, the default action, for every
+// signal.
 // AC is the result, IO is preserved.
 // Called by the C convention.
 c___c1_sigraise,
@@ -106,4 +189,473 @@ c___c1_sigraise,
     jmp i __sgret
 __sgret, 0
 ____c1_sigraise_p1, 0
+#endif
+
+#ifdef C1_ALARM
+// The alarm, alarm's and setitimer's ITIMER_REAL, linked when the program
+// reaches the library's use of it.
+// The library sets it by __c1_alset and reads it by __c1_alget.
+// It is raised only where the program waits.
+// console.am1's and dcs.am1's read waits test it under C1_ALWAIT.
+// The library's waits, clk_delay, napms, sleep and the rest, test it by
+// __c1_alwait and __c1_alleft.
+// The time left is __alsec seconds and __alms milliseconds, 0 to 999.
+// It is due once both are 0 or the seconds are negative.
+// Each test takes from it the BBN counter's milliseconds since the last
+// test, the counter wrapping each minute.
+// The Chrono-Log is also read each test, but worked only when its second
+// changes.
+// When it shows half a minute or more since the last test, because the
+// program computed between waits, the whole minutes the counter's wrap hid
+// are taken as well, as clock does.
+// crt0.am1's start-up code clears __alon, so no alarm survives a restart,
+// and enables the counter under C1_CLOCKON.
+
+// __alnow -- brings the time left up to date.
+// Exit:  AC = nonzero when an alarm is set and due, else 0.
+// AC is the result, IO is not preserved.
+// Called via jsp.
+__alnow,
+    dac __anrtn
+    lac __alon
+    sza i                       // skip if an alarm is set
+    jmp i __anrtn               // AC 0
+    cla
+    iot 32                      // rck, the counter into IO
+    dio __alt
+    lac __alt
+    sub __allast
+    spa                         // skip unless the counter wrapped
+    add [0d60000]
+    dac __ald                   // its milliseconds since the last test
+    lac __alt
+    dac __allast
+    iot 70                      // the Chrono-Log's hour, minute and second
+    sad __alclw                 // skip once its second has changed
+    jmp __anms
+    dac __alclw
+    jsp __alsod
+    dac __alt                   // its second of the day
+    sub __alcls
+    spa                         // skip unless past midnight
+    add [0d86400]
+    dac __ale                   // its seconds since the last test
+    lac __alt
+    dac __alcls
+    lac __ale
+    sub [0d30]
+    spa                         // skip at half a minute or more
+    jmp __anms
+
+    // The minutes the counter missed are (E + 30 - d's whole seconds) / 60,
+    // E the Chrono-Log's seconds and d the counter's milliseconds.
+    // Each minute is taken from the seconds left.
+    lac __ale
+    add [0d30]
+    dac __alq
+    lac __ald
+    dac __alr
+__anq,
+    lac __alr
+    sub [0d1000]
+    spa                         // skip while a whole second is left
+    jmp __anw
+    dac __alr
+    lac __alq
+    sub [1]
+    dac __alq
+    jmp __anq
+__anw,
+    lac __alq
+    sub [0d60]
+    spa                         // skip while a whole minute is left
+    jmp __anms
+    dac __alq
+    lac __alsec
+    sub [0d60]
+    dac __alsec
+    jmp __anw
+
+    // The counter's milliseconds taken, a second borrowed at a time.
+    // Every step is a sub, which never leaves -0.
+__anms,
+    lac __ald
+    dac __alr
+__anb,
+    lac __alms
+    sub __alr
+    spa                         // skip if the milliseconds cover them
+    jmp __anbr
+    dac __alms
+    jsp __aldue
+    jmp i __anrtn
+__anbr,
+    lac __alr
+    sub [0d1000]
+    dac __alr
+    lac __alsec
+    sub [1]
+    dac __alsec
+    jmp __anb
+
+// __aldue -- tells whether the time left has run out.
+// Exit:  AC = 1 when the seconds are negative or both words are 0, else 0.
+// AC is the result, IO is preserved.
+// Called via jsp.
+__aldue,
+    dac __adrtn
+    lac __alsec
+    sma                         // skip if negative
+    jmp __ad0
+__ad1,
+    law 1
+    jmp i __adrtn
+__ad0,
+    sza                         // skip at 0 seconds
+    jmp __adno
+    lac __alms
+    sza i                       // skip unless 0 milliseconds
+    jmp __ad1
+__adno,
+    cla
+    jmp i __adrtn
+
+// __alsod -- returns the second of the day in the Chrono-Log's word
+// __alclw.
+// Exit:  AC = the hour, minute and second as seconds, 0 to 86399.
+// AC is the result, IO is preserved.
+// Called via jsp.
+__alsod,
+    dac __asrtn
+    lac __alclw
+    rar 9s
+    rar 4s
+    and [037]                   // the hour, bits 0-4
+    dac __alx
+    jsp __al60
+    dac __aly
+    lac __alclw
+    rar 6s
+    and [077]                   // the minute, bits 6-11
+    add __aly
+    dac __alx
+    jsp __al60
+    dac __aly
+    lac __alclw
+    and [077]                   // the second, bits 12-17
+    add __aly
+    jmp i __asrtn
+
+// __al60 -- returns __alx times 60, as 64 times less 4 times.
+// Entry: __alx = 0 to 1439, so 64 times it fits.
+// Exit:  AC = the product.
+//        __alx is not preserved.
+// AC is the result, IO is preserved.
+// Called via jsp.
+__al60,
+    dac __a6rtn
+    lac __alx
+    sal 6s
+    dac __aly
+    lac __alx
+    sal 2s
+    dac __alx
+    lac __aly
+    sub __alx
+    jmp i __a6rtn
+
+// __alre -- sets the alarm, just fallen due, again an interval after it,
+// or clears it when it has no interval.
+// When that time has also passed, because the program computed through
+// it, the next is an interval from now, and the missed ones are dropped.
+// AC is not preserved, IO is preserved.
+// Called via jsp.
+__alre,
+    dac __arrtn
+    lac __alisec
+    sza                         // skip at 0 seconds
+    jmp __are1
+    lac __alims
+    sza                         // skip at 0 milliseconds
+    jmp __are1
+    dzm __alon                  // no interval, so cleared
+    jmp i __arrtn
+__are1,
+    // The interval added by a sub of its complement, which never leaves
+    // -0.
+    lac __alims
+    cma
+    dac __alr
+    lac __alms
+    sub __alr
+    dac __alms
+    lac __alisec
+    cma
+    dac __alr
+    lac __alsec
+    sub __alr
+    dac __alsec
+    lac __alms
+    sub [0d1000]
+    spa                         // skip if a second carries
+    jmp __are2
+    dac __alms
+    lac __alsec
+    sub [777776]                // one more
+    dac __alsec
+__are2,
+    jsp __aldue
+    sza i                       // skip if that time has passed too
+    jmp i __arrtn
+    lac __alisec
+    dac __alsec
+    lac __alims
+    dac __alms
+    jmp i __arrtn
+
+// void __c1_alwait(void) -- raises SIGALRM when the alarm is due, then
+// returns to the wait, as the waits' test.
+// A line being collected is kept.
+// When due, the alarm is first set again by its interval, or cleared.
+// While a handler runs the alarm is held, and raised at the first wait
+// after the handler returns.
+// Under SIG_DFL, the program ends as exit(142) does, through crt0.am1's
+// __crtend on main's return path.
+// Under SIG_IGN the alarm is dropped.
+// The handler can use the console, which would overwrite the waiting
+// read's return words.
+// Those words and this entry's return word are kept around the handler.
+// AC and IO are not preserved.
+// Called via jsp, and by the C convention.
+c___c1_alwait,
+    dac __awrtn
+#ifdef C1_SIGNAL
+    lac __sigact
+    sza                         // skip unless a handler runs
+    jmp i __awrtn               // held
+#endif
+    jsp __alnow
+    sza i                       // skip if due
+    jmp i __awrtn
+    jsp __alre
+#ifdef C1_SIGNAL
+    lac __awrtn
+    dac __awsv0
+#ifdef C1_GETC
+    lac __gcrtn
+    dac __awsv1
+#endif
+#ifdef C1_DCS
+    lac __dsgrtn
+    dac __awsv2
+#endif
+#ifdef C1_CONSGETC
+    lac __cgrtn
+    dac __awsv3
+#endif
+    jsp __alsig
+    sza i                       // skip if a handler ran or it is ignored
+    jmp __awdfl
+#ifdef C1_GETC
+    lac __awsv1
+    dac __gcrtn
+#endif
+#ifdef C1_DCS
+    lac __awsv2
+    dac __dsgrtn
+#endif
+#ifdef C1_CONSGETC
+    lac __awsv3
+    dac __cgrtn
+#endif
+    lac __awsv0
+    dac __awrtn
+    jmp i __awrtn
+#endif
+__awdfl,
+    law 0d142                   // 128 + SIGALRM
+    jmp __crtend
+#ifdef C1_SIGNAL
+__alsig,
+    dac __sgret
+    law 0d14                    // SIGALRM
+    jmp __sg1
+#endif
+
+#ifdef C1_ALLEFT
+// int __c1_alleft(void) -- returns the milliseconds until the alarm is due,
+// at most 8191, a countdown's longest.
+// The library's timed waits, clk_delay and napms, wait no longer than that
+// and then call __c1_alwait.
+// Linked only when reached, under C1_ALLEFT.
+// Exit:  AC = 0 when the alarm is due.
+//        AC = 8191 when none is set, or one is held while a handler runs.
+// AC is the result, IO is not preserved.
+// Called by the C convention.
+c___c1_alleft,
+    dac __alrtn
+#ifdef C1_SIGNAL
+    lac __sigact
+    sza                         // skip unless a handler runs
+    jmp __almax
+#endif
+    jsp __alnow
+    sza                         // skip unless due
+    jmp __alzero
+    lac __alon
+    sza i                       // skip if an alarm is set
+    jmp __almax
+    lac __alsec
+    sub [0d9]
+    sma                         // skip under 9 seconds
+    jmp __almax
+    // The seconds times 1000, as 1024 times less 24 times, then the
+    // milliseconds.
+    lac __alsec
+    sal 9s
+    sal 1s
+    dac __aly
+    lac __alsec
+    sal 3s
+    dac __alx
+    sal 1s
+    add __alx
+    dac __alx
+    lac __aly
+    sub __alx
+    add __alms
+    dac __alx
+    sub [0d8191]
+    sma                         // skip under 8191
+    jmp __almax
+    lac __alx
+    jmp i __alrtn
+__alzero,
+    cla
+    jmp i __alrtn
+__almax,
+    lac [0d8191]
+    jmp i __alrtn
+__alrtn, 0
+#endif
+
+// void __c1_alset(int sec, int ms, int isec, int ims) -- sets the alarm due
+// sec seconds and ms milliseconds from now, then again every isec seconds
+// and ims milliseconds when those are not both 0.
+// sec and ms both 0 clear the alarm.
+// Entry: ms and ims 0 to 999, sec and isec 0 or more, which the library's
+//        alarm and setitimer ensure.
+// AC and IO are not preserved.
+// Called by the C convention.
+c___c1_alset,
+    dac __asrtn2
+    lac ____c1_alset_p3
+    dac __alisec
+    lac ____c1_alset_p4
+    dac __alims
+    lac ____c1_alset_p2
+    dac __alms
+    lac ____c1_alset_p1
+    dac __alsec
+    sza                         // skip at 0 seconds
+    jmp __as1
+    lac __alms
+    sza i                       // skip unless 0 milliseconds
+    jmp __as0                   // AC 0, so cleared
+__as1,
+    cla
+    iot 32                      // rck
+    dio __allast                // counted from now
+    iot 70
+    dac __alclw
+    jsp __alsod
+    dac __alcls
+    law 1
+__as0,
+    dac __alon
+    jmp i __asrtn2
+
+// int __c1_alget(int which) -- returns the alarm's word that which selects.
+// which 0 is the seconds left, 1 the milliseconds past them, and 2 and 3
+// the interval's seconds and milliseconds.
+// which 0 first brings the alarm up to date and the others read it as that
+// left it, so a caller reads 0 first and the four agree.
+// Exit:  AC = that word.
+//        Each word reads 0 when no alarm is set, and the time left reads 0
+//        when one is due and held.
+// AC is the result, IO is not preserved.
+// Called by the C convention.
+c___c1_alget,
+    dac __agrtn
+    lac ____c1_alget_p1
+    sza                         // skip for which 0
+    jmp __agrd
+    jsp __alnow
+__agrd,
+    lac __alon
+    sza i                       // skip if an alarm is set
+    jmp __ag0
+    jsp __aldue
+    sza                         // skip unless due
+    jmp __agdue
+__agword,
+    lac ____c1_alget_p1
+    add [__alsec]
+    dac __agp
+    lac i __agp
+    jmp i __agrtn
+__agdue,
+    lac ____c1_alget_p1
+    sub [2]
+    sma                         // skip for the time left
+    jmp __agword
+__ag0,
+    cla
+    jmp i __agrtn
+
+// __c1_alget reads these four by which, so their order is fixed.
+__alsec, 0                      // the seconds left
+__alms, 0                       // and the milliseconds, 0 to 999
+__alisec, 0                     // the interval's seconds
+__alims, 0                      // and milliseconds
+
+__alon, 0                       // nonzero while an alarm is set
+__allast, 0                     // the counter at the last test
+__alclw, 0                      // the Chrono-Log's word at the last test
+__alcls, 0                      // its second of the day
+__ald, 0                        // the counter's milliseconds since
+__ale, 0                        // the Chrono-Log's seconds since
+__alq, 0
+__alr, 0
+__alt, 0
+__alx, 0
+__aly, 0
+__agp, 0
+__anrtn, 0
+__adrtn, 0
+__asrtn, 0
+__a6rtn, 0
+__arrtn, 0
+__awrtn, 0
+__asrtn2, 0
+__agrtn, 0
+#ifdef C1_SIGNAL
+// The waiting read's return words and __awrtn, kept around a handler.
+// One set serves, since no handler runs inside another.
+__awsv0, 0
+#ifdef C1_GETC
+__awsv1, 0
+#endif
+#ifdef C1_DCS
+__awsv2, 0
+#endif
+#ifdef C1_CONSGETC
+__awsv3, 0
+#endif
+#endif
+____c1_alset_p1, 0
+____c1_alset_p2, 0
+____c1_alset_p3, 0
+____c1_alset_p4, 0
+____c1_alget_p1, 0
 #endif

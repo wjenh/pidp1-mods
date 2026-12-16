@@ -1,15 +1,17 @@
 // crt0.am1 - c1's start-up code, copied by c1 to the front of every
 // program at 0100 in bank 0, with the program's code after it.
-// It turns extend mode on (every compiled program runs with it on), clears
-// the overflow flag (the compiled code keeps it clear between operations),
-// under -restartable copies the initialized statics' first values from
-// __icopy back over __idata to __eidata, zeroes the uninitialized statics
-// from __bss to __ebss (an initial value on the tape holds only on a cold
-// load), and calls main by the C convention.
+// It turns extend mode on, which every compiled program runs with.
+// It clears the overflow flag, which the compiled code keeps clear between
+// operations.
+// Under -restartable it copies the initialized statics' first values from
+// __icopy back over __idata to __eidata.
+// It zeroes the uninitialized statics from __bss to __ebss, since an
+// initial value on the tape holds only on a cold load.
+// It then calls main by the C convention.
 // When main returns, its result is kept in __status, a DCS2 line the
-// program opened is closed (dcs.am1's __dcsend), and the machine halts
-// with AC the status, and IO errno when the status is not 0, else 0.
-// Continue halts again, the same.
+// program opened is closed by dcs.am1's __dcsend, and the machine halts.
+// AC holds the status, and IO errno when the status is not 0, else 0.
+// Continue halts again with the same registers.
 // Under C1_EXIT it also holds C's exit, which ends the program the same way
 // from anywhere.
 // With the console linked it sets the start-up console and clears the
@@ -25,29 +27,40 @@
 //       C1_CONS_TTY, C1_CONS_DCS and C1_CONS_AUTO for the start-up
 //       console, and C1_GETC when console.am1's __c1_getc is reached.
 //   C1_DCS  dcs.am1 is linked.
+//   C1_INTRW  a console write looks for a ^C by console.am1's __iwtst.
+//       Sense switch 3's arming and the char a write holds for the next
+//       DCS2 read are cleared, and a ^C at a write ends the program at
+//       __crtend.
 //   C1_EXIT  the program calls exit.
 //   C1_ERRNO  errno, by its full address when outside bank 0, in a program
-//       that links it; read for IO at the halt.
+//       that links it.
+//       It is read for IO at the halt.
+//   C1_STDOUT, C1_STDERR  the library's stdout and stderr, each by its full
+//       address when outside bank 0, in a program that reaches freopen,
+//       which can move them.
+//       Their descriptors, 1 and 2, are set at every start.
 //   C1_RUNS  a program over several banks (banks.c).
 //       The data is in runs in several banks, from tables c1 writes in bank
-//       0, __zruns (each run's first word and the word after it, then 0)
-//       and under C1_RESTART __rruns (each run's copy, first word and the
-//       word after, then 0), every address a full 16-bit one.
+//       0, every address a full 16-bit one.
+//       __zruns holds each run's first word and the word after it, then 0.
+//       Under C1_RESTART __rruns holds each run's copy's address, its first
+//       word and the word after it, then 0.
 //   C1_FARMAIN  with C1_MAIN, main's full address, calls a main outside
 //       bank 0.
 //   C1_OVERLAYS  a program with drum overlays.
-//       The overlay manager (DRUM/overlay.ac) is included here in bank 0,
+//       The overlay manager, DRUM/overlay.ac, is included here in bank 0,
 //       before the program's first %%ovcall, and its ovInit is called
 //       before main.
 //   C1_CLOSEALL  the library's __c1_closeall, in a program that may open a
 //       descriptor, called at every end before the DCS2 line is closed, by
 //       its full address with C1_FARCLOSE.
 //   C1_DCSIO, C1_PTRIO  the drivers' run-time state that must not outlive a
-//       run is cleared at start-up, DCS2's reset-once word and the reader's
-//       pending request (devio.am1).
+//       run is cleared at start-up.
+//       That is devio.am1's DCS2 reset-once word and the reader's pending
+//       request.
 //   C1_ATEXIT  the library's __c1_atexitrun, in a program that calls
 //       atexit, which runs the functions registered.
-//       It is called at main's return and at exit (not at a fault) once
+//       It is called at main's return and at exit, not at a fault, once
 //       breaks are off and before the descriptors are closed, by its full
 //       address with C1_FARATEXIT.
 //   C1_ARGS  the library's __c1_argsmain, in a program whose main is given
@@ -57,36 +70,41 @@
 //   C1_T340END  a program that may start the Type 340.
 //       display.am1's __t340end stops it at every end, after the DCS2 line
 //       is closed.
-//   C1_BREAK  a program with a break handler (sbs.am1).
+//   C1_BREAK  a program with a break handler, sbs.am1.
 //       Breaks are off and every request dropped at start-up, and off first
 //       at every end.
 //   C1_STACK  a program with a recursive function, with C1_STFIRST the
-//       recursion stack's first word (stack.am1).
+//       first word of stack.am1's recursion stack.
 //       Its pointer is set there at start-up, so a restart after a fault or
 //       exit inside a recursion starts with the stack empty.
-//   C1_CLOCKON  a program that reaches the BBN clock's counter (clock or
-//       clk_ms).
+//   C1_CLOCKON  a program that reaches the BBN clock's counter, by clock or
+//       clk_ms.
 //       The clock is enabled before main, its breaks off, since its counter
 //       does not run until then.
 //   C1_CLOCK  a program that reaches clock, the library's __c1_clockstart,
 //       which takes the counter and the Chrono-Log at the start for it.
 //       It is called after the enable, by its full address with
 //       C1_FARCLOCK.
+//   C1_ALARM  a program that reaches signal.am1's alarm, with C1_CLOCKON.
+//       No alarm is set at the start, and SIGALRM's default ends the
+//       program at __crtend.
 //
 // 06-Dec-2026 claude - comments cleaned for the release.
+// 16-Dec-2026 claude - comments cleaned for the release.
 
-// __start -- the program's start, at 0100; never returns.
+// __start -- starts the program, at 0100.
+// Never returns.
 // AC and IO need no value at entry.
 __start,
     eem
-    szo                         // clears the flag; skips the nop when clear
+    szo                         // clears the flag, skipping the nop when clear
     nop
 #ifdef C1_BREAK
     // A program with a break handler starts with breaks off and no request
     // waiting.
     // Power-on leaves the break system random, and the last program may
     // have left it on.
-    // The program turns them on itself.
+    // The program turns breaks on itself.
     lsm
     cbs
 #endif
@@ -115,13 +133,19 @@ __start,
     // Flag 1 may be left set by a key struck while no program ran, or by a
     // client connecting to the typewriter's port, so that key is forgotten.
     clf 1
-    // Sense switch 3 is not armed until a read sees it off (console.am1's
-    // __gcsw3), so one left on does not stop this program at once.
+#endif
+#if defined(C1_GETC) || defined(C1_INTRW)
+    // Sense switch 3 is not armed until a read or a write's test,
+    // console.am1's __gcsw3, sees it off.
+    // A switch left on then does not stop this program immediately.
     dzm __gcarm
 #endif
 #endif
 #ifdef C1_DCS
     dzm __dcsst
+#ifdef C1_INTRW
+    dzm __dshold                // no char held for the first read
+#endif
 #endif
 #ifdef C1_DCSIO
     dzm __dcsrsd
@@ -129,6 +153,10 @@ __start,
 #ifdef C1_SIGNAL
     // No handler is running, whatever a halt inside one left (signal.am1).
     dzm __sigact
+#endif
+#ifdef C1_ALARM
+    // No alarm is set, whatever the last run left (signal.am1).
+    dzm __alon
 #endif
 #ifdef C1_BREAK
 #ifdef C1_LONGJMP
@@ -139,12 +167,22 @@ __start,
 #ifdef C1_PTRIO
     dzm __prpend
 #endif
+#ifdef C1_STDOUT
+    // A restart without a reload writes where a fresh load does, whatever
+    // the last run's freopen left.
+    law 1
+    dac i [C1_STDOUT]
+#endif
+#ifdef C1_STDERR
+    law 2
+    dac i [C1_STDERR]
+#endif
 #ifdef C1_RUNS
 #ifdef C1_RESTART
     law __rruns
     dac __rtp
 __rrrun,
-    lac i __rtp                 // the copy's address; 0 ends the table
+    lac i __rtp                 // the copy's address, 0 at the table's end
     sza i
     jmp __rrdone
     dac __rfrom
@@ -169,7 +207,7 @@ __rrdone,
     law __zruns
     dac __rtp
 __zrrun,
-    lac i __rtp                 // the run's first word; 0 ends the table
+    lac i __rtp                 // the run's first word, 0 at the table's end
     sza i
     jmp __zrdone
     dac __zptr
@@ -243,6 +281,15 @@ __zdone,
     jsp c_main
 #endif
 #endif
+#if defined(C1_DCS) || defined(C1_INTRW) || defined(C1_ALARM)
+    // Three ends come here with AC already set.
+    // A lost DCS2 console caller's SIGHUP gives AC 129, as exit(129) does,
+    // from dcs.am1's __dcshup or signal.am1's __sighup.
+    // A ^C at a console write gives AC 130, from console.am1's __conint or
+    // signal.am1's __sigint.
+    // SIGALRM's default gives AC 142, from signal.am1's __c1_alwait.
+__crtend,
+#endif
     dac __status
 #ifdef C1_BREAK
     lsm                         // no break while the program ends
@@ -267,8 +314,8 @@ __zdone,
 #ifdef C1_T340END
     jsp __t340end               // stop the Type 340
 #endif
-    // The registers are loaded after every close, which may clobber them,
-    // so the panel shows how the program ended.
+    // The registers are loaded after every close, which need not preserve
+    // them, so the panel shows how the program ended.
     // AC is the status, and IO errno on a nonzero status, else 0, since a
     // run that succeeds may still have set errno.
     // exit comes here too.
@@ -294,11 +341,14 @@ __rend, 0
 #endif
 
 #ifdef C1_EXIT
-// void exit(int status) -- end the program with status, as main's return
+// void exit(int status) -- ends the program with status, as main's return
 // does.
 // Entry: status in __exit_p1.
 // Exit:  never returns.
-// Called by the C convention; the return address in AC is never used.
+// Called by the C convention.
+// The return address in AC is never used.
+// Under C1_JDA_EXIT it is called via jda, which stores status in
+// __exit_p1, the entry word.
 // A label in main's return path would serve, but would move the constant
 // pool of every program that never calls exit.
 c_exit,

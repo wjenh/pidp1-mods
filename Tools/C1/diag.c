@@ -1,7 +1,8 @@
 // diag.c - c1's diagnostics.
 // Every message goes to stderr as "file:line: error: text" or
-// "file:line: warning: text"; the location is the one cpp's line markers
-// give, so it names the user's file and line, not the preprocessed text.
+// "file:line: warning: text".
+// The location is the one cpp's line markers give, so it names the user's
+// file and line, not the preprocessed text.
 // After MAX_ERRORS errors in one run the compiler stops, since later ones
 // are almost always echoes of the first.
 
@@ -16,7 +17,7 @@
 int gErrorCount = 0;
 int gWarningCount = 0;
 
-// Write one diagnostic of the given kind.
+// Writes one diagnostic of the given kind.
 static void
 diagEmit(SrcLoc loc, const char *kindP, const char *fmtP, va_list args)
 {
@@ -32,7 +33,8 @@ diagEmit(SrcLoc loc, const char *kindP, const char *fmtP, va_list args)
     fputc('\n', stderr);
 }
 
-// Report an error at loc; the run fails, but checking goes on.
+// Reports an error at loc.
+// The run fails, but checking goes on.
 void
 diagError(SrcLoc loc, const char *fmtP, ...)
 {
@@ -49,7 +51,8 @@ va_list args;
     }
 }
 
-// Report a warning at loc; the run does not fail on it.
+// Reports a warning at loc.
+// The run does not fail on it.
 void
 diagWarning(SrcLoc loc, const char *fmtP, ...)
 {
@@ -61,8 +64,8 @@ va_list args;
     gWarningCount++;
 }
 
-// Report an error with no source location (the command line, the host) and
-// exit with status 1.
+// Reports an error with no source location, such as one in the command line
+// or the host, and exits with status 1.
 void
 diagFatal(const char *fmtP, ...)
 {
@@ -76,7 +79,7 @@ va_list args;
     exit(1);
 }
 
-// Clear the counts, for a fresh run over the next file.
+// Clears the counts for a fresh run over the next file.
 void
 diagReset(void)
 {

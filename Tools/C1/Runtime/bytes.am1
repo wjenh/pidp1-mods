@@ -10,13 +10,16 @@
 // The shift rcr 1s, with IO cleared first, splits a byte address in AC into
 // the word address in AC and the half in IO's sign, plus for the high half
 // and minus for the low.
+//
+// 16-Dec-2026 claude - comments cleaned for the release.
 
-// __ldb -- read the char at a byte address.
+// __ldb -- reads the char at a byte address.
 // Entry: AC = the byte address.
 // Exit:  AC = the char, 0 to 0777.
 // AC is the result, IO is not preserved.
 // Called via jda, which stores AC in the entry word and leaves the return
-// address in AC; the entry word then holds the word address.
+// address in AC.
+// The entry word then holds the word address.
 // Lives in bank 0.
 __ldb, 0
     dac __ldbr
@@ -32,17 +35,18 @@ __ldb, 0
 
 __ldbr, 0
 
-// __stb -- write a char at a byte address, leaving the word's other half
-// alone.
-// Entry: AC = the char, 0 to 0777; IO = the byte address.
+// __stb -- writes a char at a byte address, keeping the word's other half.
+// Entry: AC = the char, 0 to 0777.
+//        IO = the byte address.
 // Exit:  AC = the char stored.
 // AC is the char, IO is not preserved.
 // Called via jda, which stores AC in the entry word and leaves the return
 // address in AC.
 // Lives in bank 0.
 // For the high half rar 9s swaps the word's halves, so the half written is
-// always the low nine bits, with one mask and no branch, and a second
-// rar 9s swaps them back.
+// always the low nine bits.
+// One mask serves both halves with no branch, and a second rar 9s swaps
+// the halves back.
 __stb, 0
     dac __stbr
     lai

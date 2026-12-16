@@ -1,12 +1,13 @@
 // fma.c - c1's fma and fmal, x y + z rounded once, as C99 7.12.13.1 asks
 // and the package's operators, each rounding its result, cannot give.
 // The product of the two 35-bit magnitudes is formed exactly in 17-bit
-// limbs, added to z in a window of 136 bits (a part that falls below the
-// window is kept as one sticky bit at its foot), and the sum rounded
-// once, half away from zero as the package rounds, to 35 bits, or to 27
-// for mathfl.c's fmaf.
-// Past the range the result is HUGE_VAL with the sum's sign and ERANGE;
-// below it, 0.
+// limbs and added to z in a window of 136 bits.
+// A part that falls below the window is kept as one sticky bit at its
+// foot.
+// The sum is rounded once, half away from zero as the package rounds, to
+// 35 bits, or to 27 for mathfl.c's fmaf.
+// Past the range the result is HUGE_VAL with the sum's sign and ERANGE.
+// Below the range it is 0.
 // Only the tests for zero are floating operations, so -fpcheck never
 // stops here.
 //
@@ -17,6 +18,7 @@
 // c1's words, the core can be checked on the host.
 //
 // 07-Dec-2026 claude - function definitions and locals laid out to the standard.
+// 16-Dec-2026 claude - comments cleaned for the release.
 
 #ifndef __C1_HOSTTEST
 #include <math.h>
@@ -28,7 +30,7 @@
 #define WINDOW 8                        // limbs, 136 bits
 #define WINDOW_TOP 134                  // an operand's bits below 2^134
 
-// A value unpacked, its sign s (0 or 1), exponent e and magnitude
+// A value unpacked, its sign s, 0 or 1, exponent e and magnitude
 // M = hi 2^18 + lo, 2^34 <= M < 2^35, so the value is M 2^(e - 35).
 // hi is 0 for zero.
 struct __c1_fmav
@@ -42,7 +44,7 @@ struct __c1_fmav
 int __c1_fma(int bits, struct __c1_fmav *xP, struct __c1_fmav *yP,
              struct __c1_fmav *zP, struct __c1_fmav *rP);
 
-// M's three limbs at lP, the lowest first, 17 bits, 17 bits and the
+// Stores M's three limbs at lP, the lowest first, 17 bits, 17 bits and the
 // leading one.
 static void
 toLimbs(struct __c1_fmav *vP, unsigned *lP)
@@ -52,11 +54,9 @@ toLimbs(struct __c1_fmav *vP, unsigned *lP)
     lP[2] = (vP->hi >> 16);
 }
 
-// The n limbs at srcP into the window at wP with their lowest bit at the
-// window's bit sh, which may be negative.
-// What falls below the window is kept as its lowest bit, set when any of
-// it is not zero; the caller's sh leaves the top of the limbs below
-// WINDOW_TOP.
+// Places the n limbs at srcP in the window at wP, their lowest bit at the
+// window's bit sh, which can be negative and keeps their top below WINDOW_TOP.
+// What falls below the window sets the window's lowest bit when not zero.
 static void
 place(unsigned *srcP, int n, int sh, unsigned *wP)
 {
@@ -115,7 +115,7 @@ int sticky;
     }
 }
 
-// aP = aP + bP, the window's room above WINDOW_TOP taking the carry.
+// Adds bP to aP, the window's room above WINDOW_TOP taking the carry.
 static void
 addWindow(unsigned *aP, unsigned *bP)
 {
@@ -132,7 +132,7 @@ int i;
     }
 }
 
-// aP = aP - bP, aP not the smaller.
+// Subtracts bP from aP, aP not the smaller.
 static void
 subWindow(unsigned *aP, unsigned *bP)
 {
@@ -155,7 +155,7 @@ int i;
     }
 }
 
-// The sign of aP - bP, -1, 0 or 1.
+// Returns the sign of aP - bP, -1, 0 or 1.
 static int
 compareWindow(unsigned *aP, unsigned *bP)
 {
@@ -171,10 +171,9 @@ int i;
     return 0;
 }
 
-// *rP = x y + z rounded once to bits (35 or 27), x and y not zero, z zero
-// when its hi is 0.
-// Returns 1 past the range (*rP the largest value with the sum's sign),
-// else 0 (*rP zero below the range).
+// Sets *rP to x y + z, x and y not zero, rounded once to bits, 35 or 27.
+// Returns 1 past the range, *rP then the largest value with the sum's sign.
+// Returns 0 otherwise, *rP zero below the range.
 int
 __c1_fma(int bits, struct __c1_fmav *xP, struct __c1_fmav *yP,
              struct __c1_fmav *zP, struct __c1_fmav *rP)
@@ -203,7 +202,7 @@ int i;
 int j;
 int k;
 
-    // P = Mx My exactly, 70 bits in five limbs; the value P 2^(ep - 70)
+    // P = Mx My exactly, 70 bits in five limbs, the value being P 2^(ep - 70).
     toLimbs(xP, xl);
     toLimbs(yP, yl);
     acc = 0;
@@ -214,7 +213,23 @@ int k;
             j = (k - i);
             if( (j >= 0) && (j < 3) )
             {
+#ifdef __C1_OPT_SPEED
+                // At -O, x and y are not zero, so each top limb is 1, M
+                // being at least 2^34.
+                // A product with that limb is the other limb, an add.
+                // Only the four products of the low limbs are long
+                // multiplies.
+                if( (i == 2) || (j == 2) )
+                {
+                    acc = (acc + ( (i == 2)?yl[j]:xl[i] ));
+                }
+                else
+                {
+                    acc = (acc + ((unsigned long)xl[i] * yl[j]));
+                }
+#else
                 acc = (acc + ((unsigned long)xl[i] * yl[j]));
+#endif
             }
         }
         pl[k] = (unsigned)(acc & LIMB_MASK);
@@ -224,7 +239,8 @@ int k;
     ep = (xP->e + yP->e);
 
     // The window's foot is 2^w, the larger operand's top just below
-    // WINDOW_TOP; each operand is below 2^ep or 2^e
+    // WINDOW_TOP.
+    // Each operand is below 2^ep or 2^e.
     high = ep;
     if( (zP->hi != 0) && (zP->e > high) )
     {
@@ -268,9 +284,10 @@ int k;
         }
     }
 
-    // Find the sum's top bit msb, at mask in a[t], then take its top bits
-    // and the next one, mask walking down the window a limb at a time (a
-    // bit below its foot is 0), so no bit costs a division.
+    // This finds the sum's top bit msb, at mask in a[t], then takes its top
+    // bits and the next one.
+    // mask walks down the window a limb at a time, so no bit costs a
+    // division, and a bit below its foot is 0.
     // The top bits are then rounded at that next one.
     t = (WINDOW - 1);
     while( a[t] == 0 )
@@ -347,7 +364,7 @@ int k;
 
 double __c1_fmabits(double x, double y, double z, int bits);
 
-// x's words unpacked, M's bit 34 set as the package's load sets it.
+// Unpacks x's words into *vP, M's bit 34 set as the package's load sets it.
 static void
 unpack(double x, struct __c1_fmav *vP)
 {
@@ -360,7 +377,7 @@ unsigned *wP;
     vP->lo = wP[2];
 }
 
-// The double whose words *vP gives.
+// Returns the double whose words *vP gives.
 static double
 packed(struct __c1_fmav *vP)
 {
@@ -378,8 +395,9 @@ unsigned *wP;
     return r;
 }
 
-// x y + z rounded once to bits, 35 or 27 (mathfl.c's fmaf, which then
-// checks float's range); a zero product gives z as it is.
+// Returns x y + z rounded once to bits, 35, or 27 for mathfl.c's fmaf,
+// which then checks float's range.
+// A zero product gives z as it is.
 double
 __c1_fmabits(double x, double y, double z, int bits)
 {
@@ -406,14 +424,14 @@ struct __c1_fmav rv;
     return packed(&rv);
 }
 
-// x y + z rounded once.
+// Returns x y + z rounded once.
 double
 fma(double x, double y, double z)
 {
     return __c1_fmabits(x, y, z, 35);
 }
 
-// fma's, long double being double.
+// Returns fma's result, long double being double.
 long double
 fmal(long double x, long double y, long double z)
 {

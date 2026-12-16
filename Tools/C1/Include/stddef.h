@@ -1,8 +1,10 @@
 /* stddef.h - c1's common definitions.
-   Sizes count 9-bit chars, two to a word; size_t is the 18-bit unsigned
-   int, which holds every byte address.
+   Sizes count 9-bit chars, two to a word.
+   size_t is the 18-bit unsigned int, which holds every byte address.
    offsetof goes through a char pointer, so it counts chars, as sizeof
    does, for an int member as for a char one.
+
+   16-Dec-2026 claude - comments cleaned for the release.
 */
 
 #ifndef _C1_STDDEF_H

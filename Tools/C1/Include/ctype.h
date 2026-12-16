@@ -1,7 +1,7 @@
 /* ctype.h - c1's character classes, ASCII only.
    A char of 0200 or more, and EOF, is in no class, and tolower and toupper
    return it unchanged.
-   Each class is a function over one 128-entry table.
+   Each class is a function of a range test or two, returning 1 or 0.
 */
 
 #ifndef _C1_CTYPE_H

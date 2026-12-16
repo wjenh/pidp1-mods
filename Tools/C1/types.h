@@ -1,8 +1,9 @@
 // types.h - c1's type system, the C89 types and C99's _Bool, with the
 // PDP-1's sizes.
-// Sizes are in chars (9 bits); a word is two chars.
+// Sizes are in chars of 9 bits, and a word is two chars.
 // A pointer to a character type, to void, or to an array of them holds a
-// byte address; every other pointer holds a word address.
+// byte address.
+// Every other pointer holds a word address.
 
 #ifndef TYPES_H
 #define TYPES_H
@@ -14,26 +15,26 @@
 #define BITS_PER_WORD 18
 
 // Type kinds.
-// The order of the integer kinds is not their rank; typeUsualArith applies
-// the ranks.
+// The order of the integer kinds is not their rank.
+// typeUsualArith applies the ranks.
 typedef enum TypeKind
 {
     TY_VOID,
     TY_CHAR,
     TY_SCHAR,
     TY_UCHAR,
-    TY_BOOL,        // C99's _Bool: one char, holding 0 or 1
+    TY_BOOL,        // C99's _Bool, one char holding 0 or 1
     TY_SHORT,
     TY_USHORT,
     TY_INT,
     TY_UINT,
     TY_LONG,
     TY_ULONG,
-    TY_WORD,        // the __word extension: 18 raw bits
+    TY_WORD,        // the __word extension, 18 raw bits
     TY_ENUM,
     TY_FLOAT,       // two words, 27 significant bits
     TY_DOUBLE,      // three words, 35 significant bits
-    TY_LDOUBLE,     // long double: double's representation, a distinct type
+    TY_LDOUBLE,     // long double, a distinct type with double's representation
     TY_POINTER,
     TY_ARRAY,
     TY_FUNCTION,
@@ -44,7 +45,7 @@ typedef enum TypeKind
 // Qualifier bits.
 #define Q_CONST 1
 #define Q_VOLATILE 2
-#define Q_RESTRICT 4    // C99's restrict: a pointer type's only
+#define Q_RESTRICT 4    // C99's restrict, on a pointer type only
 
 typedef struct Type Type;
 typedef struct Member Member;
@@ -83,8 +84,9 @@ struct Tag
     int scopeLevel;
 };
 
-// A function parameter, with its name (NULL when the declaration gives
-// none) and its type after the array and function adjustments.
+// A function parameter, with its name and its type after the array and
+// function adjustments.
+// The name is NULL when the declaration gives none.
 struct Param
 {
     const char *nameP;

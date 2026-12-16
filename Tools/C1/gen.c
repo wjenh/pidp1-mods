@@ -3,24 +3,29 @@
 // an accumulator machine, and the one am1 file holding the whole program.
 //
 // An expression's value ends in AC.
-// A binary operator whose right operand is in a memory word (a variable, a
-// constant, a word a pointer variable points to) applies it directly;
-// otherwise the right operand goes first into a frame temporary.
+// A binary operator whose right operand is in a memory word applies that
+// word directly.
+// Such a word is a variable, a constant or a word a pointer variable points
+// to.
+// Any other right operand goes first into a frame temporary.
 // Conditions compile to jumps, never to a value tested afterwards.
 //
 // The values are one word each.
-// They are int, short and enum (ones' complement), unsigned (all 18 bits),
-// a char (0 to 0777; a signed char's nine bits) and an object pointer (a
-// word address, or a byte address for a pointer to a character type or
-// void).
+// They are int, short and enum in ones' complement, unsigned in all 18 bits,
+// a char and an object pointer.
+// A char holds 0 to 0777, and a signed char uses all nine bits.
+// An object pointer is a word address, or a byte address for a pointer to a
+// character type or void.
 // A char object outside an array has a separate word, its value in the low
-// half; a char in an array is half a word, read and written by __ldb and
-// __stb.
+// half.
+// A char in an array is half a word, read and written by __ldb and __stb.
 //
 // AC and memory keep a -0 the bitwise operators make.
-// Where a value, not its bits, is used (a test, a comparison, a conversion
-// to unsigned, char or a pointer) an add [0] makes it +0 first, when
-// negzero.c says it may be -0; the arithmetic operators leave no -0.
+// Where a value, not its bits, is used, an add [0] makes it +0 first when
+// negzero.c says it may be -0.
+// A test, a comparison and a conversion to unsigned, char or a pointer use
+// the value.
+// The arithmetic operators leave no -0.
 // An unsigned's 0777777 is a value, never made +0.
 // The overflow flag is clear between operations.
 // The unsigned sequences clear what they set, the comparisons' szo what
@@ -44,33 +49,38 @@
 // pointer entry, F<n>i, which a function whose address is taken has before
 // its ordinary entry.
 // A call through a pointer stores its arguments in __args, in bank 0, and
-// does jsp i through the pointer; the entry copies them into the frame and
-// joins the ordinary entry.
+// does jsp i through the pointer.
+// The pointer entry copies them into the frame and joins the ordinary entry.
 // A run-time function's entry, __<name>_i, is written with __args
 // (genWritePtrEntries).
 //
 // A long or unsigned long is two words, its high word in AC and its low
 // word in IO while it is a value, in two consecutive words in memory.
 // Bitwise operators, complement, constant shifts and conversions are
-// inline; the rest call the run-time's long.am1 by jsp, the operands in its
-// words __la and __lb, the result back in AC and IO.
+// inline.
+// The rest call the run-time's long.am1 by jsp, with the operands in its
+// words __la and __lb and the result back in AC and IO.
 // A __word is one word of raw bits.
 // No -0 is ever made +0 in it, and its shifts are logical.
 //
 // A float, double or long double is computed in float.am1's register FA,
-// unpacked, as an int is in AC; FB is a second operand.
-// Each operation is a jsp into float.am1, an operand in memory named by the
-// word after it; a right operand not in memory goes first into three
-// temporaries, as a double.
+// unpacked, as an int is in AC.
+// FB holds a second operand.
+// Each operation is a jsp into float.am1, with an operand in memory named
+// by the word after the jsp.
+// A right operand not in memory goes first into three temporaries, as a
+// double.
 // A float is rounded to its 27 bits where it is stored, converted, passed
 // or returned.
 // A floating constant's three words follow the function, after its jump
 // tables.
 
+#include <ctype.h>
 #include <limits.h>
 #include <stdlib.h>
 #include <string.h>
 
+#include "am1unit.h"
 #include "check.h"
 #include "dataflow.h"
 #include "factor.h"
@@ -99,10 +109,15 @@ int gGenLongZeroLow = 0;
 int gGenJda = 1;
 int gGenJdaFirstEarly = 0;
 int gGenJdaPtrNoStore = 0;
+int gGenFcvCopyBank0 = 0;
 int gGenNoSigSave = 0;
 int gGenNoTagPops = 0;
 int gGenNoOvActive = 0;
+int gGenNoReload = 0;
 int gGenNoSigAct = 0;
+int gGenDcsPutBlind = 0;
+int gGenNoAlarmWait = 0;
+int gGenIntrWriteCtl = INTRW_CTL_NONE;
 int gGenInlineStaticCopy = 0;
 int gGenStrTails = 1;
 int gGenStrTailOffByOne = 0;
@@ -134,6 +149,10 @@ int gGenLmodPow2 = 1;
 int gGenLmodPow2And = 0;
 int gGenLdivShare = 1;
 int gGenLdivShareStale = 0;
+int gGenLongSect = 1;
+int gGenLongIo = 1;
+int gGenFloatFb = 1;
+int gGenShortTurn = 1;
 int gGenOpt = OPT_DEFAULT;
 int gGenConsole = CONS_AUTO;
 
@@ -170,8 +189,8 @@ typedef struct LVal
     int temps;      // temporaries taken for the address
     LvKind wordKind;    // a field's word: LV_DIRECT or LV_INDIRECT
     Member *fieldP;     // the field
-    int keep;       // a store leaves the value stored in AC (else AC is lost;
-                    // only a field's store tells the two apart)
+    int keep;       // a store leaves the value stored in AC, else AC is lost.
+                    // Only a field's store tells the two apart.
     const char *byteWordP;  // the word of an LV_BYTE at a byte address
                             // known when compiling, else NULL
     int byteLow;            // that char is the word's low half
@@ -193,8 +212,8 @@ typedef struct CaseLabel
     long long value;
 } CaseLabel;
 
-// The switch being generated, with its cases, its default's label (NULL
-// when it has none) and the switch around it.
+// The switch being generated, with its cases, its default's label, NULL
+// when it has none, and the switch around it.
 typedef struct SwitchGen
 {
     CaseLabel *casesP;
@@ -233,7 +252,8 @@ static long gElemOperands = 0;
 static Insn *gEntryP = NULL;
 static const char *gBodyLabelP = NULL;
 // The one exit of a function with an activation block, which releases the
-// block; every return jumps to it.
+// block.
+// Every return jumps to it.
 // NULL for any other function.
 static const char *gBlockExitP = NULL;
 // The file and line a source-line comment named last in the function.
@@ -256,7 +276,7 @@ typedef struct InlineBody
     int jumps;                  // the returns' jmps to it
     Insn *lastJmpP;             // the last return's jmp, and the word before it
     Insn *beforeP;
-    const char *p0P;            // a struct result: the word holding its block's
+    const char *p0P;            // for a struct result, the word holding its block's
                                 // address
     struct InlineBody *outerP;
     int depth;
@@ -266,9 +286,9 @@ static InlineBody *gInlP = NULL;
 // Set while a function is generated again with its calls inlined, since its
 // calls were noted for the constant parameters when it was first generated.
 static int gNoteOff = 0;
-#define INLINE_DEPTH_MAX 64
-// The static pointer words genAll's generation for bank 0 went through by
-// an indirect (pointerWordOf).
+// The count of static pointer words genAll's generation for bank 0 went
+// through by an indirect, counted by pointerWordOf and, for the copy
+// rename, by genNoteStaticPtr.
 // With none, the code is the same for several banks, so genAgainForBanks
 // keeps it.
 static int gStaticPtrs = 0;
@@ -283,14 +303,14 @@ static void genCall(Node *nP);
 static void genObjectInit(Symbol *symP, Node *initP);
 static void genLineComment(SrcLoc loc);
 
-// Report a construct c1 does not generate.
+// Reports a construct c1 does not generate.
 static void
 unsupported(SrcLoc loc, const char *whatP)
 {
     diagError(loc, "%s not supported yet", whatP);
 }
 
-// The class of a value of the type.
+// Returns the class of a value of the type.
 static ValClass
 valClass(Type *typeP)
 {
@@ -327,22 +347,23 @@ valClass(Type *typeP)
     }
 }
 
-// Nonzero for the two-word classes.
+// Returns nonzero for the two-word classes.
 static int
 isPairClass(ValClass cls)
 {
     return ( (cls == VC_LONG) || (cls == VC_ULONG) );
 }
 
-// Nonzero when nP's value is a long or an unsigned long.
+// Returns nonzero when nP's value is a long or an unsigned long.
 static int
 isPair(Node *nP)
 {
     return ( nP && nP->typeP && isPairClass(valClass(nP->typeP)) );
 }
 
-// Nonzero when a value of the type is a 36-bit unsigned long, whose
-// operations take long.am1's unsigned routines (C1_ULONG), noted as linked.
+// Returns nonzero when a value of the type is a 36-bit unsigned long, whose
+// operations take long.am1's unsigned routines (C1_ULONG), and notes them
+// as linked.
 // The control switch -fcontrol-ulong-as-long writes them as the long ones.
 static int
 isULong(Type *typeP)
@@ -355,7 +376,7 @@ isULong(Type *typeP)
     return 1;
 }
 
-// Report a type c1 does not generate.
+// Reports a type c1 does not generate.
 static void
 reportType(SrcLoc loc, Type *typeP)
 {
@@ -369,8 +390,8 @@ reportType(SrcLoc loc, Type *typeP)
     }
 }
 
-// Check that an expression's type is one c1 generates.
-// Returns nonzero when it is; reports it otherwise.
+// Checks that an expression's type is one c1 generates.
+// Returns nonzero when it is, and reports it otherwise.
 static int
 checkType(Node *nP)
 {
@@ -382,8 +403,8 @@ checkType(Node *nP)
     return 0;
 }
 
-// The element step of a pointer type, in chars for a byte address, in
-// words for a word address.
+// Returns the element step of a pointer type, in chars for a byte address,
+// in words for a word address.
 static long
 ptrScale(Type *pointerP)
 {
@@ -402,22 +423,22 @@ int size;
     return ( size / 2 );
 }
 
-// Nonzero when the type is stored in one char, a char of any signedness or
-// a _Bool.
+// Returns nonzero when the type is stored in one char, a char of any
+// signedness or a _Bool.
 static int
 isCharType(Type *typeP)
 {
     return typeIsByte(typeUnqualified(typeP));
 }
 
-// Nonzero when the type is _Bool.
+// Returns nonzero when the type is _Bool.
 static int
 isBoolType(Type *typeP)
 {
     return ( typeUnqualified(typeP)->kind == TY_BOOL );
 }
 
-// A new label of the current function.
+// Returns a new label of the current function.
 static const char *
 newLabel(void)
 {
@@ -429,7 +450,8 @@ char *labelP;
     return labelP;
 }
 
-// The next free temporary; released by tempFree, last first.
+// Returns the next free temporary.
+// tempFree releases the temporaries, the last taken first.
 static const char *
 tempGet(void)
 {
@@ -441,23 +463,24 @@ const char *nameP;
     return nameP;
 }
 
-// Release the last temporary taken.
+// Releases the last temporary taken.
 static void
 tempFree(void)
 {
     gTempDepth--;
 }
 
-// A new label of the current function, for a pass on the IR that copies
-// code holding labels (loops.c's invariant code).
+// Returns a new label of the current function, for a pass on the IR that
+// copies code holding labels, such as loops.c's invariant code.
 const char *
 genNewLabel(void)
 {
     return newLabel();
 }
 
-// A temporary of the current function past every one its code took, for a
-// pass on the IR (opt.c's common subexpressions); never released.
+// Returns a temporary of the current function past every one its code
+// took, for a pass on the IR such as opt.c's common subexpressions.
+// The temporary is never released.
 const char *
 genNewTemp(void)
 {
@@ -468,7 +491,7 @@ const char *nameP;
     return nameP;
 }
 
-// Give back the current function's last temporary, nameP, when opt.c's
+// Gives back the current function's last temporary, nameP, when opt.c's
 // rewrites have left nothing naming it, so its frame does not hold it.
 // Returns nonzero when it was the last and is gone.
 int
@@ -485,29 +508,30 @@ char last[64];
     return 0;
 }
 
-// The current function's count of temporaries, and its reset to a count
-// taken before, with which opt.c gives back the temporaries of a loop
-// rewrite it does not keep.
+// Returns the current function's count of temporaries, for genTempReset.
 int
 genTempCount(void)
 {
     return gFnP->tempCount;
 }
 
+// Resets the current function's count of temporaries to one genTempCount
+// gave, with which opt.c gives back the temporaries of a loop rewrite it
+// does not keep.
 void
 genTempReset(int count)
 {
     gFnP->tempCount = count;
 }
 
-// The current function's value runs, for opt.c.
+// Returns the current function's value runs, for opt.c.
 const GenRun *
 genRuns(void)
 {
     return gRunsP;
 }
 
-// Mark one of the current function's runs changed (GenRun's changed).
+// Marks one of the current function's runs changed, in GenRun's changed.
 void
 genRunChanged(const GenRun *rP)
 {
@@ -522,24 +546,25 @@ GenRun *gP;
     }
 }
 
-// The current function's loop statements, for dataflow.c and loops.c.
+// Returns the current function's loop statements, for dataflow.c and
+// loops.c.
 const GenLoop *
 genLoops(void)
 {
     return gLoopsP;
 }
 
-// The function being generated, or NULL between functions.
-// The passes on the IR ask negzero.c about its variables (dataflow.c's
-// range facts).
+// Returns the function being generated, or NULL between functions.
+// The passes on the IR ask negzero.c about its variables, as dataflow.c's
+// range facts do.
 FuncInfo *
 genCurrent(void)
 {
     return gFnP;
 }
 
-// Nonzero when the current function returns nothing or one word in AC, so
-// no caller reads IO after it returns.
+// Returns nonzero when the current function returns nothing or one word in
+// AC, so no caller reads IO after it returns.
 int
 genResultInAc(void)
 {
@@ -557,7 +582,7 @@ int cls;
     return ( (cls != VC_NONE) && !isPairClass(cls) );
 }
 
-// Note that gFnP names symP in gSrcP's inlined body, so negzero.c asks
+// Notes that gFnP names symP in gSrcP's inlined body, so negzero.c asks
 // gSrcP about it.
 static void
 noteOwner(Symbol *symP)
@@ -585,8 +610,8 @@ int i;
     gFnP->inlineOwnerCount++;
 }
 
-// The word of a variable in the current function (layoutName), recorded
-// with its C object for the IR.
+// Returns the word of a variable in the current function (layoutName),
+// recorded with its C object for the IR.
 static const char *
 nameOf(Symbol *symP)
 {
@@ -610,7 +635,7 @@ const char *nameP;
     return nameP;
 }
 
-// The word of parameter index of fnP (layoutParam), recorded.
+// Returns the word of parameter index of fnP (layoutParam), recorded.
 static const char *
 paramOf(FuncInfo *fnP, int index)
 {
@@ -621,7 +646,8 @@ const char *nameP;
     return nameP;
 }
 
-// A new automatic block of the current function (layoutBlock), recorded.
+// Returns a new automatic block of the current function (layoutBlock),
+// recorded.
 static const char *
 blockOf(int words, const char *commentP)
 {
@@ -632,7 +658,7 @@ const char *nameP;
     return nameP;
 }
 
-// Text in the compiler's memory.
+// Returns fmtP formatted with aP, in the compiler's memory.
 static const char *
 textOf(const char *fmtP, const char *aP)
 {
@@ -645,7 +671,7 @@ size_t size;
     return textP;
 }
 
-// A pool literal holding an 18-bit pattern.
+// Returns a pool literal holding an 18-bit pattern.
 static const char *
 literal(TaBits bits)
 {
@@ -657,7 +683,8 @@ char *textP;
     return textP;
 }
 
-// The pattern of a value in a word, ones' complement for a negative.
+// Returns the pattern of a value in a word, ones' complement for a
+// negative.
 static TaBits
 bitsOf(long long value)
 {
@@ -668,8 +695,8 @@ bitsOf(long long value)
     return ( (TaBits)value & 0777777 );
 }
 
-// Nonzero when a conversion of a value of class from to class to changes
-// no bits.
+// Returns nonzero when a conversion of a value of class from to class to
+// changes no bits.
 static int
 sameBits(ValClass from, ValClass to)
 {
@@ -692,7 +719,7 @@ sameBits(ValClass from, ValClass to)
     }
 }
 
-// The expression with the conversions that change no bits removed.
+// Returns the expression with the conversions that change no bits removed.
 static Node *
 strip(Node *nP)
 {
@@ -714,7 +741,8 @@ strip(Node *nP)
     return nP;
 }
 
-// Nonzero when nP is a constant of a one-word class; its bits go in *bitsP.
+// Returns nonzero when nP is a constant of a one-word class, and puts its
+// bits in *bitsP.
 static int
 constBits(Node *nP, TaBits *bitsP)
 {
@@ -727,8 +755,8 @@ constBits(Node *nP, TaBits *bitsP)
     return 1;
 }
 
-// Nonzero when nP is an integer constant; its value goes in *valueP (-0 is
-// 0).
+// Returns nonzero when nP is an integer constant, and puts its value in
+// *valueP, a -0 as 0.
 static int
 constValue(Node *nP, long long *valueP)
 {
@@ -741,8 +769,8 @@ constValue(Node *nP, long long *valueP)
     return 1;
 }
 
-// Nonzero when the pointer expression is an address constant; its am1
-// text goes in textP.
+// Returns nonzero when the pointer expression is an address constant, and
+// puts its am1 text in textP.
 static int
 addrConst(Node *nP, char *textP, size_t size)
 {
@@ -753,15 +781,16 @@ addrConst(Node *nP, char *textP, size_t size)
     return layoutAddrConst(gFnP, gSrcP->fileIndex, nP, textP, size);
 }
 
-// Nonzero when the value may be -0, as the function whose tree it is says
-// (an inlined callee for its nodes).
+// Returns nonzero when the value may be -0, as the function whose tree it
+// is says.
+// An inlined callee answers for its nodes.
 static int
 may(Node *nP)
 {
     return nzMay(gSrcP, nP);
 }
 
-// Make a -0 in AC +0, when the one-word value nP left there may be one.
+// Makes a -0 in AC +0, when the one-word value nP left there may be one.
 static void
 normalize(Node *nP)
 {
@@ -774,7 +803,8 @@ normalize(Node *nP)
 static int isFloat(Node *nP);
 static const char *operandOf(Node *nP);
 
-// Whether a value compared with nP or less nP needs no add [0].
+// Returns nonzero when a value compared with nP, or less nP, needs no
+// add [0].
 // A nonzero constant differs from +0 and -0 alike, and (-0) - k is
 // (+0) - k.
 static int
@@ -785,8 +815,8 @@ long long value;
     return ( (gGenOpt != OPT_O0) && gGenEqConst && constValue(nP, &value) && (value != 0) );
 }
 
-// constSpares, counting the add [0] nP's other operand xP would have
-// taken.
+// Returns constSpares(nP), and counts the add [0] nP's other operand xP
+// would have taken.
 static int
 spareNormal(Node *xP, Node *nP)
 {
@@ -801,9 +831,9 @@ spareNormal(Node *xP, Node *nP)
     return 1;
 }
 
-// Whether == or != takes nP's word as its operand with the other operand
-// computed in AC, nP being simple and never -0, so the other needs no
-// temporary; counts it.
+// Returns nonzero when == or != takes nP's word as its operand with the
+// other operand computed in AC, and counts it.
+// nP is then simple and never -0, so the other operand needs no temporary.
 static int
 eqSwaps(Node *nP)
 {
@@ -815,8 +845,8 @@ eqSwaps(Node *nP)
     return 1;
 }
 
-// normalize, but where the value is compared with nP and spareNormal says
-// it need not be.
+// Normalizes xP as normalize does, except where xP is compared with nP and
+// spareNormal says it need not be.
 static void
 normalizeFor(Node *xP, Node *nP)
 {
@@ -826,7 +856,7 @@ normalizeFor(Node *xP, Node *nP)
     }
 }
 
-// A node for a value already in a memory word.
+// Returns a node for a value already in a memory word.
 static Node *
 operandNode(const char *nameP, Type *typeP, int mayNegZero, SrcLoc loc)
 {
@@ -839,7 +869,8 @@ Node *nP;
     return nP;
 }
 
-// The word a one-word scalar variable is in, or NULL when nP is not one.
+// Returns the word a one-word scalar variable is in, or NULL when nP is not
+// one.
 static const char *
 variableOf(Node *nP)
 {
@@ -850,8 +881,8 @@ variableOf(Node *nP)
     return NULL;
 }
 
-// The word of a pointer variable that an indirect "i name" may go through,
-// or NULL when nP is not one.
+// Returns the word of a pointer variable that an indirect "i name" may go
+// through, or NULL when nP is not one.
 static const char *
 pointerWordOf(Node *nP)
 {
@@ -877,9 +908,10 @@ const char *nameP;
     return variableOf(nP);
 }
 
-// The am1 operand naming nP's value in memory (a variable, a pooled
-// constant, a word at a constant address or through a pointer variable),
-// or NULL for anything that must be computed.
+// Returns the am1 operand naming nP's value in memory, or NULL for anything
+// that must be computed.
+// Such a value is a variable, a pooled constant, or a word at a constant
+// address or through a pointer variable.
 static const char *
 operandOf(Node *nP)
 {
@@ -940,7 +972,7 @@ const char *textP;
     return NULL;
 }
 
-// Load an 18-bit pattern into AC by the shortest form, cla, a law or the
+// Loads an 18-bit pattern into AC by the shortest form, cla, a law or the
 // pool.
 // law i n loads the complement of n, so it loads -0 as law i 0.
 static void
@@ -969,9 +1001,10 @@ char text[16];
     }
 }
 
-// Load an address constant's text.
-// law reaches a bank-0 word address; a byte address may be larger, so it
-// comes from the pool, as do a number and an expression in parentheses.
+// Loads an address constant's text.
+// law reaches a bank-0 word address.
+// A byte address can be larger, so it comes from the pool, as do a number
+// and an expression in parentheses.
 static void
 loadAddrText(const char *textP, int byte)
 {
@@ -985,14 +1018,14 @@ loadAddrText(const char *textP, int byte)
     }
 }
 
-// Load the address constant a pointer expression is.
+// Loads the address constant a pointer expression is.
 static void
 loadAddress(Node *nP, const char *textP)
 {
     loadAddrText(textP, typeIsByteAddressed(nP->typeP));
 }
 
-// An address constant's text plus words words.
+// Returns an address constant's text plus words words.
 static const char *
 offsetText(const char *textP, int words)
 {
@@ -1010,7 +1043,7 @@ size_t size;
     return resultP;
 }
 
-// The constant word address of the object an lvalue names, in textP,
+// Puts in textP the constant word address of the object an lvalue names,
 // looking through conversions that change nothing.
 // Returns 0 when it is not a constant.
 static int
@@ -1019,8 +1052,8 @@ objectConst(Node *nP, char *textP, size_t size)
     return layoutObjectAddr(gFnP, gSrcP->fileIndex, strip(nP), 0, textP, size);
 }
 
-// AC = the address of the object an lvalue or a struct value names, its
-// byte address when byte is set, else its word address.
+// Sets AC to the address of the object an lvalue or a struct value names,
+// its byte address when byte is set, else its word address.
 static void
 genAddrOf(Node *nP, int byte)
 {
@@ -1084,9 +1117,10 @@ int offset;
     }
 }
 
-// Copy words words from a source to a destination, each given by its
-// constant word address (constP) or by a word holding its address (wordP),
-// inline for two constants and a few words, else through __mcpy.
+// Copies words words from a source to a destination, inline for two
+// constants and a few words, else through __mcpy.
+// Each is given by its constant word address, constP, or by a word holding
+// its address, wordP.
 static void
 genCopy(const char *dstConstP, const char *dstWordP, const char *srcConstP, const char *srcWordP, int words)
 {
@@ -1125,9 +1159,10 @@ int i;
     gProgram.needBlock = 1;
 }
 
-// Copy a struct value into the destination (a constant address or a word
-// holding one), the source named directly when its address is a constant,
-// else computed into a temporary first.
+// Copies a struct value into the destination, a constant address or a word
+// holding one.
+// The source is named directly when its address is a constant, else
+// computed into a temporary first.
 static void
 genCopyFrom(const char *dstConstP, const char *dstWordP, Node *srcP)
 {
@@ -1148,7 +1183,8 @@ int words;
     tempFree();
 }
 
-// A struct assignment, leaving the destination's address in AC when want.
+// Generates a struct assignment, leaving the destination's address in AC
+// when want is set.
 // The source is computed before the destination's address, each into a
 // temporary when not a constant.
 static void
@@ -1200,8 +1236,8 @@ int temps;
     }
 }
 
-// Nonzero when the type is an array whose element, at any depth, is
-// volatile, since an array's qualifier is its element type's.
+// Returns nonzero when the type is an array whose element, at any depth,
+// is volatile, since an array's qualifier is its element type's.
 static int
 arrayOfVolatile(const Type *typeP)
 {
@@ -1216,9 +1252,9 @@ arrayOfVolatile(const Type *typeP)
     return 0;
 }
 
-// Nonzero when the expression reads or writes a volatile object (a node of
-// volatile type, a volatile variable or array of volatile named, a read
-// through a pointer to volatile, or a volatile member).
+// Returns nonzero when the expression reads or writes a volatile object.
+// That is a node of volatile type, a volatile variable or array of volatile
+// named, a read through a pointer to volatile, or a volatile member.
 int
 genHasVolatile(const Node *nP)
 {
@@ -1237,10 +1273,11 @@ const Type *ptrP;
     {
         return 1;
     }
-    // check.c gives a value read its type unqualified, in place (an
-    // rvalue's), so a read through a pointer, of an element and of a member
-    // is known by the pointer's type, the array's element and the member's
-    // declared type.
+    // check.c gives a value read its type unqualified, in place, as an
+    // rvalue's.
+    // A read through a pointer, of an element and of a member is known by
+    // the pointer's type, the array's element and the member's declared
+    // type.
     // -fcontrol-volatile-ptr-unkept tests only the node's type and the
     // variable's.
     if( !gGenVolatilePtrUnkept )
@@ -1277,9 +1314,10 @@ const Type *ptrP;
     return ( genHasVolatile(nP->aP) || genHasVolatile(nP->bP) || genHasVolatile(nP->cP) || genHasVolatile(nP->dP) );
 }
 
-// Generate code for nP by gen, tagging each instruction with nP until a
-// subexpression tags it, and marking all INSN_KEEP, so no rule deletes,
-// merges or moves them, when nP reads or writes a volatile object.
+// Generates code for nP by gen, tagging each instruction with nP until a
+// subexpression tags it.
+// When nP reads or writes a volatile object it marks them all INSN_KEEP, so
+// no rule deletes, merges or moves them.
 static void
 genKeeping(Node *nP, int arg, void (*gen)(Node *, int))
 {
@@ -1300,13 +1338,15 @@ Node *savedNodeP;
 
 static void genStructCode(Node *nP, int want);
 
-// A struct or union value, its word address in AC when want is set.
+// Generates a struct or union value, its word address in AC when want is
+// set.
 static void
 genStructExpr(Node *nP, int want)
 {
     genKeeping(nP, want, genStructCode);
 }
 
+// Generates a struct or union value for genStructExpr, under genKeeping.
 static void
 genStructCode(Node *nP, int want)
 {
@@ -1360,7 +1400,7 @@ const char *endP;
     }
 }
 
-// Emit a shift of AC by count places, nine at most per instruction, or
+// Emits a shift of AC by count places, nine at most per instruction, or
 // of IO by an IO shift or rotate.
 static void
 shiftBy(const char *opP, long long count)
@@ -1381,9 +1421,10 @@ int step;
     }
 }
 
-// AC = the value modulo 2^17 of the ones' complement int in AC, not -0; a
-// negative -k becomes 2^17 - k, by two adds that stay in range.
-// Only a char's conversions use it; their low nine bits match 2^18's.
+// Sets AC to the value modulo 2^17 of the ones' complement int in AC, not
+// -0.
+// A negative -k becomes 2^17 - k, by two adds that stay in range.
+// Only a char's conversions use it, and their low nine bits match 2^18's.
 static void
 charWrap(void)
 {
@@ -1403,7 +1444,7 @@ const char *doneP;
 // It is a separate instruction in the IR, not a skip.
 #define CLEAR_OV "szo i spa sma"
 
-// The clear after a signed int + or -, since one that overflows sets the
+// Emits the clear after a signed int + or -, since one that overflows sets the
 // flag, which the next comparison's szo would take for its own.
 // The range facts drop it where the sum cannot overflow.
 static void
@@ -1415,17 +1456,18 @@ clearAfterIntSum(void)
     }
 }
 
-// Mark the add or subtract just written as pointer arithmetic, which takes
-// no clear since within C's rules it never overflows; the facts take it as
-// leaving the flag, so it does not keep a later clear or szo.
+// Marks the add or subtract just written as pointer arithmetic, which takes
+// no clear since within C's rules it never overflows.
+// The facts take it as leaving the flag, so it does not keep a later clear
+// or szo.
 static void
 markAddr(void)
 {
     emitLast()->flags |= INSN_ADDR;
 }
 
-// Nonzero when a value of the type is an 18-bit unsigned, whose operations
-// take the sequences below.
+// Returns nonzero when a value of the type is an 18-bit unsigned, whose
+// operations take the sequences below.
 // The control switch -fcontrol-unsigned-as-int writes them as the int ones.
 static int
 isUns(Type *typeP)
@@ -1433,8 +1475,8 @@ isUns(Type *typeP)
     return ( (valClass(typeP) == VC_UNS) && !gGenUnsAsInt );
 }
 
-// Start recording a wide unsigned sequence as a group (emit.h), for the
-// range facts' short forms.
+// Starts recording a wide unsigned sequence as a group, an UnsGroup of
+// emit.h, for the range facts' short forms.
 // firstP holds the entry before its first instruction until unsEnd.
 static UnsGroup *
 unsBegin(UnsKind kind)
@@ -1447,9 +1489,10 @@ UnsGroup *gP;
     return gP;
 }
 
-// End the group, from the instruction after the entry unsBegin kept to the
-// last appended, its record on the first; B is named by its first
-// instruction whose mnemonic starts opP (any, for NULL) and operand is bP.
+// Ends the group, from the instruction after the entry unsBegin kept to the
+// last appended, with its record on the first.
+// B is named by the group's first instruction whose mnemonic starts with
+// opP, any mnemonic for NULL, and whose operand is bP.
 static void
 unsEnd(UnsGroup *gP, const char *opP, const char *bP)
 {
@@ -1479,7 +1522,8 @@ Insn *iP;
     }
 }
 
-// AC = the value modulo 2^18 of the ones' complement int in AC, not -0.
+// Sets AC to the value modulo 2^18 of the ones' complement int in AC, not
+// -0.
 // A negative -k becomes 2^18 - k, written as ~(k - 1), whose subtract
 // stays in range.
 static void
@@ -1496,7 +1540,7 @@ const char *doneP;
     emitLabel(doneP);
 }
 
-// AC = the unsigned in AC plus one, modulo 2^18.
+// Sets AC to the unsigned in AC plus one, modulo 2^18.
 // 0777777 steps to 0, any other A to ~(~A - 1).
 static void
 unsignedInc(void)
@@ -1513,7 +1557,7 @@ const char *doneP;
     emitLabel(doneP);
 }
 
-// AC = the unsigned in AC less one, modulo 2^18.
+// Sets AC to the unsigned in AC less one, modulo 2^18.
 // 0 steps to 0777777, the subtract's overflow from 0400000 cleared.
 static void
 unsignedDec(void)
@@ -1533,7 +1577,7 @@ const char *doneP;
     emitLabel(doneP);
 }
 
-// AC = -A modulo 2^18 for the unsigned A in AC.
+// Sets AC to -A modulo 2^18 for the unsigned A in AC.
 // 0 stays 0, any other is ~(A - 1).
 static void
 unsignedNeg(void)
@@ -1549,23 +1593,44 @@ const char *doneP;
     emitLabel(doneP);
 }
 
-// AC and IO = a op b, by the run-time routine named, its operands' two
-// words each in __la and __lb.
 static void longCall(const char *routineP, Node *aP, Node *bP);
 
-// Call a run-time routine of long.am1 on the two-word value in AC and IO,
-// which it takes in __la; its result comes back in AC and IO.
+// Returns nonzero when long.am1's entries take a's low word in IO
+// (C1_LIO), which they do above -O0 unless -fno-long-io is given.
+static int
+longIo(void)
+{
+    return ( (gGenOpt != OPT_O0) && gGenLongIo );
+}
+
+// Stores a, the two-word value in AC and IO, for a call of long.am1.
+// Its high word goes in __la, and its low word in __la1 unless the entry
+// takes it from IO (longIo).
+// Then nothing between here and the jsp may change IO.
+static void
+longStoreA(void)
+{
+    emitOp("dac", "__la");
+    if( !longIo() )
+    {
+        emitOp("dio", "__la1");
+    }
+}
+
+// Calls a run-time routine of long.am1 on the two-word value in AC and IO,
+// which it takes in __la.
+// Its result comes back in AC and IO.
 static void
 longUnary(const char *routineP)
 {
-    emitOp("dac", "__la");
-    emitOp("dio", "__la1");
+    longStoreA();
     emitOp("jsp", routineP);
     gProgram.needLong = 1;
 }
 
-// Convert a value to or from a two-word class, a one-word value being in
-// AC, a two-word one in AC (high) and IO (low).
+// Converts a value to or from a two-word class.
+// A one-word value is in AC, a two-word one in AC, its high word, and IO,
+// its low word.
 static void
 convertPair(ValClass from, ValClass to)
 {
@@ -1576,7 +1641,8 @@ const char *doneP;
     {
         // A negative long's low word is the complement of its magnitude's
         // low 18 bits, so the value modulo 2^18 is that word plus one,
-        // unsignedInc's sequence from its cma; -0 gives 0.
+        // unsignedInc's sequence from its cma.
+        // -0 gives 0.
         posP = newLabel();
         doneP = newLabel();
         emitSkip("sma", NULL);
@@ -1601,7 +1667,7 @@ const char *doneP;
         return;
     }
 
-    // A long becomes unsigned modulo 2^36 (__lu), and an unsigned long a
+    // A long becomes unsigned modulo 2^36 by __lu, and an unsigned long a
     // long by its bits, so ULONG_MAX gives -0.
     if( isPairClass(from) && isPairClass(to) )
     {
@@ -1645,7 +1711,7 @@ const char *doneP;
     // Narrowing keeps the low word, its bits for an int, a signed char or a
     // __word, its value modulo 2^18 for an unsigned, modulo 2^17 for a char
     // or a pointer.
-    // So a negative long -k gives 2^18 - (k mod 2^18) or 2^17 - (k mod 2^17).
+    // A negative long -k gives 2^18 - (k mod 2^18) or 2^17 - (k mod 2^17).
     switch( to )
     {
     case VC_INT:
@@ -1664,7 +1730,8 @@ const char *doneP;
             emitSkip("sma", NULL);
             emitOp("jmp", posP);
             // The complement's low 17 bits plus one, a carry out of them
-            // dropped by the mask; szo clears the flag it sets.
+            // dropped by the mask.
+            // szo clears the flag it sets.
             emitOp("lai", NULL);
             emitOp("and", "[0377777]");
             emitOp("add", "[01]");
@@ -1689,8 +1756,8 @@ const char *doneP;
     }
 }
 
-// Make the value in AC (a two-word one in AC and IO) of the class a
-// _Bool's, 0 when it is 0 or -0, else 1.
+// Makes the value in AC, or a two-word one in AC and IO, a _Bool's, 0 when
+// it is 0 or -0, else 1.
 static void
 boolFromAC(ValClass from, int mayNegZero)
 {
@@ -1725,8 +1792,8 @@ const char *tP;
     emitOp("law", "01");
 }
 
-// Convert the value in AC from one type to another; mayNegZero says the
-// value may be -0.
+// Converts the value in AC from one type to another.
+// mayNegZero says the value may be -0.
 // A two-word value is in AC and IO.
 static void
 convertAC(Type *fromP, Type *toP, int mayNegZero)
@@ -1806,9 +1873,11 @@ ValClass to;
     }
 }
 
-// The word of a struct member that is not a char, nP, as an lvalue, named
-// directly at a constant address, through a pointer variable when it is
-// the first word, else through a temporary holding its address.
+// Fills lvP with the word of nP, a struct member that is not a char, as an
+// lvalue, and returns 1.
+// The word is named directly at a constant address, through a pointer
+// variable when it is the first word, else through a temporary holding its
+// address.
 static int
 genWordLvalue(Node *nP, LVal *lvP)
 {
@@ -1835,14 +1904,14 @@ const char *nameP;
     return 1;
 }
 
-// Nonzero for a character of an am1 name.
+// Returns nonzero for a character of an am1 name.
 static int
 nameByte(char c)
 {
     return ( ((c >= 'a') && (c <= 'z')) || ((c >= 'A') && (c <= 'Z')) || ((c >= '0') && (c <= '9')) || (c == '_') );
 }
 
-// Nonzero when the am1 text names a string literal's label, Str<k>.
+// Returns nonzero when the am1 text names a string literal's label, Str<k>.
 // The tail merge (layoutStringsMerge) rewrites such an address after the
 // code is generated, so its half is not known here.
 static int
@@ -1860,9 +1929,11 @@ const char *pP;
     return 0;
 }
 
-// The word and the half of a char at a byte address known when compiling,
-// from the address's am1 text, "X*2" then any "+0n" and "-0n" terms;
-// returns 0 for any other form and for a string's address.
+// Finds the word and the half of a char at a byte address known when
+// compiling, from the address's am1 text, "X*2" then any "+0n" and "-0n"
+// terms.
+// Returns nonzero when found, 0 for any other form and for a string's
+// address.
 static int
 byteWordOf(const char *textP, const char **wordPP, int *lowP)
 {
@@ -1901,8 +1972,8 @@ long q;
         n += ( (*pP == '-')?-term:term );
         pP = endP;
     }
-    // The char is in the word X plus n/2 rounded down; the first char of a
-    // word is its high half, so an odd n is the low one.
+    // The char is in the word X plus n/2 rounded down.
+    // The first char of a word is its high half, so an odd n is the low one.
     *lowP = ( (n % 2) != 0 );
     q = ( (n >= 0)?(n / 2):-((-n + 1) / 2) );
     size = (size_t)(starP - textP) + 32;
@@ -1923,15 +1994,16 @@ long q;
     return 1;
 }
 
-// Nonzero when a char at a byte address known when compiling is reached by
-// its word and half, above -O0, the break level's copies included.
+// Returns nonzero when a char at a byte address known when compiling is
+// reached by its word and half, above -O0, the break level's copies
+// included.
 static int
 byteConstOn(void)
 {
     return ( (gGenOpt != OPT_O0) && gGenByteConst );
 }
 
-// Set a char lvalue's word and half when its byte address, textP, is
+// Sets a char lvalue's word and half when its byte address, textP, is
 // known when compiling and byteConstOn says so.
 static void
 noteByteWord(LVal *lvP, const char *textP)
@@ -1942,8 +2014,9 @@ noteByteWord(LVal *lvP, const char *textP)
     }
 }
 
-// Nonzero, with its word and half, when nP is a char or _Bool at a byte
-// address known when compiling and byteConstOn says so; writes no code.
+// Returns nonzero, with its word and half, when nP is a char or _Bool at a
+// byte address known when compiling and byteConstOn says so.
+// Writes no code.
 static int
 constByteOf(Node *nP, const char **wordPP, int *lowP)
 {
@@ -1974,8 +2047,9 @@ char text[256];
     return byteWordOf(text, wordPP, lowP);
 }
 
-// Compute an lvalue's address as far as it needs computing, filling *lvP.
-// Returns 0, reported, for an lvalue c1 does not generate.
+// Computes an lvalue's address as far as it needs computing, filling *lvP.
+// Returns nonzero on success, or 0, reported, for an lvalue c1 does not
+// generate.
 static int
 genLvalue(Node *nP, LVal *lvP)
 {
@@ -2092,7 +2166,7 @@ int isChar;
     return 1;
 }
 
-// Release an lvalue's temporaries.
+// Releases an lvalue's temporaries.
 static void
 lvFree(LVal *lvP)
 {
@@ -2103,8 +2177,8 @@ lvFree(LVal *lvP)
     }
 }
 
-// The memory operand that reads an lvalue's word, or NULL for a char in an
-// array, which only __ldb reads.
+// Returns the memory operand that reads an lvalue's word, or NULL for a
+// char in an array, which only __ldb reads.
 static const char *
 lvOperand(LVal *lvP)
 {
@@ -2123,8 +2197,9 @@ const char *textP;
     }
 }
 
-// AC = the char at the byte address the word nameP holds, inline as
-// bytes.am1's __ldb reads it; IO is clobbered.
+// Sets AC to the char at the byte address the word nameP holds, inline as
+// bytes.am1's __ldb reads it.
+// IO is not preserved.
 static void
 inlineLoadByte(const char *nameP)
 {
@@ -2144,9 +2219,10 @@ const char *wordP;
     tempFree();
 }
 
-// Store the char in AC at the byte address the word nameP holds, inline as
-// __stb does, for the break level and under -O, leaving the word's other
-// half alone; AC keeps the char, IO is clobbered.
+// Stores the char in AC at the byte address the word nameP holds, inline as
+// __stb does, for the break level and under -O.
+// The word's other half is kept as-is.
+// AC keeps the char, and IO is not preserved.
 static void
 inlineStoreByte(const char *nameP)
 {
@@ -2176,9 +2252,9 @@ const char *wordP;
     tempFree();
 }
 
-// Store the char in AC in a char whose word and half are known when
-// compiling, as inlineStoreByte does but with no split and no skip; AC
-// keeps the char, IO is untouched.
+// Stores the char in AC in a char whose word and half are known when
+// compiling, as inlineStoreByte does but with no split and no skip.
+// AC keeps the char, and IO is preserved.
 static void
 constStoreByte(LVal *lvP)
 {
@@ -2203,9 +2279,10 @@ const char *charP;
     tempFree();
 }
 
-// Store the constant k, 0 to 0777, in a char whose word and half are known
-// when compiling, in place with no rotate, AC k after it when keep is set;
-// returns 0, writing nothing, where the store is left to lvStore.
+// Stores the constant k, 0 to 0777, in a char whose word and half are known
+// when compiling, in place with no rotate, leaving k in AC when keep is set.
+// Returns nonzero when stored, or 0, writing nothing, where the store is
+// left to lvStore.
 static int
 constStoreByteK(LVal *lvP, long long k)
 {
@@ -2213,9 +2290,10 @@ constStoreByteK(LVal *lvP, long long k)
     {
         return 0;
     }
-    // Under -O and at the break level always; at the default and -Os only
-    // a store of 0 whose value is not wanted, which is no larger than
-    // __stb's call, a nonzero k keeping its and and so being larger.
+    // Under -O and at the break level the store is always made here.
+    // At the default and -Os only a store of 0 whose value is not wanted is
+    // made here, since it is no larger than __stb's call.
+    // A nonzero k keeps its and, and so is larger.
     if( !gFnP->atBreak && (gGenOpt != OPT_SPEED) && ((k != 0) || lvP->keep) )
     {
         return 0;
@@ -2234,7 +2312,7 @@ constStoreByteK(LVal *lvP, long long k)
     return 1;
 }
 
-// The memory operand of a field's word.
+// Returns the memory operand of a field's word.
 static const char *
 fieldWord(LVal *lvP)
 {
@@ -2249,16 +2327,18 @@ const char *textP;
     return textP;
 }
 
-// Nonzero when a field holds an int, whose value spreads its top bit.
+// Returns nonzero when a field holds an int, whose value spreads its top
+// bit.
 static int
 fieldSigned(Member *fieldP)
 {
     return ( typeUnqualified(fieldP->typeP)->kind == TY_INT );
 }
 
-// AC = the field's value from its word in AC, a signed field rotated to
-// the top and shifted down by sar (a field of all ones is a -0 that keeps
-// its bits), an unsigned one rotated to the bottom and masked.
+// Sets AC to the field's value from its word in AC.
+// A signed field is rotated to the top and shifted down by sar, and a field
+// of all ones is a -0 that keeps its bits.
+// An unsigned one is rotated to the bottom and masked.
 static void
 fieldExtract(Member *fieldP)
 {
@@ -2276,9 +2356,9 @@ fieldExtract(Member *fieldP)
     }
 }
 
-// Store the value in AC, of the field's type, in the field, a
+// Stores the value in AC, of the field's type, in the field, a
 // read-modify-write of the whole word that keeps its other bits.
-// With keep, AC is left holding the value as stored; else AC is lost.
+// With keep, AC is left holding the value as stored, else AC is lost.
 static void
 fieldStore(LVal *lvP)
 {
@@ -2290,8 +2370,8 @@ int width;
     fieldP = lvP->fieldP;
     width = fieldP->bitWidth;
     tP = NULL;
-    // The value as stored, truncated to the field (and its top bit spread,
-    // for a signed one), is kept in a temporary first.
+    // The value as stored, truncated to the field, with its top bit spread
+    // for a signed one, is kept in a temporary first.
     if( lvP->keep )
     {
         if( fieldSigned(fieldP) )
@@ -2301,7 +2381,8 @@ int width;
         }
         else if( !isBoolType(fieldP->typeP) && (width < BITS_PER_WORD) )
         {
-            // A _Bool is already 0 or 1; an 18-bit field takes every bit.
+            // A _Bool is already 0 or 1.
+            // An 18-bit field takes every bit.
             emitOp("and", literal(((TaBits)1 << width) - 1));
         }
         tP = tempGet();
@@ -2326,7 +2407,7 @@ int width;
     }
 }
 
-// AC = the lvalue's value.
+// Sets AC to the lvalue's value.
 static void
 lvLoad(LVal *lvP)
 {
@@ -2345,10 +2426,10 @@ lvLoad(LVal *lvP)
     default:
         // At a byte address known when compiling, the word and the half
         // are known.
-        // The low half's load is the call's 2 words at every level; the
-        // high half's rotate makes it 3, against 2 and a pool word the call
-        // may share with another access, so at the default and -Os it keeps
-        // the call.
+        // The low half's load is the call's 2 words at every level.
+        // The high half's rotate makes it 3, against 2 and a pool word the
+        // call can share with another access, so at the default and -Os it
+        // keeps the call.
         if( lvP->byteWordP && (lvP->byteLow || gFnP->atBreak || (gGenOpt == OPT_SPEED)) )
         {
             emitOp("lac", lvP->byteWordP);
@@ -2373,8 +2454,8 @@ lvLoad(LVal *lvP)
     }
 }
 
-// Store AC, already of the lvalue's type, in it; AC keeps the value, but
-// for a field's store without keep set.
+// Stores AC, already of the lvalue's type, in the lvalue.
+// AC keeps the value, except for a field's store without keep set.
 static void
 lvStore(LVal *lvP)
 {
@@ -2420,9 +2501,10 @@ typedef struct Pair
     const char *loP;
 } Pair;
 
-// Nonzero when the two-word value nP is in two memory words a load can
-// name (a constant's two pool words, a variable, an object at a constant
-// address, or gen.c's operand node); its words go in *pP.
+// Returns nonzero when the two-word value nP is in two memory words a load
+// can name, and puts its words in *pP.
+// They are a constant's two pool words, a variable, an object at a constant
+// address, or gen.c's operand node.
 static int
 pairOf(Node *nP, Pair *pP)
 {
@@ -2466,16 +2548,17 @@ const char *nameP;
     return 1;
 }
 
-// A two-word operand named by its first word, the second following it,
-// such as a pair of temporaries taken one after the other.
+// Returns a two-word operand named by its first word, the second following
+// it, such as a pair of temporaries taken one after the other.
 static Node *
 pairNode(const char *nameP, Type *typeP, int mayNegZero, SrcLoc loc)
 {
     return operandNode(nameP, typeP, mayNegZero, loc);
 }
 
-// Two temporaries in a row, for a two-word value; the first is returned,
-// and both are released by two tempFree calls.
+// Takes two temporaries in a row, for a two-word value, and returns the
+// first.
+// Two tempFree calls release both.
 static const char *
 tempPair(void)
 {
@@ -2486,7 +2569,7 @@ const char *firstP;
     return firstP;
 }
 
-// AC and IO = a long constant's two words.
+// Sets AC and IO to a long constant's two words.
 static void
 loadPairBits(TaBits bits)
 {
@@ -2504,7 +2587,7 @@ TaBits lo;
     loadBits((bits >> 18) & 0777777);
 }
 
-// AC and IO = the two-word lvalue's value.
+// Sets AC and IO to the two-word lvalue's value.
 // Through a pointer, the low word is at the address after the one the
 // pointer word holds.
 static void
@@ -2528,8 +2611,8 @@ const char *tP;
     tempFree();
 }
 
-// Store AC and IO, a two-word value of the lvalue's type, in it; AC and IO
-// keep the value.
+// Stores AC and IO, a two-word value of the lvalue's type, in the lvalue.
+// AC and IO keep the value.
 static void
 lvStorePair(LVal *lvP)
 {
@@ -2554,9 +2637,10 @@ const char *tP;
     tempFree();
 }
 
-// Nonzero when evaluating nP leaves long.am1's words and every temporary
-// below it as they were, calling no function and no routine of long.am1
-// (any two-word operation but a load or a routine-free conversion calls).
+// Returns nonzero when evaluating nP leaves long.am1's words and every
+// temporary below it as they were, calling no function and no routine of
+// long.am1.
+// Any two-word operation but a load or a routine-free conversion calls one.
 static int
 pairSafe(Node *nP)
 {
@@ -2601,7 +2685,7 @@ ValClass to;
 
 static void genLong(Node *nP, int want);
 
-// Store b's two words in __lb, from its memory words or through IO.
+// Stores b's two words in __lb, from its memory words or through IO.
 static void
 storeLb(Node *bP)
 {
@@ -2620,9 +2704,12 @@ Pair pair;
     emitOp("dio", "__lb1");
 }
 
-// AC and IO = a op b by the run-time routine, a's words in __la and b's in
-// __lb, b computed first when a cannot disturb __lb, else into two
-// temporaries; a routine that may skip, as division does, is a skip.
+// Sets AC and IO to a op b by the run-time routine, a's words in __la and
+// b's in __lb.
+// b is computed first when a cannot disturb __lb, else into two
+// temporaries.
+// With skips set, the routine can skip, as division does, and its jsp is
+// written as a skip.
 static void
 longCallTo(const char *routineP, Node *aP, Node *bP, int skips)
 {
@@ -2638,8 +2725,7 @@ const char *tP;
             emitOp("dac", tP);
             emitOp("dio", offsetText(tP, 1));
             genLong(aP, 1);
-            emitOp("dac", "__la");
-            emitOp("dio", "__la1");
+            longStoreA();
             emitOp("lac", tP);
             emitOp("dac", "__lb");
             emitOp("lac", offsetText(tP, 1));
@@ -2649,9 +2735,10 @@ const char *tP;
         }
         else
         {
+            // b from its memory words by lac and dac alone, so IO keeps
+            // a's low word.
             genLong(aP, 1);
-            emitOp("dac", "__la");
-            emitOp("dio", "__la1");
+            longStoreA();
             storeLb(bP);
         }
     }
@@ -2659,8 +2746,7 @@ const char *tP;
     {
         storeLb(bP);
         genLong(aP, 1);
-        emitOp("dac", "__la");
-        emitOp("dio", "__la1");
+        longStoreA();
     }
     if( skips )
     {
@@ -2673,14 +2759,17 @@ const char *tP;
     gProgram.needLong = 1;
 }
 
+// Sets AC and IO to a op b by the run-time routine named, which does not
+// skip, its operands' two words each in __la and __lb.
 static void
 longCall(const char *routineP, Node *aP, Node *bP)
 {
     longCallTo(routineP, aP, bP, 0);
 }
 
-// AC and IO = a & b, a | b or a ^ b, word by word, b from its memory words
-// or from two temporaries; IO's word goes through AC by lai and lia.
+// Sets AC and IO to a & b, a | b or a ^ b, word by word, b from its memory
+// words or from two temporaries.
+// IO's word goes through AC by lai and lia.
 static void
 genLongBitwise(const char *opP, Node *aP, Node *bP)
 {
@@ -2714,7 +2803,7 @@ const char *bTempP;
     }
 }
 
-// Shift AC and IO together by count places, nine at most per instruction.
+// Shifts AC and IO together by count places, nine at most per instruction.
 static void
 shiftPairBy(const char *opP, long long count)
 {
@@ -2734,8 +2823,8 @@ int step;
     }
 }
 
-// The int an expression of any integer class converts to, as a node, for a
-// shift's count or a pointer's step given as a long.
+// Returns the int an expression of any integer class converts to, as a
+// node, for a shift's count or a pointer's step given as a long.
 static Node *
 asInt(Node *nP)
 {
@@ -2752,14 +2841,15 @@ Node *convP;
     return convP;
 }
 
-// The mask of an 18-bit word's low n bits, n 0 to 18, as a pool literal.
+// Returns the mask of an 18-bit word's low n bits, n 0 to 18, as a pool
+// literal.
 static const char *
 lowMask(int n)
 {
     return literal((TaBits)((1UL << n) - 1));
 }
 
-// The unsigned long in AC and IO shifted logically by a constant count.
+// Shifts the unsigned long in AC and IO logically by a constant count.
 static void
 shiftULongBy(NodeKind kind, long long count)
 {
@@ -2817,9 +2907,10 @@ long long rest;
     }
 }
 
-// AC and IO = a << b or a >> b on a two-word value, a long's by the
-// combined shifts, which keep the sign and fill with it, an unsigned long's
-// logically; a variable count goes to __lshl, __lshr, __lushl or __lushr.
+// Sets AC and IO to a << b or a >> b on a two-word value.
+// A long's shift is by the combined shifts, which keep the sign and fill
+// with it, and an unsigned long's is logical.
+// A variable count goes to __lshl, __lshr, __lushl or __lushr.
 static void
 genLongShift(NodeKind kind, Node *aP, Node *bP)
 {
@@ -2851,11 +2942,20 @@ int isUnsigned;
     {
         routineP = (kind == N_SHL)?"__lshl":"__lshr";
     }
-    if( pairSafe(bP) )
+    if( longIo() && pairSafe(aP) )
+    {
+        // a's low word stays in IO, which b's code can change, so the
+        // count is computed first.
+        // a's code leaves __lb as it was.
+        genExpr(bP, 1);
+        emitOp("dac", "__lb");
+        genLong(aP, 1);
+        longStoreA();
+    }
+    else if( !longIo() && pairSafe(bP) )
     {
         genLong(aP, 1);
-        emitOp("dac", "__la");
-        emitOp("dio", "__la1");
+        longStoreA();
         genExpr(bP, 1);
         emitOp("dac", "__lb");
     }
@@ -2865,8 +2965,7 @@ int isUnsigned;
         genExpr(bP, 1);
         emitOp("dac", tP);
         genLong(aP, 1);
-        emitOp("dac", "__la");
-        emitOp("dio", "__la1");
+        longStoreA();
         emitOp("lac", tP);
         emitOp("dac", "__lb");
         tempFree();
@@ -2879,9 +2978,9 @@ static int genLongModPow2(Type *typeP, Node *aP, Node *bP);
 static int ldivShared(int isMod, int isUns, Node *aP, Node *bP);
 static void ldivRecord(int isMod, int isUns, Node *aP, Node *bP, Insn *callP, Insn *afterP);
 
-// AC and IO = a op b, the operator of a binary node or of a compound
-// assignment, in the two-word type typeP, an unsigned long's modulo 2^36;
-// a / or % shares the call of the other on the same operands (ldivShared).
+// Sets AC and IO to a op b, the operator of a binary node or of a compound
+// assignment, in the two-word type typeP, an unsigned long's modulo 2^36.
+// A / or % shares the call of the other on the same operands (ldivShared).
 static void
 genLongBinary(NodeKind kind, Type *typeP, Node *aP, Node *bP)
 {
@@ -2945,8 +3044,9 @@ Insn *callP;
     }
 }
 
-// AC = -1, 0 or 1 as the two-word x is less than, equal to or greater than
-// y, by __lcmp, which makes a -0 +0 first, or for two unsigned longs by
+// Sets AC to -1, 0 or 1 as the two-word x is less than, equal to or greater
+// than y.
+// It calls __lcmp, which makes a -0 +0 first, or for two unsigned longs
 // __lucmp, which takes every pattern as a value.
 static void
 genLongCompare(Node *xP, Node *yP)
@@ -2954,9 +3054,10 @@ genLongCompare(Node *xP, Node *yP)
     longCall(isULong(xP->typeP)?"__lucmp":"__lcmp", xP, yP);
 }
 
-// AC = one word of the two-word value nP, its low word when low is set,
-// else its high word, from its memory word when it has one, else from the
-// pair loaded.
+// Sets AC to one word of the two-word value nP, its low word when low is
+// set, else its high word.
+// The word comes from memory when it has a memory word, else from the pair
+// loaded.
 static void
 genLongWord(Node *nP, int low)
 {
@@ -2971,8 +3072,9 @@ ValClass to;
         return;
     }
     // The low word of a one-word value widened is that value as genExpr
-    // leaves it, but for a signed char (widened by its sign first) and an
-    // int made an unsigned long (__lu adds 1 to a negative one).
+    // leaves it.
+    // The exceptions are a signed char, widened by its sign first, and an
+    // int made an unsigned long, since __lu adds 1 to a negative one.
     if( low && ((nP->kind == N_CONV) || (nP->kind == N_CAST)) && ((nP->op == CV_INT) || (nP->op == CV_PTR2INT)) && !isPair(nP->aP) )
     {
         from = valClass(nP->aP->typeP);
@@ -2990,7 +3092,8 @@ ValClass to;
     }
 }
 
-// Nonzero when nP is a two-word constant; its 36 bits go in *bitsP.
+// Returns nonzero when nP is a two-word constant, and puts its 36 bits in
+// *bitsP.
 static int
 pairConstBits(Node *nP, TaBits *bitsP)
 {
@@ -3003,8 +3106,8 @@ pairConstBits(Node *nP, TaBits *bitsP)
     return 1;
 }
 
-// AC +0 when the two-word value nP is 0, any other pattern otherwise, with
-// no __lcmp.
+// Sets AC to +0 when the two-word value nP is 0, any other pattern
+// otherwise, with no __lcmp.
 // The control switch -fcontrol-long-zero-low takes the low word alone.
 static void
 genLongTruth(Node *nP)
@@ -3021,8 +3124,9 @@ const char *tP;
         genLongWord(sP, 1);
         return;
     }
-    // For nP = a & c, c a constant with a word of 0, a's other word and
-    // c's, since a value with a +0 word is never -0 (both words all ones)
+    // For nP = a & c, c a constant with a word of 0, the value is a's other
+    // word and c's.
+    // A value with a +0 word is never -0, whose words are both all ones,
     // and sza skips on +0 alone.
     aP = NULL;
     if( sP->kind == N_BAND )
@@ -3076,9 +3180,9 @@ const char *tP;
     tempFree();
 }
 
-// AC +0 exactly when the two-word values x and y are equal, by x's truth
-// against the constant 0 (a -0 constant included), otherwise by __lcmp's
-// or __lucmp's 0.
+// Sets AC to +0 exactly when the two-word values x and y are equal.
+// Against the constant 0, a -0 constant included, it uses x's truth,
+// otherwise __lcmp's or __lucmp's 0.
 static void
 genLongEq(Node *xP, Node *yP)
 {
@@ -3098,8 +3202,9 @@ long long value;
     }
 }
 
-// -x and ~x on a two-word value, ~ inline on both words, keeping a -0, and
-// - by __lneg, which gives no -0, or for an unsigned long by __luneg,
+// Generates -x and ~x on a two-word value.
+// ~ is inline on both words, keeping a -0.
+// - is by __lneg, which gives no -0, or for an unsigned long by __luneg,
 // modulo 2^36.
 static void
 genLongNegate(Node *nP, int want)
@@ -3127,7 +3232,7 @@ const char *tP;
     longUnary(isULong(nP->typeP)?"__luneg":"__lneg");
 }
 
-// A two-word assignment, the value left in AC and IO.
+// Generates a two-word assignment, the value left in AC and IO.
 static void
 genLongAssign(Node *nP)
 {
@@ -3142,7 +3247,8 @@ LVal lv;
     lvFree(&lv);
 }
 
-// ++ and -- on a two-word lvalue, one added or taken by __ladd or __lsub.
+// Generates ++ and -- on a two-word lvalue, one added or taken by __ladd or
+// __lsub.
 static void
 genLongIncDec(Node *nP, int want)
 {
@@ -3165,8 +3271,8 @@ int post;
         emitOp("dac", tP);
         emitOp("dio", offsetText(tP, 1));
     }
-    emitOp("dac", "__la");
-    emitOp("dio", "__la1");
+    // dzm, law and dac leave IO, a's low word, as it is.
+    longStoreA();
     emitOp("dzm", "__lb");
     emitOp("law", "1");
     emitOp("dac", "__lb1");
@@ -3215,30 +3321,30 @@ typedef struct FloatAt
     int isFloat27;          // a float's two words, not a double's three
 } FloatAt;
 
-// Nonzero when the type is float, double or long double.
+// Returns nonzero when the type is float, double or long double.
 static int
 isFloatType(Type *typeP)
 {
     return ( typeP && typeIsFloating(typeUnqualified(typeP)) );
 }
 
-// Nonzero when nP's value is floating.
+// Returns nonzero when nP's value is floating.
 static int
 isFloat(Node *nP)
 {
     return ( nP && isFloatType(nP->typeP) );
 }
 
-// Nonzero for float, two words in memory; a double and a long double are
-// three.
+// Returns nonzero for float, two words in memory.
+// A double and a long double are three.
 static int
 isFloat27(Type *typeP)
 {
     return ( typeUnqualified(typeP)->kind == TY_FLOAT );
 }
 
-// float.am1 is linked, with its section sec (FL_); under -fpcheck it stops
-// in __fault.
+// Notes float.am1 as linked, with its section sec (FL_).
+// Under -fpcheck it stops in __fault.
 static void
 needFloat(int sec)
 {
@@ -3249,7 +3355,7 @@ needFloat(int sec)
     }
 }
 
-// jsp to a routine of float.am1 of the section sec.
+// Emits a jsp to a routine of float.am1 of the section sec.
 static void
 floatCall(const char *routineP, int sec)
 {
@@ -3257,9 +3363,9 @@ floatCall(const char *routineP, int sec)
     needFloat(sec);
 }
 
-// jsp to a routine of float.am1 followed by its operand's word, the
-// operand's address, or with indirect the address of a word holding it,
-// the routine's name then ending in i.
+// Emits a jsp to a routine of float.am1 followed by its operand's word.
+// The word is the operand's address, or with indirect the address of a word
+// holding it, the routine's name then ending in i.
 static void
 floatCallAt(const char *routineP, const char *wordP, int indirect, int sec)
 {
@@ -3268,8 +3374,8 @@ floatCallAt(const char *routineP, const char *wordP, int indirect, int sec)
     needFloat(sec);
 }
 
-// The label of a floating constant's three words, kept after the current
-// function, once for each value.
+// Returns the label of a floating constant's three words, kept after the
+// current function, once for each value.
 static const char *
 floatConst(TaBits bits)
 {
@@ -3300,9 +3406,10 @@ int k;
     return cP->labelP;
 }
 
-// Nonzero when the floating value nP is in memory a jsp's word can name
-// with no code first (a constant, a variable, a constant address, a double
-// operand node, or what a pointer variable points to); *atP says where.
+// Returns nonzero when the floating value nP is in memory a jsp's word can
+// name with no code first, and sets *atP to say where.
+// Such a value is a constant, a variable, a constant address, a double
+// operand node, or what a pointer variable points to.
 static int
 floatAtOf(Node *nP, FloatAt *atP)
 {
@@ -3357,7 +3464,7 @@ const char *nameP;
     }
 }
 
-// FA (or FB) = the operand in memory.
+// Loads FA, or FB when toB is set, with the operand in memory.
 static void
 floatLoadAt(FloatAt *atP, int toB)
 {
@@ -3374,7 +3481,7 @@ const char *routineP;
     floatCallAt(routineP, atP->wordP, atP->indirect, atP->isFloat27?FL_F27:0);
 }
 
-// FA = the floating lvalue's value, of the type.
+// Loads FA with the floating lvalue's value, of the type.
 static void
 floatLoadLv(LVal *lvP, Type *typeP)
 {
@@ -3384,7 +3491,7 @@ int f27;
     floatCallAt(f27?"__ffld":"__fld", lvP->nameP, (lvP->kind == LV_INDIRECT), f27?FL_F27:0);
 }
 
-// Store FA in the floating lvalue of the type, a float rounded to 27 bits
+// Stores FA in the floating lvalue of the type, a float rounded to 27 bits
 // first, which FA keeps.
 static void
 floatStoreLv(LVal *lvP, Type *typeP)
@@ -3395,7 +3502,7 @@ int f27;
     floatCallAt(f27?"__ffst":"__fst", lvP->nameP, (lvP->kind == LV_INDIRECT), f27?FL_F27:0);
 }
 
-// Store FA in the floating object of the type at the address text, a
+// Stores FA in the floating object of the type at the address text, a
 // float rounded first.
 static void
 floatStoreAt(const char *nameP, Type *typeP)
@@ -3406,7 +3513,7 @@ int f27;
     floatCallAt(f27?"__ffst":"__fst", nameP, 0, f27?FL_F27:0);
 }
 
-// FA = the floating object of the type at the address text.
+// Loads FA with the floating object of the type at the address text.
 static void
 floatLoadFrom(const char *nameP, Type *typeP)
 {
@@ -3416,8 +3523,8 @@ int f27;
     floatCallAt(f27?"__ffld":"__fld", nameP, 0, f27?FL_F27:0);
 }
 
-// count temporaries in a row; the first is returned, and each is released
-// by a tempFree call.
+// Takes count temporaries in a row and returns the first.
+// Each is released by a tempFree call.
 static const char *
 tempWords(int count)
 {
@@ -3432,7 +3539,7 @@ const char *firstP;
     return firstP;
 }
 
-// Release count temporaries.
+// Releases count temporaries.
 static void
 tempFreeWords(int count)
 {
@@ -3443,8 +3550,8 @@ tempFreeWords(int count)
     }
 }
 
-// The routine of + - * / on FA and FB, or reversed of FB op FA; its
-// section goes in *secP.
+// Returns the routine of + - * / on FA and FB, or reversed of FB op FA,
+// and puts its section in *secP.
 static const char *
 floatRoutine(NodeKind kind, int reversed, int *secP)
 {
@@ -3464,57 +3571,78 @@ floatRoutine(NodeKind kind, int reversed, int *secP)
     }
 }
 
-// FA = a op b, + - * / or, for compare, AC = -1, 0 or 1 by __fcmp; b from
-// memory when it is there; else, but for compare, a from memory and the
-// operation reversed; else b computed first into a temporary.
+// Returns nonzero when float.am1's operation entries take a double in
+// memory as FB themselves, as __faddm A does.
+// They do above -O0 unless -fno-float-fb is given.
+static int
+floatFb(void)
+{
+    return ( (gGenOpt != OPT_O0) && gGenFloatFb );
+}
+
+// Sets FA to FA op the operand in memory, by the routine named, which takes
+// FB, as __fadd does.
+// With floatFb and a double by name, it is jsp OPm A, as with __faddm, and
+// the operation loads the double as FB itself.
+// Otherwise FB is loaded first.
+static void
+floatOpAt(const char *routineP, FloatAt *atP, int sec)
+{
+    if( floatFb() && !atP->isFloat27 && !atP->indirect )
+    {
+        floatCallAt(textOf("%sm", routineP), atP->wordP, 0, sec);
+        return;
+    }
+    floatLoadAt(atP, 1);
+    floatCall(routineP, sec);
+}
+
+// Sets FA to a op b for + - * /, or for compare sets AC to -1, 0 or 1 by
+// __fcmp.
+// b comes from memory when it is there.
+// Otherwise, except for compare, a comes from memory and the operation is
+// reversed.
+// Otherwise b is computed first into a temporary.
 static void
 genFloatOp(NodeKind kind, int compare, Node *aP, Node *bP)
 {
 FloatAt at;
 const char *tP;
 const char *routineP;
-int reversed;
 int sec;
 
-    reversed = 0;
+    sec = 0;
+    routineP = compare?"__fcmp":floatRoutine(kind, 0, &sec);
     if( floatAtOf(bP, &at) )
     {
         genFloat(aP, 1);
-        floatLoadAt(&at, 1);
-    }
-    else if( !compare && floatAtOf(aP, &at) )
-    {
-        genFloat(bP, 1);
-        floatLoadAt(&at, 1);
-        reversed = 1;
-    }
-    else
-    {
-        tP = tempWords(3);
-        genFloat(bP, 1);
-        floatCallAt("__fst", tP, 0, 0);
-        genFloat(aP, 1);
-        floatCallAt("__flb", tP, 0, 0);
-        tempFreeWords(3);
-    }
-    if( compare )
-    {
-        floatCall("__fcmp", 0);
+        floatOpAt(routineP, &at, sec);
         return;
     }
-    routineP = floatRoutine(kind, reversed, &sec);
+    if( !compare && floatAtOf(aP, &at) )
+    {
+        genFloat(bP, 1);
+        floatOpAt(floatRoutine(kind, 1, &sec), &at, sec);
+        return;
+    }
+    tP = tempWords(3);
+    genFloat(bP, 1);
+    floatCallAt("__fst", tP, 0, 0);
+    genFloat(aP, 1);
+    floatCallAt("__flb", tP, 0, 0);
+    tempFreeWords(3);
     floatCall(routineP, sec);
 }
 
-// AC = -1, 0 or 1 as the floating x is less than, equal to or greater
-// than y.
+// Sets AC to -1, 0 or 1 as the floating x is less than, equal to or
+// greater than y.
 static void
 genFloatCompare(Node *xP, Node *yP)
 {
     genFloatOp(N_SUB, 1, xP, yP);
 }
 
-// Nonzero when nP is the floating constant 0.
+// Returns nonzero when nP is the floating constant 0.
 static int
 floatZero(Node *nP)
 {
@@ -3522,17 +3650,19 @@ floatZero(Node *nP)
     return ( (nP->kind == N_CONST) && isFloat(nP) && (nP->bits == 0) );
 }
 
-// Nonzero when a floating value's sign and zero are tested by its words,
-// above -O0, unless -fno-float-sign.
+// Returns nonzero when a floating value's sign and zero are tested by its
+// words, which is above -O0 unless -fno-float-sign is given.
 static int
 floatSignOn(void)
 {
     return ( (gGenOpt != OPT_O0) && gGenFloatSign );
 }
 
-// AC = the word of the floating value nP in memory that is +0 exactly when
-// the value is 0 and has its sign, a double's middle word, a float's first.
-// Returns 0, writing nothing, where that word is not loaded.
+// Sets AC to the word of the floating value nP in memory that is +0 exactly
+// when the value is 0 and has its sign, a double's middle word, a float's
+// first.
+// Returns nonzero when loaded, or 0, writing nothing, where that word is
+// not loaded.
 static int
 floatWordLoad(Node *nP)
 {
@@ -3546,8 +3676,8 @@ int middle;
     {
         return 0;
     }
-    // A nonzero value's word may be -0 (a negative one's top bits all
-    // ones), which sza and the sign skips read correctly.
+    // A nonzero value's word can be -0, a negative one's top bits all ones,
+    // which sza and the sign skips read correctly.
     // -fcontrol-fsign-wrong-word reads a double's first word, its exponent.
     middle = ( !at.isFloat27 && !gGenFsignWrongWord );
     if( !at.indirect )
@@ -3579,8 +3709,8 @@ int middle;
     return 1;
 }
 
-// AC = 0 when the floating value is 0, nonzero otherwise, from its word in
-// memory (floatWordLoad), else FA's top limb.
+// Sets AC to 0 when the floating value is 0, nonzero otherwise, from its
+// word in memory (floatWordLoad), else from FA's top limb.
 static void
 genFloatTruth(Node *nP)
 {
@@ -3592,14 +3722,14 @@ genFloatTruth(Node *nP)
     emitOp("lac", "__fa2");
 }
 
-// AC's sign set exactly when the floating nP is below 0, or with above
+// Sets AC's sign exactly when the floating nP is below 0, or with above
 // when it is above 0, with no call of __fcmp.
 static void
 floatSignWord(Node *nP, int above)
 {
-    // In memory, its word (floatWordLoad), made its complement for above
-    // unless +0, a positive word then negative, a negative one positive or
-    // +0.
+    // In memory, its word (floatWordLoad) is made its complement for above
+    // unless +0.
+    // A positive word is then negative, and a negative one positive or +0.
     if( floatWordLoad(nP) )
     {
         if( above )
@@ -3611,8 +3741,9 @@ floatSignWord(Node *nP, int above)
     }
     // In FA, __faS is 0 or 1 for negative, and __fa2 0 for zero alone, 1
     // otherwise.
-    // __faS is rotated to bit 0, or for above __faS - __fa2 is -1 exactly
-    // when the value is positive (0 - 0 is +0).
+    // __faS is rotated to bit 0.
+    // For above, __faS - __fa2 is -1 exactly when the value is positive,
+    // since 0 - 0 is +0.
     genFloat(nP, 1);
     emitOp("lac", "__faS");
     if( above )
@@ -3625,8 +3756,8 @@ floatSignWord(Node *nP, int above)
     }
 }
 
-// AC = 0 exactly when the floating a and b are equal, by the other's truth
-// against a constant 0, else by __fcmp.
+// Sets AC to 0 exactly when the floating a and b are equal, by the other's
+// truth against a constant 0, else by __fcmp.
 static void
 genFloatEq(Node *aP, Node *bP)
 {
@@ -3644,8 +3775,8 @@ genFloatEq(Node *aP, Node *bP)
     }
 }
 
-// FA = the integer value in AC (a long's in AC and IO) of the type, an
-// unsigned's as a long with a high word of 0, an unsigned long's by
+// Sets FA to the integer value of the type in AC, or a long's in AC and IO.
+// An unsigned converts as a long with a high word of 0, an unsigned long by
 // __fltou, which takes its top bit as a value bit.
 static void
 floatFromAC(Type *fromP)
@@ -3682,8 +3813,8 @@ ValClass from;
     floatCall("__fitof", FL_FROMI);
 }
 
-// AC (a long's AC and IO) = FA truncated toward zero to the integer type,
-// leaving no -0.
+// Sets AC, or a long's AC and IO, to FA truncated toward zero to the
+// integer type, leaving no -0.
 static void
 floatToAC(Type *toP)
 {
@@ -3715,7 +3846,7 @@ floatToAC(Type *toP)
     convertAC(typeBasic(TY_INT), toP, 0);
 }
 
-// FA rounded to a float's 27 bits, __frn0's one rounding;
+// Rounds FA to a float's 27 bits, __frn0's one rounding.
 // -fcontrol-frnd-drop-all writes none.
 static void
 floatRound(void)
@@ -3728,16 +3859,16 @@ floatRound(void)
     floatCall("__frnd", FL_F27);
 }
 
-// Nonzero when a value already a float's is not rounded again, above -O0,
-// unless -fno-round-once.
+// Returns nonzero when a value already a float's is not rounded again,
+// which is above -O0 unless -fno-round-once is given.
 static int
 roundOnce(void)
 {
     return ( (gGenOpt != OPT_O0) && gGenRoundOnce );
 }
 
-// Nonzero when FA holds a float's value after genFloat(nP, 1), so a
-// rounding would change nothing.
+// Returns nonzero when FA holds a float's value after genFloat(nP, 1), so
+// a rounding would change nothing.
 static int
 floatIsRounded(Node *nP)
 {
@@ -3746,10 +3877,11 @@ floatIsRounded(Node *nP)
     {
         return 0;
     }
-    // A conversion to float rounds (an int's 18 bits need none), a float
-    // loaded by __ffld is exact, a store by __ffst leaves FA rounded, and a
-    // float function's result was rounded by its return (a tail call takes
-    // it as it stands).
+    // A conversion to float rounds, though an int's 18 bits need none.
+    // A float loaded by __ffld is exact, and a store by __ffst leaves FA
+    // rounded.
+    // A float function's result was rounded by its return, and a tail call
+    // takes it as it stands.
     // A constant is left out, its three words a double's.
     switch( (int)nP->kind )
     {
@@ -3768,8 +3900,9 @@ floatIsRounded(Node *nP)
     }
 }
 
-// FA = a value to be stored in a float by __ffst or __ffsti, which round
-// it themselves, so a conversion to float leaves its rounding to the store.
+// Sets FA to a value to be stored in a float by __ffst or __ffsti, which
+// round it themselves, so a conversion to float leaves its rounding to the
+// store.
 // Returns nonzero when it was generated so, else 0 with nothing generated.
 static int
 genFloatToStore(Node *nP, Type *toP)
@@ -3797,7 +3930,7 @@ Node *sP;
     return 0;
 }
 
-// lhs = rhs, both floating, the value stored left in FA.
+// Generates lhs = rhs, both floating, the value stored left in FA.
 static void
 genFloatAssign(Node *nP)
 {
@@ -3815,9 +3948,9 @@ LVal lv;
     lvFree(&lv);
 }
 
-// lhs op= rhs when the operation's type is floating, rhs first, into a
-// temporary unless it is in memory, the result left in FA, or in AC (AC
-// and IO) for an integer lhs.
+// Generates lhs op= rhs when the operation's type is floating.
+// rhs goes first, into a temporary unless it is in memory.
+// The result is left in FA, or for an integer lhs in AC, or AC and IO.
 static void
 genFloatOpAssign(Node *nP)
 {
@@ -3859,9 +3992,16 @@ int sec;
         }
         floatFromAC(lhsTypeP);
     }
-    floatLoadAt(&at, 1);
     routineP = floatRoutine((NodeKind)nP->op, 0, &sec);
-    floatCall(routineP, sec);
+    if( tP )
+    {
+        floatLoadAt(&at, 1);
+        floatCall(routineP, sec);
+    }
+    else
+    {
+        floatOpAt(routineP, &at, sec);
+    }
     if( isFloatType(lhsTypeP) )
     {
         floatStoreLv(&lv, lhsTypeP);
@@ -3885,8 +4025,9 @@ int sec;
     lvFree(&lv);
 }
 
-// ++ and -- on a floating lvalue, 1.0 (float.am1's __fone) added or taken
-// away; a postfix one's old value is kept in a temporary when wanted.
+// Generates ++ and -- on a floating lvalue, adding or taking away 1.0,
+// float.am1's __fone.
+// A postfix one's old value is kept in a temporary when wanted.
 static void
 genFloatIncDec(Node *nP, int want)
 {
@@ -3908,8 +4049,15 @@ int post;
         tP = tempWords(3);
         floatCallAt("__fst", tP, 0, 0);
     }
-    floatCallAt("__flb", "__fone", 0, 0);
-    floatCall(up?"__fadd":"__fsub", 0);
+    if( floatFb() )
+    {
+        floatCallAt(up?"__faddm":"__fsubm", "__fone", 0, 0);
+    }
+    else
+    {
+        floatCallAt("__flb", "__fone", 0, 0);
+        floatCall(up?"__fadd":"__fsub", 0);
+    }
     floatStoreLv(&lv, nP->aP->typeP);
     if( tP )
     {
@@ -3919,8 +4067,9 @@ int post;
     lvFree(&lv);
 }
 
-// FA = a floating expression's value, or with want 0 only its effects,
-// though an object through a pointer is still read, as it may be volatile.
+// Sets FA to a floating expression's value, or with want 0 generates only
+// its effects.
+// An object through a pointer is still read, as it can be volatile.
 static void
 genFloat(Node *nP, int want)
 {
@@ -3981,7 +4130,7 @@ LVal lv;
             }
             genExpr(nP->aP, 1);
             floatFromAC(nP->aP->typeP);
-            // An int fits a float's 27 bits; a long may not.
+            // An int fits a float's 27 bits, but a long might not.
             if( isFloat27(nP->typeP) && isPair(nP->aP) )
             {
                 floatRound();
@@ -4052,9 +4201,10 @@ LVal lv;
 
 static int hasSideEffect(Node *nP);
 
-// Whether b, the right operand of an operation whose left operand a is
-// computed after it, is a word element read through its address as the
-// operation's operand; computes the address into *lvP when it is.
+// Returns nonzero when b, the right operand of an operation whose left
+// operand a is computed after it, is a word element read through its
+// address as the operation's operand.
+// It then computes the address into *lvP.
 static int
 elemOperand(Node *aP, Node *bP, LVal *lvP)
 {
@@ -4088,8 +4238,9 @@ Node *eP;
     return 1;
 }
 
-// AC = a op b for an operator with a memory form (add, sub, and, ior,
-// xor, mul), using b's operand directly when it has one.
+// Sets AC to a op b for an operator with a memory form, using b's operand
+// directly when it has one.
+// The operators with a memory form are add, sub, and, ior, xor and mul.
 // A commutative operator may take a's operand instead.
 static void
 genMemOp(const char *opP, Node *aP, Node *bP, int commutative)
@@ -4117,7 +4268,8 @@ LVal lv;
     }
     else if( (strcmp(opP, "sub") == 0) && (operandP = operandOf(aP)) )
     {
-        // a - b as a + (-b); the cma of +0 is -0, which the add clears.
+        // a - b is written as a + (-b).
+        // The cma of +0 is -0, which the add clears.
         genExpr(bP, 1);
         emitOp("cma", NULL);
         emitOp("add", operandP);
@@ -4133,14 +4285,14 @@ LVal lv;
     }
 }
 
-// AC = a * b.
+// Sets AC to a * b.
 static void
 genMul(Node *aP, Node *bP)
 {
     genMemOp("mul", aP, bP, 1);
-    // mul leaves the product shifted one place left in AC:IO; shifting the
-    // pair 17 places left leaves its low word, with its sign, in AC, when
-    // the product fits a word as C requires.
+    // mul leaves the product shifted one place left in AC:IO.
+    // Shifting the pair 17 places left leaves its low word, with its sign,
+    // in AC, when the product fits a word as C requires.
     emitOp("scl", "9s");
     emitOp("scl", "8s");
 }
@@ -4169,9 +4321,10 @@ static DivShare gDivShare;
 
 static int pow2Of(Node *bP, int maxK);
 
-// Nonzero when nP, stripped, is a local scalar no pointer reaches (a
-// parameter or an automatic with its frame words, its address never taken,
-// not volatile), as code between two divisions may store through a pointer.
+// Returns nonzero when nP, stripped, is a local scalar no pointer reaches,
+// since code between two divisions can store through a pointer.
+// Such a scalar is a parameter or an automatic with its frame words, its
+// address never taken, and not volatile.
 static int
 shareLocal(Node *nP)
 {
@@ -4189,7 +4342,7 @@ Symbol *symP;
     return !( symP->addressTaken || symP->blockWord || (symP->typeP->quals & Q_VOLATILE) );
 }
 
-// The word of a one-word shareLocal, NULL for any other.
+// Returns the word of a one-word shareLocal, NULL for any other.
 static const char *
 shareWord(Node *nP)
 {
@@ -4200,9 +4353,10 @@ shareWord(Node *nP)
     return variableOf(strip(nP));
 }
 
-// The operands a division may share by, the dividend a local's word, the
-// divisor one too or a constant other than 0 and a power of two (whose /
-// and % are not both div, genDivPow2); nonzero with *aPP and *bPP set.
+// Finds the operands a division can share by, the dividend a local's word,
+// the divisor one too or a constant other than 0 and a power of two.
+// A power of two's / and % are not both div (genDivPow2).
+// Returns nonzero with *aPP and *bPP set when found.
 static int
 shareOperands(Node *aP, Node *bP, const char **aPP, const char **bPP)
 {
@@ -4227,7 +4381,7 @@ long long value;
     return ( *bPP != NULL );
 }
 
-// Record the division just written for a later one to share.
+// Records the division just written for a later one to share.
 static void
 divRecord(const char *aP, const char *bP, int isUns, int isMod, Insn *afterP, UnsGroup *gP, Insn *formBeforeP)
 {
@@ -4242,9 +4396,9 @@ divRecord(const char *aP, const char *bP, int isUns, int isMod, Insn *afterP, Un
     gDivShare.quotP = NULL;
 }
 
-// Nonzero when the code written since afterP, a division's last entry,
-// leaves its results good for one of the same operands.
-// stale (a test fault) ignores stores to the count words of wordsPP.
+// Returns nonzero when the code written since afterP, a division's last
+// entry, leaves its results good for one of the same operands.
+// stale, a test fault, ignores stores to the count words of wordsPP.
 static int
 shareClear(const Insn *afterP, const char *const *wordsPP, int count, int ioFree, int stale)
 {
@@ -4252,10 +4406,11 @@ const Insn *iP;
 const OpInfo *infoP;
 int k;
 
-    // No label (no other way in), no __asm, volatile access, call or IOT,
-    // nothing writing IO unless ioFree (the results are not in IO), and no
-    // store to any of the count words of wordsPP, the dividend's and
-    // divisor's.
+    // The code must hold no label, which would be another way in, and no
+    // __asm, volatile access, call or IOT.
+    // Nothing may write IO unless ioFree says the results are not in IO.
+    // Nothing may store to any of the count words of wordsPP, the
+    // dividend's and divisor's.
     // A store through a pointer cannot reach them (shareLocal).
     for( iP = afterP->nextP; iP; iP = iP->nextP )
     {
@@ -4286,7 +4441,7 @@ int k;
     return 1;
 }
 
-// The same for the recorded division of one word.
+// Returns shareClear's answer for the recorded division of one word.
 static int
 divShareClear(void)
 {
@@ -4297,8 +4452,8 @@ const char *wordsPP[2];
     return shareClear(gDivShare.afterP, wordsPP, 2, 0, gGenDivShareStore);
 }
 
-// Put an instruction after afterP, an entry of the division's code, with
-// its tree node.
+// Puts an instruction after afterP, an entry of the division's code, with
+// its tree node, and returns it.
 static Insn *
 divInsert(Insn *afterP, const char *opP, const char *argP)
 {
@@ -4309,9 +4464,10 @@ Insn *iP;
     return iP;
 }
 
-// A / or % of a by b that shares the recorded division's div, when that was
-// the other of the two on the same operands and the code since leaves its
-// results (divShareClear); nonzero when it wrote the result into AC.
+// Generates a / or % of a by b that shares the recorded division's div,
+// when that was the other of the two on the same operands and the code
+// since leaves its results (divShareClear).
+// Returns nonzero when it wrote the result into AC.
 static int
 divShared(Node *aP, Node *bP, int isUns, int isMod)
 {
@@ -4333,8 +4489,8 @@ const char *tP;
     if( isMod )
     {
         // A / made a multiply goes back to div, its form's words given
-        // back, and its group never made one (the multiply and a second div
-        // cost more than the one div).
+        // back, and its group is never made one.
+        // The multiply and a second div cost more than the one div.
         if( gDivShare.formBeforeP )
         {
             // The multiply's form back to div, after a's load.
@@ -4387,8 +4543,9 @@ const char *tP;
 // later / or % of the same operands may share.
 // Each call but __lmod's leaves the other result in long.am1's words.
 // __ldiv leaves the remainder's magnitude in __lb and the dividend's sign
-// in __ldsa, which __lrem makes the remainder; __ludiv and __lumod leave
-// the remainder in __lb and __lb1, the quotient in __ls and __ls1.
+// in __ldsa, which __lrem makes the remainder.
+// __ludiv and __lumod leave the remainder in __lb and __lb1, the quotient
+// in __ls and __ls1.
 // __lmod leaves no quotient, so a / sharing it makes its call __ldiv.
 typedef struct LdivShare
 {
@@ -4407,9 +4564,11 @@ typedef struct LdivShare
 
 static LdivShare gLdivShare;
 
-// The operands a long division may share by, into *sP, the dividend a
-// two-word shareLocal, the divisor one too, a one-word shareLocal widened,
-// or a constant other than 0 and a power of two; nonzero when they are.
+// Puts in *sP the operands a long division can share by, and returns
+// nonzero when there are such operands.
+// The dividend is a two-word shareLocal, and the divisor one too, a
+// one-word shareLocal widened, or a constant other than 0 and a power of
+// two.
 static int
 ldivOperands(Node *aP, Node *bP, LdivShare *sP)
 {
@@ -4430,8 +4589,8 @@ size_t size;
     sP->words = 2;
     if( constValue(bP, &value) )
     {
-        // A power of two's % is inline (genLongModPow2), and its / a lone
-        // call.
+        // A power of two's % is inline (genLongModPow2), and its / is a
+        // lone call.
         if( (value == 0) || (pow2Of(bP, 35) >= 0) )
         {
             return 0;
@@ -4466,8 +4625,9 @@ size_t size;
     return 0;
 }
 
-// Record the long division just written, its call callP and its jsp
-// __fdiv afterP, for a later one to share; any other ends the record.
+// Records the long division just written, its call callP and its jsp
+// __fdiv afterP, for a later one to share.
+// Any other ends the record.
 static void
 ldivRecord(int isMod, int isUns, Node *aP, Node *bP, Insn *callP, Insn *afterP)
 {
@@ -4478,9 +4638,10 @@ ldivRecord(int isMod, int isUns, Node *aP, Node *bP, Insn *callP, Insn *afterP)
     gLdivShare.afterP = afterP;
 }
 
-// AC and IO = a / b or a % b on two words from the recorded division's
-// call, when that was the other of the two on the same operands and the
-// code since leaves its results (shareClear); nonzero when it wrote them.
+// Sets AC and IO to a / b or a % b on two words from the recorded
+// division's call, when that was the other of the two on the same operands
+// and the code since leaves its results (shareClear).
+// Returns nonzero when it wrote them.
 static int
 ldivShared(int isMod, int isUns, Node *aP, Node *bP)
 {
@@ -4505,9 +4666,10 @@ Insn *iP;
         emitOp("lio", isMod?"__lb1":"__ls1");
         return 1;
     }
-    // A long's % after a / is jsp __lrem; a long's / after a % makes the
-    // %'s call __ldiv, keeps its quotient in a block of two words, takes
-    // the remainder by __lrem, and loads the quotient.
+    // A long's % after a / is jsp __lrem.
+    // A long's / after a % makes the %'s call __ldiv, keeps its quotient in
+    // a block of two words, takes the remainder by __lrem, and loads the
+    // quotient.
     gProgram.needLrem = 1;
     if( isMod )
     {
@@ -4526,8 +4688,8 @@ Insn *iP;
     return 1;
 }
 
-// The group genDiv records from a in AC, a % 2^k's with maskP, a / d's
-// with divisor, else none.
+// Returns the group genDiv records from a in AC, a % 2^k's with maskP, a
+// / d's with divisor, else NULL.
 static UnsGroup *
 divGroup(const char *maskP, long divisor)
 {
@@ -4538,9 +4700,9 @@ divGroup(const char *maskP, long divisor)
     return ( divisor?unsBegin(UNS_DIVCONST):NULL );
 }
 
-// AC = a / b, or a % b when isMod.
-// With maskP (a % 2^k) or divisor (a / d) the code from a in AC to the
-// result is recorded as a group the range facts may rewrite (divGroup).
+// Sets AC to a / b, or a % b when isMod.
+// With maskP for a % 2^k, or divisor for a / d, the code from a in AC to
+// the result is recorded as a group the range facts can rewrite (divGroup).
 static void
 genDiv(Node *aP, Node *bP, int isMod, const char *maskP, long divisor)
 {
@@ -4579,12 +4741,13 @@ int temps;
         emitOp("lio", tP);
     }
     // div wants the dividend sign-extended over AC:IO and shifted one place
-    // left; with a in both registers, an arithmetic shift of the pair 17
-    // places right gives exactly that.
-    // A divisor of zero (or -0) is div's no-skip return, into __fdiv.
-    // A % 2^k's group the range facts make an and of maskP where a is 0 or
-    // more (loops.c's unsShort); a / d's they make a multiply where a's
-    // range has one.
+    // left.
+    // With a in both registers, an arithmetic shift of the pair 17 places
+    // right gives exactly that.
+    // A divisor of zero or -0 is div's no-skip return, into __fdiv.
+    // The range facts make a % 2^k's group an and of maskP where a is 0 or
+    // more (loops.c's unsShort).
+    // They make a / d's group a multiply where a's range has one.
     emitOp("scr", "9s");
     emitOp("scr", "8s");
     emitSkip("div", divisorP);
@@ -4592,8 +4755,9 @@ int temps;
     noSkipP = emitLast();
     if( isMod )
     {
-        // The remainder is in IO; it goes to AC through a temporary, never
-        // through the dividend's word, which may be a variable.
+        // The remainder is in IO.
+        // It goes to AC through a temporary, never through the dividend's
+        // word, which can be a variable.
         if( !tP )
         {
             tP = tempGet();
@@ -4620,7 +4784,8 @@ int temps;
     gProgram.needFault = 1;
 }
 
-// The k of a constant divisor 2^k from 1 to 2^maxK; -1 for any other.
+// Returns the k of a constant divisor 2^k from 1 to 2^maxK, or -1 for any
+// other.
 static int
 pow2Of(Node *bP, int maxK)
 {
@@ -4641,9 +4806,9 @@ int k;
     return -1;
 }
 
-// AC = a / 2^k, or a % 2^k when isMod, a an int.
-// Returns 0, writing nothing, for any other divisor, at -O0 and under
-// -fno-div-pow2.
+// Sets AC to a / 2^k, or a % 2^k when isMod, a an int.
+// Returns nonzero when written, or 0, writing nothing, for any other
+// divisor, at -O0 and under -fno-div-pow2.
 static int
 genDivPow2(Node *aP, Node *bP, int isMod)
 {
@@ -4668,9 +4833,10 @@ int k;
         return 1;
     }
     // a / 2^k is a's sar, which truncates the magnitude toward 0, as C's /
-    // does, but leaves -0 where a negative a's quotient is 0 (-1 / 4), so
-    // an add [0] follows, as div makes its -0 +0; the range facts delete it
-    // where a is 0 or more.
+    // does.
+    // It leaves -0 where a negative a's quotient is 0, as in -1 / 4, so an
+    // add [0] follows, as div makes its -0 +0.
+    // The range facts delete it where a is 0 or more.
     genExpr(aP, 1);
     shiftBy("sar", k);
     // -fcontrol-div-pow2-no-zero's deliberate fault keeps the sar's -0.
@@ -4681,8 +4847,9 @@ int k;
     return 1;
 }
 
-// AC and IO = a % 2^k for a long or an unsigned long a, inline in place of
-// __lmod's or __lumod's call; returns 0, writing nothing, for any other
+// Sets AC and IO to a % 2^k for a long or an unsigned long a, inline in
+// place of __lmod's or __lumod's call.
+// Returns nonzero when written, or 0, writing nothing, for any other
 // divisor, at -O0 and under -fno-lmod-pow2.
 static int
 genLongModPow2(Type *typeP, Node *aP, Node *bP)
@@ -4702,7 +4869,7 @@ int k;
     {
         return 0;
     }
-    // By 1, 0, a run for its side effects.
+    // By 1 the result is 0, and a is run for its side effects.
     if( k == 0 )
     {
         genLong(aP, 0);
@@ -4740,8 +4907,9 @@ int k;
     // back.
     // IO is then the remainder as an int, the magnitude's low bits,
     // complemented for a negative dividend.
-    // That is -0 where a negative dividend's remainder is 0; add [0] makes
-    // it +0, as __lmod returns it, and scr 18 widens the int by its sign.
+    // That is -0 where a negative dividend's remainder is 0.
+    // add [0] makes it +0, as __lmod returns it, and scr 18 widens the int
+    // by its sign.
     if( k < 18 )
     {
         shiftPairBy("scl", 18 - k);
@@ -4759,7 +4927,7 @@ int k;
         return 1;
     }
     // For k from 18 the low word stays and the high word keeps its low
-    // k - 18 bits, filled above by the sign (sal then sar).
+    // k - 18 bits, filled above by the sign by sal then sar.
     if( k == 18 )
     {
         shiftBy("sar", 17);
@@ -4771,9 +4939,9 @@ int k;
     }
     // Both words all ones, a remainder of 0 from a negative dividend, is
     // -0.
-    // AC is then +0 after the cma, and lia makes IO +0 too; otherwise AC is
-    // all ones again, from the literal the sas reads (am1 has no clc), and
-    // IO the low word.
+    // AC is then +0 after the cma, and lia makes IO +0 also.
+    // Otherwise AC is all ones again, from the literal the sas reads, since
+    // am1 has no clc, and IO is the low word.
     doneP = newLabel();
     emitSkip("sas", "[0777777]");
     emitOp("jmp", doneP);
@@ -4787,15 +4955,16 @@ int k;
     return 1;
 }
 
-// The words of the shifts shiftBy writes for count places, one each nine.
+// Returns the words of the shifts shiftBy writes for count places, one for
+// each nine.
 static int
 shiftWords(int count)
 {
     return ( (count + 8) / 9 );
 }
 
-// Nonzero when m = ceil(2^k / d), or floor(2^k / d) on n + 1 when down,
-// gives n / d for every n from 0 to top.
+// Returns nonzero when m = ceil(2^k / d), or floor(2^k / d) on n + 1 when
+// down, gives n / d for every n from 0 to top.
 static int
 divConstServes(long d, long long m, int k, long top, int down)
 {
@@ -4803,9 +4972,9 @@ long long q;
 long long n;
 
     // Down, m d = 2^k - e gives (n + 1) m / 2^k = q + (r + 1) / d -
-    // (n + 1) e / (d 2^k), never q + 1 while e is not 0 (d not a power of
-    // two), and below q first where r is 0, so the last multiple of d
-    // decides it.
+    // (n + 1) e / (d 2^k).
+    // That is never q + 1 while e is not 0, d not being a power of two, and
+    // is below q first where r is 0, so the last multiple of d decides it.
     if( down )
     {
         if( ((1LL << k) % d) == 0 )
@@ -4827,8 +4996,8 @@ long long n;
     return ( (((long long)top * m) >> k) == (top / d) );
 }
 
-// The smallest s, and its m, for n / d over n from 0 to top; 0 for none
-// with m a positive word.
+// Finds the smallest s, and its m, for n / d over n from 0 to top.
+// Returns nonzero when found, or 0 for none with m a positive word.
 static int
 divConstShift(long d, long top, int down, long *mP, int *sP)
 {
@@ -4852,8 +5021,8 @@ int s;
     return 0;
 }
 
-// Nonzero when form a is the better at the level, at -O the faster, else
-// the fewer words, the other measure breaking a tie.
+// Returns nonzero when form a is the better at the level, at -O the faster,
+// else the one of fewer words, the other measure breaking a tie.
 static int
 divConstBetter(const DivConstForm *aP, const DivConstForm *bP)
 {
@@ -4864,8 +5033,8 @@ divConstBetter(const DivConstForm *aP, const DivConstForm *bP)
     return ( (aP->words < bP->words) || ((aP->words == bP->words) && (aP->time < bP->time)) );
 }
 
-// The form for n / d (gen.h), n from lo to hi, into *fP; nonzero when one
-// beats div's divWords and divTime at the level.
+// Puts in *fP the form for n / d (gen.h), n from lo to hi.
+// Returns nonzero when one beats div's divWords and divTime at the level.
 int
 genDivConstForm(long d, long lo, long hi, int divWords, int divTime, DivConstForm *fP)
 {
@@ -4888,11 +5057,12 @@ int t;
         return 0;
     }
     // The candidates are m on n itself, and for an even d = 2^t o, m for o
-    // on n's sar t, which truncates the magnitude as the / does; each
-    // round-up, and round-down on n + 1 where n is 0 or more and n + 1
-    // cannot overflow.
-    // A round-up form's quotient of a negative n may be -0, so its add [0]
-    // follows unless n is 0 or more; a -0 n gives mul's +0.
+    // on n's sar t, which truncates the magnitude as the / does.
+    // Each is tried rounded up, and rounded down on n + 1 where n is 0 or
+    // more and n + 1 cannot overflow.
+    // A round-up form's quotient of a negative n can be -0, so its add [0]
+    // follows unless n is 0 or more.
+    // A -0 n gives mul's +0.
     top = ( (-lo > hi)?-lo:hi );
     found = 0;
     for( pre = 0; pre <= t; pre += ( (t > 0)?t:1 ) )
@@ -4939,8 +5109,8 @@ int t;
     return found;
 }
 
-// The range of an int dividend's value by its type, a char's widened nine
-// bits, else the whole word.
+// Puts in *loP and *hiP the range of an int dividend's value by its type,
+// a char's widened nine bits, else the whole word.
 static void
 dividendRange(Node *aP, long *loP, long *hiP)
 {
@@ -4961,7 +5131,7 @@ dividendRange(Node *aP, long *loP, long *hiP)
     }
 }
 
-// The form after the dividend in AC (gen.h's DivConstForm).
+// Emits the form, gen.h's DivConstForm, after the dividend in AC.
 static void
 emitDivConst(const DivConstForm *fP)
 {
@@ -4978,9 +5148,10 @@ emitDivConst(const DivConstForm *fP)
     }
 }
 
-// AC = a / d, a an int and d a constant from 3 that is not a power of two.
-// Returns 0, writing nothing, for any other divisor, at -O0 and under
-// -fno-div-const.
+// Sets AC to a / d, a an int and d a constant from 3 that is not a power
+// of two.
+// Returns nonzero when written, or 0, writing nothing, for any other
+// divisor, at -O0 and under -fno-div-const.
 static int
 genDivConst(Node *aP, Node *bP)
 {
@@ -5004,7 +5175,7 @@ int time;
     // a's range has one (loops.c's unsShort).
     // div's code after a is in AC (genDiv) is lio, scr, scr, div and its
     // pool word, the jsp not run, with a dac t first for a dividend with no
-    // operand of its own.
+    // operand.
     words = 6;
     time = 55;
     if( !(dividendP = operandOf(aP)) || (dividendP[0] == '[') )
@@ -5028,16 +5199,16 @@ int time;
     return 1;
 }
 
-// Nonzero when a shift by a count not constant is counted by isp, above
-// -O0, unless -fno-varshift.
+// Returns nonzero when a shift by a count not constant is counted by isp,
+// which is above -O0 unless -fno-varshift is given.
 static int
 varShiftOn(void)
 {
     return ( (gGenOpt != OPT_O0) && gGenVarShift );
 }
 
-// AC = a shifted by b, a count not constant, one place a turn, the value in
-// IO and minus the count in its temporary.
+// Sets AC to a shifted by b, a count not constant, one place a turn, with
+// the value in IO and minus the count in its temporary.
 // -fcontrol-varshift-off-by-one takes one turn less.
 static void
 genShiftCounted(const char *opP, int logical, Node *aP, Node *bP)
@@ -5046,10 +5217,10 @@ const char *tP;
 const char *topP;
 const char *doneP;
 
-    // A turn is the shift, isp and jmp, 20 us, where -O0's loop counts in
-    // AC and takes 30 (sil, sir) or about 65 (a logical shift's rotate and
-    // mask).
-    // A count not above 0, -0 included, shifts nothing, as -O0's loop does;
+    // A turn is the shift, isp and jmp, 20 us.
+    // -O0's loop counts in AC and takes 30 us for sil and sir, or about
+    // 65 us for a logical shift's rotate and mask.
+    // A count not above 0, -0 included, shifts nothing, as -O0's loop does.
     // cma makes minus the count with no overflow, and isp counts up to +0
     // with none.
     tP = tempGet();
@@ -5083,9 +5254,11 @@ const char *doneP;
     tempFree();
 }
 
-// AC = the __word or unsigned a shifted logically by b, a rotate with its
-// wrapped bits masked off; a constant count rotates AC once, any other
-// counts down a loop of one-place rotates (genShiftCounted's above -O0).
+// Sets AC to the __word or unsigned a shifted logically by b, a rotate
+// with its wrapped bits masked off.
+// A constant count rotates AC once.
+// Any other counts down a loop of one-place rotates, genShiftCounted's
+// above -O0.
 static void
 genWordShift(int left, Node *aP, Node *bP)
 {
@@ -5110,7 +5283,17 @@ const char *doneP;
         }
         else if( count > 0 )
         {
-            shiftBy(left?"ral":"rar", count);
+            // A turn of more than 9 places is two instructions, and the
+            // turn the other way, 18 minus the count, is one.
+            // -O0 keeps the two.
+            if( (count > 9) && (gGenOpt != OPT_O0) && gGenShortTurn )
+            {
+                shiftBy(left?"rar":"ral", 18 - count);
+            }
+            else
+            {
+                shiftBy(left?"ral":"rar", count);
+            }
             mask = left?((0777777ULL << count) & 0777777):(0777777ULL >> count);
             emitOp("and", literal(mask));
         }
@@ -5123,7 +5306,7 @@ const char *doneP;
     genExpr(bP, 1);
     topP = newLabel();
     doneP = newLabel();
-    // The count in AC at the top; one not above 0 ends it.
+    // The count is in AC at the top, and one not above 0 ends the loop.
     emitLabel(topP);
     emitSkip("sma", NULL);
     emitSkip("sza i", NULL);
@@ -5142,8 +5325,8 @@ const char *doneP;
     tempFree();
 }
 
-// The width of a rotate's value, a char's 9 bits, a two-word value's 36,
-// any other's 18.
+// Returns the width of a rotate's value, a char's 9 bits, a two-word
+// value's 36, any other's 18.
 static int
 rotateWidth(Type *typeP)
 {
@@ -5157,8 +5340,8 @@ ValClass cls;
     return ( isPairClass(cls)?36:18 );
 }
 
-// AC (a long's AC and IO) = a rotate's value turned by its count, left for
-// N_ROTL, right for N_ROTR.
+// Sets AC, or a long's AC and IO, to a rotate's value turned by its count,
+// left for N_ROTL, right for N_ROTR.
 static void
 genRotate(Node *nP, int want)
 {
@@ -5175,9 +5358,9 @@ char text[8];
         genExpr(nP->bP, 0);
         return;
     }
-    // A count not constant was made a call of lib/rotate.c's routine at the
-    // link (genRotateCalls); one is left only when the library has no such
-    // routine.
+    // A count not constant was made a call of Lib/rotate.c's routine at the
+    // link (genRotateCalls).
+    // One is left only when the library has no such routine.
     if( !constValue(nP->bP, &count) )
     {
         unsupported(nP->loc, "a rotate by a count not constant is");
@@ -5195,8 +5378,8 @@ char text[8];
     {
         left = ((width - left) % width);
     }
-    // A long's is rcl or rcr by 9 or fewer in one, else two; swp, one word
-    // for 18, is not in the IR's table, so 18 is two rcl.
+    // A long's is rcl or rcr by 9 or fewer in one, else two.
+    // swp, one word for 18, is not in the IR's table, so 18 is two rcl.
     if( width == 36 )
     {
         genLong(nP->aP, 1);
@@ -5259,9 +5442,9 @@ char text[8];
     }
 }
 
-// lib/rotate.c's routine for a rotate of width bits by a count not
-// constant, __c1_rot9, 18 or 36, as an identifier; NULL when the library
-// has none.
+// Returns Lib/rotate.c's routine for a rotate of width bits by a count not
+// constant, __c1_rot9, 18 or 36, as an identifier.
+// Returns NULL when the library has none.
 static Node *
 rotateRoutine(int width, SrcLoc loc)
 {
@@ -5281,9 +5464,9 @@ Node *nP;
     return nP;
 }
 
-// Make each rotate in the list nP and under it whose count gen.c does not
-// take as a constant, in place, a call of its width's routine, a left turn
-// by its count, a right turn by minus its count.
+// Makes each rotate in the list nP and under it whose count gen.c does not
+// take as a constant, in place, a call of its width's routine.
+// A left turn passes its count, a right turn minus its count.
 static void
 rotateCallsIn(Node *nP)
 {
@@ -5318,8 +5501,8 @@ long long count;
             countP = exprUnary(N_NEG, countP, nP->loc);
         }
         resultP = exprCall(fnP, treeAppend(valueP, countP), nP->loc);
-        // The result is the rotate's type with its bits as they are
-        // (CV_NONE), since a routine's long made an unsigned long by value
+        // The result is the rotate's type with its bits as they are,
+        // CV_NONE, since a routine's long made an unsigned long by value
         // would lose a -0's bits.
         if( !typeCompatible(resultP->typeP, nP->typeP) )
         {
@@ -5335,18 +5518,20 @@ long long count;
     }
 }
 
-// Make the rotates by a count not constant in a file's items calls of
-// lib/rotate.c's routines, called by progLink for every file before what
-// main reaches is found, so a program reaches a routine as any function.
+// Makes the rotates by a count not constant in a file's items calls of
+// Lib/rotate.c's routines.
+// progLink calls it for every file before what main reaches is found, so a
+// program reaches a routine as any function.
 void
 genRotateCalls(Node *itemsP)
 {
     rotateCallsIn(itemsP);
 }
 
-// AC = a shifted by b, in the type typeP, by sal and sar, which keep the
-// sign, a __word's and an unsigned's logically (genWordShift); a long count
-// is taken as the int it converts to.
+// Sets AC to a shifted by b, in the type typeP, by sal and sar, which keep
+// the sign.
+// A __word's and an unsigned's shift is logical (genWordShift).
+// A long count is taken as the int it converts to.
 static void
 genShift(NodeKind kind, Type *typeP, Node *aP, Node *bP)
 {
@@ -5363,8 +5548,8 @@ int left;
         genWordShift(left, aP, bP);
         return;
     }
-    // A constant count shifts AC directly, any other counts down a loop
-    // shifting IO (genShiftCounted's above -O0).
+    // A constant count shifts AC directly.
+    // Any other counts down a loop shifting IO, genShiftCounted's above -O0.
     if( constValue(bP, &count) )
     {
         genExpr(aP, 1);
@@ -5383,7 +5568,8 @@ int left;
     emitOp("lio", tP);
     topP = newLabel();
     doneP = newLabel();
-    // AC counts down while IO shifts; a count not above 0 ends it.
+    // AC counts down while IO shifts, and a count not above 0 ends the
+    // loop.
     emitLabel(topP);
     emitSkip("sma", NULL);
     emitSkip("sza i", NULL);
@@ -5397,7 +5583,7 @@ int left;
     tempFree();
 }
 
-// Multiply AC by a positive constant, by a shift for a power of two.
+// Multiplies AC by a positive constant, by a shift for a power of two.
 static void
 scaleAC(long scale)
 {
@@ -5423,7 +5609,7 @@ int bits;
     emitOp("add", "[0]");
 }
 
-// AC = pointer + or - an integer, which counts elements.
+// Sets AC to pointer + or - an integer, which counts elements.
 static void
 genPtrArith(NodeKind kind, Type *typeP, Node *ptrP, Node *intP)
 {
@@ -5455,7 +5641,8 @@ const char *tP;
     scaleAC(scale);
     if( kind == N_SUB )
     {
-        // p - n as -n + p; the cma of +0 is -0, which the add clears.
+        // p - n is written as -n + p.
+        // The cma of +0 is -0, which the add clears.
         emitOp("cma", NULL);
     }
     if( (operandP = operandOf(ptrP)) )
@@ -5474,7 +5661,7 @@ const char *tP;
     }
 }
 
-// AC = the difference of two pointers, in elements of size scale.
+// Sets AC to the difference of two pointers, in elements of size scale.
 static void
 genPtrDiff(Node *aP, Node *bP, long scale)
 {
@@ -5510,7 +5697,8 @@ int bits;
     emitOp("nop", NULL);
     if( gGenOpt == OPT_O0 )
     {
-        // div leaves no -0 quotient; -O0 keeps the code before the series.
+        // div leaves no -0 quotient.
+        // -O0 keeps an add [0] all the same.
         emitOp("add", "[0]");
     }
     tempFree();
@@ -5519,14 +5707,16 @@ int bits;
 // The 18-bit unsigned.
 // The machine's add folds a carry out of the word back in and never leaves
 // 0777777, and its mul, div and sar take the top bit as a sign.
-// So an unsigned operation works on the low 17 bits, whose sums and
-// differences stay in range, and puts the top bit back as their xor; a
-// compare moves both operands by 2^17 (the top bit flipped) into the signed
-// range.
+// An unsigned operation works on the low 17 bits, whose sums and
+// differences stay in range, and puts the top bit back as their xor.
+// A compare moves both operands by 2^17, flipping the top bit, into the
+// signed range.
 
-// Nonzero when the unsigned value of nP is known from the tree alone to be
-// below 2^17 (a constant, a char or _Bool widened, an & with such a
-// constant, a >> by a constant of 1 or more); the range facts know more.
+// Returns nonzero when the unsigned value of nP is known from the tree
+// alone to be below 2^17.
+// Such a value is a constant, a char or _Bool widened, an & with such a
+// constant, or a >> by a constant of 1 or more.
+// The range facts know more.
 static int
 unsSmall(Node *nP)
 {
@@ -5556,9 +5746,10 @@ long long value;
     return 0;
 }
 
-// A in AC and the operand naming B, for a sequence that names B more than
-// once, B's operand or a temporary holding B (*tempsP counts it; the
-// caller frees it).
+// Leaves A in AC and returns the operand naming B, for a sequence that
+// names B more than once.
+// That is B's operand, or a temporary holding B, which *tempsP counts and
+// the caller frees.
 static const char *
 unsOperands(Node *aP, Node *bP, int *tempsP)
 {
@@ -5577,7 +5768,7 @@ const char *operandP;
     return operandP;
 }
 
-// Free count temporaries.
+// Frees count temporaries.
 static void
 tempFreeN(int count)
 {
@@ -5588,9 +5779,11 @@ tempFreeN(int count)
     }
 }
 
-// The top bits' xor and A's low 17 bits, for a wide add or subtract; A in
-// AC becomes A's low bits, t holding A and u the top bits' xor, and with B
-// wide, B's low bits go to v (vP is NULL when B is small, its top bit 0).
+// Computes the top bits' xor and A's low 17 bits, for a wide add or
+// subtract.
+// A in AC becomes A's low bits, with t holding A and u the top bits' xor.
+// With B wide, B's low bits go to v.
+// vP is NULL when B is small, its top bit 0.
 static void
 unsSplit(const char *bP, const char *tP, const char *uP, const char *vP)
 {
@@ -5612,8 +5805,8 @@ unsSplit(const char *bP, const char *tP, const char *uP, const char *vP)
     emitOp("xor", tP);
 }
 
-// AC = AC - B for two values below 2^17, modulo 2^18, a negative difference
-// -k becoming ~(k - 1), its top bit the borrow.
+// Sets AC to AC - B for two values below 2^17, modulo 2^18, a negative
+// difference -k becoming ~(k - 1), its top bit the borrow.
 // The control switch's swapped subtract adds.
 static void
 unsSubSmall(const char *bP)
@@ -5630,7 +5823,7 @@ const char *doneP;
     emitLabel(doneP);
 }
 
-// AC = a + b or a - b (sub set), modulo 2^18.
+// Sets AC to a + b, or a - b when sub is set, modulo 2^18.
 static void
 genUnsAddSub(Node *aP, Node *bP, int sub)
 {
@@ -5693,7 +5886,8 @@ int temps;
     tempFreeN((vP?3:2) + temps);
 }
 
-// Nonzero when value is a power of two above 1; its exponent in *bitsP.
+// Returns nonzero when value is a power of two above 1, and puts its
+// exponent in *bitsP.
 static int
 powerOfTwo(long long value, int *bitsP)
 {
@@ -5710,9 +5904,9 @@ int bits;
     return 0;
 }
 
-// AC = a * b modulo 2^18, by mul on the low 17 bits of each, the product's
-// pair rotated down one place, its top bit xor'ed with (a.top & b.lsb) ^
-// (b.top & a.lsb), the only other terms below 2^18.
+// Sets AC to a * b modulo 2^18, by mul on the low 17 bits of each.
+// The product's pair is rotated down one place, and its top bit xor'ed
+// with (a.top & b.lsb) ^ (b.top & a.lsb), the only other terms below 2^18.
 static void
 genUnsMul(Node *aP, Node *bP)
 {
@@ -5793,7 +5987,8 @@ int bits;
     emitOp("rcl", "9s");
     emitOp("rcl", "8s");
     emitOp("dac", vP);
-    // b's low bit to the top, against a's top bit; and a's against b's.
+    // b's low bit goes to the top, against a's top bit, and then a's
+    // against b's.
     emitOp("lac", operandP);
     emitOp("rar", "1s");
     emitOp("and", tP);
@@ -5804,13 +5999,13 @@ int bits;
     emitOp("xor", wP);
     emitOp("and", "[0400000]");
     emitOp("xor", vP);
-    // B's and after a's rotated top bit names it in an operation, which no
-    // rule makes a register's move as it may a lac.
+    // B's and after a's rotated top bit names B in an operation, which no
+    // rule makes a register's move as it can a lac.
     unsEnd(gP, "and", operandP);
     tempFreeN(4 + temps);
 }
 
-// AC = a / b, or a % b when isMod, unsigned.
+// Sets AC to a / b, or a % b when isMod, unsigned.
 static void
 genUnsDiv(Node *aP, Node *bP, int isMod)
 {
@@ -5832,11 +6027,11 @@ int k;
 
     // A divisor from 2 to 0377777 gives a quotient below 2^17, so div
     // serves on the dividend's 36-bit form with a high word of 0, shifted
-    // one place left (div's no-skip return is then only a divisor of 0's,
-    // into __fdiv).
-    // A divisor of 0400000 or more gives 0 or 1; a divisor of 1 would
-    // overflow div for a dividend of 2^17 or more, so it is tested first
-    // and gives the dividend, remainder 0.
+    // one place left.
+    // div's no-skip return is then only a divisor of 0's, into __fdiv.
+    // A divisor of 0400000 or more gives 0 or 1.
+    // A divisor of 1 would overflow div for a dividend of 2^17 or more, so
+    // it is tested first and gives the dividend, remainder 0.
     // The quotient ends in AC and the remainder in IO, taken by lai.
     if( constValue(bP, &value) && (value == 1) )
     {
@@ -5850,7 +6045,7 @@ int k;
     if( gGenDivPow2 && (gGenOpt != OPT_O0) && ((k = pow2Of(bP, 17)) > 0) )
     {
         // By 2^k the quotient is a >> k, a's rotate with the wrapped bits
-        // masked off (genWordShift), the remainder a's low k bits.
+        // masked off (genWordShift), and the remainder is a's low k bits.
         genExpr(aP, 1);
         if( !isMod )
         {
@@ -5929,8 +6124,9 @@ int k;
     emitOp("dac", tP);
     if( constValue(bP, &value) )
     {
-        // With a constant divisor of 0400000 or more, a >= b gives 1, a - b,
-        // whose top bits are both set; else 0, a.
+        // With a constant divisor of 0400000 or more, a >= b, whose top bits
+        // are both set, gives 1 and the remainder a - b.
+        // Otherwise the result is 0 and the remainder a.
         // The compare moves both by 2^17, b's at compile time.
         emitOp("xor", "[0400000]");
         emitOp("sub", literal(((TaBits)value ^ 0400000) & 0777777));
@@ -5977,9 +6173,9 @@ int k;
         emitOp("cla", NULL);
         emitOp("jmp", doneP);
         // With b below 2^17, 1 gives a, remainder 0, without div, which
-        // would overflow for an a of 2^17 or more; any other goes to div,
-        // whose no-skip return is then a divisor of 0's, the fault at the
-        // div.
+        // would overflow for an a of 2^17 or more.
+        // Any other goes to div, whose no-skip return is then a divisor of
+        // 0's, the fault at the div.
         emitLabel(smallP);
         emitOp("lio", tP);
         emitOp("lac", divisorP);
@@ -6006,9 +6202,10 @@ int k;
     tempFreeN(temps);
 }
 
-// Record a compare's group (y's load, xor, dac t, x's load and xor, sub t,
-// szo, cma, each load one instruction) as the six after y's load, on the
-// two xors, where the range facts read y and x in AC; else take it back.
+// Records a compare's group as the six instructions after y's load, on the
+// two xors, where the range facts read y and x in AC, or else takes it back.
+// The group is y's load, xor, dac t, x's load and xor, sub t, szo and cma,
+// each load one instruction.
 static void
 unsLessParts(UnsGroup *gP)
 {
@@ -6052,7 +6249,7 @@ int k;
     gP->partsPP[2]->unsP = gP;
 }
 
-// AC holds the sign of the unsigned comparison's difference x - y, set
+// Leaves in AC the sign of the unsigned comparison's difference x - y, set
 // exactly when x < y.
 static void
 genUnsCompareSign(Node *xP, Node *yP)
@@ -6068,8 +6265,8 @@ long long value;
         emitOp("cla", NULL);
         return;
     }
-    // Against a constant c to 0377777 (0377776 on the left), the operand is
-    // first made 0377777 if 2^17 or more.
+    // Against a constant c up to 0377777, or 0377776 on the left, the
+    // operand is first made 0377777 if 2^17 or more.
     if( constValue(yP, &value) && (value > 0) && (value <= 0377777) )
     {
         genExpr(xP, 1);
@@ -6080,7 +6277,8 @@ long long value;
     }
     if( constValue(xP, &value) && (value >= 0) && (value <= 0377776) )
     {
-        // c - y as -y + c; the add makes the cma of +0 +0.
+        // c - y is written as -y + c.
+        // The add makes the cma of +0 +0.
         genExpr(yP, 1);
         emitSkip("spa", NULL);
         emitOp("lac", "[0377777]");
@@ -6090,7 +6288,7 @@ long long value;
     }
     // Otherwise both are moved by 2^17 and subtracted as genDiff does.
     tP = tempGet();
-    // A group when both operands are words, since the range facts may then
+    // A group when both operands are words, since the range facts can then
     // make it lac x / sub y.
     gP = ( (operandOf(xP) && operandOf(yP))?unsBegin(UNS_LESS):NULL );
     genExpr(yP, 1);
@@ -6109,8 +6307,8 @@ long long value;
     tempFree();
 }
 
-// AC = a op b, the operator of a binary node or of a compound assignment,
-// in the result type typeP.
+// Sets AC to a op b, the operator of a binary node or of a compound
+// assignment, in the result type typeP.
 static void
 genBinary(NodeKind kind, Type *typeP, Node *aP, Node *bP)
 {
@@ -6164,14 +6362,15 @@ ValClass cls;
         break;
     case N_MUL:
         genMul(aP, bP);
-        // A product that overflows a word may be -0, since one whose
-        // magnitude is a nonzero multiple of 2^17 leaves 777777 once the
-        // shifts keep its low 17 bits (-512 * 256).
+        // A product that overflows a word can be -0, since one whose
+        // magnitude is a nonzero multiple of 2^17, such as -512 * 256,
+        // leaves 777777 once the shifts keep its low 17 bits.
         emitOp("add", "[0]");
         break;
     case N_DIV:
     case N_MOD:
-        // An int's value, a char's promoted one among them; not __word's.
+        // An int's value, a char's promoted one among them, but not a
+        // __word's.
         if( ((cls == VC_INT) || (cls == VC_UCHAR) || (cls == VC_SCHAR)) && (divShared(aP, bP, 0, (kind == N_MOD)) || genDivPow2(aP, bP, (kind == N_MOD)) || ((kind == N_DIV) && genDivConst(aP, bP))) )
         {
             break;
@@ -6179,8 +6378,8 @@ ValClass cls;
         genDiv(aP, bP, (kind == N_MOD), NULL, 0);
         if( (cls != VC_UNS) && (gGenOpt == OPT_O0) )
         {
-            // div itself makes a -0 quotient or remainder +0 (the
-            // handbook), so only -O0 keeps the code before the series.
+            // div itself makes a -0 quotient or remainder +0, as the PDP-1
+            // handbook says, so only -O0 keeps this add [0].
             emitOp("add", "[0]");
         }
         break;
@@ -6199,8 +6398,8 @@ ValClass cls;
     }
 }
 
-// Whether the result of op on a left operand (mayA) and right one may be
-// -0.
+// Returns nonzero when the result of op may be -0, given mayA, whether its
+// left operand may be -0, and its right operand bP.
 static int
 opMay(NodeKind kind, int mayA, Node *bP)
 {
@@ -6218,9 +6417,10 @@ opMay(NodeKind kind, int mayA, Node *bP)
     }
 }
 
-// AC = x - y with the sign of the true difference, which cma turns over
-// when the subtract overflows (the difference is then far from zero); szo
-// also clears the flag.
+// Sets AC to x - y with the sign of the true difference, which cma turns
+// over when the subtract overflows, the difference then being far from
+// zero.
+// szo also clears the flag.
 static void
 genDiff(Node *xP, Node *yP)
 {
@@ -6228,7 +6428,7 @@ const char *operandP;
 const char *tP;
 LVal lv;
 
-    // A -0 x is made +0 first (add [0]), since (-0) - (+0) is -0, whose
+    // A -0 x is made +0 first by add [0], since (-0) - (+0) is -0, whose
     // sign is set.
     if( !may(xP) )
     {
@@ -6270,9 +6470,10 @@ LVal lv;
     emitOp("cma", NULL);
 }
 
-// The comparison as a difference whose sign decides it, the operands in
-// the order to subtract, and whether the comparison holds when the
-// difference is negative (otherwise when it is not).
+// Shapes the comparison as a difference whose sign decides it.
+// It gives the operands in the order to subtract, and *negTrueP set when
+// the comparison holds when the difference is negative, clear when it holds
+// when the difference is not negative.
 static void
 compareShape(Node *nP, Node **xPP, Node **yPP, int *negTrueP)
 {
@@ -6301,8 +6502,9 @@ compareShape(Node *nP, Node **xPP, Node **yPP, int *negTrueP)
     }
 }
 
-// AC holds the sign of the comparison's difference, x - y, or x alone
-// (made +0 if -0) when y is the constant 0, since x - 0 cannot overflow.
+// Leaves in AC the sign of the comparison's difference, x - y.
+// When y is the constant 0 it is x alone, made +0 if -0, since x - 0
+// cannot overflow.
 static void
 genCompareSign(Node *xP, Node *yP)
 {
@@ -6348,8 +6550,8 @@ long long value;
     }
 }
 
-// The value 0 or 1 of a relational comparison, the difference's sign bit
-// rotated to the low end.
+// Sets AC to the value 0 or 1 of a relational comparison, the difference's
+// sign bit rotated to the low end.
 static void
 genRelValue(Node *nP)
 {
@@ -6371,9 +6573,10 @@ int negTrue;
 // it is computed in both, so only its being computed counts.
 #define DIFF_COMPUTED 100
 
-// The words of a comparison's difference x - y in AC, its skip aside, with
-// combined for the one a combined skip reads (genCombinedDiff, no -0 made
-// +0), otherwise one a sign skip reads (genCompareSign).
+// Returns the words of a comparison's difference x - y in AC, not counting
+// its skip.
+// With combined it counts the one a combined skip reads, genCombinedDiff's
+// with no -0 made +0, otherwise the one a sign skip reads, genCompareSign's.
 static int
 diffWords(Node *xP, Node *yP, int combined)
 {
@@ -6404,9 +6607,10 @@ int normal;
     return ( DIFF_COMPUTED + 1 + xWords + normal + 3 );
 }
 
-// Whether a signed one-word comparison is written as a difference that a
-// combined skip reads, with compareShape's operands *xPP and *yPP swapped
-// and *aboveTrueP set when the difference holding above 0 decides it.
+// Returns nonzero when a signed one-word comparison is written as a
+// difference that a combined skip reads.
+// It then swaps compareShape's operands *xPP and *yPP, and sets *aboveTrueP
+// when the difference being above 0 makes the comparison hold.
 static int
 combineCompare(Node *nP, Node **xPP, Node **yPP, int *aboveTrueP)
 {
@@ -6418,9 +6622,9 @@ Node *tP;
     {
         return 0;
     }
-    // Only when the other order costs fewer words; ties keep
-    // compareShape's, which the loop passes and the range facts read most
-    // often.
+    // Only when the other order costs fewer words.
+    // Ties keep compareShape's order, which the loop passes and the range
+    // facts read most often.
     if( diffWords(*yPP, *xPP, 1) >= diffWords(*xPP, *yPP, 0) )
     {
         return 0;
@@ -6428,15 +6632,16 @@ Node *tP;
     tP = *xPP;
     *xPP = *yPP;
     *yPP = tP;
-    // a < b as b - a above 0, a > b as a - b; a <= b as a - b 0 or below,
-    // a >= b as b - a.
+    // a < b is b - a above 0, and a > b is a - b above 0.
+    // a <= b is a - b 0 or below, and a >= b is b - a 0 or below.
     *aboveTrueP = ( (nP->kind == N_LT) || (nP->kind == N_GT) );
     return 1;
 }
 
-// AC = x - y, its sign and its being 0 the true difference's, by szo and
-// cma as genDiff's (an overflowed difference is never 0, so cma leaves no 0
-// either), a -0 left as it is, since a combined skip takes it as 0.
+// Sets AC to x - y, its sign and its being 0 the true difference's, by szo
+// and cma as genDiff's.
+// An overflowed difference is never 0, so cma leaves no 0 either.
+// A -0 is left as it is, since a combined skip takes it as 0.
 static void
 genCombinedDiff(Node *xP, Node *yP)
 {
@@ -6452,8 +6657,8 @@ long long value;
     emitOp("cma", NULL);
 }
 
-// AC = a xor b with neither a -0, so the bits differ exactly when the
-// values do.
+// Sets AC to a xor b with neither a -0, so the bits differ exactly when
+// the values do.
 static void
 genXorValues(Node *aP, Node *bP)
 {
@@ -6504,7 +6709,7 @@ const char *tP;
     tempFree();
 }
 
-// The value 0 or 1 of == or !=.
+// Sets AC to the value 0 or 1 of == or !=.
 static void
 genEqValue(Node *nP)
 {
@@ -6517,15 +6722,15 @@ genEqValue(Node *nP)
     }
 }
 
-// Check that the operand types of a comparison are ones c1 generates.
-// Returns nonzero when they are; reports it otherwise.
+// Checks that the operand types of a comparison are ones c1 generates.
+// Returns nonzero when they are, and reports it otherwise.
 static int
 checkOperands(Node *nP)
 {
     return ( checkType(nP->aP) && checkType(nP->bP) );
 }
 
-// The current function's return word, F<n>r.
+// Returns the current function's return word, F<n>r.
 static const char *
 returnWord(void)
 {
@@ -6537,7 +6742,7 @@ char *nameP;
     return nameP;
 }
 
-// Nonzero when evaluating nP calls a function.
+// Returns nonzero when evaluating nP calls a function.
 // The built-ins __va_start() and __c1_caller() call nothing.
 static int
 containsCall(Node *nP)
@@ -6568,23 +6773,25 @@ Node *eP;
 }
 
 // Where a call's arguments go.
-// A direct call's go into its callee's parameter words, a call through a
-// pointer's into __args, a struct result's address first, then the
-// parameters, then the variable arguments' address.
+// A direct call's go into its callee's parameter words, and a call through
+// a pointer's into __args.
+// A struct result's address is first, then the parameters, then the
+// variable arguments' address.
 typedef struct CallTo
 {
-    FuncInfo *calleeP;      // a direct call's callee; NULL through a pointer
+    FuncInfo *calleeP;      // a direct call's callee, NULL through a pointer
     int fixed;              // the arguments that are parameters
     int hidden;             // through a pointer, __args+0 is a struct
                             // result's address
     int variadic;           // the call passes variable arguments
     const char **wordsPP;   // a call inlined, [k] parameter k's words,
-                            // blocks of the caller's frame; [0] a struct
-                            // result's address word; NULL for a jsp
+                            // blocks of the caller's frame, [0] a struct
+                            // result's address word, NULL for a jsp
 } CallTo;
 
-// The words of a direct call's parameter index, 0 a struct result's
-// address, the callee's or an inlined body's in the caller's frame.
+// Returns the words of a direct call's parameter index, 0 a struct
+// result's address, the callee's or an inlined body's in the caller's
+// frame.
 static const char *
 callParam(const CallTo *toP, int index)
 {
@@ -6595,7 +6802,7 @@ callParam(const CallTo *toP, int index)
     return paramOf(toP->calleeP, index);
 }
 
-// The word of argument slot slot of __args.
+// Returns the word of argument slot slot of __args.
 static const char *
 argsWord(int slot)
 {
@@ -6603,9 +6810,9 @@ argsWord(int slot)
     return offsetText("__args", slot);
 }
 
-// The words an argument takes in __args or the variable arguments' block,
-// three for a double, two for a long or a float, one for anything else (a
-// struct's address through a pointer).
+// Returns the words an argument takes in __args or the variable arguments'
+// block, three for a double, two for a long or a float, one for anything
+// else, such as a struct's address through a pointer.
 static int
 argWords(Node *argP)
 {
@@ -6616,8 +6823,9 @@ argWords(Node *argP)
     return isPair(argP)?2:1;
 }
 
-// Store a value, in AC (a long's two words in AC and IO, a floating value
-// in FA), in the words at nameP.
+// Stores a value in the words at nameP.
+// The value is in AC, a long's two words in AC and IO, a floating value in
+// FA.
 static void
 storeWords(const char *nameP, Node *argP)
 {
@@ -6633,9 +6841,10 @@ storeWords(const char *nameP, Node *argP)
     }
 }
 
-// Store argument i, already in AC (a long in AC and IO), in its parameter
-// word or words, or for a variable argument in its words of the block varP
-// from word slot; through a pointer, slot is its first word of __args.
+// Stores argument i, already in AC, or a long in AC and IO, in its
+// parameter word or words.
+// A variable argument goes in its words of the block varP from word slot.
+// Through a pointer, slot is its first word of __args.
 static void
 storeArg(CallTo *toP, int i, Node *argP, const char *varP, int slot)
 {
@@ -6657,8 +6866,8 @@ TaBits bits;
             progNoteArg(toP->calleeP, (i + 1), 0, 0UL);
         }
     }
-    // An argument beyond the callee's parameters with no block (an
-    // unprototyped call's extra) is computed and dropped.
+    // An argument beyond the callee's parameters with no block, an
+    // unprototyped call's extra, is computed and dropped.
     if( i >= toP->fixed )
     {
         if( varP )
@@ -6667,8 +6876,9 @@ TaBits bits;
         }
         return;
     }
-    // A struct argument's AC is its address; a call through a pointer
-    // stores the address, and the callee's pointer entry copies the words.
+    // A struct argument's AC is its address.
+    // A call through a pointer stores the address, and the callee's pointer
+    // entry copies the words.
     if( !toP->calleeP )
     {
         storeWords(argsWord(slot), argP);
@@ -6687,7 +6897,7 @@ TaBits bits;
     storeWords(callParam(toP, (i + 1)), argP);
 }
 
-// Generate an argument's value into AC, a struct's address.
+// Generates an argument's value into AC, a struct's address.
 static void
 genArg(Node *argP)
 {
@@ -6696,16 +6906,17 @@ genArg(Node *argP)
         genStructExpr(argP, 1);
     }
     // A float argument is stored by __ffst (storeWords), which rounds it,
-    // so its conversion need not; no float argument is dropped unstored, a
-    // variable or unprototyped one being promoted to double.
+    // so its conversion need not.
+    // No float argument is dropped unstored, since a variable or
+    // unprototyped one is promoted to double.
     else if( !(isFloat(argP) && genFloatToStore(argP, argP->typeP)) )
     {
         genExpr(argP, 1);
     }
 }
 
-// Nonzero when the argument is one c1 passes, a one-word value or a
-// struct; reported otherwise.
+// Returns nonzero when the argument is one c1 passes, a one-word value or
+// a struct, and reports it otherwise.
 static int
 checkArg(Node *argP)
 {
@@ -6716,8 +6927,8 @@ checkArg(Node *argP)
     return checkType(argP);
 }
 
-// __va_start() leaves in AC the current function's hidden last parameter,
-// the word address of its variable arguments.
+// Generates __va_start(), which leaves in AC the current function's hidden
+// last parameter, the word address of its variable arguments.
 static void
 genVaStart(Node *nP)
 {
@@ -6729,16 +6940,17 @@ genVaStart(Node *nP)
     emitOp("lac", paramOf(gFnP, (gFnP->paramCount + 1)));
 }
 
-// __c1_caller() leaves in AC the current function's return word, the
-// return address of the call that entered it (lib/malloc.c's -heapcheck).
+// Generates __c1_caller(), which leaves in AC the current function's
+// return word, the return address of the call that entered it.
+// Lib/malloc.c's -heapcheck uses it.
 static void
 genCaller(void)
 {
     emitOp("lac", returnWord());
 }
 
-// A word of fnP's frame by its suffix, "r" the first, "z" the word after
-// the last (layoutWriteFrame).
+// Returns a word of fnP's frame by its suffix, "r" the first, "z" the word
+// after the last (layoutWriteFrame).
 static const char *
 frameWord(FuncInfo *fnP, const char *suffixP)
 {
@@ -6750,7 +6962,7 @@ char *nameP;
     return nameP;
 }
 
-// "a-b", an address difference, minus the words from a to b.
+// Returns "a-b", an address difference, minus the words from a to b.
 static const char *
 minusWords(const char *aP, const char *bP)
 {
@@ -6763,8 +6975,8 @@ size_t size;
     return textP;
 }
 
-// Nonzero when the program reaches longjmp, whose walk needs every entry
-// on the recursion stack tagged (stack.am1).
+// Returns nonzero when the program reaches longjmp, whose walk needs every
+// entry on the recursion stack tagged (stack.am1).
 static int
 genStackTagged(void)
 {
@@ -6784,8 +6996,8 @@ FuncInfo *fnP;
     return 0;
 }
 
-// Nonzero when a reachable function reserves an activation block, so the
-// run-time's routines for one are assembled.
+// Returns nonzero when a reachable function reserves an activation block,
+// so the run-time's routines for one are assembled.
 static int
 genBlockReserved(void)
 {
@@ -6801,9 +7013,10 @@ FuncInfo *fnP;
     return 0;
 }
 
-// Copy the words from firstP to the word before endP onto the recursion
+// Copies the words from firstP to the word before endP onto the recursion
 // stack (stack.am1) by jsp __push, followed by the first word's address
-// and minus the count, which __push reads and steps over; AC is lost.
+// and minus the count, which __push reads and steps over.
+// AC is not preserved.
 static void
 genPush(const char *firstP, const char *endP)
 {
@@ -6812,9 +7025,10 @@ genPush(const char *firstP, const char *endP)
     emitWord(minusWords(firstP, endP));
 }
 
-// Copy the stack's top words back to firstP up to the word before endP,
-// after dropping drop words from the top unrestored (__popx) when drop is
-// not 0; AC = __sac after it, IO is kept.
+// Copies the stack's top words back to firstP up to the word before endP.
+// When drop is not 0 it first drops drop words from the top unrestored,
+// by __popx.
+// AC holds __sac after it, and IO is preserved.
 static void
 genPop(int drop, const char *firstP, const char *endP)
 {
@@ -6835,9 +7049,11 @@ char text[16];
     emitWord(minusWords(firstP, endP));
 }
 
-// The word after the last a call in fnP's cycle saves, F<n>z, the frame's
-// end; under the control switch -fcontrol-no-save, the word after F<n>r,
-// so only the return address is kept and the run ends with wrong answers.
+// Returns the word after the last a call in fnP's cycle saves, F<n>z, the
+// frame's end.
+// Under the control switch -fcontrol-no-save it returns the word after
+// F<n>r, so only the return address is kept and the run ends with wrong
+// answers.
 static const char *
 saveEnd(FuncInfo *fnP)
 {
@@ -6848,8 +7064,9 @@ saveEnd(FuncInfo *fnP)
     return frameWord(fnP, "z");
 }
 
-// Restore calleeP's frame after a call that saved it, the result kept in
-// __sac; a self call returning a struct leaves its result's block, blockP,
+// Restores calleeP's frame after a call that saved it, the result kept in
+// __sac.
+// A self call returning a struct leaves its result's block, blockP,
 // unrestored, the words above it coming back first, then those below it.
 static void
 genRestore(Node *nP, FuncInfo *calleeP, const char *blockP)
@@ -6874,9 +7091,10 @@ const char *aboveP;
     genPop(0, firstP, endP);
 }
 
-// Nonzero when evaluating nP may change something an argument reads (an
-// assignment, a step, a call, the displays' and the break system's
-// built-ins), when a self call's parallel move is not made.
+// Returns nonzero when evaluating nP may change something an argument
+// reads, and then a self call's parallel move is not made.
+// Such a change is an assignment, a step, a call, or one of the displays'
+// and the break system's built-ins.
 static int
 hasSideEffect(Node *nP)
 {
@@ -6904,9 +7122,10 @@ hasSideEffect(Node *nP)
     return ( hasSideEffect(nP->aP) || hasSideEffect(nP->bP) || hasSideEffect(nP->cP) || hasSideEffect(nP->dP) );
 }
 
-// Note in readsP[k] each parameter k (from 1, up to count) the expression
-// reads, of the function being generated; *allP when it may read any of
-// them, through a pointer or by an address.
+// Notes in readsP[k] each parameter k, from 1 up to count, of the function
+// being generated that the expression reads.
+// Sets *allP when it may read any of them, through a pointer or by an
+// address.
 static void
 argReads(Node *nP, char *readsP, int count, int *allP)
 {
@@ -6944,7 +7163,7 @@ argReads(Node *nP, char *readsP, int count, int *allP)
     argReads(nP->dP, readsP, count, allP);
 }
 
-// A self call's arguments as a parallel move.
+// Stores a self call's arguments as a parallel move.
 // Under -fcontrol-no-cycle-temp a cycle is stored without the temporary,
 // wrongly.
 static void
@@ -6964,11 +7183,11 @@ int words;
 int i;
 int j;
 
-    // An argument that is its own parameter is dropped; the others are
-    // stored in an order that overwrites a parameter only after every
-    // argument reading it has been computed, and a cycle (two parameters
-    // swapped) is broken by computing one argument into a temporary, stored
-    // last.
+    // An argument that is its parameter's value is dropped.
+    // The others are stored in an order that overwrites a parameter only
+    // after every argument reading it has been computed.
+    // A cycle, such as two parameters swapped, is broken by computing one
+    // argument into a temporary, stored last.
     // A struct kept that way is copied to a separate block, as its words
     // may be a parameter's.
     readsP = calloc((size_t)count * (size_t)(count + 1), 1);
@@ -6985,8 +7204,8 @@ int j;
         state[i] = 0;
         if( (argsPP[i]->kind == N_IDENT) && (argsPP[i]->symP->kind == SYM_VAR) && argsPP[i]->symP->isParam && (argsPP[i]->symP->paramIndex == (i + 1)) && !genHasVolatile(argsPP[i]) )
         {
-            // Its own parameter is already in its word; a volatile one is
-            // still read, as the source says.
+            // Its parameter is already in its word.
+            // A volatile one is still read, as the source says.
             state[i] = 2;
         }
     }
@@ -7079,14 +7298,16 @@ int j;
     free(readsP);
 }
 
-// Nonzero when a call in tail position may be made a tail call.
+// Returns nonzero when a call in tail position may be made a tail call.
 static int
 tailAllowed(CallTo *toP, Node *nP)
 {
-    // Not under -O0, not at break level, to a function written in C (a
-    // run-time routine's entry is not dac F<n>r), with no variable
-    // arguments, no struct or union result (its block is copied after the
-    // call), and not through the overlay manager.
+    // The call must not be under -O0 or at break level, and must be to a
+    // function written in C, since a run-time routine's entry is not
+    // dac F<n>r.
+    // It must have no variable arguments and no struct or union result,
+    // whose block is copied after the call, and not go through the overlay
+    // manager.
     // A function with an activation block makes none, since a jump to
     // another function would skip the block's release, and a jump back to
     // its body would reuse the block, which an argument may point into.
@@ -7123,6 +7344,7 @@ static const struct
     { "__c1_mtio", "C1_JDA_MTIO" },
     { "__c1_mtmount", "C1_JDA_MTMOUNT" },
     { "__c1_fscall", "C1_JDA_FSCALL" },
+    { "__c1_dkio", "C1_JDA_DKIO" },
     { "pen_aperture", "C1_JDA_PEN_APERTURE" },
     { "t340_start", "C1_JDA_T340_START" },
     { "t340_pen", "C1_JDA_T340_PEN" },
@@ -7138,8 +7360,8 @@ static const struct
     { NULL, NULL }
 };
 
-// The #ifdef under which the run-time routine fnP has a jda entry, or NULL
-// for a routine without one.
+// Returns the #ifdef under which the run-time routine fnP has a jda entry,
+// or NULL for a routine without one.
 static const char *
 jdaRuntimeDefine(const FuncInfo *fnP)
 {
@@ -7159,9 +7381,10 @@ int i;
     return NULL;
 }
 
-// Nonzero when fnP may take its first argument by jda, as far as its
-// definition shows; whether its word may move is the frames' to say, once
-// they are shared (genJdaEntries).
+// Returns nonzero when fnP may take its first argument by jda, as far as
+// its definition shows.
+// Whether its word may move is the frames' to say, once they are shared
+// (genJdaEntries).
 static int
 jdaCandidate(FuncInfo *fnP)
 {
@@ -7183,18 +7406,22 @@ ValClass cls;
         cls = valClass(pP->typeP);
         return ( (cls != VC_NONE) && !isPairClass(cls) );
     }
-    // A function in C qualifies when it is not a member of a cycle, whose
-    // push moves F<n>r up to F<n>z as one range, not in an overlay or
-    // copied into one, where the word would be on the drum, not one the
-    // run-time enters by its label (main, the break handler, the library's
-    // __c1_closeall), and has a first parameter of one word.
+    // A function in C qualifies when it has a first parameter of one word
+    // and is none of these:
+    // - a member of a cycle, whose push moves F<n>r up to F<n>z as one
+    //   range
+    // - in an overlay or copied into one, where the word would be on the
+    //   drum
+    // - one the run-time enters by its label, main, the break handler, and
+    //   the library's __c1_closeall and __c1_dkfsblock
     // A function a signal handler can reach keeps every parameter in its
     // frame, which the handler's call pushes whole.
     if( !fnP->defP || fnP->dropped || fnP->recursive || fnP->ovlP || fnP->copied || fnP->sigSet )
     {
         return 0;
     }
-    if( (fnP == gProgram.mainP) || (fnP == gProgram.handlerP) || (fnP == gProgram.closeP) || (fnP->paramCount < 1) )
+    if( (fnP == gProgram.mainP) || (fnP == gProgram.handlerP) || (fnP == gProgram.closeP) || (fnP == gProgram.dkfsP)
+        || (fnP->paramCount < 1) )
     {
         return 0;
     }
@@ -7245,9 +7472,10 @@ char text[256];
 
 // Inlined calls.
 
-// The words an inlined call of calleeP stores its arguments in, new blocks
-// of the current function's frame, [k] parameter k's, sized by its type;
-// [0] a struct result's address word, NULL for any other result.
+// Returns the words an inlined call of calleeP stores its arguments in,
+// blocks made in the current function's frame.
+// Element [k] is parameter k's, sized by its type.
+// Element [0] is a struct result's address word, NULL for any other result.
 static const char **
 inlineParamWords(FuncInfo *calleeP, Node *callP)
 {
@@ -7345,6 +7573,7 @@ genInlineBody(FuncInfo *calleeP, const char **wordsPP, SrcLoc loc)
 {
 InlineSyms syms;
 InlineBody body;
+Insn *heldP;
 Symbol *symP;
 FuncInfo *srcP;
 const char *breakP;
@@ -7355,6 +7584,8 @@ int inTail;
 int namedFrom;
 int i;
 
+    // A guard only: inlineChoose takes no call whose nest would pass the
+    // cap, so a program never meets it.
     if( gInlP && (gInlP->depth >= INLINE_DEPTH_MAX) )
     {
         diagError(loc, "internal error: calls inlined more than %d deep", INLINE_DEPTH_MAX);
@@ -7384,8 +7615,9 @@ int i;
     body.beforeP = NULL;
     // While the tree is walked, the generator's state for a function body
     // is the body's, and the callee (gSrcP) answers for its file's names
-    // and its nodes' -0; each return computes the result and jumps to the
-    // label after the body.
+    // and its nodes' -0.
+    // Each return computes the result and jumps to the label after the
+    // body.
     srcP = gSrcP;
     breakP = gBreakP;
     continueP = gContinueP;
@@ -7401,7 +7633,11 @@ int i;
     gTailMade = 0;
     gSrcP = calleeP;
     gInlP = &body;
+    // The call's line, when its statement has written no code yet, is held
+    // through the body's first line, so the listing shows it and -map's
+    // run-time section (rtmap.c) names it, not the line before.
     // The callee's first line names its file.
+    heldP = emitCommentHold();
     gCmtFileP = NULL;
     genStmt(calleeP->defP->aP);
     // A last return's jmp to the next word goes, and the label with it when
@@ -7416,6 +7652,9 @@ int i;
     {
         emitLabel(body.endP);
     }
+    // A body that wrote no code drops the call's held line, which the
+    // comment below restates for the code that follows, if any.
+    emitCommentDrop(heldP);
     gInlP = body.outerP;
     gSrcP = srcP;
     gBreakP = breakP;
@@ -7470,9 +7709,10 @@ Type *resultP;
     gInlP->jumps++;
 }
 
-// A call, the arguments stored in the callee's parameter words (in __args
-// through a pointer), then a jsp, an inlined body or a tail call; the
-// result is in AC, a struct's as its block's address.
+// Generates a call, the arguments stored in the callee's parameter words,
+// or in __args through a pointer, then a jsp, an inlined body or a tail
+// call.
+// The result is in AC, a struct's as its block's address.
 static void
 genCall(Node *nP)
 {
@@ -7561,12 +7801,13 @@ int i;
     }
     // Above -O0 a call in tail position (gTailCallP) may become a tail call.
     // A self call stores its arguments and jumps back to the body, with no
-    // push and no pop, the frame being dead; any other loads this
-    // function's return address and jumps to the callee's entry, which
-    // stores it as its own.
+    // push and no pop, the frame being dead.
+    // Any other loads this function's return address and jumps to the
+    // callee's entry, which stores it as its return address.
     // A callee in this function's cycle that is not the function itself is
-    // tail called only when its run is empty, since otherwise it may be
-    // active further up, and its run must be restored after it returns.
+    // tail called only when its run is empty.
+    // Otherwise it may be active further up, and its run must be restored
+    // after it returns.
     tail = ( tail && tailAllowed(&to, nP) );
     if( tail && progSameCycle(gFnP, to.calleeP) && (to.calleeP != gFnP) && !gGenTailInCycle && !to.calleeP->runEmpty )
     {
@@ -7583,16 +7824,16 @@ int i;
     }
     // A call to a function in the caller's cycle first saves the callee's
     // saved run on the recursion stack, before anything is computed or
-    // stored, and restores it after the jsp, the result kept across; the
-    // callee may be active further up, and its words are about to be
+    // stored, and restores it after the jsp, the result kept across.
+    // The callee may be active further up, and its words are about to be
     // overwritten.
     // The run is F<n>r up to F<n>z, which frames.c places after the words
-    // the callee keeps across its calls in the cycle; a callee whose run is
-    // empty (runEmpty) is never active further up with words to keep, so it
-    // is called with no push and no pop.
+    // the callee keeps across its calls in the cycle.
+    // A callee whose run is empty (runEmpty) is never active further up
+    // with words to keep, so it is called with no push and no pop.
     // A call of the function itself that returns a struct has a temporary
-    // in its frame, so words above the result's block, which the restore
-    // leaves alone, are never none.
+    // in its frame, so there are always words above the result's block,
+    // which the restore leaves unrestored.
     saveP = NULL;
     selfCall = 0;
     if( to.calleeP && progSameCycle(gFnP, to.calleeP) && !tail && !to.calleeP->runEmpty )
@@ -7606,25 +7847,27 @@ int i;
     }
     if( to.calleeP && (to.calleeP == gFnP) && to.calleeP->recursive )
     {
-        // The parameter words stored are the caller's own, which a later
+        // The parameter words stored are the caller's, which a later
         // argument may read, so every argument is computed first, as an
-        // argument with a call is, a struct argument's words copied to a
-        // separate block.
+        // argument with a call is.
+        // A struct argument's words are copied to a separate block.
         selfCall = 1;
     }
     // Arguments that call a function are computed first, all but the last
     // of them into temporaries, so no call can overwrite a parameter word
-    // already stored; the rest follow straight into their words.
+    // already stored.
+    // The rest follow straight into their words.
     // A struct argument is copied into its parameter block, from a
     // constant address directly.
     // The variable arguments of a call to a function with "..." go to a
-    // block of the caller's frame made for the call, one word each (two for
-    // a long), and its address to the callee's hidden last parameter, after
-    // every argument.
+    // block of the caller's frame made for the call, one word each, or two
+    // for a long.
+    // The block's address goes to the callee's hidden last parameter,
+    // after every argument.
     // A call made while computing one leaves the caller's frame as it found
-    // it (a call in the caller's cycle restores it), so a variable argument
-    // that calls a function is stored in the block at once, never through a
-    // temporary.
+    // it, since a call in the caller's cycle restores it.
+    // A variable argument that calls a function is therefore stored in the
+    // block at once, never through a temporary.
     count = 0;
     lastCall = -1;
     fixedWords = 0;
@@ -7678,9 +7921,9 @@ int i;
     }
 
     // A call through a pointer computes the pointer first, into a temporary
-    // unless it is a frame word (or, in bank 0 alone, any variable), stores
-    // the arguments in __args the same way, a struct's address rather than
-    // its words, and does jsp i through the pointer.
+    // unless it is a frame word, or in bank 0 alone any variable.
+    // It stores the arguments in __args the same way, a struct's address
+    // rather than its words, and does jsp i through the pointer.
     pointerP = NULL;
     pointerTemp = 0;
     if( !to.calleeP )
@@ -7712,9 +7955,9 @@ int i;
 
     // A callee that may take its first argument by jda (jdaCandidate) has
     // that argument stored last, after the other arguments, the struct
-    // result's address and the variable arguments' block, so its dac is the
-    // word before the jsp, which genJdaEntries makes one jda once the frames
-    // are shared.
+    // result's address and the variable arguments' block.
+    // Its dac is then the word before the jsp, which genJdaEntries makes one
+    // jda once the frames are shared.
     // The exception is the argument with a call that goes straight to its
     // word, which stays where it was, since a temporary would cost more
     // than the jda saves.
@@ -7799,14 +8042,14 @@ int i;
     }
     else if( to.variadic )
     {
-        // With no variable arguments, 0 rather than an earlier call's
-        // block, so a va_arg past the end reads a fixed word, not a stale
-        // value.
+        // With no variable arguments the word is 0 rather than an earlier
+        // call's block, so a va_arg past the end reads a fixed word, not a
+        // stale value.
         emitOp("dzm", to.calleeP?paramOf(to.calleeP, (to.fixed + 1)):argsWord(to.hidden + fixedWords));
     }
     if( deferFirst )
     {
-        // The jda callee's first argument, last, its dac before the jsp.
+        // The jda callee's first argument goes last, its dac before the jsp.
         storeLater(&to, args, temps, 0, varP, slot);
     }
     while( taken > 0 )
@@ -7843,8 +8086,8 @@ int i;
     {
         // A call into an overlay from outside it goes through the overlay
         // manager, which reads the overlay in when it is not in its
-        // window; the arguments are already in the callee's frame, a root
-        // word.
+        // window.
+        // The arguments are already in the callee's frame, a root word.
         if( (ovlTextP = ovlCallText(gFnP, to.calleeP)) )
         {
             emitOp("%%ovcall", ovlTextP);
@@ -7866,8 +8109,8 @@ int i;
     }
 }
 
-// lhs = rhs, the value stored left in AC when want is set (else a field's
-// store may lose it).
+// Generates lhs = rhs, the value stored left in AC when want is set.
+// Otherwise a field's store may lose it.
 // The tree's rhs is already of the lhs's type.
 static void
 genAssign(Node *nP, int want)
@@ -7892,9 +8135,9 @@ long long value;
     lvFree(&lv);
 }
 
-// lhs op= rhs, the result stored and left in AC when want is set.
-// The tree's rhs is in the operation's type; the lhs is converted to it,
-// the result back.
+// Generates lhs op= rhs, the result stored and left in AC when want is set.
+// The tree's rhs is in the operation's type.
+// The lhs is converted to it, and the result back.
 static void
 genOpAssign(Node *nP, int want)
 {
@@ -8012,7 +8255,7 @@ int mayLeft;
     lvFree(&lv);
 }
 
-// Step the value in AC by one element of an lvalue of the type, up when
+// Steps the value in AC by one element of an lvalue of the type, up when
 // up is set, else down, wrapped as its type wraps.
 static void
 stepAC(Type *typeP, int up)
@@ -8022,8 +8265,9 @@ long scale;
 
     if( isBoolType(typeP) )
     {
-        // A _Bool holds 0 or 1; one more is 1, one less is its negation
-        // (C99 6.5.2.4, the result converted back to _Bool).
+        // A _Bool holds 0 or 1.
+        // One more is 1, and one less is its negation, the result converted
+        // back to _Bool (C99 6.5.2.4).
         if( up )
         {
             emitOp("law", "01");
@@ -8075,15 +8319,16 @@ long scale;
         emitOp("and", "[0777]");
         break;
     default:
-        // idx, which ++ on a variable takes, does not set the flag (F15D);
-        // this add does, from 0377777.
+        // idx, which ++ on a variable takes, does not set the flag (F15D).
+        // This add does, from 0377777.
         emitOp(up?"add":"sub", "[01]");
         clearAfterIntSum();
         break;
     }
 }
 
-// ++ and --, before or after; want says whether the value is used.
+// Generates ++ and --, before or after.
+// want says whether the value is used.
 static void
 genIncDec(Node *nP, int want)
 {
@@ -8104,7 +8349,7 @@ int post;
     operandP = lvOperand(&lv);
     if( up && operandP && ((valClass(typeP) == VC_INT) || ((valClass(typeP) == VC_PTR) && (ptrScale(typeP) == 1))) )
     {
-        // idx leaves the new value in AC; idx of -1 gives +0.
+        // idx leaves the new value in AC, and idx of -1 gives +0.
         emitOp("idx", operandP);
         if( post && want )
         {
@@ -8141,7 +8386,7 @@ int post;
     lvFree(&lv);
 }
 
-// The value of a conversion.
+// Generates the value of a conversion.
 static void
 genConv(Node *nP, int want)
 {
@@ -8206,8 +8451,8 @@ genConv(Node *nP, int want)
         }
         break;
     case CV_DECAY:
-        // An array that is not at a constant address is one a pointer
-        // points to (*pa, whose value is that pointer's) or a member.
+        // An array that is not at a constant address is a member, or one a
+        // pointer points to, *pa, whose value is that pointer's.
         if( !want && (nP->aP->kind == N_DEREF) )
         {
             genExpr(nP->aP->aP, 0);
@@ -8229,7 +8474,8 @@ genConv(Node *nP, int want)
         break;
     case CV_FUNC2PTR:
         // A function named is an address constant, which genExpr has
-        // loaded; *p as a value is p's.
+        // loaded.
+        // *p as a value is p's.
         if( nP->aP->kind == N_DEREF )
         {
             genExpr(nP->aP->aP, want);
@@ -8245,7 +8491,7 @@ genConv(Node *nP, int want)
     }
 }
 
-// -x and ~x.
+// Generates -x and ~x.
 static void
 genNegate(Node *nP, int want)
 {
@@ -8260,8 +8506,8 @@ const char *operandP;
         genExpr(nP->aP, 0);
         return;
     }
-    // ~ is cma, keeping the -0 cma makes of +0; on unsigned it is cma of
-    // all 18 bits, 0777777 a value.
+    // ~ is cma, keeping the -0 cma makes of +0.
+    // On unsigned it is cma of all 18 bits, 0777777 a value.
     if( nP->kind == N_COMPL )
     {
         genExpr(nP->aP, 1);
@@ -8290,7 +8536,7 @@ const char *operandP;
     }
 }
 
-// && and || as a value, 1 or 0 through the jumps of genCond.
+// Generates && and || as a value, 1 or 0 through the jumps of genCond.
 static void
 genLogicalValue(Node *nP, int want)
 {
@@ -8313,7 +8559,7 @@ const char *endP;
     emitLabel(endP);
 }
 
-// c ? a : b.
+// Generates c ? a : b.
 static void
 genCondValue(Node *nP, int want)
 {
@@ -8342,8 +8588,8 @@ long long value;
     emitLabel(endP);
 }
 
-// &lvalue, an address constant, or the pointer an lvalue *p was reached
-// through.
+// Generates &lvalue, an address constant, or the pointer an lvalue *p was
+// reached through.
 static void
 genAddress(Node *nP, int want)
 {
@@ -8366,7 +8612,7 @@ genAddress(Node *nP, int want)
     }
 }
 
-// Load a Type 30 coordinate into AC, or with io set into IO, its low 10
+// Loads a Type 30 coordinate into AC, or with io set into IO, its low 10
 // bits, ones' complement, in bits 0-9 of the word, where dpy reads them.
 // A rotation keeps a negative's pattern, -0 included, drawn as 0.
 static void
@@ -8387,9 +8633,10 @@ TaBits bits;
     }
 }
 
-// __dpy(x, y) and __dpyi(x, y), x into AC, y into IO, then dpy with the
-// wait or without it; __dpy's value, when wanted, is the light pen's hit,
-// cks bit 0, read after the wait.
+// Generates __dpy(x, y) and __dpyi(x, y), x into AC, y into IO, then dpy
+// with the wait or without it.
+// __dpy's value, when wanted, is the light pen's hit, cks bit 0, read after
+// the wait.
 static void
 genDpy(Node *nP, int want)
 {
@@ -8435,9 +8682,10 @@ char field[16];
     }
 }
 
-// A two-word expression's value into AC (high) and IO (low), for the
-// kinds whose code differs from one word's; a call, a conversion, ?: and
-// the comma operator take genExpr's paths, which leave it there too.
+// Generates a two-word expression's value into AC, its high word, and IO,
+// its low word, for the kinds whose code differs from one word's.
+// A call, a conversion, ?: and the comma operator take genExpr's paths,
+// which leave it there also.
 static void
 genLong(Node *nP, int want)
 {
@@ -8524,7 +8772,7 @@ LVal lv;
     }
 }
 
-// Nonzero for the kinds genLong generates.
+// Returns nonzero for the kinds genLong generates.
 static int
 isLongKind(int kind)
 {
@@ -8563,8 +8811,9 @@ isLongKind(int kind)
 static void genExprCode(Node *nP, int want);
 static void runNames(GenRun *rP, const Node *nP);
 
-// An expression's value in AC when want is set (a long's in AC and IO, a
-// floating value in FA, a struct's address in AC).
+// Generates an expression, leaving its value in AC when want is set.
+// A long's value is left in AC and IO, a floating value in FA, and a
+// struct's address in AC.
 static void
 genExpr(Node *nP, int want)
 {
@@ -8577,7 +8826,8 @@ ValClass cls;
     // A one-word value left in AC is a run the common subexpressions may
     // reuse.
     // In an inlined body its nodes are its callee's, the same for every
-    // body of it, so the run keeps its variables' words, each body's own.
+    // body of it, so the run keeps its variables' words, each body's
+    // separate ones.
     cls = valClass(nP->typeP);
     if( want && beforeP && (emitLast() != beforeP) && (cls != VC_NONE) && !isPairClass(cls) )
     {
@@ -8594,8 +8844,8 @@ ValClass cls;
     }
 }
 
-// Add to rP the words of the variables nP names, as they are currently
-// named (GenRun's namesPP).
+// Adds to rP the words of the variables nP names, as they are currently
+// named, in GenRun's namesPP.
 static void
 runNames(GenRun *rP, const Node *nP)
 {
@@ -8634,6 +8884,7 @@ int i;
     runNames(rP, nP->bP);
 }
 
+// Generates an expression for genExpr, under genKeeping.
 static void
 genExprCode(Node *nP, int want)
 {
@@ -8837,6 +9088,7 @@ char text[256];
         unsupported(nP->loc, "this use of a string is");
         break;
     case N_FIODEC:
+    case N_TYPE340:
         // An address constant is loaded above when wanted, and has no
         // effect otherwise.
         break;
@@ -8849,7 +9101,7 @@ char text[256];
     }
 }
 
-// Jump on == or != (jumpOnEqual says which), by sza against 0, sad or sas
+// Jumps on == or !=, as jumpOnEqual says, by sza against 0, or sad or sas
 // against any other operand, each side made +0 first if it may be -0.
 static void
 genEqJump(Node *nP, const char *labelP, int jumpOnEqual)
@@ -8923,15 +9175,16 @@ static void genCondCode(Node *nP, const char *labelP, int when);
 // The label and the truth genCondAt passes to genCondCode.
 static const char *gCondLabelP = NULL;
 
-// genCondCode for genKeeping's one-argument call.
+// Calls genCondCode with gCondLabelP, for genKeeping, which passes only
+// the node and one argument.
 static void
 genCondAt(Node *nP, int when)
 {
     genCondCode(nP, gCondLabelP, when);
 }
 
-// Jump to label when the condition's truth equals when (1 for true, 0 for
-// false); fall through otherwise.
+// Jumps to label when the condition's truth equals when, 1 for true and 0
+// for false, and falls through otherwise.
 // A condition reading a volatile object is generated INSN_KEEP, as genExpr's.
 static void
 genCond(Node *nP, const char *labelP, int when)
@@ -8940,9 +9193,10 @@ genCond(Node *nP, const char *labelP, int when)
     genKeeping(nP, when, genCondAt);
 }
 
-// A truth test of a char or _Bool whose word and half are known when
-// compiling, the word and the half's mask, no rotate, so AC is nonzero
-// just when the char is; returns 0, writing nothing, for any other.
+// Generates a truth test of a char or _Bool whose word and half are known
+// when compiling, the word and the half's mask with no rotate, so AC is
+// nonzero just when the char is.
+// Returns nonzero when written, or 0, writing nothing, for any other.
 static int
 genByteTruth(Node *nP)
 {
@@ -8959,7 +9213,8 @@ int low;
     return 1;
 }
 
-// genCond's code, a jump to labelP when the condition's truth equals when.
+// Generates genCond's code, a jump to labelP when the condition's truth
+// equals when.
 static void
 genCondCode(Node *nP, const char *labelP, int when)
 {
@@ -9021,8 +9276,8 @@ int noZero;
         compareShape(nP, &xP, &yP, &negTrue);
         if( isUns(xP->typeP) && constValue(xP, &value) && (value == 0) )
         {
-            // 0 < y is y != 0 for an unsigned, 0 >= y is y == 0, a zero
-            // test, no compare.
+            // For an unsigned, 0 < y is y != 0 and 0 >= y is y == 0, a zero
+            // test with no compare.
             // Its 0777777 is a value, never made +0, and sza skips on +0
             // alone.
             genExpr(yP, 1);
@@ -9082,7 +9337,7 @@ int noZero;
     }
 }
 
-// Zero words words of an automatic object from word first, by dzm for a
+// Zeroes words words of an automatic object from word first, by dzm for a
 // few, __mclr for more.
 static void
 genZero(const char *nameP, int first, int words)
@@ -9105,7 +9360,8 @@ int i;
     gProgram.needBlock = 1;
 }
 
-// AC = a char item's value, 0 to 0777, a string's char or an expression.
+// Sets AC to a char item's value, 0 to 0777, a string's char or an
+// expression.
 static void
 genCharItem(InitItem *iP)
 {
@@ -9119,7 +9375,8 @@ genCharItem(InitItem *iP)
     }
 }
 
-// The char item's constant code, when it has one, in *bitsP.
+// Returns nonzero when the char item has a constant code, and puts it in
+// *bitsP.
 static int
 charItemConst(InitItem *iP, TaBits *bitsP)
 {
@@ -9136,8 +9393,9 @@ charItemConst(InitItem *iP, TaBits *bitsP)
     return 0;
 }
 
-// Store one word made of its two char items (either may be missing, and
-// is then 0); the first char is the high half.
+// Stores one word made of its two char items, either of which may be
+// missing and is then 0.
+// The first char is the high half.
 static void
 genCharWord(const char *wordP, InitItem *hiP, InitItem *loP)
 {
@@ -9177,9 +9435,11 @@ int loConst;
     emitOp("dac", wordP);
 }
 
-// Store one word made of the bit-fields' items from firstP on, count at
-// most, that share its word, the constant ones put together by c1, each
-// other computed, rotated, masked and or'ed in; a field no item names is 0.
+// Stores one word made of the bit-fields' items from firstP on, count at
+// most, that share its word.
+// c1 puts the constant ones together, and each other is computed, rotated,
+// masked and or'ed in.
+// A field no item names is 0.
 static void
 genFieldWord(const char *wordP, InitItem *firstP, int count)
 {
@@ -9235,9 +9495,10 @@ int i;
     }
 }
 
-// Initialize an automatic array, struct or union, nameP its first word,
-// from its checked initializer, at every entry, a struct value's words
-// copied, a braced list's or string's items stored, other words zeroed.
+// Initializes an automatic array, struct or union, nameP its first word,
+// from its checked initializer, at every entry.
+// A struct value's words are copied, a braced list's or string's items
+// stored, and other words zeroed.
 static void
 genAggregateInit(const char *nameP, Type *typeP, Node *initP)
 {
@@ -9362,8 +9623,9 @@ int k;
     free(items.itemsP);
 }
 
-// A local declaration, a static local getting its data object, an
-// automatic one's initializer running here, at every entry, as C requires.
+// Generates a local declaration.
+// A static local gets its data object, and an automatic one's initializer
+// runs here, at every entry, as C requires.
 static void
 genDecl(Node *nP)
 {
@@ -9388,9 +9650,10 @@ Symbol *symP;
     genObjectInit(symP, nP->aP);
 }
 
-// Initialize an automatic object moved to the function's activation block
-// from its checked initializer; with no initializer nothing is written,
-// since the object has no word to name.
+// Initializes an automatic object moved to the function's activation block
+// from its checked initializer.
+// With no initializer nothing is written, since the object has no word to
+// name.
 static void
 genBlockInit(Symbol *symP, Type *typeP, Node *initP)
 {
@@ -9404,8 +9667,9 @@ int words;
         return;
     }
     // A scalar, or a struct from an expression, is assigned through the
-    // block; a braced list or a string is written into a separate frame
-    // block, the image, and the image copied into the block.
+    // block.
+    // A braced list or a string is written into a separate frame block, the
+    // image, and the image copied into the block.
     if( (typeP->kind != TY_ARRAY) && (!typeIsStructOrUnion(typeP) || (initP->kind != N_INITLIST)) )
     {
         assignP = treeNew(N_ASSIGN, initP->loc);
@@ -9429,9 +9693,10 @@ int words;
     tempFree();
 }
 
-// An automatic object's words from its checked initializer, or (initP
-// NULL) only its words named, a declared variable's, or a compound
-// literal's where the literal is evaluated.
+// Initializes an automatic object's words from its checked initializer, or
+// with initP NULL only names its words.
+// The object is a declared variable, or a compound literal where the
+// literal is evaluated.
 static void
 genObjectInit(Symbol *symP, Node *initP)
 {
@@ -9482,7 +9747,7 @@ const char *nameP;
     }
 }
 
-// A loop's body, with break and continue aimed at its labels.
+// Generates a loop's body, with break and continue aimed at its labels.
 static void
 genLoopBody(Node *bodyP, const char *breakP, const char *continueP)
 {
@@ -9498,7 +9763,8 @@ const char *oldContinueP;
     gContinueP = oldContinueP;
 }
 
-// if, with or without else; each branch in tail position when the if is.
+// Generates if, with or without else, each branch in tail position when
+// the if is.
 static void
 genIf(Node *nP, int tail)
 {
@@ -9526,9 +9792,9 @@ const char *endP;
     emitLabel(endP);
 }
 
-// while, do and for.
-// The test sits after the body, so a pass costs one jump; while and for
-// enter at the test.
+// Generates while, do and for.
+// The test sits after the body, so a pass costs one jump.
+// while and for enter at the test.
 static void
 genLoop(Node *nP)
 {
@@ -9591,8 +9857,8 @@ GenLoop *lP;
     emitLabel(endP);
 }
 
-// The am1 label of a goto label of the current function, made on first
-// mention, since a goto may come before its label.
+// Returns the am1 label of a goto label of the current function, made on
+// first mention, since a goto may come before its label.
 static const char *
 gotoLabel(const char *nameP)
 {
@@ -9613,8 +9879,9 @@ GotoLabel *gP;
     return gP->labelP;
 }
 
-// Find the case and default labels of a switch's body, each given an am1
-// label; a switch inside it keeps its labels.
+// Finds the case and default labels of a switch's body, each given an am1
+// label.
+// A switch inside it keeps its labels.
 static void
 collectCases(SwitchGen *sP, Node *nP)
 {
@@ -9654,7 +9921,7 @@ CaseLabel *cP;
     }
 }
 
-// Keep a line of a jump table, written after the function's frame.
+// Keeps a line of a jump table, written after the function's frame.
 static void
 tableLine(const char *fmtP, const char *aP)
 {
@@ -9673,16 +9940,16 @@ TextLine *lP;
     gFnP->tablesTailP = lP;
 }
 
-// Nonzero when a switch's cases are dense enough for a jump table, at
-// least four cases, and a range of values no more than three times their
-// count.
+// Returns nonzero when a switch's cases are dense enough for a jump table,
+// at least four cases, and a range of values no more than three times
+// their count.
 static int
 useTable(long long count, long long range)
 {
     return ( (count >= 4) && (range <= (3 * count)) );
 }
 
-// Whether a switch has a case of 0.
+// Returns nonzero when a switch has a case of 0.
 static int
 switchHasZero(const SwitchGen *sP)
 {
@@ -9698,8 +9965,9 @@ int i;
     return 0;
 }
 
-// Whether a switch's value xP needs no add [0], safe saying whether its
-// dispatch reads a -0 as it reads +0; counts the add [0] left out.
+// Returns nonzero when a switch's value xP needs no add [0], and counts
+// the add [0] left out.
+// safe says whether its dispatch reads a -0 as it reads +0.
 static int
 switchSpares(Node *xP, const SwitchGen *sP, int safe)
 {
@@ -9714,7 +9982,7 @@ switchSpares(Node *xP, const SwitchGen *sP, int safe)
     return 1;
 }
 
-// Jump on the value in AC through a table of jmp instructions, one for
+// Jumps on the value in AC through a table of jmp instructions, one for
 // each value from min to max, a value with no case going to otherwise.
 static void
 genJumpTable(SwitchGen *sP, long long min, long long max, const char *otherwiseP)
@@ -9729,14 +9997,15 @@ char text[64];
 int i;
 
     // The bounds check's v - min overflows only when v is far below or
-    // above the range; otherwise a negative difference is below it, and a
-    // difference of range or more above it.
+    // above the range.
+    // Otherwise a negative difference is below it, and a difference of
+    // range or more above it.
     range = (max - min) + 1;
     tableP = newLabel();
     if( min != 0 )
     {
         emitOp("sub", literal(bitsOf(min)));
-        // szo clears the flag; it skips when the subtract did not overflow.
+        // szo clears the flag, and skips when the subtract did not overflow.
         emitSkip("szo", NULL);
         emitOp("jmp", otherwiseP);
     }
@@ -9775,8 +10044,9 @@ int i;
     }
 }
 
-// A long switch's value, made +0 if it may be -0, to its case through a
-// chain comparing both words with each case's, then to otherwiseP.
+// Sends a long switch's value, made +0 if it may be -0, to its case
+// through a chain comparing both words with each case's, then to
+// otherwiseP.
 static void
 genLongChain(SwitchGen *sP, Node *valueP, const char *otherwiseP)
 {
@@ -9812,9 +10082,10 @@ int i;
     tempFree();
 }
 
-// switch, the value, made +0 if it may be -0, going to its case through a
-// chain of sad jumps or a jump table (useTable chooses), or with no case
-// to default, or past the body when there is none.
+// Generates switch, the value, made +0 if it may be -0, going to its case
+// through a chain of sad jumps or a jump table, as useTable chooses.
+// A value with no case goes to default, or past the body when there is
+// none.
 static void
 genSwitch(Node *nP, int tail)
 {
@@ -9861,7 +10132,7 @@ int i;
     else if( (sw.count > 0) && (valClass(nP->aP->typeP) != VC_WORD) && !(isUns(nP->aP->typeP) && (max > 0377777)) && useTable(sw.count, ((max - min) + 1)) )
     {
         genExpr(nP->aP, 1);
-        // The table's sub [min] makes a -0 what +0 makes it, but for a
+        // The table's sub [min] makes a -0 what +0 makes it, except for a
         // min of 0.
         if( !switchSpares(nP->aP, &sw, (min != 0)) )
         {
@@ -9898,7 +10169,7 @@ int i;
     free(sw.casesP);
 }
 
-// The label of a case of the current switch.
+// Returns the label of a case of the current switch.
 static const char *
 caseLabel(Node *nP)
 {
@@ -9914,8 +10185,9 @@ int i;
     return NULL;
 }
 
-// return, the value in AC; a struct is copied to the caller's block, whose
-// address F<n>p0 then goes back in AC.
+// Generates return, the value in AC.
+// A struct is copied to the caller's block, whose address F<n>p0 then goes
+// back in AC.
 static void
 genReturn(Node *nP)
 {
@@ -9963,9 +10235,9 @@ char *p0P;
     emitOp("jmp i", returnWord());
 }
 
-// The am1 text of one __asm line's code, each '\001' replaced by the
-// symbol of the next object in *identPP, which moves on; each object is
-// added to *usesPP.
+// Returns the am1 text of one __asm line's code, each '\001' replaced by
+// the symbol of the next object in *identPP, which moves on.
+// Each object is added to *usesPP.
 static const char *
 asmLineText(const char *codeP, size_t len, Node **identPP, AsmUse **usesPP, SrcLoc loc)
 {
@@ -10021,7 +10293,7 @@ AsmUse *uP;
     return textP;
 }
 
-// A copy of [textP, textP + len) in the compiler's memory.
+// Returns a copy of [textP, textP + len) in the compiler's memory.
 static const char *
 asmCopy(const char *textP, size_t len)
 {
@@ -10033,8 +10305,93 @@ char *outP;
     return outP;
 }
 
-// __asm("..."), its lines as they stand, each %name its object's symbol and
-// each statement on a separate line (check.c made each ';' a line's end);
+// Returns nonzero when [nameP, nameP + len) is a label of the block whose
+// text is blockP, which am1 takes as the block's, not the am1 file's.
+static int
+asmBlockLabel(const char *blockP, const char *nameP, size_t len)
+{
+AsmLine line;
+const char *startP;
+const char *pP;
+
+    for( startP = blockP; ; startP = pP + 1 )
+    {
+        for( pP = startP; *pP && (*pP != '\n'); pP++ )
+        {
+        }
+        treeAsmLine(startP, (size_t)(pP - startP), &line);
+        if( (line.labelLen == len) && (strncmp(line.labelP, nameP, len) == 0) )
+        {
+            return 1;
+        }
+        if( !*pP )
+        {
+            return 0;
+        }
+    }
+}
+
+// Adds to usesP each label of the am1 files on the command line that one
+// __asm line's code names bare, once each, and returns the list.
+// A %name is '\001' in the code, so it is never taken for one, and a
+// string, a number and a label of the block itself are skipped.
+static AsmUse *
+asmUnitUses(const char *codeP, size_t len, const char *blockP, AsmUse *usesP, SrcLoc loc)
+{
+const char *labelP;
+AsmUse *uP;
+size_t i;
+size_t j;
+
+    i = 0;
+    while( i < len )
+    {
+        if( codeP[i] == '"' )
+        {
+            for( i++; (i < len) && (codeP[i] != '"'); i++ )
+            {
+            }
+            i++;
+            continue;
+        }
+        if( !isalnum((unsigned char)codeP[i]) && (codeP[i] != '_') )
+        {
+            i++;
+            continue;
+        }
+        for( j = i; (j < len) && (isalnum((unsigned char)codeP[j]) || (codeP[j] == '_')); j++ )
+        {
+        }
+        labelP = NULL;
+        if( !isdigit((unsigned char)codeP[i]) && !asmBlockLabel(blockP, codeP + i, j - i) )
+        {
+            labelP = unitLabel(codeP + i, j - i);
+        }
+        for( uP = usesP; labelP && uP; uP = uP->nextP )
+        {
+            if( uP->unit && (uP->labelP == labelP) )
+            {
+                labelP = NULL;
+            }
+        }
+        if( labelP )
+        {
+            uP = treeAlloc(sizeof(AsmUse));
+            uP->labelP = labelP;
+            uP->nameP = labelP;
+            uP->loc = loc;
+            uP->unit = 1;
+            uP->nextP = usesP;
+            usesP = uP;
+        }
+        i = j;
+    }
+    return usesP;
+}
+
+// Generates __asm("..."), its lines as they stand, each %name its object's
+// symbol and each statement on a separate line.
+// check.c made each ';' a line's end.
 // AC and IO hold nothing c1 needs across it, as every statement stores.
 static void
 genAsm(Node *nP)
@@ -10049,7 +10406,7 @@ const char *pP;
 size_t size;
 int any;
 
-    // The labels are made local to the block (am1's local and endloc), so
+    // The labels are made local to the block by am1's local and endloc, so
     // each copy of the function has its labels.
     size = strlen(nP->nameP) + 8;
     localP = treeAlloc(size);
@@ -10098,6 +10455,7 @@ int any;
             {
                 return;
             }
+            usesP = asmUnitUses(line.codeP, line.codeLen, nP->nameP, usesP, nP->loc);
             emitRaw(textP, 1, usesP);
         }
         if( !*pP )
@@ -10132,7 +10490,8 @@ static SrcFile *gSrcFilesP = NULL;
 
 #define COMMENT_TEXT_MAX 120    // a source line's characters in a comment
 
-// The text of line line of file fileP, or NULL when it cannot be read.
+// Returns the text of line line of file fileP, or NULL when it cannot be
+// read.
 static const char *
 sourceLine(const char *fileP, int line)
 {
@@ -10187,9 +10546,10 @@ int cap;
     return sP->linesPP[line - 1];
 }
 
-// Before a statement's code, write the C line it starts on as an am1
-// comment, once per line, "file.c:42: text" for the function's first and
-// when the file changes, "42: text" otherwise.
+// Writes, before a statement's code, the C line it starts on as an am1
+// comment, once per line.
+// It is "file.c:42: text" for the function's first and when the file
+// changes, "42: text" otherwise.
 static void
 genLineComment(SrcLoc loc)
 {
@@ -10208,11 +10568,12 @@ int c;
     {
         return;
     }
-    // A character am1 might misread (a control character, one above 0176)
-    // is written as ?, a tab as a blank; the line is cut to
-    // COMMENT_TEXT_MAX characters, its trailing blanks dropped and a
-    // backslash left at its end made ?, since am1's preprocessor joins a
-    // line ending in a backslash to the next.
+    // A character am1 might misread, a control character or one above
+    // 0176, is written as ?, and a tab as a blank.
+    // The line is cut to COMMENT_TEXT_MAX characters, its trailing blanks
+    // dropped.
+    // A backslash left at its end is made ?, since am1's preprocessor joins
+    // a line ending in a backslash to the next.
     lineP = sourceLine(loc.fileP, loc.line);
     n = 0;
     if( lineP )
@@ -10261,8 +10622,8 @@ int c;
 
 static void genStmtCode(Node *nP);
 
-// Generate a statement, each instruction it writes tagged with it until an
-// expression or a statement inside it tags its own.
+// Generates a statement, each instruction it writes tagged with it until
+// an expression or a statement inside it tags its instructions.
 static void
 genStmt(Node *nP)
 {
@@ -10277,7 +10638,7 @@ Node *savedP;
     gIrNodeP = savedP;
 }
 
-// Generate a statement, in tail position when gInTail is set, which it
+// Generates a statement, in tail position when gInTail is set, which it
 // clears.
 static void
 genStmtCode(Node *nP)
@@ -10288,17 +10649,18 @@ int tail;
 
     // Tail position is the last statement of the body, of each branch of
     // an if, of a switch's body, and the statement of a label in tail
-    // position; a loop's body never is.
+    // position.
+    // A loop's body never is.
     tail = gInTail;
     gInTail = 0;
     if( !nP )
     {
         return;
     }
-    // No comment for a statement that writes no code, a declaration of
-    // nothing to initialize among them, since its comment would only be
-    // replaced by the next (emitComment), the file's name, written with the
-    // first in a function, lost with it.
+    // A statement that writes no code, such as a declaration of nothing to
+    // initialize, gets no comment.
+    // Its comment would only be replaced by the next (emitComment), and the
+    // file's name, written with the first in a function, lost with it.
     if( (nP->kind != N_COMPOUND) && (nP->kind != N_NULLSTMT) && (nP->kind != N_TAGDEF)
         && !((nP->kind == N_DECL) && (!nP->aP || (nP->symP->kind != SYM_VAR) || (nP->symP->storage == SC_EXTERN) || (nP->symP->storage == SC_STATIC))) )
     {
@@ -10389,9 +10751,10 @@ int tail;
     }
 }
 
-// The pointer entry F<n>i of a function whose address is taken, which
-// saves the return address, copies the arguments from __args into the
-// frame, and joins the ordinary entry with the return address in AC again.
+// Writes the pointer entry F<n>i of a function whose address is taken.
+// The entry saves the return address, copies the arguments from __args
+// into the frame, and joins the ordinary entry with the return address in
+// AC again.
 static void
 genPtrEntry(FuncInfo *fnP)
 {
@@ -10513,9 +10876,9 @@ int k;
 
 // The words a break handler shares.
 
-// A static object the break level is seen to write, by its label, or for a
-// static local, whose label layout.c gives it when its function is
-// generated, by its symbol.
+// A static object the break level is seen to write, by its label.
+// A static local, whose label layout.c gives it when its function is
+// generated, is kept by its symbol.
 typedef struct SharedObj
 {
     const char *labelP;
@@ -10528,8 +10891,8 @@ static SharedObj *gSharedP = NULL;
 static int gSharedCount = 0;
 static int gSharedCap = 0;
 
-// Note the static object identP names as written at break level; an
-// automatic or a parameter is the break-level copy's own.
+// Notes the static object identP names as written at break level.
+// An automatic or a parameter belongs to the break-level copy alone.
 static void
 sharedAdd(Node *identP, FuncInfo *fnP)
 {
@@ -10556,8 +10919,8 @@ Symbol *symP;
 
 static void sharedTarget(Node *nP, FuncInfo *fnP);
 
-// The object a pointer expression points into, noted as written; one that
-// cannot be seen makes every static word shared.
+// Notes the object a pointer expression points into as written.
+// One that cannot be seen makes every static word shared.
 static void
 sharedPointee(Node *nP, FuncInfo *fnP)
 {
@@ -10588,7 +10951,7 @@ sharedPointee(Node *nP, FuncInfo *fnP)
     }
 }
 
-// The object an lvalue written at break level is in.
+// Notes the object an lvalue written at break level is in.
 static void
 sharedTarget(Node *nP, FuncInfo *fnP)
 {
@@ -10614,9 +10977,10 @@ sharedTarget(Node *nP, FuncInfo *fnP)
     }
 }
 
-// Walk a break-level function's tree, and every list in it, for what it
-// writes, an assignment's or a step's target, and an object whose address
-// is taken (by & or an array's decay), which may be written through it.
+// Walks a break-level function's tree, and every list in it, for what it
+// writes, an assignment's or a step's target.
+// An object whose address is taken by & or an array's decay counts too,
+// since it may be written through the address.
 static void
 sharedScan(Node *nP, FuncInfo *fnP)
 {
@@ -10653,8 +11017,8 @@ sharedScan(Node *nP, FuncInfo *fnP)
     }
 }
 
-// Nonzero for a frame word, F<n> and a lowercase letter, or a run-time
-// word, __name, of which each level has its own.
+// Returns nonzero for a frame word, F<n> and a lowercase letter, or a
+// run-time word, __name, of which each level has a separate one.
 static int
 levelOwnWord(const char *wordP)
 {
@@ -10674,8 +11038,9 @@ const char *pP;
     return ( (pP > (wordP + 1)) && (*pP >= 'a') && (*pP <= 'z') );
 }
 
-// emit.c's question for a program with a break handler, nonzero for a
-// word no fact may be kept about, one the break level may write.
+// Answers emit.c's question for a program with a break handler.
+// Returns nonzero for a word no fact may be kept about, one the break
+// level may write.
 static int
 genSharedWord(const char *wordP)
 {
@@ -10708,9 +11073,10 @@ int i;
     return 0;
 }
 
-// Once a program, find the static words the break level or a signal
-// handler writes, and have emit.c keep no fact about them, since they may
-// change at any point (a signal's at any division, floating op or call).
+// Finds, once a program, the static words the break level or a signal
+// handler writes, and has emit.c keep no fact about them.
+// They may change at any point, a signal handler's at any division,
+// floating op or call.
 static void
 genSharedSetUp(void)
 {
@@ -10727,8 +11093,8 @@ FuncInfo *fnP;
         return;
     }
     // A handler's frames and the run-time words it may change are pushed
-    // around its call and popped back, so they are its own as the break
-    // level's are.
+    // around its call and popped back, so they are not shared, as the
+    // break level's are not.
     for( fnP = gProgram.funcsP; fnP; fnP = fnP->nextP )
     {
         if( fnP->reachable && fnP->defP && (fnP->atBreak || fnP->sigSet) )
@@ -10739,9 +11105,10 @@ FuncInfo *fnP;
     gEmitSharedP = genSharedWord;
 }
 
-// Rewrite each compound literal of a function's subtree, innermost first,
+// Rewrites each compound literal of a function's subtree, innermost first,
 // as *(init, &object), in place, so a second generation of the function
-// finds it done; every analysis before generation has seen the literal.
+// finds it done.
+// Every analysis before generation has seen the literal.
 static void
 lowerComplits(Node *nP)
 {
@@ -10781,9 +11148,10 @@ Node *commaP;
     }
 }
 
-// Reserve fnP's activation block on the recursion stack at its entry, the
+// Reserves fnP's activation block on the recursion stack at its entry, the
 // block's base being the stack's next free word, the stack moving past its
-// words; inline, so every pass reads it as it reads any code.
+// words.
+// The code is inline, so every pass reads it as it reads any code.
 static void
 genBlockReserve(FuncInfo *fnP)
 {
@@ -10794,8 +11162,9 @@ char text[16];
     // went past it (stack.am1).
     // In a program that reaches longjmp the block's tag, its count of
     // words, goes above it once the check has passed, so longjmp's walk can
-    // drop it; the release, which sets __stp back to the base, drops the
-    // tag with the block.
+    // drop it.
+    // The release, which sets __stp back to the base, drops the tag with
+    // the block.
     // The tag is stored by jsp __stag, its count in the data word after the
     // call, since a store through __stp, a bank-0 word, cannot be made from
     // another bank.
@@ -10815,8 +11184,9 @@ char text[16];
     }
 }
 
-// fnP's one exit, which every return jumps to, releasing the activation
-// block after the result is computed, since computing it may call deeper.
+// Writes fnP's one exit, which every return jumps to, releasing the
+// activation block after the result is computed, since computing it may
+// call deeper.
 // AC is kept in __sac across it, IO untouched, so every result survives.
 static void
 genBlockRelease(FuncInfo *fnP)
@@ -10838,9 +11208,10 @@ int value;
     emitOp("jmp i", returnWord());
 }
 
-// Generate one function's code, kept on the function for genPasses and
-// genProgram; the entry stores the return address, the body follows, and
-// falling off the end returns.
+// Generates one function's code, kept on the function for genPasses and
+// genProgram.
+// The entry stores the return address, the body follows, and falling off
+// the end returns.
 void
 genFunction(FuncInfo *fnP)
 {
@@ -10874,7 +11245,8 @@ Flow *flowP;
     gLoopsP = NULL;
     genSharedSetUp();
     // The symbols name the frame words of whichever copy of the definition
-    // was generated last; this copy names its own.
+    // was generated last.
+    // This copy names its frame words.
     if( fnP->twinP )
     {
         layoutForgetNames(fnP->twinP);
@@ -10926,8 +11298,8 @@ Flow *flowP;
     }
     fnP->codeP = emitEnd();
     gIrNodeP = NULL;
-    // The graph is built for every function, so every build checks it;
-    // the dump shows the code as written here, with every analysis.
+    // The graph is built for every function, so every build checks it.
+    // The dump shows the code as written here, with every analysis.
     flowP = irBuildFlow(fnP->labelP, fnP->number, fnP->codeP);
     if( gIrDump )
     {
@@ -10949,9 +11321,9 @@ Flow *flowP;
     gFnP = NULL;
 }
 
-// The passes on one function's generated code, run by genAll callees
-// first, once every function's code is generated, so the state the code
-// was generated with is the function's again.
+// Runs the passes on one function's generated code.
+// genAll runs it callees first, once every function's code is generated,
+// so the state the code was generated with is the function's again.
 static void
 genPasses(FuncInfo *fnP)
 {
@@ -10971,8 +11343,9 @@ genPasses(FuncInfo *fnP)
     emitPeephole(fnP->codeP);
     if( gGenOpt != OPT_O0 )
     {
-        // Each instruction's loop weight, which ranks the functions for
-        // bank 0's room; at -O0 every one weighs 1.
+        // Each instruction's loop weight ranks the functions for bank 0's
+        // room.
+        // At -O0 every one weighs 1.
         loopsWeigh(fnP->labelP, fnP->number, fnP->codeP);
     }
     framesColor(fnP);
@@ -10986,9 +11359,10 @@ genPasses(FuncInfo *fnP)
     gFnP = NULL;
 }
 
-// The "may be used uninitialized" warning, from the frame liveness the
-// frames' slots read on the code as it will be written, run after every
-// function's passes in the order the code was generated (source order).
+// Gives the "may be used uninitialized" warning, from the frame liveness
+// the frames' slots read on the code as it will be written.
+// It runs after every function's passes, in the order the code was
+// generated, which is source order.
 static void
 genWarnings(FuncInfo *fnP)
 {
@@ -11005,9 +11379,10 @@ genWarnings(FuncInfo *fnP)
     gFnP = NULL;
 }
 
-// The IO parking's late pass (opt.c's optParkLate), once the frames are
-// shared and their copies coalesced, parking each value the parking left
-// to coalescing that coalescing did not take.
+// Runs the IO parking's late pass, opt.c's optParkLate, once the frames
+// are shared and their copies coalesced.
+// It parks each value the parking left to coalescing that coalescing did
+// not take.
 void
 genParkLate(void)
 {
@@ -11016,9 +11391,10 @@ FuncInfo *lastP;
 int any;
 
     // It works on each function's code with its operand records and names,
-    // as its passes had them; the last function's are then put back, as
-    // genWarnings left them for banks.c.
-    // Nothing at -O0, where nothing is left.
+    // as its passes had them.
+    // The last function's are then put back, as genWarnings left them for
+    // banks.c.
+    // It does nothing at -O0, where nothing is left.
     if( gGenOpt == OPT_O0 )
     {
         return;
@@ -11065,8 +11441,9 @@ int any;
 static FuncInfo *gRunFnP = NULL;
 static int gRunAllTail = 1;
 
-// A call of gRunFnP met by the walk, in tail position when tail is set,
-// which genCall makes a tail call when tailAllowed would allow it and, for
+// Checks a call of gRunFnP met by the walk, in tail position when tail is
+// set.
+// genCall makes it a tail call when tailAllowed would allow it and, for
 // another member, that member's run is empty.
 static void
 runCall(Node *nP, int tail)
@@ -11100,9 +11477,10 @@ FuncInfo *calleeP;
     }
 }
 
-// Walk every call in nP and below, not nP's followers, tailCallP being the
-// one in tail position, or NULL; a list below (a call's arguments, an
-// initializer's elements, a block's statements) is walked whole.
+// Walks every call in nP and below, not nP's followers, tailCallP being
+// the one in tail position, or NULL.
+// A list below, such as a call's arguments, an initializer's elements or a
+// block's statements, is walked whole.
 static void
 runWalk(Node *nP, Node *tailCallP)
 {
@@ -11131,7 +11509,7 @@ int k;
     }
 }
 
-// Walk a statement of gRunFnP, in tail position when tail is set, as
+// Walks a statement of gRunFnP, in tail position when tail is set, as
 // genStmtCode and genReturn find it.
 static void
 runStmt(Node *nP, int tail)
@@ -11140,9 +11518,10 @@ Node *sP;
 Node *exprP;
 
     // Tail position is the last statement of a block, each branch of an
-    // if, a switch's body, a label's statement; the call of an expression
-    // statement (through a cast to void) or of a return whose value is the
-    // call's, in a function with no struct result.
+    // if, a switch's body and a label's statement.
+    // A call in tail position is that of an expression statement, through
+    // a cast to void, or of a return whose value is the call's, in a
+    // function with no struct result.
     if( !nP )
     {
         return;
@@ -11187,18 +11566,20 @@ Node *exprP;
     }
 }
 
-// Find the members of cycles whose saved run is empty, those whose every
-// call within the cycle genCall will make a tail call, before any function
-// is generated, since a caller's code depends on its callee's.
+// Finds the members of cycles whose saved run is empty, those whose every
+// call within the cycle genCall will make a tail call.
+// It runs before any function is generated, since a caller's code depends
+// on its callee's.
 static void
 findEmptyRuns(void)
 {
 FuncInfo *fnP;
 int changed;
 
-    // Never at -O0, under -fno-push-live, for a function whose address is
-    // taken (its pointer entry pushes its run), one with an activation
-    // block (it makes no tail call) or at break level.
+    // A run is never empty at -O0, under -fno-push-live, or at break level.
+    // Nor is it for a function whose address is taken, whose pointer entry
+    // pushes its run, or one with an activation block, which makes no tail
+    // call.
     // A member's call to another is a tail call only when the other's run
     // is empty, so all are taken empty first and any with a call that is
     // not made one is dropped, until none changes.
@@ -11231,7 +11612,7 @@ int changed;
     gRunFnP = NULL;
 }
 
-// Copy a run-time source into the output.
+// Copies a run-time source into the output.
 // Returns nonzero when it cannot be read.
 int
 genPasteRuntime(FILE *outP, const char *dirP, const char *fileP)
@@ -11257,16 +11638,21 @@ FILE *inP;
 }
 
 // The break level's run-time copies.
-// A run-time source whose routines keep words (block.am1's counts,
-// long.am1's operands, display.am1's return words) is one set, and a break
-// that comes while main is inside a routine must not use the same words.
+// A run-time source whose routines keep words, such as block.am1's counts,
+// long.am1's operands and display.am1's return words, is one set.
+// A break that comes while main is inside a routine must not use the same
+// words.
 // When both levels use such a source, the break level gets a copy of it in
 // bank 0 with every label it defines renamed, __x to __Bx and c_x to
 // __Bc_x, and the break level's code names the copy.
+// The decimal conversions' copy, whose routines return to the caller's full
+// address, may go above bank 0 (genSetFcvBreakBank).
+// The others return by a jmp within their bank, so they stay with bank 0's
+// run-time.
 // bytes.am1 has none, since the break level reads and writes chars inline
 // (inlineLoadByte).
 
-// The run-time directory; the driver sets it before genAll.
+// The run-time directory, which the driver sets before genAll.
 const char *gGenRuntimeDirP = NULL;
 
 // The labels one run-time source defines.
@@ -11301,28 +11687,45 @@ static LabelSet gBreakLabels[5];
 // float.am1, unless banks.c places them in a separate bank.
 static int gFcvBank = 0;
 
-// Note the bank banks.c gives the decimal conversions, 0 for bank 0.
+// The bank the break level's copy of the conversions is pasted in, 0, with
+// bank 0's run-time, unless banks.c places it in a bank above.
+static int gFcvBreakBank = 0;
+
+// The bank of the signal handlers' save table (genWriteSigTable), 0 for
+// bank 0, where it follows __sgpush and __sgpop, unless banks.c places it
+// in a bank above.
+static int gSgtBank = 0;
+
+// Notes the bank banks.c gives the decimal conversions, 0 for bank 0.
 void
 genSetFcvBank(int bank)
 {
     gFcvBank = bank;
 }
 
-// Nonzero when c may start an am1 name.
+// Notes the bank banks.c gives the break level's copy of the conversions,
+// 0 for bank 0.
+void
+genSetFcvBreakBank(int bank)
+{
+    gFcvBreakBank = bank;
+}
+
+// Returns nonzero when c can start an am1 name.
 static int
 amNameStart(int c)
 {
     return ( ((c >= 'a') && (c <= 'z')) || ((c >= 'A') && (c <= 'Z')) || (c == '_') );
 }
 
-// Nonzero when c may continue an am1 name, or a number.
+// Returns nonzero when c can continue an am1 name, or a number.
 static int
 amNameChar(int c)
 {
     return ( amNameStart(c) || ((c >= '0') && (c <= '9')) );
 }
 
-// Add to the set the labels a run-time source defines, each a name at the
+// Adds to the set the labels a run-time source defines, each a name at the
 // start of a line, followed by a comma.
 // Returns nonzero when it cannot be read.
 static int
@@ -11372,7 +11775,7 @@ char *nameP;
     return 0;
 }
 
-// Nonzero when the name of len chars at nameP is in the set.
+// Returns nonzero when the name of len chars at nameP is in the set.
 static int
 inLabels(const LabelSet *setP, const char *nameP, size_t len)
 {
@@ -11388,7 +11791,7 @@ int i;
     return 0;
 }
 
-// Nonzero when the am1 text names a label of the set.
+// Returns nonzero when the am1 text names a label of the set.
 static int
 namesLabel(const LabelSet *setP, const char *textP)
 {
@@ -11418,8 +11821,9 @@ size_t len;
     return 0;
 }
 
-// The am1 text with each label of the set renamed for the break level, __x
-// becoming __Bx and c_x __Bc_x; a comment after // is left as it is.
+// Returns the am1 text with each label of the set renamed for the break
+// level, __x becoming __Bx and c_x __Bc_x.
+// A comment after // is left as it is.
 static char *
 renameLabels(const LabelSet *setP, const char *textP)
 {
@@ -11474,7 +11878,8 @@ size_t len;
     return outP;
 }
 
-// Nonzero when a function of the level (atBreak) names a label of the set.
+// Returns nonzero when a function of the level, atBreak, names a label of
+// the set.
 static int
 levelUses(const LabelSet *setP, int atBreak)
 {
@@ -11498,8 +11903,8 @@ Insn *iP;
     return 0;
 }
 
-// For each run-time source both levels use, rename its labels in the break
-// level's code and note the copy for genPasteBank0Runtime.
+// Renames, for each run-time source both levels use, its labels in the
+// break level's code, and notes the copy for genPasteBank0Runtime.
 // Returns nonzero when a source cannot be read.
 static int
 genBreakRename(void)
@@ -11554,7 +11959,7 @@ int i;
     return 0;
 }
 
-// Copy the run-time source fileP into the output with the labels of
+// Copies the run-time source fileP into the output with the labels of
 // gBreakFiles[index]'s set renamed for the break level.
 // Returns nonzero when it cannot be read.
 static int
@@ -11562,6 +11967,8 @@ genPasteBreakCopy(FILE *outP, const char *dirP, int index, const char *fileP)
 {
 char pathText[4096];
 char line[1024];
+char *textP;
+char *cutP;
 FILE *inP;
 
     snprintf(pathText, sizeof(pathText), "%s/%s", dirP, fileP);
@@ -11578,14 +11985,27 @@ FILE *inP;
     {
         fprintf(outP, "#define C1_BRKCOPY\n");
     }
-    // Every break copy is in bank 0, wherever main's conversions are.
+    // The conversions' copy carries its bank, wherever main's conversions
+    // are.
     if( gBreakFiles[index].bit == BRK_FCONV )
     {
-        fprintf(outP, "#undef C1_FCVBANK\n#define C1_FCVBANK 0\n");
+        fprintf(outP, "#undef C1_FCVBANK\n#define C1_FCVBANK 0%o\n", gFcvBreakBank);
     }
     while( fgets(line, sizeof(line), inP) )
     {
-        fputs(renameLabels(&gBreakLabels[index], line), outP);
+        textP = renameLabels(&gBreakLabels[index], line);
+        // The control switch -fcontrol-fcvcopy-bank0 writes the copy's two
+        // addresses with no bank, [__BfcL], so a copy above bank 0 reads
+        // bank 0's words.
+        // am1 would refuse a bank of 0, [__BfcL:0].
+        if( gGenFcvCopyBank0 && (gBreakFiles[index].bit == BRK_FCONV) )
+        {
+            while( (cutP = strstr(textP, ":C1_FCVBANK]")) )
+            {
+                memmove(cutP, (cutP + 11), (strlen(cutP + 11) + 1));
+            }
+        }
+        fputs(textP, outP);
     }
     if( gBreakFiles[index].bit == BRK_FCONV )
     {
@@ -11599,9 +12019,28 @@ FILE *inP;
     return 0;
 }
 
-// Write the sequence break's fixed words in bank 0, 0 to 3, when the
-// program has a handler; the break keeps AC, the PC and IO in 0 to 2 and
-// runs 3, which goes to sbs.am1's __brk.
+// Pastes the break level's copy of the conversions, for banks.c's writeBank
+// when it placed the copy above bank 0.
+// Returns nonzero when it cannot be read.
+int
+genPasteFcvBreakCopy(FILE *outP, const char *runtimeDirP)
+{
+int i;
+
+    for( i = 0; gBreakFiles[i].fileP; i++ )
+    {
+        if( gBreakFiles[i].bit == BRK_FCONV )
+        {
+            return genPasteBreakCopy(outP, runtimeDirP, i, gBreakFiles[i].fileP);
+        }
+    }
+    return 0;
+}
+
+// Writes the sequence break's fixed words in bank 0, 0 to 3, when the
+// program has a handler.
+// The break keeps AC, the PC and IO in 0 to 2 and runs 3, which goes to
+// sbs.am1's __brk.
 void
 genWriteBreakVector(FILE *outP)
 {
@@ -11617,15 +12056,18 @@ genWriteBreakVector(FILE *outP)
 }
 
 // The order genAll runs the passes in, by component, which Tarjan's search
-// numbers callees first (callgraph.c), so a function's callees outside its
-// cycle have had theirs; within a component, and among functions with
-// none, the order of the list.
+// numbers callees first (callgraph.c).
+// A function's callees outside its cycle have then had their passes.
+// Within a component, and among functions with none, the order is the
+// list's.
 typedef struct PassAt
 {
     FuncInfo *fnP;
     int index;                  // its place in the list
 } PassAt;
 
+// Compares two PassAt entries for qsort, by component, then by place in
+// the list, returning -1, 0 or 1.
 static int
 passOrder(const void *aP, const void *bP)
 {
@@ -11645,7 +12087,7 @@ int cy;
     return ( (xP->index < yP->index)?-1:((xP->index > yP->index)?1:0) );
 }
 
-// Generate fnP again from the start, naming the same words in the same
+// Generates fnP again from the start, naming the same words in the same
 // order up to its first inlined call, with the calls inlineChoose chose
 // written as their callees' bodies.
 static void
@@ -11664,9 +12106,10 @@ genAgain(FuncInfo *fnP)
 
 // String literals as tails.
 
-// Share string literals' words above -O0, each literal whose text ends
-// another's becoming that one's tail, and every instruction, jump table
-// line and data word naming it naming its root's address instead.
+// Shares string literals' words above -O0, each literal whose text ends
+// another's becoming that one's tail.
+// Every instruction, jump table line and data word naming it names its
+// root's address instead.
 static void
 genStringTails(void)
 {
@@ -11694,8 +12137,8 @@ int r;
         return;
     }
     // A tail named in a form layoutTailText does not know keeps its words.
-    // First every text is tried, so a tail named in an unknown form is
-    // made its own before any text names its root.
+    // First every text is tried, so a tail named in an unknown form gets
+    // its words back before any text names its root.
     for( fnP = gProgram.funcsP; fnP; fnP = fnP->nextP )
     {
         if( !fnP->reachable || !fnP->defP || fnP->dropped )
@@ -11751,9 +12194,10 @@ int r;
     optCountsSet("(strings)", OPT_STRING_TAILS, tails);
 }
 
-// Generate every reachable function, its code in the order of the list
-// (which fixes its literals' and static locals' labels), the passes
-// callees first, then the warnings; nonzero on any error, reported.
+// Generates every reachable function, its code in the order of the list,
+// which fixes its literals' and static locals' labels.
+// The passes run callees first, then the warnings.
+// Returns nonzero on any error, which is reported.
 int
 genAll(void)
 {
@@ -11797,8 +12241,8 @@ int i;
     for( i = 0; i < count; i++ )
     {
         // The calls chosen for inlining, its callees' passes done, are
-        // written by generating the function again; its size, after its
-        // passes, decides its callers'.
+        // written by generating the function again.
+        // Its size, after its passes, decides its callers'.
         if( (gErrorCount == 0) && inlineChoose(orderP[i].fnP) )
         {
             genAgain(orderP[i].fnP);
@@ -11832,23 +12276,34 @@ int i;
     return ( gErrorCount > 0 );
 }
 
-// Generate every reachable function again, for several banks, where no
-// static word is gone through by an indirect (pointerWordOf), each naming
-// the same frame words as its first generation, in the same order.
+// Notes an indirect through a static word that a pass made in the
+// generation for bank 0, by opt.c's copy rename, as pointerWordOf notes
+// the generator's.
+// That code cannot be kept for several banks (genAgainForBanks).
+void
+genNoteStaticPtr(void)
+{
+    gStaticPtrs++;
+}
+
+// Generates every reachable function again, for several banks, where no
+// static word is gone through by an indirect (pointerWordOf).
+// Each names the same frame words as its first generation, in the same
+// order.
 int
 genAgainForBanks(void)
 {
 FuncInfo *fnP;
 
     // The generation for bank 0 is kept when it went through no static
-    // word, since it is then the same code; the caller kept it unwritten,
-    // as the write's passes change it.
+    // word, since it is then the same code.
+    // The caller kept it unwritten, as the write's passes change it.
     // Its literals are named as that generation found them, before their
     // tails were merged, which may differ from a generation made with the
     // merges known by a word or so either way.
     // It is not the same when it inlined calls and inlining is off for
-    // this generation (bankPlace, for a program its inlined code cannot
-    // fit).
+    // this generation, as bankPlace sets for a program its inlined code
+    // cannot fit.
     if( !gProgram.multiBank && (gStaticPtrs == 0) && !(inlineMade() && !inlineAllowed()) )
     {
         gProgram.multiBank = 1;
@@ -11877,14 +12332,15 @@ static FuncInfo **gJdaPP = NULL;
 static int gJdaCount = 0;
 static int *gJdaMergesP = NULL;     // [k]: gJdaPP[k]'s calls a jda takes
 
+// Compares two functions for qsort by label, as strcmp does.
 static int
 jdaOrder(const void *aP, const void *bP)
 {
     return strcmp((*(FuncInfo *const *)aP)->labelP, (*(FuncInfo *const *)bP)->labelP);
 }
 
-// The index in gJdaPP of the function whose label is the len characters at
-// nameP, or -1.
+// Returns the index in gJdaPP of the function whose label is the len
+// characters at nameP, or -1.
 static int
 jdaIndex(const char *nameP, size_t len)
 {
@@ -11919,9 +12375,10 @@ int c;
     return -1;
 }
 
-// The index in gJdaPP of the function the len characters at nameP name by
-// its label, or by its break-level copy's (genBreakRename's __Bc_x for
-// c_x, *copyP then set, the copy having the entry when the routine has), or -1.
+// Returns the index in gJdaPP of the function the len characters at nameP
+// name by its label, or by its break-level copy's, or -1.
+// The copy's is genBreakRename's __Bc_x for c_x, with *copyP then set.
+// The copy has the entry when the routine has it.
 static int
 jdaLookup(const char *nameP, size_t len, int *copyP)
 {
@@ -11946,8 +12403,9 @@ int k;
     return -1;
 }
 
-// The word calleeP's first parameter is stored in by a call of it, or of
-// the break level's copy of it (copy), where __x_p1 is renamed __Bx_p1.
+// Returns the word calleeP's first parameter is stored in by a call of it,
+// or with copy set of the break level's copy of it, where __x_p1 is
+// renamed __Bx_p1.
 static const char *
 jdaParamWord(FuncInfo *calleeP, int copy)
 {
@@ -11964,9 +12422,10 @@ char *textP;
     return textP;
 }
 
-// Every function of gJdaPP the text names loses its jda entry, since one
-// named anywhere but as the whole operand of a call or a tail call (an
-// __asm line, a jump table, an address) may be entered at its label.
+// Takes the jda entry from every function of gJdaPP the text names.
+// One named anywhere but as the whole operand of a call or a tail call,
+// such as in an __asm line, a jump table or an address, may be entered at
+// its label.
 static void
 jdaDropNamed(const char *textP)
 {
@@ -12004,8 +12463,8 @@ int k;
     }
 }
 
-// Nonzero for a call of a function, or a tail call's jmp to one, an
-// instruction whose whole operand is the entry's label.
+// Returns nonzero for a call of a function, or a tail call's jmp to one,
+// an instruction whose whole operand is the entry's label.
 static int
 jdaCallInsn(const Insn *iP)
 {
@@ -12013,8 +12472,8 @@ jdaCallInsn(const Insn *iP)
              && ((strcmp(iP->opP, "jsp") == 0) || ((iP->flags & INSN_TAIL) && (strcmp(iP->opP, "jmp") == 0))) );
 }
 
-// The next instruction after iP that is not deleted or a comment, an
-// instruction, a word or a label.
+// Returns the next instruction after iP that is not deleted or a comment,
+// an instruction, a word or a label.
 static Insn *
 jdaNext(Insn *iP)
 {
@@ -12024,18 +12483,21 @@ jdaNext(Insn *iP)
     return iP;
 }
 
-// Nonzero when the call iP of calleeP, in fnP's code, can be made one jda
-// with lastP, the word before it, prevP the word before lastP; copy says
-// the call is of the break level's copy of a run-time routine (jdaLookup).
+// Returns nonzero when the call iP of calleeP, in fnP's code, can be made
+// one jda with lastP, the word before it, prevP the word before lastP.
+// copy says the call is of the break level's copy of a run-time routine
+// (jdaLookup).
 static int
 jdaMergeable(const FuncInfo *fnP, const Insn *iP, const FuncInfo *calleeP, const Insn *lastP, const Insn *prevP,
                         int labelSince, int copy)
 {
 const char *p1P;
+int calleeBank;
 
-    // lastP must be dac F<n>p1, with no label between them (labelSince 0),
-    // prevP not a skip (which would then skip the jda) nor an __asm word,
-    // and neither KEEP.
+    // lastP must be dac F<n>p1, with no label between them (labelSince 0).
+    // prevP must be neither a skip, which would then skip the jda, nor an
+    // __asm word.
+    // Neither lastP nor the call can be KEEP.
     if( (iP->flags & INSN_TAIL) || !lastP || labelSince || lastP->raw || (lastP->flags & INSN_KEEP) || (iP->flags & INSN_KEEP) )
     {
         return 0;
@@ -12045,9 +12507,22 @@ const char *p1P;
         return 0;
     }
     // Caller and callee must be in one bank, the caller in no overlay,
-    // since a jda reaches its target only in the bank it runs in; a break
-    // level's copy is in bank 0 wherever main's routine is.
-    if( (fnP->bank != (copy?0:calleeP->bank)) || fnP->ovlP || fnP->copied )
+    // since a jda reaches its target only in the bank it runs in.
+    // A break level's copy is in bank 0 wherever main's routine is, except
+    // the conversions', which is in the bank gFcvBreakBank names.
+    if( copy )
+    {
+        calleeBank = 0;
+        if( calleeP->runtimeFileP && (strcmp(calleeP->runtimeFileP, "fconv.am1") == 0) )
+        {
+            calleeBank = gFcvBreakBank;
+        }
+    }
+    else
+    {
+        calleeBank = calleeP->bank;
+    }
+    if( (fnP->bank != calleeBank) || fnP->ovlP || fnP->copied )
     {
         return 0;
     }
@@ -12055,9 +12530,10 @@ const char *p1P;
     return ( strcmp(lastP->argP, p1P) == 0 );
 }
 
-// The parts of fnP's entry as gen.c wrote it, its label (*labelPP), then
-// dac F<n>r (*dacPP), and for a function whose address is taken, its
-// pointer entry's lac F<n>r just before the label (*beforePP); 0 if not so.
+// Finds the parts of fnP's entry as gen.c wrote it, its label (*labelPP),
+// then dac F<n>r (*dacPP), and for a function whose address is taken, its
+// pointer entry's lac F<n>r just before the label (*beforePP).
+// Returns nonzero when found, or 0 when the entry is not so.
 static int
 jdaEntryParts(FuncInfo *fnP, Insn **labelPP, Insn **dacPP, Insn **beforePP)
 {
@@ -12103,9 +12579,10 @@ char returnName[32];
     return 1;
 }
 
-// Nonzero when fnP's entry becomes a jda one, its code having the shape
-// jdaEntryParts reads and its first parameter's word able to go to the
-// entry (framesTakeWord), gain the calls a jda would take.
+// Returns nonzero when fnP's entry becomes a jda one, its code having the
+// shape jdaEntryParts reads and its first parameter's word able to go to
+// the entry (framesTakeWord).
+// gain is the count of calls a jda would take.
 static int
 jdaTakeEntry(FuncInfo *fnP, int gain)
 {
@@ -12121,7 +12598,7 @@ Insn *beforeP;
     return ( jdaEntryParts(fnP, &labelP, &dacP, &beforeP) && framesTakeWord(fnP, layoutParam(fnP, 1), gain) );
 }
 
-// Write fnP's jda entry, once every function's is decided, every label of
+// Writes fnP's jda entry, once every function's is decided, every label of
 // its first parameter's word (framesEntryWord) after its label, then the
 // word.
 static void
@@ -12136,7 +12613,7 @@ char *bodyP;
 int count;
 int k;
 
-    // A run-time routine's entry is its source's, under the define
+    // A run-time routine's entry is in its source, under the define
     // genWriteHeader writes.
     if( fnP->runtimeFileP )
     {
@@ -12155,7 +12632,8 @@ int k;
     }
     emitInsertAfter(afterP, "", "0");
     // The pointer entry jumps past the entry's dac, since it would
-    // otherwise run into the word, 5 us and no word against its lac F<n>r.
+    // otherwise run into the word.
+    // The jump costs 5 us and no word, against its lac F<n>r.
     if( fnP->addrTaken )
     {
         fnP->labelCount++;
@@ -12166,9 +12644,11 @@ int k;
     }
 }
 
-// Scan every call of a function of gJdaPP whose entry is still to be a jda
-// one (jdaEntry), under apply making each call jdaMergeable allows one jda
-// and every other enter at c_f+01, else counting them in gJdaMergesP[k].
+// Scans every call of a function of gJdaPP whose entry is still to be a
+// jda one (jdaEntry).
+// With apply set, each call jdaMergeable allows becomes one jda and every
+// other enters at c_f+01.
+// Otherwise the calls are counted in gJdaMergesP[k].
 static void
 jdaScan(int apply)
 {
@@ -12212,8 +12692,8 @@ int k;
                     gJdaMergesP[k]++;
                     if( apply )
                     {
-                        // dac F<n>p1 / jsp c_f becomes one jda (of c_f's
-                        // copy, by its label, when the call is of the copy).
+                        // dac F<n>p1 / jsp c_f becomes one jda, of c_f's
+                        // copy, by its label, when the call is of the copy.
                         lastP->deleted = 1;
                         emitSetInsn(iP, "jda", iP->argP);
                         merged++;
@@ -12239,9 +12719,10 @@ int k;
     }
 }
 
-// The order jdaTakeEntry is tried in, the most calls a jda takes first,
-// since of two functions whose first parameters share a slot only the first
-// moves it, at no cost, the other taking a separate word; then by label.
+// Compares two functions for qsort in the order jdaTakeEntry is tried in,
+// the most calls a jda takes first, then by label.
+// Of two functions whose first parameters share a slot only the first
+// moves it, at no cost, the other taking a separate word.
 static int
 jdaGainOrder(const void *aP, const void *bP)
 {
@@ -12257,9 +12738,10 @@ int b;
     return ( (a < b)?-1:((a > b)?1:0) );
 }
 
-// The jda entries, once the program is placed and its frames shared, on
-// the code as it will be written; each function that can take its first
-// argument by jda does so, the most calls gained first.
+// Makes the jda entries, once the program is placed and its frames shared,
+// on the code as it will be written.
+// Each function that can take its first argument by jda does so, the most
+// calls gained first.
 void
 genJdaEntries(void)
 {
@@ -12275,9 +12757,9 @@ int k;
     // and tail calls, with at least one call a jda would take, and whose
     // entry jdaTakeEntry can make.
     // A run-time routine of gJdaRuntime is chosen the same way, its calls
-    // in C scanned alike, the break level's copy's with them; its entry is
-    // its source's, under the define genWriteHeader writes, so the header
-    // is written after this.
+    // in C scanned alike, the break level's copy's with them.
+    // Its entry is in its source, under the define genWriteHeader writes,
+    // so the header is written after this.
     // The counts are -opt-counts' jda-functions and jda-calls.
     n = 0;
     for( fnP = gProgram.funcsP; fnP; fnP = fnP->nextP )
@@ -12341,7 +12823,8 @@ int k;
         }
     }
 
-    // The entries, the most calls gained first; then the calls.
+    // The entries are decided first, the most calls gained first, and then
+    // the calls.
     // A function whose parameter takes a separate word (framesTakeWord)
     // pays that word with its first merged call, so no entry costs a word
     // or a microsecond.
@@ -12375,15 +12858,15 @@ int k;
     }
     // Each call whose last word before the jsp is the dac of the argument,
     // in the same bank, with no label between and no skip before the dac,
-    // becomes one jda, a word and 5 us less; every other call and tail call
-    // enters after the word (c_f+01), at no extra cost, the word holding
-    // what the parameter's slot held.
+    // becomes one jda, a word and 5 us less.
+    // Every other call and tail call enters after the word (c_f+01), at no
+    // extra cost, the word holding what the parameter's slot held.
     jdaScan(1);
 }
 
 static void genWriteDeviceHeader(FILE *outP);
 
-// Nonzero when the function with this label is reached from main.
+// Returns nonzero when the function with this label is reached from main.
 static int
 genReaches(const char *labelP)
 {
@@ -12399,7 +12882,7 @@ FuncInfo *fnP;
     return 0;
 }
 
-// The data word with this label, when it is reached; else NULL.
+// Returns the data word with this label when it is reached, or NULL.
 static DataInfo *
 genReachedData(const char *labelP)
 {
@@ -12415,7 +12898,177 @@ DataInfo *dP;
     return NULL;
 }
 
-// Write the program's title, the generator's line and the run-time's
+// Writes #define NAME as the reached data word's address, by its full
+// address when the program is over several banks and the word is outside
+// bank 0.
+// It writes nothing when the word is not reached.
+static void
+genWriteDataDefine(FILE *outP, const char *nameP, const char *labelP)
+{
+DataInfo *dP;
+
+    dP = genReachedData(labelP);
+    if( !dP )
+    {
+        return;
+    }
+    if( gProgram.multiBank && (dP->bank != 0) )
+    {
+        fprintf(outP, "#define %s %s:%o\n", nameP, dP->labelP, dP->bank);
+    }
+    else
+    {
+        fprintf(outP, "#define %s %s\n", nameP, dP->labelP);
+    }
+}
+
+// A run-time entry and the name of the section that holds it.
+typedef struct SectEntry
+{
+    const char *labelP;
+    const char *defineP;
+} SectEntry;
+
+// long.am1's entries, each with the name of the section that holds it.
+// __lrem is left out, since gProgram.needLrem writes C1_LREM at every
+// level.
+static const SectEntry gLongEntries[] =
+{
+    { "__ladd", "C1_LADD" },
+    { "__lsub", "C1_LSUB" },
+    { "__lneg", "C1_LNEG" },
+    { "__lnz", "C1_LNZ" },
+    { "__luadd", "C1_LUADD" },
+    { "__lusub", "C1_LUSUB" },
+    { "__luneg", "C1_LUNEG" },
+    { "__lu", "C1_LU" },
+    { "__lucmp", "C1_LUCMP" },
+    { "__lushl", "C1_LUSHL" },
+    { "__lushr", "C1_LUSHR" },
+    { "__lumul", "C1_LUMUL" },
+    { "__ludiv", "C1_LUDIV" },
+    { "__lumod", "C1_LUMOD" },
+    { "__lcmp", "C1_LCMP" },
+    { "__lshl", "C1_LSHL" },
+    { "__lshr", "C1_LSHR" },
+    { "__lmul", "C1_LMUL" },
+    { "__ldiv", "C1_LDIV" },
+    { "__lmod", "C1_LMOD" },
+    { NULL, NULL }
+};
+
+// float.am1's operation entries, each with the name of the section that
+// holds it, those taking FB and those taking the double at A.
+static const SectEntry gFloatOpEntries[] =
+{
+    { "__fadd", "C1_FOADD" },
+    { "__fsub", "C1_FOSUB" },
+    { "__frsb", "C1_FORSB" },
+    { "__fcmp", "C1_FOCMP" },
+    { "__fmul", "C1_FOMUL" },
+    { "__fquo", "C1_FOQUO" },
+    { "__frqu", "C1_FORQU" },
+    { "__faddm", "C1_FMADD" },
+    { "__fsubm", "C1_FMSUB" },
+    { "__frsbm", "C1_FMRSB" },
+    { "__fcmpm", "C1_FMCMP" },
+    { "__fmulm", "C1_FMMUL" },
+    { "__fquom", "C1_FMQUO" },
+    { "__frqum", "C1_FMRQU" },
+    { NULL, NULL }
+};
+
+// Marks in usedP each entry of entriesP the text names, as a name standing
+// alone, __ladd but not __laddx.
+// The break level's copy, __Bladd, counts as the entry it copies.
+static void
+entriesIn(const char *textP, const SectEntry *entriesP, unsigned char *usedP)
+{
+const char *pP;
+const char *nameP;
+size_t len;
+int i;
+
+    if( !textP )
+    {
+        return;
+    }
+    for( pP = textP; *pP; )
+    {
+        if( !amNameStart(*pP) || ((pP > textP) && amNameChar(pP[-1])) )
+        {
+            pP++;
+            continue;
+        }
+        for( len = 1; amNameChar(pP[len]); len++ )
+        {
+        }
+        nameP = pP;
+        if( (len > 3) && (strncmp(nameP, "__B", 3) == 0) )
+        {
+            // __Bladd is __ladd, so it is compared from its "l" with "__"
+            // put back.
+            for( i = 0; entriesP[i].labelP; i++ )
+            {
+                if( ((len - 1) == strlen(entriesP[i].labelP)) && (strncmp(nameP + 3, entriesP[i].labelP + 2, len - 3) == 0) )
+                {
+                    usedP[i] = 1;
+                }
+            }
+        }
+        for( i = 0; entriesP[i].labelP; i++ )
+        {
+            if( (len == strlen(entriesP[i].labelP)) && (strncmp(nameP, entriesP[i].labelP, len) == 0) )
+            {
+                usedP[i] = 1;
+            }
+        }
+        pP += len;
+    }
+}
+
+// Writes the define sectP and the section name of each entry of entriesP
+// the finished code names, so the run-time file assembles only those
+// entries and what they reach (long.am1's C1_LSECT, float.am1's C1_FSECT).
+// The code is read as it will be written, after every pass, so an entry a
+// pass removed or renamed is judged by what is left.
+// An __asm line is read as its text.
+static void
+genWriteSections(FILE *outP, const char *sectP, const SectEntry *entriesP)
+{
+unsigned char used[32];
+FuncInfo *fnP;
+Insn *iP;
+int i;
+
+    memset(used, 0, sizeof(used));
+    for( fnP = gProgram.funcsP; fnP; fnP = fnP->nextP )
+    {
+        if( !fnP->reachable )
+        {
+            continue;
+        }
+        for( iP = fnP->codeP; iP; iP = iP->nextP )
+        {
+            if( iP->deleted )
+            {
+                continue;
+            }
+            entriesIn(iP->opP, entriesP, used);
+            entriesIn(iP->argP, entriesP, used);
+        }
+    }
+    fprintf(outP, "#define %s\n", sectP);
+    for( i = 0; entriesP[i].labelP; i++ )
+    {
+        if( used[i] )
+        {
+            fprintf(outP, "#define %s\n", entriesP[i].defineP);
+        }
+    }
+}
+
+// Writes the program's title, the generator's line and the run-time's
 // configuration, as #defines the run-time sources test.
 void
 genWriteHeader(FILE *outP, const char *titleP)
@@ -12445,10 +13098,22 @@ DataInfo *dP;
         if( genReaches("c___c1_getc") || genReaches("c_console_ready") || genReaches("c_console_getc") )
         {
             fprintf(outP, "#define C1_GETC\n");
+            // The read waits test the alarm (signal.am1's __c1_alwait).
+            // -fcontrol-no-alarm-wait drops the test, for a control leg.
+            if( gProgram.needAlarm && !gGenNoAlarmWait )
+            {
+                fprintf(outP, "#define C1_ALWAIT\n");
+            }
         }
         if( gProgram.needDcs )
         {
             fprintf(outP, "#define C1_DCS\n");
+            // -fcontrol-dcsput-blind's fault makes __dcsput ignore a failed
+            // send.
+            if( gGenDcsPutBlind )
+            {
+                fprintf(outP, "#define C1_CTL_DCSPUT_BLIND\n");
+            }
         }
         // dcs.am1's public entries, each linked only when reached.
         if( genReaches("c_console_ready") )
@@ -12458,6 +13123,31 @@ DataInfo *dP;
         if( genReaches("c_console_getc") )
         {
             fprintf(outP, "#define C1_CONSGETC\n");
+        }
+        // console.am1's block write, console_write and the library's
+        // __c1_conrun sharing one loop.
+        if( genReaches("c_console_write") || genReaches("c___c1_conrun") )
+        {
+            fprintf(outP, "#define C1_CONWRITE\n");
+        }
+        // A console write looks for a ^C in a program whose console may be
+        // the typewriter or DCS2 and that does not reach console_getc,
+        // which reads ^C as data under the curses' raw.
+        // A "dcs" stream on line 0 reads a char a write held first (fd.c's
+        // dcsGet).
+        // The console's choices are read, not needDcs, which a "dcs"
+        // stream alone sets in a program whose console stays the punch.
+        // -fcontrol-intrwrite= breaks it on purpose, for control legs only.
+        if( (gGenIntrWriteCtl != INTRW_CTL_OFF)
+            && ((gGenIntrWriteCtl == INTRW_CTL_ALL) || !genReaches("c_console_getc"))
+            && ((gGenConsole != CONS_PUNCH) || genReaches("c_console_dcs") || genReaches("c_console_tty")
+                || genReaches("c_console_auto")) )
+        {
+            fprintf(outP, "#define C1_INTRW\n");
+            if( gGenIntrWriteCtl == INTRW_CTL_DROP )
+            {
+                fprintf(outP, "#define C1_CTL_IWDROP\n");
+            }
         }
     }
     if( gProgram.needFault )
@@ -12483,8 +13173,8 @@ DataInfo *dP;
         if( gGenStackCheck )
         {
             fprintf(outP, "#define C1_STACKCHECK\n");
-            // __schk only where an activation block is reserved, so every
-            // other program's tape stays as it was.
+            // __schk is linked only where an activation block is reserved,
+            // so every other program's tape stays as it was.
             if( genBlockReserved() )
             {
                 fprintf(outP, "#define C1_SCHK\n");
@@ -12498,6 +13188,11 @@ DataInfo *dP;
     // The sections of float.am1 the program uses.
     if( gProgram.needFloat )
     {
+        // Its operation entries the code calls, above -O0 (floatFb).
+        if( floatFb() )
+        {
+            genWriteSections(outP, "C1_FSECT", gFloatOpEntries);
+        }
         if( gProgram.needFloat & FL_MUL )
         {
             fprintf(outP, "#define C1_FMUL\n");
@@ -12535,7 +13230,7 @@ DataInfo *dP;
         {
             fprintf(outP, "#define C1_FCVBANK 0%o\n", gFcvBank);
         }
-        // -fpcheck's stops, C1_FPJ their code and C1_FPCHECK each
+        // -fpcheck's stops, C1_FPJ for their code and C1_FPCHECK for each
         // condition's stop at once.
         // A program with signals gets no C1_FPCHECK, since __fret raises
         // SIGFPE first and stops only under SIG_DFL.
@@ -12547,11 +13242,10 @@ DataInfo *dP;
                 fprintf(outP, "#define C1_FPCHECK\n");
             }
         }
-        // <fenv.h>'s flags, lib/fenv.c's __c1_fexc, by its full address,
+        // <fenv.h>'s flags, Lib/fenv.c's __c1_fexc, by its full address,
         // when the program reaches it.
-        // Under -fpcheck every
-        // condition stops instead, so none is raised, unless a handler may
-        // take it.
+        // Under -fpcheck every condition stops instead, so none is raised,
+        // unless a handler may take it.
         dP = genReachedData("c___c1_fexc");
         if( dP && (!gGenFpCheck || gProgram.needSignal) )
         {
@@ -12570,7 +13264,8 @@ DataInfo *dP;
         fprintf(outP, "#define C1_EXIT\n");
     }
     // errno by its full address, when the program links it, for IO at the
-    // final halt (crt0.am1's and fault.am1's); without it IO is 0 there.
+    // final halt (crt0.am1's and fault.am1's).
+    // Without it IO is 0 there.
     dP = genReachedData("c_errno");
     if( dP )
     {
@@ -12583,6 +13278,18 @@ DataInfo *dP;
             fprintf(outP, "#define C1_ERRNO %s\n", dP->labelP);
         }
     }
+    // stdout and stderr by their full addresses, in a program that reaches
+    // freopen, the one call that moves them, so the start-up code sets their
+    // descriptors at every start.
+    // The console's word that a ^C at a write is data (termios.c's
+    // __c1_tiointr), by its full address, for console.am1's write check.
+    // Nothing is written when tcsetattr is not reached.
+    genWriteDataDefine(outP, "C1_TIOINTR", "c___c1_tiointr");
+    if( genReaches("c_freopen") )
+    {
+        genWriteDataDefine(outP, "C1_STDOUT", "c___c1_stdout");
+        genWriteDataDefine(outP, "C1_STDERR", "c___c1_stderr");
+    }
     if( gProgram.needAbort )
     {
         fprintf(outP, "#define C1_ABORT\n");
@@ -12592,8 +13299,8 @@ DataInfo *dP;
         fprintf(outP, "#define C1_HEAPFAULT\n");
     }
     // Signals' raise points and the handlers' dispatch, which reads the
-    // dispositions, lib/signal.c's __c1_sigdisp, by its full address; then
-    // raise's fault.
+    // dispositions, Lib/signal.c's __c1_sigdisp, by its full address.
+    // Then raise's fault.
     if( gProgram.needSignal )
     {
         fprintf(outP, "#define C1_SIGNAL\n");
@@ -12611,9 +13318,19 @@ DataInfo *dP;
     {
         fprintf(outP, "#define C1_SIGDIE\n");
     }
-    // setjmp.am1's longjmp, only where it is reached; with it, the tags on
-    // the recursion stack (stack.am1), and the deliberate faults that leave
-    // out its walk or its store of ovActive.
+    // The alarm, in signal.am1 with raise's dispatch.
+    if( gProgram.needAlarm )
+    {
+        fprintf(outP, "#define C1_ALARM\n");
+        // Its time left, only for the timed waits that reach it.
+        if( genReaches("c___c1_alleft") )
+        {
+            fprintf(outP, "#define C1_ALLEFT\n");
+        }
+    }
+    // setjmp.am1's longjmp, only where it is reached.
+    // With it come the tags on the recursion stack (stack.am1), and the
+    // deliberate faults that leave out its walk or its store of ovActive.
     if( genStackTagged() )
     {
         fprintf(outP, "#define C1_LONGJMP\n");
@@ -12666,10 +13383,10 @@ DataInfo *dP;
             fprintf(outP, "#define C1_ARGS %s\n", fnP->labelP);
         }
     }
-    // The BBN clock is enabled at the start when its counter is read, and
-    // clock's start taken by the library's __c1_clockstart, by its full
-    // address when it is outside bank 0.
-    if( genReaches("c_clock") || genReaches("c_clk_ms") )
+    // The BBN clock is enabled at the start when its counter is read, the
+    // alarm's included, and clock's start taken by the library's
+    // __c1_clockstart, by its full address when it is outside bank 0.
+    if( genReaches("c_clock") || genReaches("c_clk_ms") || gProgram.needAlarm )
     {
         fprintf(outP, "#define C1_CLOCKON\n");
     }
@@ -12694,6 +13411,23 @@ DataInfo *dP;
     if( gProgram.needLong && gProgram.needLrem )
     {
         fprintf(outP, "#define C1_LREM\n");
+    }
+    // long.am1's shifts by a count not constant, 9 places a turn while 9 or
+    // more remain, under -O alone.
+    if( gProgram.needLong && (gGenOpt == OPT_SPEED) )
+    {
+        fprintf(outP, "#define C1_LSHIFT9\n");
+    }
+    // long.am1's entries the code calls, above -O0.
+    if( gProgram.needLong && (gGenOpt != OPT_O0) && gGenLongSect )
+    {
+        genWriteSections(outP, "C1_LSECT", gLongEntries);
+    }
+    // long.am1's entries taking a's low word in IO, as every call above
+    // -O0 leaves it (longIo).
+    if( gProgram.needLong && longIo() )
+    {
+        fprintf(outP, "#define C1_LIO\n");
     }
     // The run-time routines taking their first argument by jda
     // (genJdaEntries).
@@ -12722,9 +13456,11 @@ DataInfo *dP;
     genWriteDeviceHeader(outP);
 }
 
-// Write the device drivers' run-time sections (devio.am1, dcs.am1's line-0
-// entries) as #defines, and the library's __c1_closeall that the start-up
-// code and __fault call at each end.
+// Writes the device drivers' run-time sections (devio.am1, dcs.am1's
+// line-0 entries) as #defines.
+// It writes also the library's __c1_closeall, which the start-up code and
+// __fault call at each end, and its __c1_dkfsblock, which the disk's
+// file-system layer calls.
 static void
 genWriteDeviceHeader(FILE *outP)
 {
@@ -12742,6 +13478,7 @@ static const struct
     { RT_DRUMIO, "C1_DRUMIO" },
     { RT_MTIO, "C1_MTIO" },
     { RT_FSIO, "C1_FSIO" },
+    { RT_DISKIO, "C1_DISKIO" },
     { RT_PENAP, "C1_PENAP" },
     { RT_T340, "C1_T340" },
     { RT_T33, "C1_T33" },
@@ -12781,6 +13518,23 @@ int i;
             fprintf(outP, "#define C1_CLOSEALL %s\n", fnP->labelP);
         }
     }
+    // The library's __c1_dkfsblock and its two parameters, which
+    // devio.am1's disk layer stores and calls inside __c1_fscall, by their
+    // full addresses when it is outside bank 0.
+    fnP = gProgram.dkfsP;
+    if( fnP && (gProgram.needDevio & RT_FSIO) )
+    {
+        if( gProgram.multiBank && (fnP->bank != 0) )
+        {
+            fprintf(outP, "#define C1_FARDKFS\n#define C1_DKFS %s:%o\n#define C1_DKFSP1 %s:%o\n#define C1_DKFSP2 %s:%o\n",
+                    fnP->labelP, fnP->bank, layoutParam(fnP, 1), fnP->bank, layoutParam(fnP, 2), fnP->bank);
+        }
+        else
+        {
+            fprintf(outP, "#define C1_DKFS %s\n#define C1_DKFSP1 %s\n#define C1_DKFSP2 %s\n",
+                    fnP->labelP, layoutParam(fnP, 1), layoutParam(fnP, 2));
+        }
+    }
 }
 
 // The words a signal handler may change.
@@ -12793,7 +13547,8 @@ typedef struct SigRun
     int words;
 } SigRun;
 
-// labelP of bank bank, by its full address when the program has banks.
+// Returns labelP of bank bank, by its full address when the program has
+// banks.
 static const char *
 sigFull(const char *labelP, int bank)
 {
@@ -12810,7 +13565,7 @@ size_t size;
     return textP;
 }
 
-// Note a run, into runsP when it is not NULL.
+// Notes a run, into runsP when it is not NULL.
 static void
 sigAdd(SigRun *runsP, int *countP, int *wordsP, const char *firstP, int words)
 {
@@ -12823,8 +13578,9 @@ sigAdd(SigRun *runsP, int *countP, int *wordsP, const char *firstP, int words)
     *wordsP += words;
 }
 
-// The runs a handler's call pushes, in order, into runsP when it is not
-// NULL; returns their count, their words in *wordsP.
+// Puts the runs a handler's call pushes, in order, into runsP when it is
+// not NULL.
+// Returns their count, with their words in *wordsP.
 static int
 sigRuns(SigRun *runsP, int *wordsP)
 {
@@ -12883,9 +13639,10 @@ int k;
     return count;
 }
 
-// The words a handler's call pushes on the recursion stack, which banks.c
-// adds to its size, each run's two tag words included in a program that
-// reaches longjmp; 0 in a program without signals.
+// Returns the words a handler's call pushes on the recursion stack, which
+// banks.c adds to its size, each run's two tag words included in a program
+// that reaches longjmp.
+// Returns 0 in a program without signals.
 int
 genSigSaveWords(void)
 {
@@ -12904,16 +13661,169 @@ int count;
     return words;
 }
 
-// Write __sgpush and __sgpop, which signal.am1 calls around a handler's
-// call, each run pushed by stack.am1's __push and popped back by __pop in
-// the reverse order.
-static void
-genWriteSigSave(FILE *outP)
+// Returns the recursion stack's words, given recursionWords for the
+// recursion's words, #pragma stack's or the least.
+// Notes:
+// - The need is those words plus a handler's saved words.
+// - It is the larger of the two where no handler can run while a
+//   recursive call is active, the stack then being empty when the save is
+//   pushed.
+// - It is the larger also where #pragma stack's signals says its words
+//   hold the saved words.
+//   banks.c refuses a pragma with fewer.
+int
+genStackNeed(int recursionWords)
+{
+int saveWords;
+
+    saveWords = genSigSaveWords();
+    if( gProgram.sigStackApart || gProgram.stackSignals )
+    {
+        return ( (saveWords > recursionWords)?saveWords:recursionWords );
+    }
+    return ( recursionWords + saveWords );
+}
+
+// Returns the words of the save table, 2 a run, which banks.c places.
+// Returns 0 in a program without signals.
+int
+genSigTableWords(void)
+{
+int words;
+
+    if( !gProgram.needSignal )
+    {
+        return 0;
+    }
+    return ( 2 * sigRuns(NULL, &words) );
+}
+
+// Notes the bank banks.c gives the save table, 0 for bank 0.
+void
+genSetSigTableBank(int bank)
+{
+    gSgtBank = bank;
+}
+
+// Returns the bank the save table is written in, 0 for bank 0.
+int
+genSigTableBank(void)
+{
+    return gSgtBank;
+}
+
+// Returns the save table's words in bank 0, 0 when it is above bank 0 or
+// the program has no signals.
+// It puts in *funcsP the count of functions a handler can reach, whose
+// frames the table names.
+int
+genSigTableZero(int *funcsP)
+{
+FuncInfo *fnP;
+
+    *funcsP = 0;
+    if( !gProgram.needSignal || (gSgtBank != 0) )
+    {
+        return 0;
+    }
+    for( fnP = gProgram.funcsP; fnP; fnP = fnP->nextP )
+    {
+        if( fnP->sigSet && fnP->reachable && fnP->defP && !fnP->dropped )
+        {
+            (*funcsP)++;
+        }
+    }
+    return genSigTableWords();
+}
+
+// Returns labelP as bank's code names it.
+// A bank 0 label written in another bank gets :0, since each bank has
+// separate symbols and sigFull leaves bank 0's bare.
+static const char *
+sigInBank(const char *labelP, int bank)
+{
+char *textP;
+size_t size;
+
+    if( (bank == 0) || strchr(labelP, ':') )
+    {
+        return labelP;
+    }
+    size = strlen(labelP) + 4;
+    textP = treeAlloc(size);
+    snprintf(textP, size, "%s:0", labelP);
+    return textP;
+}
+
+// Writes the save table into bank's part of the program.
+// Each run's entry is its first word's full address, then minus its count,
+// the two words __push and __pop take inline.
+// __sgtab is the first entry, __sgtbl the last.
+void
+genWriteSigTable(FILE *outP, int bank)
 {
 SigRun *runsP;
 int count;
 int words;
 int i;
+
+    count = sigRuns(NULL, &words);
+    runsP = treeAlloc((size_t)count * sizeof(SigRun));
+    sigRuns(runsP, &words);
+    fprintf(outP, "\n// c1's: the words a signal handler may change, %d in %d runs\n", words, count);
+    for( i = 0; i < count; i++ )
+    {
+        fprintf(outP, "%s    %s\n    0%o\n", (i == 0)?"__sgtab,\n":((i == count - 1)?"__sgtbl,\n":""),
+                sigInBank(runsP[i].firstP, bank), (0777777 - runsP[i].words));
+    }
+}
+
+// Writes one of the walkers over the save table, labelP's.
+// It sets each entry's two words after its jsp __push or jsp __pop (opP)
+// as that word's operands and calls it, forward from the first entry, else
+// back from the last.
+// The operands are run-time words in bank 0, set from the table as a
+// pointer is, so c1's code still never changes an instruction.
+static void
+sigWriteWalker(FILE *outP, const char *labelP, const char *opP, int forward, int count, const char *tableP)
+{
+    // The count is minus the runs', by law when it fits its 12 bits.
+    fprintf(outP, "%s,\n    dac __sgpr\n    lac [%s]\n    dac __sgtp\n", labelP, tableP);
+    if( count <= 07777 )
+    {
+        fprintf(outP, "    law i 0%o\n", count);
+    }
+    else
+    {
+        fprintf(outP, "    lac [0%o]\n", (0777777 - count));
+    }
+    fprintf(outP, "    dac __sgtk\n%s1,\n", labelP);
+    fprintf(outP, "    lac i __sgtp            // the run's first word\n    dac %sa\n    idx __sgtp\n", labelP);
+    fprintf(outP, "    lac i __sgtp            // minus its words\n    dac %sb\n", labelP);
+    if( forward )
+    {
+        fprintf(outP, "    idx __sgtp              // the next entry\n");
+    }
+    else
+    {
+        fprintf(outP, "    lac __sgtp\n    sub [3]\n    dac __sgtp              // the entry before\n");
+    }
+    fprintf(outP, "    jsp %s\n%sa, 0\n%sb, 0\n    isp __sgtk\n    jmp %s1\n    jmp i __sgpr\n",
+            opP, labelP, labelP, labelP);
+}
+
+// Writes __sgpush and __sgpop, which signal.am1 calls around a handler's
+// call, walkers over the save table.
+// Each run is pushed by stack.am1's __push first to last and popped back
+// by __pop last to first.
+// The table follows, unless banks.c placed it above bank 0.
+static void
+genWriteSigSave(FILE *outP)
+{
+char firstText[64];
+char lastText[64];
+int count;
+int words;
 
     // The handler's argument goes through __args.
     if( gProgram.argsWords < 1 )
@@ -12921,23 +13831,31 @@ int i;
         gProgram.argsWords = 1;
     }
     count = sigRuns(NULL, &words);
-    runsP = treeAlloc((size_t)count * sizeof(SigRun));
-    sigRuns(runsP, &words);
-    fprintf(outP, "\n// c1's: the words a signal handler may change, %d\n__sgpush,\n    dac __sgpr\n", words);
-    for( i = 0; i < count; i++ )
+    // The table's first and last entries by their full addresses, read with
+    // extend mode on as every frame word is.
+    if( gSgtBank == 0 )
     {
-        fprintf(outP, "    jsp __push\n    %s\n    0%o\n", runsP[i].firstP, (0777777 - runsP[i].words));
+        snprintf(firstText, sizeof(firstText), "__sgtab");
+        snprintf(lastText, sizeof(lastText), "%s", (count > 1)?"__sgtbl":"__sgtab");
     }
-    fprintf(outP, "    jmp i __sgpr\n__sgpop,\n    dac __sgpr\n");
-    for( i = count - 1; i >= 0; i-- )
+    else
     {
-        fprintf(outP, "    jsp __pop\n    %s\n    0%o\n", runsP[i].firstP, (0777777 - runsP[i].words));
+        snprintf(firstText, sizeof(firstText), "__sgtab:%o", gSgtBank);
+        snprintf(lastText, sizeof(lastText), "%s:%o", (count > 1)?"__sgtbl":"__sgtab", gSgtBank);
     }
-    fprintf(outP, "    jmp i __sgpr\n__sgpr, 0\n");
+    fprintf(outP, "\n// c1's: the walkers over the save table of the words a signal handler may change\n");
+    sigWriteWalker(outP, "__sgpush", "__push", 1, count, firstText);
+    sigWriteWalker(outP, "__sgpop", "__pop", 0, count, lastText);
+    fprintf(outP, "__sgpr, 0\n__sgtp, 0                   // the entry's full address\n__sgtk, 0                   // minus the runs left\n");
+    if( gSgtBank == 0 )
+    {
+        genWriteSigTable(outP, 0);
+    }
 }
 
-// Write the run-time sources that live in bank 0 whatever the layout, after
-// the start-up code; returns nonzero when one cannot be read.
+// Writes the run-time sources that live in bank 0 whatever the layout,
+// after the start-up code.
+// Returns nonzero when one cannot be read.
 int
 genPasteBank0Runtime(FILE *outP, const char *runtimeDirP)
 {
@@ -12956,7 +13874,7 @@ int failed;
     {
         failed |= genPasteRuntime(outP, runtimeDirP, "fault.am1");
     }
-    if( gProgram.needDevio & (RT_TTYIO | RT_PTPIO | RT_PTRIO | RT_DCSIO | RT_DRUMIO | RT_MTIO | RT_FSIO) )
+    if( gProgram.needDevio & (RT_TTYIO | RT_PTPIO | RT_PTRIO | RT_DCSIO | RT_DRUMIO | RT_MTIO | RT_FSIO | RT_DISKIO) )
     {
         failed |= genPasteRuntime(outP, runtimeDirP, "devio.am1");
     }
@@ -12995,7 +13913,8 @@ int failed;
     {
         failed |= genPasteRuntime(outP, runtimeDirP, "setjmp.am1");
     }
-    // The break routine, and the break level's renamed copies.
+    // The break routine, and the break level's renamed copies, the
+    // conversions' unless banks.c gave it a bank above.
     if( gProgram.handlerP )
     {
         int i;
@@ -13003,6 +13922,10 @@ int failed;
         failed |= genPasteRuntime(outP, runtimeDirP, "sbs.am1");
         for( i = 0; gBreakFiles[i].fileP; i++ )
         {
+            if( (gBreakFiles[i].bit == BRK_FCONV) && (gFcvBreakBank != 0) )
+            {
+                continue;
+            }
             if( gProgram.breakCopies & gBreakFiles[i].bit )
             {
                 failed |= genPasteBreakCopy(outP, runtimeDirP, i, gBreakFiles[i].fileP);
@@ -13012,18 +13935,20 @@ int failed;
     return failed;
 }
 
-// Nonzero when the pointer entry of the run-time routine fnP stores its
-// parameter k, always but for the first of a routine with a jda entry
-// under the control switch -fcontrol-jda-ptr-no-store.
+// Returns nonzero when the pointer entry of the run-time routine fnP
+// stores its parameter k.
+// It always does except for the first of a routine with a jda entry under
+// the control switch -fcontrol-jda-ptr-no-store.
 int
 genPtrEntryStores(const FuncInfo *fnP, int k)
 {
     return !( gGenJdaPtrNoStore && (k == 1) && fnP->jdaEntry );
 }
 
-// Write, in bank 0, the pointer entry __<name>_i of each run-time function
+// Writes, in bank 0, the pointer entry __<name>_i of each run-time function
 // whose address is taken, which copies the arguments from __args into the
-// function's parameter words; then __args itself, when anything uses it.
+// function's parameter words.
+// Then it writes __args itself, when anything uses it.
 void
 genWritePtrEntries(FILE *outP)
 {
@@ -13052,8 +13977,9 @@ int k;
                 fprintf(outP, "    lac %s\n    dac %s\n", argsWord(k - 1), layoutParam(fnP, k));
             }
         }
-        // The function is entered with the return address in AC; a routine
-        // with a jda entry after its first parameter's word (genJdaEntries).
+        // The function is entered with the return address in AC.
+        // A routine with a jda entry is entered after its first parameter's
+        // word (genJdaEntries).
         fprintf(outP, "    lac %sr\n    jmp %s%s\n%sr, 0\n", entryP, fnP->labelP, fnP->jdaEntry?"+01":"", entryP);
         if( fnP->paramCount > gProgram.argsWords )
         {
@@ -13071,8 +13997,9 @@ int k;
     }
 }
 
-// Write the program, already generated by genAll, as one am1 file in bank
-// 0; returns nonzero on any error, reported.
+// Writes the program, already generated by genAll, as one am1 file in
+// bank 0.
+// Returns nonzero on any error, which is reported.
 int
 genProgram(FILE *outP, const char *titleP, const char *runtimeDirP)
 {
@@ -13080,9 +14007,12 @@ FuncInfo *fnP;
 TextLine *lP;
 int failed;
 
-    // Every run-time package is in bank 0 here, the conversions too.
+    // Every run-time package is in bank 0 here, the conversions, their
+    // break copy and the save table too.
     gFcvBank = 0;
-    // The heap, in the empty banks above bank 0 unless named there.
+    gFcvBreakBank = 0;
+    gSgtBank = 0;
+    // The heap goes in the empty banks above bank 0 unless named there.
     if( bankZeroPlace() )
     {
         return 1;
@@ -13117,6 +14047,10 @@ int failed;
         }
     }
     framesWriteArea(outP, 0);
+    if( unitCount() > 0 )
+    {
+        unitWriteText(outP);
+    }
     failed |= genPasteBank0Runtime(outP, runtimeDirP);
     if( gProgram.needBytes )
     {

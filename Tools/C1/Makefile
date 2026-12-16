@@ -37,11 +37,11 @@ endif
 LEX = flex
 YACC = bison
 
-OBJS = main.o check.o tree.o types.o symbols.o diag.o targetarith.o targetfloat.o fiodec.o \
+OBJS = c1.o am1unit.o check.o tree.o types.o symbols.o diag.o targetarith.o targetfloat.o fiodec.o t340lit.o \
        callgraph.o negzero.o layout.o banks.o overlays.o devices.o gen.o emit.o ir.o dataflow.o frames.o \
        opt.o loops.o interp.o inline.o pfsplit.o factor.o rtmap.o y.tab.o lex.yy.o
-HEADERS = check.h dataflow.h diag.h emit.h factor.h fiodec.h frames.h gen.h interp.h ir.h loops.h opt.h \
-       symbols.h targetarith.h tree.h types.h
+HEADERS = am1unit.h check.h dataflow.h diag.h emit.h factor.h fiodec.h frames.h gen.h interp.h ir.h loops.h opt.h \
+       symbols.h t340lit.h targetarith.h tree.h types.h c1.h
 
 c1: $(OBJS)
 	$(CC) $(CFLAGS) -o $@ $(OBJS)
@@ -63,7 +63,7 @@ y.tab.o: y.tab.c $(HEADERS)
 lex.yy.o: lex.yy.c y.tab.h $(HEADERS)
 	$(CC) $(CFLAGS) -Wno-unused-function -c lex.yy.c
 
-main.o: main.c $(HEADERS)
+c1.o: c1.c $(HEADERS)
 	$(CC) $(CFLAGS) $(DEFS) -c $<
 
 %.o: %.c $(HEADERS) y.tab.h

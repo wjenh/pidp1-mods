@@ -1,12 +1,14 @@
 // fenv.c - <fenv.h>'s functions (C99 7.6) over __c1_fexc, the word of
-// sticky flags the floating package sets (runtime/float.am1, under
-// C1_FENV, which gen.c defines when this word is reached).
+// sticky flags the floating package sets.
+// The package, Runtime/float.am1, sets them under C1_FENV, which gen.c
+// defines when this word is reached.
 // A zeroed static, it is clear at every start, -restartable's included.
 // The environment is the flags alone.
 // The rounding is fixed, and there is no trap to hold off but -fpcheck's
 // stop, which a program cannot turn off.
 //
 // 07-Dec-2026 claude - function definitions and locals laid out to the standard.
+// 16-Dec-2026 claude - comments cleaned for the release.
 
 #include <fenv.h>
 
@@ -14,7 +16,7 @@ int __c1_fexc;
 
 const fenv_t __c1_fedfl = { 0 };
 
-// Clear the flags named.
+// Clears the flags named and returns 0.
 int
 feclearexcept(int excepts)
 {
@@ -22,7 +24,7 @@ feclearexcept(int excepts)
     return 0;
 }
 
-// Store the flags named, as they stand.
+// Stores the flags named, as they stand, and returns 0.
 int
 fegetexceptflag(fexcept_t *flagp, int excepts)
 {
@@ -30,7 +32,8 @@ fegetexceptflag(fexcept_t *flagp, int excepts)
     return 0;
 }
 
-// Set the flags named; never stops, -fpcheck or not.
+// Sets the flags named and returns 0.
+// It never stops, under -fpcheck or not.
 int
 feraiseexcept(int excepts)
 {
@@ -38,7 +41,8 @@ feraiseexcept(int excepts)
     return 0;
 }
 
-// Set the flags named to their states in *flagp, raising nothing else.
+// Sets the flags named to their states in *flagp, raising nothing else,
+// and returns 0.
 int
 fesetexceptflag(const fexcept_t *flagp, int excepts)
 {
@@ -47,27 +51,28 @@ fesetexceptflag(const fexcept_t *flagp, int excepts)
     return 0;
 }
 
-// Which of the flags named are set.
+// Returns which of the flags named are set.
 int
 fetestexcept(int excepts)
 {
     return (__c1_fexc & excepts & FE_ALL_EXCEPT);
 }
 
-// The rounding, the package's only one, to nearest.
+// Returns the rounding, the package's only one, to nearest.
 int
 fegetround(void)
 {
     return FE_TONEAREST;
 }
 
-// 0 for the one rounding there is, nonzero for any other.
+// Returns 0 for the one rounding there is, nonzero for any other.
 int
 fesetround(int round)
 {
     return (round != FE_TONEAREST);
 }
 
+// Stores the environment, the flags alone, in *envp and returns 0.
 int
 fegetenv(fenv_t *envp)
 {
@@ -75,7 +80,7 @@ fegetenv(fenv_t *envp)
     return 0;
 }
 
-// Save the environment and clear the flags.
+// Saves the environment and clears the flags.
 // Returns 0, or 1 under -fpcheck, where an error condition still stops, so
 // nonstop handling cannot be installed.
 int
@@ -90,6 +95,7 @@ feholdexcept(fenv_t *envp)
 #endif
 }
 
+// Installs the flags of *envp and returns 0.
 int
 fesetenv(const fenv_t *envp)
 {
@@ -97,7 +103,8 @@ fesetenv(const fenv_t *envp)
     return 0;
 }
 
-// Install *envp, then raise again the flags that were set before.
+// Installs *envp, then raises again the flags that were set before.
+// Returns 0.
 int
 feupdateenv(const fenv_t *envp)
 {

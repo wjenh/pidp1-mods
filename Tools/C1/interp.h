@@ -11,8 +11,9 @@
 #define INTERP_DEFAULT_STEPS 20000000L
 
 // The exit statuses of a run.
-// ENDED: the program ended (main returned, exit, a fault).
-// STOPPED: it stopped not modeled, at the step limit or on an internal error.
+// ENDED: the program ended by main returning, by exit or by a fault.
+// STOPPED: the run stopped at code not modeled, at the step limit or on an
+// internal error.
 #define INTERP_ENDED 0
 #define INTERP_STOPPED 2
 

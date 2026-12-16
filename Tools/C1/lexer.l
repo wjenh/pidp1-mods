@@ -3,20 +3,26 @@
  * The input is cpp's output, so comments and directives are gone.
  * What is left of the preprocessor is its line markers ("# 12 "file.c" 2"),
  * which set the location every token carries, and #pragma lines.
- * bank(n) is recorded for banks.c, the overlay pragmas for overlays.c,
- * device for devices.c, interrupt for callgraph.c and library for main.c;
- * C99's STDC ones are accepted and any other is ignored with a warning.
- * An identifier visible as a typedef name is returned as TYPE_NAME; the
- * grammar enters a typedef before it reads the token after the declarator,
- * so the answer is always current.
- * Constants are typed here, by C89's lists over the target's limits (int
- * to 0377777, unsigned int to 0777777, long to 0377777777777, unsigned
- * long to 0777777777777), so an unsuffixed octal 0400000 is an unsigned
- * int and a decimal 131072 a long.
+ * lexPragma passes each pragma to the file that handles it.
+ * C99's STDC pragmas are accepted, and any unknown pragma is ignored with a
+ * warning.
+ * An identifier visible as a typedef name is returned as TYPE_NAME.
+ * The grammar enters a typedef before it reads the token after the
+ * declarator, so the answer is always current.
+ * Constants are typed here, by C89's lists over the target's limits, so an
+ * unsuffixed octal 0400000 is an unsigned int and a decimal 131072 a long.
+ * The limits are int to 0377777, unsigned int to 0777777, long to
+ * 0377777777777 and unsigned long to 0777777777777.
  * A floating constant is read and rounded by check.c's exprFloat.
+ * The string literals right after "__type340 (" are kept as written, their
+ * escapes left for t340lit.c to read by am1's rules.
+ * C's rules would warn on \U and \L and take \u and \U as universal
+ * character names.
  */
 
 %option noyywrap nounput noinput never-interactive
+
+%x T340
 
 %{
 #include <ctype.h>
@@ -41,6 +47,7 @@ static void lexLineMarker(const char *textP);
 static int lexInteger(const char *textP);
 static int lexCharConst(const char *textP);
 static int lexString(const char *textP);
+static int lexRawString(const char *textP);
 static int lexIdentifier(const char *textP);
 static void lexPragma(const char *textP);
 %}
@@ -95,6 +102,7 @@ IS      [uUlL]*
 "_Bool"         { return BOOL; }
 "__word"        { return WORD; }
 "__fiodec"      { return FIODEC; }
+"__type340"     { BEGIN(T340); return TYPE340; }
 "__dpy"         { return DPY; }
 "__dpyi"        { return DPYI; }
 "__sbs"         { return SBS; }
@@ -146,19 +154,27 @@ IS      [uUlL]*
 \n              { gLexLine++; }
 .               { diagError(yylloc, "stray '\\%03o' in program", (unsigned char)yytext[0]); }
 
+<T340>^[ \t]*"#"[ \t]*{D}+([ \t]+\"[^\"\n]*\")?[^\n]*\n  { lexLineMarker(yytext); }
+<T340>[ \t\v\f\r]+      { }
+<T340>\n                { gLexLine++; }
+<T340>"("               { return '('; }
+<T340>\"(\\.|[^\\"\n])*\"    { return lexRawString(yytext); }
+<T340>.                 { yyless(0); BEGIN(INITIAL); }
+
 %%
 
-// Start reading a new file's preprocessed text.
+// Starts reading a new file's preprocessed text.
 void
 lexStart(FILE *inP, const char *fileP)
 {
     gLexFileP = fileP;
     gLexLine = 1;
     yyrestart(inP);
+    BEGIN(INITIAL);
 }
 
-// Take the line number and file name from a cpp line marker; the marker
-// names the line that follows it.
+// Takes the line number and file name from a cpp line marker.
+// The marker names the line that follows it.
 static void
 lexLineMarker(const char *textP)
 {
@@ -178,7 +194,7 @@ int line;
     gLexLine = line;
 }
 
-// Skip blanks.
+// Returns pP past any blanks.
 static const char *
 skipBlanks(const char *pP)
 {
@@ -189,8 +205,8 @@ skipBlanks(const char *pP)
     return pP;
 }
 
-// pP past the word at it and the blanks after, when the word is wordP
-// whole; else NULL.
+// Returns pP past the word at it and the blanks after, when the word is
+// wordP whole, else NULL.
 static const char *
 skipWord(const char *pP, const char *wordP)
 {
@@ -204,8 +220,8 @@ size_t len;
     return skipBlanks(pP + len);
 }
 
-// Nonzero for one of C99's standard pragmas (6.10.6), STDC FENV_ACCESS,
-// FP_CONTRACT or CX_LIMITED_RANGE, then ON, OFF or DEFAULT.
+// Returns nonzero for one of C99's standard pragmas (6.10.6), STDC
+// FENV_ACCESS, FP_CONTRACT or CX_LIMITED_RANGE, then ON, OFF or DEFAULT.
 static int
 stdcPragma(const char *pP)
 {
@@ -244,11 +260,15 @@ const char *qP;
     return ( pP && ((*pP == '\0') || (*pP == '\n')) );
 }
 
-// Pass a #pragma line to its owner, or warn that it is ignored.
-// bank(n) and bank(auto) are handled here; window, overlay, endoverlay and
-// drumreserve go to overlays.c, device and tmpdir to devices.c, interrupt
-// and stack to callgraph.c, library to main.c, and C99's STDC pragmas are
-// accepted.
+// Passes a #pragma line to the file that handles it, or warns that it is
+// ignored.
+// Notes:
+// - bank(n) and bank(auto) are handled here.
+// - window, overlay, endoverlay, drumreserve, resident and nested go to
+//   overlays.c, device, tmpdir and formats to devices.c, and interrupt,
+//   stack, heap and args to callgraph.c.
+// - library goes to main.c and complement to check.c.
+// - C99's STDC pragmas are accepted.
 static void
 lexPragma(const char *textP)
 {
@@ -256,8 +276,8 @@ const char *pP;
 long bank;
 
     pP = skipBlanks(strstr(textP, "pragma") + 6);
-    if( ovlPragma(yylloc, pP) || devPragma(yylloc, pP) || devTmpdirPragma(yylloc, pP) || progPragma(yylloc, pP)
-        || pkgPragma(yylloc, pP) || stdcPragma(pP) )
+    if( ovlPragma(yylloc, pP) || devPragma(yylloc, pP) || devTmpdirPragma(yylloc, pP) || devFormatsPragma(yylloc, pP)
+        || progPragma(yylloc, pP) || pkgPragma(yylloc, pP) || checkComplementPragma(yylloc, pP) || stdcPragma(pP) )
     {
         return;
     }
@@ -307,7 +327,7 @@ long bank;
     bankPragma(yylloc, (int)bank);
 }
 
-// An identifier, or a typedef name.
+// Returns the token for an identifier, TYPE_NAME for a typedef name.
 static int
 lexIdentifier(const char *textP)
 {
@@ -319,7 +339,8 @@ lexIdentifier(const char *textP)
     return IDENTIFIER;
 }
 
-// An integer constant, typed by C89's rules over the target's limits.
+// Returns the token for an integer constant, typed by C89's rules over the
+// target's limits.
 static int
 lexInteger(const char *textP)
 {
@@ -400,8 +421,8 @@ TaBits bits;
         diagError(yylloc, "integer constant is too large for its type");
     }
     // C89's order is int, then unsigned int for an octal or hex constant
-    // only, then long, then unsigned long; u drops the signed types and l
-    // the one-word ones.
+    // only, then long, then unsigned long.
+    // u drops the signed types and l the one-word ones.
     if( !sawLong && !sawUnsigned && (value <= (unsigned long long)taMaxValue(TA_S18)) )
     {
         typeP = typeBasic(TY_INT);
@@ -426,8 +447,8 @@ TaBits bits;
     return CONSTANT;
 }
 
-// One character of a literal at *pPP, an escape sequence included; *pPP
-// is left after it.
+// Returns one character of a literal at *pPP, an escape sequence included,
+// and leaves *pPP after it.
 // The value is up to 9 bits, a char's width.
 static unsigned
 lexOneChar(const char **pPP)
@@ -531,7 +552,7 @@ int count;
     return value;
 }
 
-// A character constant, an int.
+// Returns the token for a character constant, an int.
 // Two characters pack as two 9-bit halves, the first high, as am1 packs a
 // word.
 static int
@@ -572,7 +593,7 @@ int count;
     return CONSTANT;
 }
 
-// A string literal, its escapes decoded.
+// Returns the token for a string literal, its escapes decoded.
 static int
 lexString(const char *textP)
 {
@@ -594,7 +615,28 @@ int len;
     return STRING_LITERAL;
 }
 
-// The concatenation of two adjacent string literals.
+// Returns the token for a string literal of __type340's, its characters as
+// written between the quotes, escapes and all.
+static int
+lexRawString(const char *textP)
+{
+StrLit *strP;
+int len;
+int i;
+
+    len = (int)(strlen(textP) - 2);
+    strP = treeAlloc(sizeof(StrLit));
+    strP->charsP = treeAlloc((size_t)(len + 1) * sizeof(unsigned short));
+    for( i = 0; i < len; i++ )
+    {
+        strP->charsP[i] = (unsigned char)textP[i + 1];
+    }
+    strP->len = len;
+    yylval.strP = strP;
+    return STRING_LITERAL;
+}
+
+// Returns the concatenation of two adjacent string literals.
 StrLit *
 lexConcat(StrLit *aP, StrLit *bP)
 {

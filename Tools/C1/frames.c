@@ -6,32 +6,37 @@
 // function's code, so no later change to the code can make two words that
 // share a slot live at once.
 //
-// The words are layout.c's (F<n>r, F<n>p0, the parameters, the variable
-// arguments' word, the automatics and the temporaries); a block is placed
-// whole, its words a run of slots.
-// The pointer entry's words of a recursive function (F<n>q, F<n>b, F<n>s),
-// which no push saves, keep separate words after F<n>z.
+// The words are layout.c's, F<n>r, F<n>p0, the parameters, the variable
+// arguments' word, the automatics and the temporaries.
+// A block is placed whole, its words a run of slots.
+// The pointer entry's words of a recursive function, F<n>q, F<n>b and
+// F<n>s, which no push saves, keep separate words after F<n>z.
 // A member of a cycle's saved run is its words live after a call within
-// its cycle, with its return word; they are colored first, into the lowest
-// slots, the return word at slot 0 where the push starts and F<n>z after
-// them, and the member's other words after, into any slot they may share.
+// its cycle, with its return word.
+// They are colored first, into the lowest slots, the return word at slot 0
+// where the push starts and F<n>z after them.
+// The member's other words follow, into any slot they can share.
 //
-// Two words interfere where both are live at one point, a point where the
-// frame liveness (dataflow.c) has one of its words live, where it is
-// written (a dead store still writes its slot), or, for a block whose
-// address escapes, any point after the code first names it.
+// Two words interfere where both are live at one point.
+// That is a point where dataflow.c's frame liveness has one of the words
+// live, or where it is written, since a dead store still writes its slot.
+// For a block whose address escapes, it is any point after the code first
+// names the block.
 // Each point's live words are one clique, so the most words live at one
-// point is a lower bound on the slots; the search is DSATUR with branch and
-// bound, and a frame it cannot shrink is written unshared.
+// point is a lower bound on the slots.
+// The search is DSATUR with branch and bound, and a frame it cannot shrink
+// is written unshared.
 //
-// Then, once the program is placed, the frames of each bank share one area
-// (framesShare), by one graph a bank, with each function's edges, an edge
-// at each call from every word live after it to every word of every
-// function the call may reach, and an edge from every word at break level
-// to every word of main's level.
-// Every F<n>... name is kept, several labels to a word; a bank holding a
-// frame the search could not take is written each frame after its
-// function's code.
+// Once the program is placed, the frames of each bank share one area
+// (framesShare), by one graph a bank.
+// The graph holds each function's edges, and an edge at each call from
+// every word live after it to every word of every function the call can
+// reach.
+// It also holds an edge from every word at break level to every word of
+// main's level.
+// Every F<n>... name is kept, several labels to a word.
+// A bank holding a frame the search could not take is written each frame
+// after its function's code.
 
 #include <stdlib.h>
 #include <string.h>
@@ -63,13 +68,13 @@ typedef unsigned long FrSet;
 typedef struct FrNode
 {
     const char *labelP;
-    const char *commentP;       // its C name, NULL none
+    const char *commentP;       // its C name, or NULL
     int width;
     int isParam;                // its caller writes it
-    int escaped;                // its address escapes (fescaped)
+    int escaped;                // its address escapes, as fescaped says
     int located;                // some location is a word of it
     int tempFirst;              // for a run of temporaries, the first's
-                                // index (F<n>t<tempFirst>), else 0
+                                // index, F<n>t<tempFirst>, else 0
     int alone;                  // volatile, or named by a KEEP instruction,
                                 // so it shares no slot in the bank either
 } FrNode;
@@ -80,7 +85,7 @@ typedef struct FrGraph
     int count;
     FrNode *nodesP;
     int words;                  // the words of a node set
-    FrSet *adjP;                // [node * words]: its neighbors
+    FrSet *adjP;                // [node * words], its neighbors
     int total;                  // the frame's words before sharing
     long bound;                 // the most words live at one point
     long boundFree;             // the same without the words kept alone
@@ -88,11 +93,11 @@ typedef struct FrGraph
     int aBase;                  // arguments' word, F<n>a1 and F<n>t1
     int tBase;
     int hasP0;                  // F<n>p0 is node 1
-    int params;                 // F<n>p1 .. F<n>p<params> (and the
-                                // variable arguments' word)
+    int params;                 // F<n>p1 .. F<n>p<params>, with the
+                                // variable arguments' word
     int locals;
     int temps;
-    int *tNodeP;                // [1..temps]: the node of each temporary,
+    int *tNodeP;                // [1..temps], the node of each temporary,
     int *tAddP;                 // and its word in the node
     const char *whyP;           // when not shared, the frame name it does
     long whyOffset;             // not know, and the word of it named
@@ -101,11 +106,11 @@ typedef struct FrGraph
     long runBound;              // the most of its words live at one point
 } FrGraph;
 
-// A frame word of another function that this one names (a callee's
-// parameter), by its function's number, the name it is built on and the
+// A frame word of another function that this one names, such as a callee's
+// parameter, by its function's number, the name it is built on and the
 // words past it.
-// It is found in that function's graph once every function has one
-// (framesShare).
+// framesShare finds it in that function's graph once every function has
+// one.
 typedef struct FrRef
 {
     int fn;
@@ -116,15 +121,15 @@ typedef struct FrRef
 // Words live at one point of the function, some of them other functions'.
 typedef struct FrClique
 {
-    FrSet *ownP;                // [graph words]: the function's nodes
-    FrSet *refP;                // [refWords]: the other functions' words
+    FrSet *ownP;                // [graph words], the function's nodes
+    FrSet *refP;                // [refWords], the other functions' words
     struct FrClique *nextP;
 } FrClique;
 
 enum { FR_CALL_NONE, FR_CALL_DIRECT, FR_CALL_PTR };
 
-// A call of a C function, by its callee (or one through a pointer) and the
-// words live after it.
+// A call of a C function, by its callee or through a pointer, and the words
+// live after it.
 typedef struct FrCall
 {
     FuncInfo *calleeP;          // NULL through a pointer
@@ -134,7 +139,7 @@ typedef struct FrCall
 } FrCall;
 
 // What the bank's sharing needs of a function whose frame the function's
-// search took (FuncInfo's framesP).
+// search took, kept in FuncInfo's framesP.
 typedef struct FrInfo FrInfo;
 struct FrInfo
 {
@@ -143,8 +148,9 @@ struct FrInfo
     int slots;                  // and the frame's slots
     int runLen;                 // for a member of a cycle's saved run, the
                                 // slots a push moves, from F<n>r at slot 0
-                                // to F<n>z; 0 when it is never pushed; -1
-                                // for any other function
+                                // to F<n>z.
+                                // It is 0 when the run is never pushed, and
+                                // -1 for any other function.
     FrRef *refsP;
     int refCount;
     int refWords;
@@ -152,9 +158,12 @@ struct FrInfo
     FrCall *callsP;
     int inArea;                 // written in its bank's area
     int areaBank;               // and that bank
+    const FrameSlot *groupP;    // the labels of its jda entry's separate
+    int groupCount;             // word when a coalesced group left with its
+                                // first parameter, by frSplitGroup, or NULL
 };
 
-// A function's dump lines (-dump-ir), kept until the program is written.
+// A function's -dump-ir lines, kept until the program is written.
 typedef struct FrDump
 {
     const char *nameP;
@@ -165,6 +174,8 @@ typedef struct FrDump
 static FrDump *gDumpsP = NULL;
 static FrDump *gDumpTailP = NULL;
 
+// Returns size bytes of zeroed memory, at least one.
+// Out of memory is fatal.
 static void *
 frAlloc(size_t size)
 {
@@ -178,18 +189,21 @@ void *p;
     return p;
 }
 
+// Adds bit to the set.
 static void
 frAdd(FrSet *sP, int bit)
 {
     sP[bit / FR_BITS] |= ( (FrSet)1 << (bit % FR_BITS) );
 }
 
+// Returns 1 when bit is in the set, else 0.
 static int
 frHas(const FrSet *sP, int bit)
 {
     return ( (sP[bit / FR_BITS] >> (bit % FR_BITS)) & 1 );
 }
 
+// Adds every bit of set bP to set aP.
 static void
 frOr(FrSet *aP, const FrSet *bP, int words)
 {
@@ -201,6 +215,7 @@ int k;
     }
 }
 
+// Returns 1 when bit is in the dataflow set, else 0.
 static int
 dfHas(const DfWord *sP, int bit)
 {
@@ -209,6 +224,7 @@ dfHas(const DfWord *sP, int bit)
 
 // The nodes.
 
+// Returns a name formatted from fmtP with a and b, allocated by treeAlloc.
 static const char *
 frName(const char *fmtP, int a, int b)
 {
@@ -219,7 +235,7 @@ char *nameP;
     return nameP;
 }
 
-// K for the name F<n>t<K> of fnP's temporaries, else 0.
+// Returns K for the name F<n>t<K> of fnP's temporaries, else 0.
 static int
 tempIndex(const FuncInfo *fnP, const char *nameP)
 {
@@ -242,9 +258,10 @@ int index;
     return ( ((cP > nameP + length) && (*cP == '\0'))?index:0 );
 }
 
-// Group the temporaries into runs, each one node, and return their count.
-// A value of several words (a long, a float) takes consecutive temporaries
-// named by its first and an offset (F<n>t3+1 is F<n>t4's word).
+// Groups the temporaries into runs, each one node, and returns their count.
+// A value of several words, a long or a float, takes consecutive
+// temporaries named by its first and an offset.
+// F<n>t3+1 is F<n>t4's word.
 static int
 tempRuns(const FuncInfo *fnP, FrGraph *gP, const DfFunc *dP)
 {
@@ -256,8 +273,8 @@ int k;
 int l;
 
     // Every temporary a location reaches through another's name is one node
-    // with it, its words kept in order; endP[K] is the last temporary named
-    // from K.
+    // with it, its words kept in order.
+    // endP[K] is the last temporary named from K.
     endP = frAlloc((size_t)(gP->temps + 2) * sizeof(int));
     gP->tNodeP = frAlloc((size_t)(gP->temps + 2) * sizeof(int));
     gP->tAddP = frAlloc((size_t)(gP->temps + 2) * sizeof(int));
@@ -292,7 +309,8 @@ int l;
     return runs;
 }
 
-// The frame's words and blocks in layout.c's order (layoutWriteFrame).
+// Builds the frame's nodes, its words and blocks in the order of layout.c's
+// layoutWriteFrame.
 static void
 buildNodes(FuncInfo *fnP, FrGraph *gP, const DfFunc *dP)
 {
@@ -374,10 +392,11 @@ int i;
 
 enum { FR_IGNORE = -1, FR_UNKNOWN = -2 };
 
-// The node a frame name of the function names ("F5a3"), *addP the named
-// word's place in the node (a temporary in a run).
-// Returns FR_IGNORE for F<n>z and the pointer entry's words, FR_UNKNOWN for
-// a name that is none of the frame's (the frame is then not shared).
+// Returns the node a frame name of the function names, such as "F5a3".
+// *addP is the named word's place in the node, for a temporary in a run.
+// Returns FR_IGNORE for F<n>z and the pointer entry's words, and
+// FR_UNKNOWN for a name that is none of the frame's, which is then not
+// shared.
 static int
 nodeOf(const FuncInfo *fnP, const FrGraph *gP, const char *nameP, long *addP)
 {
@@ -413,7 +432,7 @@ char part;
             cP++;
         }
     }
-    // A parameter's or an automatic's label may carry its C name.
+    // A parameter's or an automatic's label can carry its C name.
     if( ((part == 'p') || (part == 'a'))?!layoutNameTail(cP):(*cP != '\0') )
     {
         return FR_UNKNOWN;
@@ -447,8 +466,8 @@ char part;
     }
 }
 
-// Nonzero when baseP is a scalar parameter or automatic of fnP stored in
-// one char, its value in the low half of a separate word.
+// Returns nonzero when baseP is a scalar parameter or automatic of fnP
+// stored in one char, its value in the low half of a separate word.
 static int
 isByteScalar(const FuncInfo *fnP, const char *baseP)
 {
@@ -468,9 +487,10 @@ int i;
     return 0;
 }
 
-// Find each location's node (-1 for no word of the function's frame) and
-// its index among infoP's references to other functions' run words (-1
-// for none); nonzero when every frame word is one of the nodes' words.
+// Finds each location's node, -1 for no word of the function's frame, and
+// its index among infoP's references to other functions' run words, -1
+// for none.
+// Returns nonzero when every frame word is one of the nodes' words.
 static int
 mapLocations(const FuncInfo *fnP, FrGraph *gP, const DfFunc *dP, int *locNodeP, int *locRefP, FrInfo *infoP)
 {
@@ -515,9 +535,10 @@ int l;
         }
         if( ((word == gP->nodesP[n].width) || (word == -1)) && lP->escaped )
         {
-            // The address just past a block, or just before it (a loop's
-            // end pointer, counting up or down), is no word of the block,
-            // since C never reads through it, but its address escapes.
+            // The address just past a block, or just before it, is a loop's
+            // end pointer, counting up or down.
+            // It is no word of the block, since C never reads through it,
+            // but its address escapes.
             gP->nodesP[n].escaped = 1;
             continue;
         }
@@ -530,10 +551,10 @@ int l;
         locNodeP[l] = n;
         gP->nodesP[n].located = 1;
         // A store through a char scalar's address writes the low half
-        // alone, but a read of the variable loads the whole word and counts
-        // on the high half being 0, which holds only while no other value
-        // ever lands in the word, so once its address escapes, its word
-        // shares no slot.
+        // alone, but a read of the variable loads the entire word and
+        // counts on the high half being 0.
+        // That holds only while no other value ever lands in the word, so
+        // once its address escapes, its word shares no slot.
         if( lP->isVolatile || lP->keepNamed
             || (lP->fescaped && !gFramesByteShared && isByteScalar(fnP, lP->baseP)) )
         {
@@ -552,14 +573,14 @@ int l;
 // What the graph is built from, by site.
 typedef struct FrSites
 {
-    FrSet *namesP;              // [site * words]: escaped nodes it names
-    FrSet *regionP;             // [site * words]: escaped nodes named on
+    FrSet *namesP;              // [site * words], escaped nodes it names
+    FrSet *regionP;             // [site * words], escaped nodes named on
                                 // some path to it, itself included
-    char *allP;                 // it may write every word
+    char *allP;                 // it can write every word
     char *popP;                 // a pop of the recursion stack
 } FrSites;
 
-// Nonzero for a call of the recursion stack's pop.
+// Returns nonzero for a call of the recursion stack's pop.
 static int
 isPop(const Insn *iP)
 {
@@ -573,9 +594,9 @@ const Operand *oP;
     return ( (strcmp(oP->baseP, "__pop") == 0) || (strcmp(oP->baseP, "__popx") == 0) );
 }
 
-// Add to the site's names the escaped node that one entry of a site (the
-// instruction, or a data word after it) names as a frame word or address.
-// Returns zero for a name the frame does not know.
+// Adds to the site's names the escaped node that one entry of a site, the
+// instruction or a data word after it, names as a frame word or address.
+// Returns zero for a name the frame does not know, else 1.
 static int
 noteName(const FuncInfo *fnP, FrGraph *gP, const Insn *iP, FrSet *namesP)
 {
@@ -608,8 +629,8 @@ int n;
     return 1;
 }
 
-// Each site's names and what it writes; returns zero for a name the frame
-// does not know.
+// Finds each site's names and what it writes.
+// Returns zero for a name the frame does not know, else 1.
 static int
 siteNames(const FuncInfo *fnP, FrGraph *gP, const DfFunc *dP, FrSites *fsP)
 {
@@ -652,7 +673,7 @@ int s;
         iP = sP->insnP;
         if( iP->raw || (iP->infoP && (iP->infoP->writes & LOC_ALL)) || (iP->operandP && (iP->operandP->kind == OPND_OPAQUE)) )
         {
-            // An IOT, an opaque operand and an __asm statement may write
+            // An IOT, an opaque operand and an __asm statement can write
             // every word.
             fsP->allP[s] = 1;
         }
@@ -664,9 +685,10 @@ int s;
     return 1;
 }
 
-// Find the escaped nodes named on some path to each block's start and to
-// each site (its names included), forward to a fixed point, since a store
-// through a pointer may write such a node there whatever the liveness says.
+// Finds the escaped nodes named on some path to each block's start and to
+// each site, its names included, forward to a fixed point.
+// A store through a pointer can write such a node there whatever the
+// liveness says.
 static void
 regions(const FrGraph *gP, const DfFunc *dP, FrSites *fsP, FrSet *inP, FrSet *escParamsP)
 {
@@ -722,7 +744,7 @@ int p;
     free(outP);
 }
 
-// The nodes of a set of locations, into setP.
+// Adds the nodes of a set of locations to setP.
 static void
 nodesOfLocs(const DfFunc *dP, const int *locNodeP, const DfWord *locsP, FrSet *setP)
 {
@@ -737,7 +759,7 @@ int l;
     }
 }
 
-// The other functions' words of a set of locations, into setP.
+// Adds the other functions' words of a set of locations to setP.
 static void
 refsOfLocs(const DfFunc *dP, const int *locRefP, const DfWord *locsP, FrSet *setP)
 {
@@ -752,6 +774,7 @@ int l;
     }
 }
 
+// Returns nonzero when the set holds any bit.
 static int
 frAny(const FrSet *sP, int words)
 {
@@ -767,6 +790,7 @@ int k;
     return 0;
 }
 
+// Returns a newly allocated copy of the set.
 static FrSet *
 frCopy(const FrSet *sP, int words)
 {
@@ -777,7 +801,7 @@ FrSet *cP;
     return cP;
 }
 
-// Keep a set of words live at once that holds other functions' words,
+// Keeps a set of words live at once that holds other functions' words,
 // unless it is the one kept last.
 static void
 keepClique(FrInfo *infoP, const FrSet *ownP, const FrSet *refP)
@@ -800,9 +824,35 @@ int rw;
     infoP->cliquesP = cP;
 }
 
-// What a call instruction calls: FR_CALL_DIRECT with *calleePP a C
-// function (a jsp, a tail call's jmp, an %%ovcall), FR_CALL_PTR through a
-// pointer, FR_CALL_NONE for a run-time routine or no call.
+// Returns nonzero when an operand as written, "c___c1_fscall" or
+// "i [c___c1_fscall:B]", names __c1_fscall's entry.
+static int
+callsFsCall(const char *textP)
+{
+static const char name[] = "c___c1_fscall";
+char c;
+
+    if( !textP )
+    {
+        return 0;
+    }
+    if( (textP[0] == 'i') && (textP[1] == ' ') && (textP[2] == '[') )
+    {
+        textP += 3;
+    }
+    if( strncmp(textP, name, sizeof(name) - 1) != 0 )
+    {
+        return 0;
+    }
+    c = textP[sizeof(name) - 1];
+    return ( (c == '\0') || (c == ':') || (c == ']') );
+}
+
+// Returns what a call instruction calls.
+// FR_CALL_DIRECT is a jsp, a tail call's jmp or an %%ovcall, *calleePP
+// the C function.
+// FR_CALL_PTR is a call through a pointer, and FR_CALL_NONE a call of a
+// run-time routine or no call.
 static int
 callTarget(const Insn *iP, FuncInfo **calleePP)
 {
@@ -815,12 +865,21 @@ FuncInfo *fnP;
         return FR_CALL_NONE;
     }
     oP = iP->operandP;
+    // devio.am1's disk layer calls the C block routine from inside
+    // __c1_fscall, so a call of it, near or far, is a call of that routine.
+    // The routine's words must not share a slot with a word held across the
+    // call.
+    if( gProgram.dkfsP && oP && callsFsCall(oP->textP) )
+    {
+        *calleePP = gProgram.dkfsP;
+        return FR_CALL_DIRECT;
+    }
     if( (iP->infoP->flags & OPF_INDIRECT) || (oP && oP->indirect) )
     {
         return FR_CALL_PTR;
     }
-    // No run-time routine calls back into C but at the program's end (exit,
-    // __fault, main's return), after which no word is read.
+    // No other run-time routine calls back into C but at the program's end,
+    // in exit, __fault or main's return, after which no word is read.
     if( !oP || (oP->kind != OPND_ENTRY) || !oP->baseP )
     {
         return FR_CALL_NONE;
@@ -836,6 +895,8 @@ FuncInfo *fnP;
     return FR_CALL_NONE;
 }
 
+// Keeps a call of calleeP, NULL through a pointer, with the words live
+// after it.
 static void
 keepCall(FrInfo *infoP, FuncInfo *calleeP, const FrSet *ownP, const FrSet *refP)
 {
@@ -849,7 +910,7 @@ FrCall *cP;
     infoP->callsP = cP;
 }
 
-// Record that the nodes of setP are live at one point, so each meets every
+// Records that the nodes of setP are live at one point, so each meets every
 // other and their weight is a bound.
 static void
 clique(FrGraph *gP, const FrSet *setP)
@@ -892,9 +953,10 @@ int n;
     }
 }
 
-// The interference graph from the frame liveness, and into infoP the
-// points where other functions' words are live with the function's and
-// its calls; zero when the frame cannot be shared.
+// Builds the interference graph from the frame liveness.
+// Keeps in infoP the points where other functions' words are live with the
+// function's, and its calls.
+// Returns zero when the frame cannot be shared, else nonzero.
 static int
 buildGraph(const FuncInfo *fnP, FrGraph *gP, const DfFunc *dP, FrInfo *infoP)
 {
@@ -1083,7 +1145,7 @@ typedef struct FrSearch
     int *degP;
     int slots;                  // the columns of cntP, the frame's words
     int *offP;                  // each node's first slot, -1 unplaced
-    int *cntP;                  // [node * slots]: its placed neighbors
+    int *cntP;                  // [node * slots], its placed neighbors
                                 // covering each slot
     int *satP;                  // the distinct slots they cover
     int cur;                    // the slots in use, the highest end placed
@@ -1093,10 +1155,12 @@ typedef struct FrSearch
     long steps;
     long limit;
     int stopped;
-    const int *limitP;          // [node]: the slot its end may not pass, 0
-                                // none; NULL none at all
+    const int *limitP;          // [node], the slot its end must not pass,
+                                // 0 for none.
+                                // NULL means no limit at all.
 } FrSearch;
 
+// Places node v at slot o, counting the slots it covers for its neighbors.
 static void
 place(FrSearch *sP, int v, int o)
 {
@@ -1120,6 +1184,7 @@ int k;
     }
 }
 
+// Takes node v off its slot, undoing place.
 static void
 unplace(FrSearch *sP, int v)
 {
@@ -1145,7 +1210,8 @@ int k;
     sP->offP[v] = -1;
 }
 
-// Nonzero when v fits at o, no placed neighbor covering any of its slots.
+// Returns nonzero when v fits at o, no placed neighbor covering any of its
+// slots.
 static int
 fits(const FrSearch *sP, int v, int o)
 {
@@ -1163,7 +1229,7 @@ int k;
     return 1;
 }
 
-// Choose the node to place next, by the most distinct slots among its
+// Returns the node to place next, by the most distinct slots among its
 // placed neighbors, then the widest, then the most neighbors, then the
 // first.
 static int
@@ -1190,6 +1256,8 @@ int v;
     return best;
 }
 
+// Tries each slot for the next node, recursively, keeping the best
+// placement found until the bound is met or the step limit stops it.
 static void
 search(FrSearch *sP, int placed)
 {
@@ -1241,10 +1309,10 @@ int o;
     }
 }
 
-// Search for the fewest slots for count nodes of widthP words, their
-// neighbors in adjP (words sets a node), from a valid start in slotP.
-// Returns the slots, each node's slot left in slotP; *provedP is nonzero
-// when the search proved them the fewest.
+// Searches for the fewest slots for count nodes of widthP words, their
+// neighbors in adjP, words sets a node, from a valid start in slotP.
+// Returns the slots, each node's slot left in slotP.
+// *provedP is nonzero when the search proved them the fewest.
 static int
 searchSlots(int count, const int *widthP, const FrSet *adjP, int words, long bound, int startSlots, int pinFirst,
                        const int *limitP, int *slotP, int *provedP)
@@ -1254,9 +1322,10 @@ int least;
 int n;
 int m;
 
-    // The start has startSlots slots; node 0 stays at slot 0 when pinFirst,
-    // and each node ends at or before its limitP slot where that is not 0
-    // (limitP NULL for none).
+    // The start has startSlots slots.
+    // Node 0 stays at slot 0 when pinFirst.
+    // Each node ends at or before its limitP slot where that is not 0, and
+    // limitP is NULL for no limit.
     *provedP = 1;
     if( (count == 0) || (bound >= startSlots) )
     {
@@ -1316,7 +1385,7 @@ int m;
     free(s.offP);
     free(s.satP);
     free(s.cntP);
-    // A best stopped short may leave slot 0 free, so every slot moves down.
+    // A best stopped short can leave slot 0 free, so every slot moves down.
     least = s.best;
     for( n = 0; n < count; n++ )
     {
@@ -1332,9 +1401,10 @@ int m;
     return ( s.best - least );
 }
 
-// Color a function's graph from layout.c's order, a word each, leaving each
-// node's slot in slotP; returns the slots.
-// A recursive function's return word stays at slot 0 (pinReturn).
+// Colors a function's graph from layout.c's order, a word each, leaving
+// each node's slot in slotP.
+// Returns the slots.
+// A recursive function's return word stays at slot 0 under pinReturn.
 static int
 color(const FrGraph *gP, int pinReturn, int *slotP, int *provedP)
 {
@@ -1356,8 +1426,8 @@ int n;
     return slots;
 }
 
-// Put each node at its place in layout.c's order, a word each, in slotP;
-// returns the frame's words.
+// Puts each node at its place in layout.c's order, a word each, in slotP.
+// Returns the frame's words.
 static int
 identity(const FrGraph *gP, int *slotP)
 {
@@ -1376,14 +1446,15 @@ int n;
 // The saved run.
 
 // The function whose run framesColor is finding, its graph and the run so
-// far, for dataflow.c's pushes and pops (gDfRunWordP).
+// far, for dataflow.c's pushes and pops through gDfRunWordP.
 static FuncInfo *gRunFnP = NULL;
 static const FrGraph *gRunGraphP = NULL;
 static const FrSet *gRunSetP = NULL;
 
-// gDfRunWordP while a run is found.
-// A word of the function's frame is in the run when its node is; any other
-// frame's run is not known (-1).
+// Returns 1 when the word lP of frame fn is in the run, 0 when it is not,
+// and -1 for any other frame's word, whose run is not known.
+// It is gDfRunWordP while a run is found.
+// A word of the function's frame is in the run when its node is.
 static int
 runWord(int fn, const DfLoc *lP)
 {
@@ -1403,8 +1474,8 @@ int n;
     return frHas(gRunSetP, n);
 }
 
-// The run's first data word after a push or a pop (after __popx's count of
-// the words it drops), NULL when there is none.
+// Returns the run's first data word after a push or a pop, past __popx's
+// count of the words it drops, or NULL when there is none.
 static const Insn *
 runFirstWord(const Insn *iP)
 {
@@ -1431,9 +1502,10 @@ int skip;
     return NULL;
 }
 
-// Nonzero for a pop of the recursion stack into fnP's frame; *blockP
-// the node of a struct result's block it leaves unrestored (the pop of the
-// words above the block starts just past it), else -1.
+// Returns nonzero for a pop of the recursion stack into fnP's frame.
+// *blockP is the node of a struct result's block the pop leaves
+// unrestored, else -1.
+// The pop of the words above the block starts just past it.
 static int
 ownPop(const FuncInfo *fnP, const FrGraph *gP, const Insn *iP, int *blockP)
 {
@@ -1459,9 +1531,9 @@ int n;
     return 1;
 }
 
-// Put into aboveP the struct result blocks fnP's pops leave unrestored.
+// Puts into aboveP the struct result blocks fnP's pops leave unrestored.
 // Each needs a word of the run after it, so the pop of the words above it
-// moves at least one (genRestore).
+// moves at least one, as genRestore requires.
 static void
 runAbove(const FuncInfo *fnP, const FrGraph *gP, FrSet *aboveP)
 {
@@ -1477,9 +1549,9 @@ int block;
     }
 }
 
-// Put into setP the nodes whose address escapes, from the code's address
-// operands and the locations' escapes, words a pointer or a callee may
-// read, kept in the run.
+// Puts into setP the nodes whose address escapes, from the code's address
+// operands and the locations' escapes.
+// A pointer or a callee can read these words, so they are kept in the run.
 static void
 runEscaped(const FuncInfo *fnP, const FrGraph *gP, const DfFunc *dP, FrSet *setP)
 {
@@ -1494,8 +1566,8 @@ int l;
     {
         if( iP->deleted || iP->commentP || iP->raw || !iP->opP || (iP->opP[0] == '\0') )
         {
-            // A data word's address is its routine's (a push's or a pop's
-            // run, a floating routine's operand), and modeled.
+            // A data word's address is its routine's, such as a push's or
+            // a pop's run or a floating routine's operand, and is modeled.
             continue;
         }
         oP = iP->operandP;
@@ -1516,7 +1588,7 @@ int l;
     }
 }
 
-// The node of each location that is a word of fnP's frame, else -1.
+// Finds the node of each location that is a word of fnP's frame, else -1.
 static void
 ownLocNodes(const FuncInfo *fnP, const FrGraph *gP, const DfFunc *dP, int *locNodeP)
 {
@@ -1542,9 +1614,10 @@ int l;
     }
 }
 
-// Put into runP the nodes live after each of fnP's calls within its cycle
-// that is not a tail call, a direct call of a member, a call through a
-// pointer (it may enter the cycle), or the pop after a call of fnP itself.
+// Puts into runP the nodes live after each of fnP's calls within its cycle
+// that is not a tail call.
+// Such a call is a direct call of a member, a call through a pointer, which
+// can enter the cycle, or the pop after a call of fnP itself.
 static void
 runLive(FuncInfo *fnP, const FrGraph *gP, const DfFunc *dP, const int *locNodeP, FrSet *runP)
 {
@@ -1590,9 +1663,10 @@ int k;
     free(liveP);
 }
 
-// Find a member of a cycle's saved run, its return word, its escaped
-// nodes, each struct result block a pop leaves unrestored, and every node
-// live after one of its calls within the cycle that is not a tail call.
+// Returns the saved run of fnP, a member of a cycle, newly allocated.
+// The run is its return word, its escaped nodes, each struct result block a
+// pop leaves unrestored, and every node live after one of its calls within
+// the cycle that is not a tail call.
 // *flowPP and *dPP are replaced by the last round's, whose pushes and pops
 // of the run read and write it alone.
 static FrSet *
@@ -1615,9 +1689,9 @@ int words;
     gDfRunWordP = runWord;
     // From the return word, the escaped nodes and the blocks up, the frame
     // liveness is solved again each round with the last round's run, a
-    // push of the run reading the run alone, until the run stops growing;
-    // so a word that only a later push of the run reads is not kept by that
-    // push alone.
+    // push of the run reading the run alone, until the run stops growing.
+    // A word that only a later push of the run reads is then not kept by
+    // that push alone.
     for( ;; )
     {
         dfFree(*dPP);
@@ -1643,11 +1717,12 @@ int words;
     return runP;
 }
 
-// Color a member of a cycle's graph with its saved run first, the run's
-// nodes alone, the return word at slot 0, in the fewest slots; then every
-// node, the run's kept within those slots, so the run is shortened first.
-// Returns the frame's slots, each node's slot in slotP, the run's in
-// *runLenP.
+// Colors a member of a cycle's graph with its saved run first, the run's
+// nodes alone, the return word at slot 0, in the fewest slots.
+// It then colors every node, the run's kept within those slots, so the run
+// is shortened first.
+// Returns the frame's slots, each node's slot in slotP, and the run's slots
+// in *runLenP.
 static int
 colorRun(const FrGraph *gP, const FrSet *runP, int *slotP, int *runLenP, int *provedP)
 {
@@ -1705,7 +1780,7 @@ int j;
 
     // Every node, from the run's slots and the rest side by side after
     // them.
-    // Other nodes may take slots inside the run, since a deeper call writes
+    // Other nodes can take slots inside the run, since a deeper call writes
     // them only between the push and the pop that puts the run back, and
     // none of them is live after the pop.
     limitP = frAlloc((size_t)(gP->count + 1) * sizeof(int));
@@ -1725,7 +1800,7 @@ int j;
             limitP[n] = 0;
         }
     }
-    // A run proved the fewest is a bound on the frame too.
+    // A run proved the fewest is also a bound on the frame.
     bound = gP->bound;
     if( proved && (runSlots > bound) )
     {
@@ -1745,6 +1820,7 @@ int j;
 
 // The function.
 
+// Keeps a function's dump text by its name, replacing any kept before.
 static void
 dumpKeep(const char *nameP, char *textP)
 {
@@ -1773,7 +1849,7 @@ FrDump *dP;
     gDumpTailP = dP;
 }
 
-// Hold fnP's place among the dumps, in the order its code was generated,
+// Holds fnP's place among the dumps, in the order its code was generated,
 // before genAll colors the frames callees first.
 void
 framesDumpReserve(const FuncInfo *fnP)
@@ -1784,8 +1860,8 @@ framesDumpReserve(const FuncInfo *fnP)
     }
 }
 
-// Keep the dump's lines for one function, its frame, then each word's slot,
-// and for a member of a cycle its saved run, the slots a push moves.
+// Keeps the dump's lines for one function, its frame, then each word's
+// slot, and for a member of a cycle its saved run, the slots a push moves.
 static void
 dumpFrame(const FuncInfo *fnP, const FrGraph *gP, const int *slotP, int slots, int proved, int shared, int runLen)
 {
@@ -1829,6 +1905,7 @@ int n;
     dumpKeep(fnP->labelP, textP);
 }
 
+// Frees a function graph's arrays.
 static void
 freeGraph(FrGraph *gP)
 {
@@ -1838,9 +1915,10 @@ freeGraph(FrGraph *gP)
     free(gP->tAddP);
 }
 
-// The FrameSlot of each frame word layout.c writes, a node each but a run
-// of temporaries a word each, at its place in the run, and F<n>z, of no
-// width, at zSlot when that is not -1.
+// Returns the FrameSlot of each frame word layout.c writes, newly
+// allocated, their number in *countP.
+// There is a node each, but a run of temporaries a word each at its place
+// in the run, and F<n>z, of no width, at zSlot when that is not -1.
 static FrameSlot *
 slotsOf(const FuncInfo *fnP, const FrGraph *gP, const int *slotP, int zSlot, int *countP)
 {
@@ -1891,8 +1969,8 @@ int k;
     return fsP;
 }
 
-// Give fnP's frame words their slots, after its code is final; nothing at
-// -O0 or under -fno-share.
+// Gives fnP's frame words their slots, after its code is final.
+// It does nothing at -O0 or under -fno-share.
 // A frame no smaller is left a word each.
 void
 framesColor(FuncInfo *fnP)
@@ -1930,8 +2008,8 @@ int n;
         runAbove(fnP, gP, aboveP);
         if( !gGenPushLive )
         {
-            // Without the push of the live words alone (gGenPushLive), the
-            // run is the whole frame.
+            // Without gGenPushLive's push of the live words alone, the run
+            // is the entire frame.
             gP->runP = frAlloc((size_t)gP->words * sizeof(FrSet));
             for( n = 0; n < gP->count; n++ )
             {
@@ -1975,9 +2053,9 @@ int n;
     }
     else if( fnP->runEmpty )
     {
-        // A member whose every call within its cycle is a tail call (gen.c's
-        // findEmptyRuns) is never pushed; F<n>z only marks the return word's
-        // slot.
+        // A member whose every call within its cycle is a tail call, as
+        // gen.c's findEmptyRuns finds, is never pushed.
+        // F<n>z only marks the return word's slot.
         slots = color(gP, 0, infoP->slotP, &proved);
         runLen = 0;
     }
@@ -2004,9 +2082,9 @@ int n;
     size = ( (runLen > slots)?runLen:slots );
     if( size > gP->total )
     {
-        // With no room above a block, fall back to layout.c's order, whose
-        // temporary after the blocks is there for it, the run the whole
-        // frame.
+        // With no room above a block, the frame falls back to layout.c's
+        // order, whose temporary after the blocks is there for it, and the
+        // run is the entire frame.
         slots = size = identity(gP, infoP->slotP);
         runLen = size;
         proved = 1;
@@ -2025,7 +2103,7 @@ int n;
         dumpFrame(fnP, gP, infoP->slotP, size, proved, 1, runLen);
     }
     free(aboveP);
-    // Kept for the bank's sharing (framesShare).
+    // Kept for the bank's sharing by framesShare.
     fnP->framesP = infoP;
 }
 
@@ -2039,8 +2117,8 @@ typedef struct FrUninit
     const DfWord *candP;
 } FrUninit;
 
-// Nonzero when a site may write every word, as an __asm line, an IOT or an
-// operand the recognizer does not know may.
+// Returns nonzero when a site can write every word, as an __asm line, an
+// IOT or an operand the recognizer does not know can.
 // It ends the candidates there, so an __asm block that writes a variable
 // draws no warning after it.
 static int
@@ -2053,9 +2131,10 @@ writesAll(const Insn *iP)
     return ( (iP->infoP->writes & LOC_ALL) || (iP->operandP && (iP->operandP->kind == OPND_OPAQUE)) );
 }
 
-// Nonzero when a site's frame reads are a C read of the words it names,
-// not a site that reads every word nor the recursion stack's push or pop,
-// which only move the words.
+// Returns nonzero when a site's frame reads are a C read of the words it
+// names.
+// A site that reads every word is not, nor is the recursion stack's push or
+// pop, which only move the words.
 static int
 readsAsC(const Insn *iP)
 {
@@ -2078,7 +2157,7 @@ const Operand *oP;
     return 1;
 }
 
-// Step one site forward, the candidates it may write becoming written.
+// Steps one site forward, the candidates it can write becoming written.
 static void
 uninitStep(const DfFunc *dP, const DfSite *sP, const DfWord *candP, DfWord *setP)
 {
@@ -2098,7 +2177,7 @@ int w;
     }
 }
 
-// Step forward through a block, leaving the candidates still unwritten
+// Steps forward through a block, leaving the candidates still unwritten
 // after it.
 static void
 uninitTransfer(void *ctxP, const Block *bP, const DfWord *inP, DfWord *outP)
@@ -2120,17 +2199,19 @@ int s;
 // The single set above never asks which way a skip goes, so a variable
 // written under a test and read under the same test is warned.
 // Where the single set warns, the problem runs again over paths.
-// A block's state is a short list of paths, each a set of the candidates
-// maybe unwritten beside a valuation, each of the function's own words
-// known to hold one value or not known.
+// A block's state is a short list of paths.
+// Each is a set of the candidates maybe unwritten, along with a valuation
+// in which each of the function's words is known to hold one value or not
+// known.
 // A path takes a skip's way out only when the range facts, narrowed by its
-// valuation, let a value take it, so a path is dropped only where what it
-// knows decides the skip, and only a warning on a path that cannot run
-// goes.
+// valuation, let a value take it.
+// A path is dropped only where what it knows decides the skip, so only a
+// warning on a path that cannot run goes.
 // The code is not touched.
 
-// The most paths a block keeps; past that many its paths become one, its
-// sets joined and no word known, which is the single set's answer.
+// The most paths a block keeps.
+// Past that many its paths become one, its sets joined and no word known,
+// which is the single set's answer.
 #define FR_UNINIT_PATHS 8
 // The rounds before the paths are given up and the single set's warnings
 // kept.
@@ -2142,7 +2223,7 @@ int gFramesUninitNoPaths = 0;
 typedef struct FrPath
 {
     DfWord *setP;               // the candidates maybe unwritten
-    DfRange *valP;              // by tracked word, its value; lo > hi when
+    DfRange *valP;              // by tracked word, its value, lo > hi when
                                 // not known
 } FrPath;
 
@@ -2163,12 +2244,14 @@ typedef struct FrWalk
     DfRangeState *edgeP;        // and on one of its edges
 } FrWalk;
 
+// Returns nonzero when a path's value of a word is known.
 static int
 valKnown(const DfRange *rP)
 {
     return ( rP->lo <= rP->hi );
 }
 
+// Marks a path's value of a word as not known.
 static void
 valUnknown(DfRange *rP)
 {
@@ -2178,12 +2261,14 @@ valUnknown(DfRange *rP)
     rP->nz = 0;
 }
 
+// Returns nonzero when two values are the same.
 static int
 valSame(const DfRange *aP, const DfRange *bP)
 {
     return ( (aP->lo == bP->lo) && (aP->hi == bP->hi) && (aP->mz == bP->mz) && (aP->nz == bP->nz) );
 }
 
+// Adds a path holding copies of setP and valP to the list.
 static void
 pathsAdd(const FrWalk *wP, FrPaths *psP, const DfWord *setP, const DfRange *valP)
 {
@@ -2205,7 +2290,7 @@ FrPath *pP;
     memcpy(pP->valP, valP, (size_t)wP->tracks * sizeof(DfRange));
 }
 
-// Remove path i, the last moving into its place.
+// Removes path i, the last moving into its place.
 static void
 pathsRemove(FrPaths *psP, int i)
 {
@@ -2214,6 +2299,7 @@ pathsRemove(FrPaths *psP, int i)
     psP->pathsP[i] = psP->pathsP[--psP->count];
 }
 
+// Removes every path of the list.
 static void
 pathsClear(FrPaths *psP)
 {
@@ -2223,6 +2309,7 @@ pathsClear(FrPaths *psP)
     }
 }
 
+// Returns nonzero when two paths have the same valuation.
 static int
 pathValsSame(const FrWalk *wP, const FrPath *aP, const FrPath *bP)
 {
@@ -2238,8 +2325,9 @@ int t;
     return 1;
 }
 
-// Nonzero when path aP covers path bP: every value bP knows aP knows or
-// leaves unknown, and every candidate bP may leave unwritten aP may.
+// Returns nonzero when path aP covers path bP.
+// Every value bP knows, aP knows or leaves unknown, and every candidate bP
+// can leave unwritten, aP can.
 static int
 pathCovers(const FrWalk *wP, const FrPath *aP, const FrPath *bP)
 {
@@ -2263,8 +2351,9 @@ int t;
     return 1;
 }
 
-// Join path bP into path aP: the candidates either may leave unwritten,
-// each word known where both know the same value.
+// Joins path bP into path aP.
+// The result holds the candidates either can leave unwritten, each word
+// known where both know the same value.
 static void
 pathJoin(const FrWalk *wP, FrPath *aP, const FrPath *bP)
 {
@@ -2284,7 +2373,7 @@ int t;
     }
 }
 
-// Leave no two paths of one valuation and no path another covers.
+// Merges the paths so no two have one valuation and none covers another.
 static void
 pathsMerge(const FrWalk *wP, FrPaths *psP)
 {
@@ -2307,8 +2396,8 @@ int j;
             }
         }
     }
-    // A path another covers adds nothing; no two cover each other, since
-    // their valuations differ.
+    // A path another covers adds nothing.
+    // No two cover each other, since their valuations differ.
     for( i = 0; i < psP->count; )
     {
         for( j = 0; j < psP->count; j++ )
@@ -2329,8 +2418,8 @@ int j;
     }
 }
 
-// Bring a block's paths to a canonical form, so two lists of the same paths
-// compare the same, and keep them within FR_UNINIT_PATHS.
+// Brings a block's paths to a canonical form, so two lists of the same
+// paths compare the same, and keeps them within FR_UNINIT_PATHS.
 static void
 pathsTidy(const FrWalk *wP, FrPaths *psP)
 {
@@ -2358,8 +2447,9 @@ int w;
     pathsMerge(wP, psP);
     if( psP->count > FR_UNINIT_PATHS )
     {
-        // Too many, as when a loop's counter makes a path a turn, become one
-        // path for the block, each word known where every path agrees.
+        // Too many paths, as when a loop's counter makes a path a turn,
+        // become one path for the block, each word known where every path
+        // agrees.
         pP = &psP->pathsP[0];
         while( psP->count > 1 )
         {
@@ -2369,7 +2459,7 @@ int w;
     }
 }
 
-// Nonzero when two tidied lists hold the same paths.
+// Returns nonzero when two tidied lists hold the same paths.
 static int
 pathsSame(const FrWalk *wP, const FrPaths *aP, const FrPaths *bP)
 {
@@ -2398,7 +2488,7 @@ int j;
     return 1;
 }
 
-// Nonzero when block bP starts at label textP.
+// Returns nonzero when block bP starts at label textP.
 static int
 blockHasLabel(const Block *bP, const char *textP)
 {
@@ -2418,8 +2508,9 @@ const Insn *iP;
     return 0;
 }
 
-// The site of a switch's add when block bP ends in its jump table (gen.c's
-// genJumpTable: add [T+0N], dac t, jmp i t), or -1.
+// Returns the site of a switch's add when block bP ends in its jump table,
+// or -1.
+// gen.c's genJumpTable writes the table as add [T+0N], dac t, jmp i t.
 static int
 tableAddSite(const DfFunc *dP, const Block *bP)
 {
@@ -2444,12 +2535,12 @@ int last;
     return last - 2;
 }
 
-// Narrow *edgeP to a jump table's way into block toBP, *beforeP AC's
-// relation and *acP its interval before the table's add, at whose site the
-// switch's AC is v - min - N for the table's N entries, entry k = v - min
-// going to its case's label.
-// Where AC is then word a less a constant, the word is narrowed too.
-// Returns zero when no entry for toBP is in AC's interval.
+// Narrows *edgeP to a jump table's way into block toBP.
+// *beforeP is AC's relation and *acP its interval before the table's add.
+// At the add's site the switch's AC is v - min - N for the table's N
+// entries, entry k = v - min going to its case's label.
+// Where AC is then word a less a constant, the word is also narrowed.
+// Returns zero when no entry for toBP is in AC's interval, else 1.
 static int
 tableEdge(const DfFunc *dP, const Block *bP, const Block *toBP, int addSite, const DfRangeState *beforeP, const DfRange *acP, DfRangeState *edgeP)
 {
@@ -2494,8 +2585,9 @@ long hi;
     return 1;
 }
 
-// Run path pP through block bP and, when a value may take its edge to
-// block toBP, add the path there to *toP; setP and valP are room.
+// Runs path pP through block bP and, when a value can take its edge to
+// block toBP, adds the path there to *toP.
+// setP and valP are room for the work.
 static void
 pathEdge(FrWalk *wP, const Block *bP, const FrPath *pP, const Block *toBP, FrPaths *toP, DfWord *setP, DfRange *valP)
 {
@@ -2560,10 +2652,11 @@ int t;
     pathsAdd(wP, toP, setP, valP);
 }
 
-// The paths at each block's start into inP, by block id, the entry's
-// leaving the candidates of bootP unwritten and knowing no word.
+// Finds the paths at each block's start into inP, by block id.
+// The entry's path leaves the candidates of bootP unwritten and knows no
+// word.
 // A block keeps the paths it had, so its list only grows coarser.
-// Returns zero when they do not settle.
+// Returns zero when the paths do not settle, else nonzero.
 static int
 pathsSolve(FrWalk *wP, const Flow *flowP, const DfWord *bootP, FrPaths *inP)
 {
@@ -2641,8 +2734,9 @@ int t;
     return !changed;
 }
 
-// Where the single set gave firstP[l] a read for a candidate, set it to the
-// first read in the code that a path meets it unwritten at, or -1 for none.
+// Where the single set gave firstP[l] a read for a candidate, sets it to
+// the first read in the code that a path meets it unwritten at, or -1 for
+// none.
 // The single set's reads are kept when the paths do not settle.
 static void
 uninitPaths(DfFunc *dP, const Flow *flowP, const DfWord *candP, int *firstP)
@@ -2740,12 +2834,14 @@ int l;
     free(bootP);
 }
 
-// The variables already warned of, so a function's copies (break level,
-// overlays) and a second generation warn once.
+// The variables already warned of, so a function's copies, at the break
+// level and in overlays, and a second generation warn once.
 static Symbol **gUninitPP = NULL;
 static int gUninitCount = 0;
 static int gUninitCap = 0;
 
+// Returns nonzero when symP was already warned of, else records it and
+// returns 0.
 static int
 uninitWarned(Symbol *symP)
 {
@@ -2771,8 +2867,8 @@ int i;
     return 0;
 }
 
-// The automatic of fnP whose frame word base is, when it is a scalar the
-// warning may name; NULL otherwise.
+// Returns the automatic of fnP whose frame word base is, when it is a
+// scalar the warning can name, else NULL.
 static Symbol *
 uninitSymbol(const FuncInfo *fnP, const char *baseP)
 {
@@ -2797,9 +2893,10 @@ int i;
     return NULL;
 }
 
-// Warn, in gcc's words, "'x' may be used uninitialized" for each scalar
-// automatic of fnP that a C read may meet before any write, at the first
-// read in the code that meets it unwritten; above -O0 only.
+// Warns, in gcc's words, "'x' may be used uninitialized" for each scalar
+// automatic of fnP that a C read can meet before any write.
+// The warning is at the first read in the code that meets it unwritten,
+// above -O0 only.
 void
 framesWarnUninit(FuncInfo *fnP)
 {
@@ -2834,10 +2931,11 @@ int l;
     symPP = frAlloc((size_t)(dP->locCount + 1) * sizeof(Symbol *));
     firstP = frAlloc((size_t)(dP->locCount + 1) * sizeof(int));
     // This is a forward problem from the entry, a candidate unwritten until
-    // a site surely (or, for the candidates, possibly) writes it.
-    // It runs whether or not the frames are shared; an escaped, volatile or
-    // KEEP-named word is no candidate, nor are arrays and structs, whose
-    // writes through computed addresses are never sure.
+    // a site surely writes it, or, for the candidates, possibly writes it.
+    // It runs whether or not the frames are shared.
+    // An escaped, volatile or KEEP-named word is no candidate, nor are
+    // arrays and structs, whose writes through computed addresses are never
+    // sure.
     any = 0;
     for( l = DFL_WORDS; l < dP->locCount; l++ )
     {
@@ -2937,7 +3035,7 @@ int l;
 
 // The bank's area.
 
-// A bank's frames, shared (framesShare).
+// A bank's frames, shared by framesShare.
 typedef struct FrBank
 {
     int frames;                 // some function's frame is placed in it
@@ -2953,27 +3051,39 @@ typedef struct FrBank
     FrameSlot *slotsP;          // every word's label at its slot, and
     int slotCount;              // F<n>z's
     char *movedP;               // [s] set for slot s moved to a jda entry
-                                // (framesTakeWord), or NULL for none
+                                // by framesTakeWord, or NULL for none
     const char **mergedPP;      // the words coalescing merged a copy of,
     int mergedCount;            // by label, which keep their slot
     int mergedMax;
+    const char **pairPP;        // each coalesced copy's two words, by
+    int pairCount;              // label, a pair at a time
+    int pairMax;
 } FrBank;
 
 static FrBank *gFrBanksP = NULL;
 static int gFrBankCount = 0;
 
-// The control (-fcontrol-jda-split-merged) lets a first parameter that
+// The control -fcontrol-jda-split-merged lets a first parameter that
 // coalescing merged a copy of still take a separate word, leaving its
 // value.
 int gFramesJdaSplitMerged = 0;
 
-// The control (-fcontrol-jda-move-run) lets a slot holding a word of a run
+// The control -fcontrol-jda-move-run lets a slot holding a word of a run
 // of temporaries move to a jda entry, parting the run's words.
 int gFramesJdaMoveRun = 0;
 
-// The program's functions by frIndex and by number, and what each reaches,
-// every function its calls may enter, through pointers and overlays,
-// transitively, and the targets of its calls through pointers.
+// A first parameter merged by coalescing leaves its slot with every word
+// coalesced with it, to a separate word at the jda entry.
+// -fno-jda-group clears it.
+// Its control -fcontrol-jda-group-moved lets the group take, off a slot
+// moved to another function's entry, that function's first parameter.
+// The other function's jda then stores where its code does not read.
+int gFramesJdaGroup = 1;
+int gFramesJdaGroupMoved = 0;
+
+// The program's functions by frIndex and by number, and what each reaches.
+// That is every function its calls can enter, through pointers and
+// overlays, transitively, and the targets of its calls through pointers.
 static FuncInfo **gFrFnsPP = NULL;
 static int gFrFnCount = 0;
 static FuncInfo **gFrByNumberPP = NULL;
@@ -2987,50 +3097,53 @@ typedef struct FrWork
 {
     int bank;
     int single;
-    int *entryOfP;              // [frIndex]: its entry, -1 none
-    FuncInfo **fnsPP;           // [entry]: the functions in the graph
-    int *baseP;                 // [entry]: its first node
-    int *blockP;                // [entry]: its saved run one node, the
+    int *entryOfP;              // [frIndex], its entry, or -1
+    FuncInfo **fnsPP;           // [entry], the functions in the graph
+    int *baseP;                 // [entry], its first node
+    int *blockP;                // [entry], its saved run one node, the
                                 // block, its first
-    int *blockWidthP;           // [entry]: the block's slots
-    int *nodeCountP;            // [entry]: its nodes in the bank's graph
-    int **mapPP;                // [entry][function's node]: its bank node,
-                                // less the entry's first (0 the block's
-                                // words)
-    int *ownNodeP;              // [node]: its function's graph's node, -1
+    int *blockWidthP;           // [entry], the block's slots
+    int *nodeCountP;            // [entry], its nodes in the bank's graph
+    int **mapPP;                // [entry][function's node], its bank node,
+                                // less the entry's first, 0 the block's
+                                // words
+    int *ownNodeP;              // [node], its function's graph's node, -1
                                 // for a block
     int entries;
     int count;                  // the nodes
     int words;
     int *widthP;                // [node]
-    int *ownerP;                // [node]: its entry
-    char *aloneP;               // [node]: it keeps a separate slot
+    int *ownerP;                // [node], its entry
+    char *aloneP;               // [node], it keeps a separate slot
     FrSet *adjP;                // [node * words]
-    int *listP;                 // scratch: a set's nodes
-    int *markP;                 // [node]: scratch, a stamp
+    int *listP;                 // scratch, a set's nodes
+    int *markP;                 // [node], scratch, a stamp
     int stamp;
-    FrSet *nodesP;              // [words]: scratch, a set's nodes
-    long *cliqueMaxP;           // [frIndex]: the heaviest set of its words
+    FrSet *nodesP;              // [words], scratch, a set's nodes
+    long *cliqueMaxP;           // [frIndex], the heaviest set of its words
                                 // live at once, in the bank
-    long *boundP;               // [frIndex]: the bound below it, -1
+    long *boundP;               // [frIndex], the bound below it, -1
                                 // unknown, -2 being found
     int failed;
 } FrWork;
 
+// Returns the bank whose area holds fnP's frame, 0 under single.
 static int
 frBankOf(const FuncInfo *fnP, int single)
 {
     return ( single?0:fnP->bank );
 }
 
+// Returns what fnP's search kept for the bank's sharing, or NULL.
 static FrInfo *
 frInfo(const FuncInfo *fnP)
 {
     return fnP->framesP;
 }
 
-// The bank node of word n of entry e's function's graph, and *offP its
-// place in the node (a member of a cycle's words in its block).
+// Returns the bank node of word n of entry e's function's graph.
+// *offP is its place in the node, for a member of a cycle's words in its
+// block.
 static int
 frNode(const FrWork *wP, int e, int n, int *offP)
 {
@@ -3043,11 +3156,12 @@ frNode(const FrWork *wP, int e, int n, int *offP)
     return ( wP->baseP[e] + wP->mapPP[e][n] );
 }
 
-// Map entry e's nodes in the bank's graph.
-// A member of a cycle with a saved run has its run as one block, every word
-// its search put at a slot before F<n>z and any word reaching past it then,
-// so each word outside the block starts after it; the rest are single
-// nodes, as any function's.
+// Maps entry e's nodes in the bank's graph.
+// A member of a cycle with a saved run has its run as one block.
+// The block holds every word its search put at a slot before F<n>z and any
+// word then reaching past it, so each word outside the block starts after
+// it.
+// The other words are single nodes, as any function's.
 static void
 frMapEntry(FrWork *wP, int e)
 {
@@ -3073,9 +3187,9 @@ int n;
         return;
     }
     // The run is saved and restored whole around a call into the member,
-    // so it is placed whole, its words where its search put them; a word of
-    // another function inside its range, live across a call into it, would
-    // be written back over by the pop.
+    // so it is placed whole, its words where its search put them.
+    // The pop would write back over a word of another function inside its
+    // range that is live across a call into it.
     width = infoP->runLen;
     do
     {
@@ -3098,9 +3212,9 @@ int n;
     wP->nodeCountP[e] = next;
 }
 
-// The bank node of another function's word, or -1 when its frame is not in
-// the bank's graph or the name is no word of it, the graph then failing
-// when the function is in it.
+// Returns the bank node of another function's word, or -1 when its frame
+// is not in the bank's graph or the name is no word of it.
+// In the latter case the graph fails when the function is in it.
 static int
 frRefNode(FrWork *wP, const FrRef *rP)
 {
@@ -3137,9 +3251,9 @@ int n;
     return frNode(wP, e, n, &off);
 }
 
-// Put into wP->listP the bank's nodes of function fnP's words in ownP and
-// refP, without repeats, and return their count; the weight of those not
-// kept alone goes in *weightP.
+// Puts into wP->listP the bank's nodes of function fnP's words in ownP and
+// refP, without repeats, and returns their count.
+// The weight of those not kept alone goes in *weightP.
 static int
 frMapSet(FrWork *wP, const FuncInfo *fnP, const FrSet *ownP, const FrSet *refP, long *weightP)
 {
@@ -3180,6 +3294,7 @@ int n;
     return count;
 }
 
+// Adds an edge between bank nodes u and v, unless they are one node.
 static void
 frEdge(FrWork *wP, int u, int v)
 {
@@ -3190,7 +3305,7 @@ frEdge(FrWork *wP, int u, int v)
     }
 }
 
-// The functions a call of fnP may enter, into setP (frIndex bits).
+// Puts into setP, by frIndex bits, the functions a call of fnP can enter.
 static void
 frCallReach(const FuncInfo *fnP, const FrCall *cP, FrSet *setP)
 {
@@ -3219,7 +3334,7 @@ int t;
     }
 }
 
-// The bank's nodes of the functions in setP but fnP, into wP->nodesP.
+// Puts into wP->nodesP the bank's nodes of the functions in setP but fnP.
 static void
 frReachNodes(FrWork *wP, const FuncInfo *fnP, const FrSet *setP)
 {
@@ -3241,18 +3356,19 @@ int i;
     }
 }
 
-// Nonzero for a call within fnP's cycle, whose words live after it are
-// saved by any deeper call into fnP, so -fcontrol-share-cycle-no-edges
-// drops its edges.
+// Returns nonzero for a call within fnP's cycle.
+// Any deeper call into fnP saves the words live after such a call, so
+// -fcontrol-share-cycle-no-edges drops its edges.
 static int
 frInCycle(FuncInfo *fnP, const FrCall *cP)
 {
     return ( cP->calleeP && progSameCycle(fnP, cP->calleeP) );
 }
 
-// Under -fcontrol-share-no-call-edges, take fnP's automatics out of a
+// Takes fnP's automatics, under -fcontrol-share-no-call-edges, out of a
 // call's set in wP->listP, count long, so they meet nothing the call
-// reaches; returns the count kept.
+// reaches.
+// Returns the count kept.
 static int
 frDropAutos(const FrWork *wP, const FuncInfo *fnP, int count)
 {
@@ -3279,9 +3395,10 @@ int j;
     return kept;
 }
 
-// Add the edges every function's sets of words live at once give and, at
-// each of its calls, from the words live after it to every word the call
-// may reach; keep the heaviest set of each function in the bank.
+// Adds the edges every function's sets of words live at once give.
+// At each of its calls it adds edges from the words live after the call to
+// every word the call can reach.
+// It keeps the heaviest set of each function in the bank.
 static void
 frSetEdges(FrWork *wP)
 {
@@ -3355,9 +3472,10 @@ int v;
     free(reachP);
 }
 
-// The most words live at once below function i, its heaviest set, or at
-// one of its calls into another component, the words live after it with
-// the most below each function it may enter.
+// Returns the most words live at once below function i.
+// That is its heaviest set, or at one of its calls into another component,
+// the words live after the call with the most below each function it can
+// enter.
 // Each such set is a clique of the bank's graph, so no assignment has fewer
 // slots.
 static long
@@ -3391,8 +3509,8 @@ int t;
     infoP = frInfo(fnP);
     if( e >= 0 )
     {
-        // Its words not kept alone, its search's bound without them, or its
-        // block's width.
+        // The function's words not kept alone, its search's bound without
+        // them, or its block's width.
         weight = infoP->graph.boundFree;
         if( wP->blockP[e] && !wP->aloneP[wP->baseP[e]] && (wP->blockWidthP[e] > weight) )
         {
@@ -3447,9 +3565,9 @@ int t;
     return best;
 }
 
-// Find what each function may reach (gFrReachP) and the targets of its
-// calls through pointers (gFrPtrP), the call graph's edges with each
-// frame's calls, closed.
+// Finds what each function can reach, gFrReachP, and the targets of its
+// calls through pointers, gFrPtrP.
+// The call graph's edges, with each frame's calls, are closed.
 static void
 frReach(void)
 {
@@ -3504,7 +3622,7 @@ int k;
         }
         if( ptr && !frAny(&gFrPtrP[(size_t)i * words], words) )
         {
-            // A call through a pointer the call graph did not see may reach
+            // A call through a pointer the call graph did not see can reach
             // any function whose address is taken.
             for( j = 0; j < gFrFnCount; j++ )
             {
@@ -3542,7 +3660,7 @@ int k;
     } while( changed );
 }
 
-// Add a FrameSlot list to the bank's.
+// Adds a FrameSlot list to the bank's.
 static void
 frAppendSlots(FrBank *bkP, const FrameSlot *sP, int count)
 {
@@ -3560,9 +3678,10 @@ FrameSlot *newP;
 
 // Coalescing.
 
-// The bank node of the frame word an operand names directly, when it is a
-// word of a function in the bank's graph, one word wide, outside any block
-// and not kept alone; -1 for anything else.
+// Returns the bank node of the frame word an operand names directly, when
+// it is a word of a function in the bank's graph, one word wide, outside
+// any block and not kept alone.
+// Returns -1 for anything else.
 static int
 frWordNode(const FrWork *wP, const Operand *oP)
 {
@@ -3598,15 +3717,15 @@ int u;
 }
 
 // The nodes coalesced into one, as each node's group, by the group's first
-// node, and the next node of its group (a ring).
+// node, and the next node of its group, a ring.
 typedef struct FrGroups
 {
     int *headP;
     int *ringP;
 } FrGroups;
 
-// Nonzero when the control (-fcontrol-coalesce-interfering) takes the edge
-// between x and y, two functions' words (a call's), as none.
+// Returns nonzero when the control -fcontrol-coalesce-interfering takes the
+// edge between x and y, two functions' words, a call's edge, as none.
 // Each function's edges stand, so the copies it merges wrongly are the
 // ones across a call.
 static int
@@ -3615,8 +3734,8 @@ frControlSkips(const FrWork *wP, int x, int y)
     return ( gFramesCoalesceInterfering && (wP->ownerP[x] != wP->ownerP[y]) );
 }
 
-// Nonzero when a node of group g meets a node of group h, but for an
-// edge the control drops.
+// Returns nonzero when a node of group g meets a node of group h, except
+// by an edge the control drops.
 static int
 groupsMeet(const FrWork *wP, const FrGroups *grP, int g, int h)
 {
@@ -3640,8 +3759,9 @@ int y;
     return 0;
 }
 
-// Nonzero when every node of group g may take slot s, held by no neighbor
-// outside g but one in h by an edge the control drops.
+// Returns nonzero when every node of group g can take slot s.
+// No neighbor outside g holds the slot, except one in h by an edge the
+// control drops.
 static int
 groupFits(const FrWork *wP, const FrGroups *grP, const int *posP, int g, int h, int s)
 {
@@ -3671,7 +3791,8 @@ int y;
     return 1;
 }
 
-// Move group g to slot s and join it to group h; when h is g, only move it.
+// Moves group g to slot s and joins it to group h.
+// When h is g, it only moves the group.
 static void
 groupJoin(FrGroups *grP, int *posP, int g, int h, int s)
 {
@@ -3694,9 +3815,11 @@ int next;
     grP->ringP[g] = next;
 }
 
-// Nonzero for an instruction that loads AC without reading it, so a lac
-// before it is dead: a lac, a law, a cla, a jsp (its return address); and,
-// under the parking's coalescing (gOptParkCoalesce), an idx, an isp or a lai.
+// Returns nonzero for an instruction that loads AC without reading it, so a
+// lac before it is dead.
+// That is a lac, a law, a cla, or a jsp, which loads its return address.
+// Under the parking's coalescing, gOptParkCoalesce, it is also an idx, an
+// isp or a lai.
 static int
 frReloadsAc(const Insn *iP)
 {
@@ -3709,16 +3832,16 @@ frReloadsAc(const Insn *iP)
              && ((strcmp(iP->opP, "idx") == 0) || (strcmp(iP->opP, "isp") == 0) || ((strcmp(iP->opP, "lai") == 0) && !iP->argP)) );
 }
 
-// Nonzero for an instruction that may skip the next.
+// Returns nonzero for an instruction that can skip the next.
 static int
 frSkips(const Insn *iP)
 {
     return ( iP->raw || iP->isSkip || (iP->infoP && (iP->infoP->flags & OPF_SKIP)) );
 }
 
-// Note the word labelP as one a copy was coalesced away for.
-// Its slot holds another word's value, so it may never leave the slot
-// (framesTakeWord).
+// Notes the word labelP as one a copy was coalesced away for.
+// Its slot holds another word's value, so framesTakeWord never moves it off
+// the slot alone.
 static void
 frMerged(FrBank *bkP, const char *labelP)
 {
@@ -3746,24 +3869,48 @@ int i;
     bkP->mergedPP[bkP->mergedCount++] = labelP;
 }
 
-// One sweep of fnP's copies, in its code's order, those the IO parking left
-// to coalescing when parked is set, the others when not, coalescing each it
-// can once the bank's search has placed every node; returns the copies
-// coalesced.
+// Notes a coalesced copy's two words, aP and bP, in bank area bkP, so
+// frSplitGroup can find a first parameter's group.
+static void
+frPair(FrBank *bkP, const char *aP, const char *bP)
+{
+const char **newPP;
+
+    if( (bkP->pairCount + 2) > bkP->pairMax )
+    {
+        bkP->pairMax = ( (bkP->pairMax > 0)?(bkP->pairMax * 2):32 );
+        newPP = frAlloc((size_t)bkP->pairMax * sizeof(const char *));
+        if( bkP->pairCount > 0 )
+        {
+            memcpy(newPP, bkP->pairPP, (size_t)bkP->pairCount * sizeof(const char *));
+        }
+        free(bkP->pairPP);
+        bkP->pairPP = newPP;
+    }
+    bkP->pairPP[bkP->pairCount++] = aP;
+    bkP->pairPP[bkP->pairCount++] = bP;
+}
+
+// Sweeps fnP's copies once, in its code's order, coalescing each it can
+// once the bank's search has placed every node.
+// It takes the copies the IO parking left to coalescing when parked is set,
+// the others when not.
+// Returns the copies coalesced.
 static int
 coalesceCopies(FrWork *wP, FrGroups *grP, int *posP, int slots, FuncInfo *fnP, int parked)
 {
-// For each copy lac a / dac b in one block, a and b each a word of the
-// graph, no skip before either, and no node of a's group meeting one of
-// b's, b's group moves to a's slot, or a's to b's, where no neighbor of
-// the group moved holds it, or else both to the lowest slot neither
-// group's neighbors hold.
+// A copy is lac a / dac b in one block, a and b each a word of the graph,
+// with no skip before either and no node of a's group meeting one of b's.
+// For each, b's group moves to a's slot, or a's to b's, where no neighbor
+// of the group moved holds it.
+// Otherwise both move to the lowest slot neither group's neighbors hold.
 // The slots stay as many as the search found, so the minimum it proved
 // stands.
 // a and b then share a slot, b holding a's value from a's store to b's
-// last read, a span neither meets any other word in, so the dac b stores
-// what the word holds and is deleted; the lac a goes too when the next
-// instruction loads AC without reading it (frReloadsAc).
+// last read, a span in which neither meets any other word.
+// The dac b then stores what the word holds and is deleted.
+// The lac a also goes when the next instruction loads AC without reading
+// it, as frReloadsAc finds.
 Insn *iP;
 Insn *prevP;
 Insn *nextP;
@@ -3832,7 +3979,7 @@ int v;
                 }
                 else
                 {
-                    // Both to the lowest slot each may take.
+                    // Both move to the lowest slot each can take.
                     for( s = 0; (s < slots) && !done; s++ )
                     {
                         if( groupFits(wP, grP, posP, g, h, s) && groupFits(wP, grP, posP, h, g, s) )
@@ -3849,6 +3996,7 @@ int v;
         {
             frMerged(&gFrBanksP[wP->bank], prevP->operandP->baseP);
             frMerged(&gFrBanksP[wP->bank], iP->operandP->baseP);
+            frPair(&gFrBanksP[wP->bank], prevP->operandP->baseP, iP->operandP->baseP);
             iP->deleted = 1;
             count++;
             for( nextP = iP->nextP; nextP && (nextP->deleted || nextP->commentP); nextP = nextP->nextP )
@@ -3858,8 +4006,8 @@ int v;
             {
                 prevP->deleted = 1;
             }
-            // The dac is gone, so what follows comes after the lac, or
-            // after what came before it when the lac went too.
+            // The dac is deleted, so what follows comes after the lac, or
+            // after what comes before it when the lac is also deleted.
             prevP = NULL;
             continue;
         }
@@ -3869,6 +4017,8 @@ int v;
     return count;
 }
 
+// Coalesces the copies of every function in the bank's graph, from the
+// placement in posP, and sets each function's count of copies coalesced.
 static void
 coalesceBank(FrWork *wP, int *posP, int slots)
 {
@@ -3886,10 +4036,11 @@ int u;
         groups.headP[u] = u;
         groups.ringP[u] = u;
     }
-    // Every function's copies first, then those the IO parking left
-    // (INSN_PARK on the lac, opt.c's parkOne), so every copy the code had
-    // without the parking is taken as it was, and no copy the parking left
-    // moves a slot one of the bank's other copies would take.
+    // Every function's copies come first, then those the IO parking left,
+    // marked INSN_PARK on the lac by opt.c's parkOne.
+    // Every copy the code has without the parking is then taken unchanged,
+    // and no copy the parking left moves a slot one of the bank's other
+    // copies would take.
     for( parked = 0; parked < 2; parked++ )
     {
         for( e = 0; e < wP->entries; e++ )
@@ -3906,7 +4057,7 @@ int u;
     free(countP);
 }
 
-// Share the frames of bank b by building its graph, searching it from the
+// Shares the frames of bank b by building its graph, searching it from the
 // frames side by side, and keeping the area's slots.
 // A bank holding a frame its search did not take, or a word of one
 // unknown, is left unshared.
@@ -3969,9 +4120,9 @@ int v;
         }
         if( fnP->sigSet )
         {
-            // A signal handler can reach it, so its frame, pushed whole
-            // around the handler's call, keeps separate words, written after
-            // its code.
+            // A signal handler can reach the function, so its frame, pushed
+            // whole around the handler's call, keeps separate words, written
+            // after its code.
             continue;
         }
         if( !frInfo(fnP) )
@@ -4019,7 +4170,8 @@ int v;
             w.widthP[u] = ( inBlock?w.blockWidthP[e]:infoP->graph.nodesP[n].width );
             w.aloneP[u] |= ( infoP->graph.nodesP[n].alone?1:0 );
             // The start is the frames side by side, each as its search left
-            // it; a word outside a block starts after it.
+            // it.
+            // A word outside a block starts after the block.
             posP[u] = start + ( inBlock?0:infoP->slotP[n] );
             for( m = n + 1; m < infoP->graph.count; m++ )
             {
@@ -4160,8 +4312,9 @@ int v;
     free(posP);
 }
 
-// The words a push of fnP's run moves, and its frame's words (a word each,
-// or its slots), which a push of the whole frame would move.
+// Puts into *runP the words a push of fnP's run moves.
+// Puts into *frameP its frame's words, a word each or its slots, which a
+// push of the entire frame would move.
 static void
 pushWords(FuncInfo *fnP, int *runP, int *frameP)
 {
@@ -4169,9 +4322,10 @@ pushWords(FuncInfo *fnP, int *runP, int *frameP)
     *runP = ( (fnP->framesP && (fnP->framesP->runLen >= 0))?fnP->framesP->runLen:*frameP );
 }
 
-// Set each function's -opt-counts push-words-dropped, the words of the
-// callee's frame each push of a run leaves out, and every word of the frame
-// of each member of its cycle it calls whose run is empty (never pushed).
+// Sets each function's -opt-counts push-words-dropped.
+// That is the words of the callee's frame each push of a run leaves out,
+// and every word of the frame of each member of its cycle it calls whose
+// run is empty, which is never pushed.
 static void
 countPushes(void)
 {
@@ -4225,9 +4379,9 @@ int frame;
     }
 }
 
-// Share the frames of each of bankCount banks, or under single the whole
-// program in bank 0, once the program is placed; nothing at -O0 or under
-// -fno-share.
+// Shares the frames of each of bankCount banks, or under single the entire
+// program in bank 0, once the program is placed.
+// It shares nothing at -O0 or under -fno-share.
 void
 framesShare(int bankCount, int single)
 {
@@ -4282,16 +4436,16 @@ int i;
     }
 }
 
-// Nonzero when fnP's frame is written in its bank's area, not after its
-// code.
+// Returns nonzero when fnP's frame is written in its bank's area, not after
+// its code.
 int
 framesInArea(const FuncInfo *fnP)
 {
     return ( fnP->framesP && fnP->framesP->inArea );
 }
 
-// The slot of the one-word label labelP among count slots, when it may be
-// moved out of them to a jda entry; returns the slot, or -1.
+// Returns the slot of the one-word label labelP among count slots, when it
+// can be moved out of them to a jda entry, else -1.
 static int
 movableSlot(const FrameSlot *slotsP, int count, const char *labelP, const char *movedP)
 {
@@ -4304,18 +4458,25 @@ int i;
 int j;
 
     // Every label on the slot must be one word wide, so none is the width-0
-    // F<n>z that marks a saved run's end, with no wider block over it and
-    // no word of a run of temporaries on it, since a long's or a float's
-    // temporaries are written a word each but named from the run's first
-    // (F<n>t1+01 is the next slot's word).
-    // It may not be inside a member of a cycle's saved run, F<n>r up to
-    // F<n>z, which a push moves as one range, nor moved already.
+    // F<n>z that marks a saved run's end.
+    // No wider block can lie over the slot, and no word of a run of
+    // temporaries can be on it.
+    // A long's or a float's temporaries are written a word each but named
+    // from the run's first, so F<n>t1+01 is the next slot's word.
+    // The slot must not be inside a member of a cycle's saved run, F<n>r up
+    // to F<n>z, which a push moves as one range, nor moved already.
     s = -1;
     for( i = 0; i < count; i++ )
     {
         if( strcmp(slotsP[i].labelP, labelP) == 0 )
         {
             s = ( (slotsP[i].width == 1)?slotsP[i].slot:-1 );
+            // A label split off, by its function or in another's group, is
+            // not on the slot, and the slot is not its.
+            if( gFramesJdaGroup && slotsP[i].split )
+            {
+                s = -1;
+            }
             break;
         }
     }
@@ -4361,8 +4522,8 @@ int j;
     return s;
 }
 
-// The slots among count on slot s, newly allocated, their number in *countP,
-// but those split off (frSplitLabel).
+// Returns the slots among count on slot s, newly allocated, their number in
+// *countP, except those frSplitLabel split off.
 static const FrameSlot *
 slotsOn(const FrameSlot *slotsP, int count, int s, int *countP)
 {
@@ -4383,7 +4544,8 @@ int i;
     return outP;
 }
 
-// Nonzero when coalescing merged a copy of the word labelP (frMerged).
+// Returns nonzero when coalescing merged a copy of the word labelP, as
+// frMerged noted.
 static int
 frIsMerged(const FrBank *bkP, const char *labelP)
 {
@@ -4399,9 +4561,9 @@ int i;
     return 0;
 }
 
-// Nonzero when coalescing merged a copy of fnP's word labelP, so its slot
-// holds another word's value too, so the IO parking's late pass (opt.c's
-// optParkLate) leaves its store alone.
+// Returns nonzero when coalescing merged a copy of fnP's word labelP.
+// Its slot then also holds another word's value, so the IO parking's late
+// pass, opt.c's optParkLate, keeps its store.
 int
 framesMerged(const FuncInfo *fnP, const char *labelP)
 {
@@ -4415,10 +4577,10 @@ const FrInfo *infoP;
     return frIsMerged(&gFrBanksP[infoP->areaBank], labelP);
 }
 
-// Mark the one-word label labelP among count slots as leaving its slot
-// (split), which keeps its other labels and its place; the placement the
-// dump shows stands.
-// Returns 0 when labelP is not a one-word label among them.
+// Marks the one-word label labelP among count slots as split, leaving its
+// slot, which keeps its other labels and its place.
+// The placement the dump shows stands.
+// Returns 0 when labelP is not a one-word label among them, else 1.
 static int
 frSplitLabel(FrameSlot *slotsP, int count, const char *labelP)
 {
@@ -4439,7 +4601,7 @@ int i;
     return 1;
 }
 
-// The slot labelP is on among count slots, or -1.
+// Returns the slot labelP is on among count slots, or -1.
 static int
 frSlotOf(const FrameSlot *slotsP, int count, const char *labelP)
 {
@@ -4455,10 +4617,11 @@ int i;
     return -1;
 }
 
-// Free the slot of labelP, a jda candidate's first parameter in bank area
-// bkP, by moving the one wider word that keeps it from moving to the entry
-// (movableSlot) to new words after the area's last; returns labelP's slot
-// once freed, or -1 with nothing changed.
+// Frees the slot of labelP, a jda candidate's first parameter in bank area
+// bkP.
+// It moves the one wider word that keeps movableSlot from moving the slot
+// to the entry, to new words after the area's last.
+// Returns labelP's slot once freed, or -1 with nothing changed.
 static int
 frMoveWide(FrBank *bkP, const char *labelP, int gain)
 {
@@ -4476,7 +4639,7 @@ int i;
     // The wider word is a long, a float or a struct over the slot, not a
     // run of temporaries, not in a cycle's saved run, and with no copy of
     // it coalesced away.
-    // No other word shares the new words, so the sharing holds as it was.
+    // No other word shares the new words, so the sharing holds unchanged.
     // It is worth it when the calls the jda takes, gain, each a word less in
     // the area's bank, outnumber the words added.
     s = frSlotOf(bkP->slotsP, bkP->slotCount, labelP);
@@ -4507,7 +4670,7 @@ int i;
     {
         return -1;
     }
-    // A member of a cycle's word may be in its saved run, which a push
+    // A member of a cycle's word can be in its saved run, which a push
     // moves as one range.
     number = strtol(sP->labelP + 1, NULL, 10);
     ownerP = ( ((number >= 0) && (number <= gFrMaxNumber))?gFrByNumberPP[number]:NULL );
@@ -4538,7 +4701,111 @@ int i;
     return s;
 }
 
-// Give the word labelP of fnP's frame (its first parameter's) to fnP's jda
+// Splits labelP, fnP's first parameter, a word coalescing merged a copy of,
+// off its slot in bank area bkP to a separate word at fnP's jda entry.
+// Every word coalescing joined to it goes with it, so a copy deleted
+// between two of them still finds its value.
+// Returns 1, or 0 with nothing changed when one of them cannot leave.
+// Notes:
+// - The group is the closure of the coalesced pairs through labelP, all on
+//   its slot.
+// - None of them can be wider than a word, a run's word, split off already,
+//   or a word of a cycle's member, whose saved run a push moves as one
+//   range.
+// - Off a slot moved to another function's entry, none can be that
+//   function's first parameter, which its jda stores.
+static int
+frSplitGroup(FuncInfo *fnP, FrBank *bkP, const char *labelP)
+{
+FrameSlot *outP;
+const FrameSlot *sP;
+FuncInfo *ownerP;
+const char **groupPP;
+long number;
+int count;
+int grew;
+int slot;
+int inA;
+int inB;
+int i;
+int j;
+int k;
+
+    groupPP = frAlloc((size_t)(bkP->pairCount + 2) * sizeof(const char *));
+    groupPP[0] = labelP;
+    count = 1;
+    do
+    {
+        grew = 0;
+        for( i = 0; (i + 1) < bkP->pairCount; i += 2 )
+        {
+            inA = 0;
+            inB = 0;
+            for( k = 0; k < count; k++ )
+            {
+                inA |= ( strcmp(groupPP[k], bkP->pairPP[i]) == 0 );
+                inB |= ( strcmp(groupPP[k], bkP->pairPP[i + 1]) == 0 );
+            }
+            if( inA != inB )
+            {
+                groupPP[count++] = ( inA?bkP->pairPP[i + 1]:bkP->pairPP[i] );
+                grew = 1;
+            }
+        }
+    }
+    while( grew );
+    slot = frSlotOf(bkP->slotsP, bkP->slotCount, labelP);
+    for( k = 0; k < count; k++ )
+    {
+        for( j = 0; j < bkP->slotCount; j++ )
+        {
+            if( strcmp(bkP->slotsP[j].labelP, groupPP[k]) == 0 )
+            {
+                break;
+            }
+        }
+        if( j >= bkP->slotCount )
+        {
+            free(groupPP);
+            return 0;
+        }
+        sP = &bkP->slotsP[j];
+        number = strtol(sP->labelP + 1, NULL, 10);
+        ownerP = ( ((number >= 0) && (number <= gFrMaxNumber))?gFrByNumberPP[number]:NULL );
+        if( (sP->slot != slot) || (sP->width != 1) || sP->inRun || sP->split || !ownerP || ownerP->recursive )
+        {
+            free(groupPP);
+            return 0;
+        }
+        if( !gFramesJdaGroupMoved && (k > 0) && bkP->movedP && (slot >= 0) && (slot < bkP->size) && bkP->movedP[slot]
+            && ownerP->jdaEntry && (strcmp(sP->labelP, layoutParam(ownerP, 1)) == 0) )
+        {
+            free(groupPP);
+            return 0;
+        }
+    }
+    outP = frAlloc((size_t)(count + 1) * sizeof(FrameSlot));
+    for( k = 0; k < count; k++ )
+    {
+        for( j = 0; j < bkP->slotCount; j++ )
+        {
+            if( strcmp(bkP->slotsP[j].labelP, groupPP[k]) == 0 )
+            {
+                outP[k].commentP = bkP->slotsP[j].commentP;
+                break;
+            }
+        }
+        frSplitLabel(bkP->slotsP, bkP->slotCount, groupPP[k]);
+        outP[k].labelP = groupPP[k];
+        outP[k].width = 1;
+    }
+    free(groupPP);
+    fnP->framesP->groupP = outP;
+    fnP->framesP->groupCount = count;
+    return 1;
+}
+
+// Gives the word labelP of fnP's frame, its first parameter's, to fnP's jda
 // entry, once the frames are shared.
 // Returns 1 for a slot moved, 2 for a separate word, 0 for neither.
 int
@@ -4547,21 +4814,35 @@ framesTakeWord(FuncInfo *fnP, const char *labelP, int gain)
 FrBank *bkP;
 int s;
 
-    // The slot it is on moves, with every label on it, when movableSlot
-    // allows, out of its bank's area, out of fnP's slots, or out of fnP's
-    // frame written a word each, written as the word at fnP's label
-    // instead, so a jda stores where the parameter's dac stored and the
-    // sharing holds as it was; this costs no word.
-    // Otherwise, when no copy of it was coalesced away (a word that shares
-    // its slot by coalescing holds another word's value), labelP alone
-    // leaves its slot, the slot staying for its other labels, and takes a
-    // separate word at the entry, a word more, which each call that becomes
-    // a jda gives back.
-    // Failing both in a bank's area, a wider word over the slot may move
-    // away (frMoveWide), when gain, the calls the jda takes, outnumber its
-    // words.
+    // The slot the word is on moves, with every label on it, when
+    // movableSlot allows.
+    // It moves out of its bank's area, out of fnP's slots, or out of fnP's
+    // frame written a word each, and is written as the word at fnP's label
+    // instead.
+    // A jda then stores where the parameter's dac stored and the sharing
+    // holds unchanged, so this costs no word.
+    // Otherwise, when no copy of it was coalesced away, labelP alone leaves
+    // its slot, the slot staying for its other labels.
+    // A word that shares its slot by coalescing holds another word's value.
+    // labelP then takes a separate word at the entry, a word more, which
+    // each call that becomes a jda gives back.
+    // For a word coalesced with others, in a bank's area, frMoveWide can
+    // move a wider word over the slot away, when gain, the calls the jda
+    // takes, outnumber its words.
+    // The slot then moves whole.
+    // Failing that, frSplitGroup moves the word with all those coalesced
+    // with it to one separate word.
+    // The group comes last because the wider word's move also frees the
+    // slot for the other functions whose words are on it, where the group's
+    // word frees nothing.
+    // Tried first, the group would cost a word in programs the move serves.
     // framesEntryWord gives the word's labels once every function's entry
     // is decided, since a later separate word leaves a slot moved before.
+    if( fnP->framesP )
+    {
+        fnP->framesP->groupP = NULL;
+        fnP->framesP->groupCount = 0;
+    }
     if( framesInArea(fnP) )
     {
         if( !gFrBanksP || (fnP->framesP->areaBank >= gFrBankCount) || !gFrBanksP[fnP->framesP->areaBank].shared )
@@ -4577,11 +4858,16 @@ int s;
                 fnP->jdaSplit = 1;
                 return 2;
             }
-            // For a word coalesced with others, a wider word may move
-            // instead.
+            // For a word coalesced with others, a wider word can move
+            // instead, else the word leaves with its group.
             s = frMoveWide(bkP, labelP, gain);
             if( (s < 0) || (s >= bkP->size) )
             {
+                if( gFramesJdaGroup && frIsMerged(bkP, labelP) && frSplitGroup(fnP, bkP, labelP) )
+                {
+                    fnP->jdaSplit = 1;
+                    return 2;
+                }
                 return 0;
             }
         }
@@ -4612,14 +4898,16 @@ int s;
         fnP->jdaSplit = 1;
         return 2;
     }
-    // With a word each (layout.c's writeWords), F<n>p1 moves alone.
+    // With a word each, as layout.c's writeWords writes the frame, F<n>p1
+    // moves alone.
     fnP->jdaWordMoved = 1;
     return 1;
 }
 
-// The labels of fnP's jda entry word, labelP's (framesTakeWord), newly
-// allocated, their number in *countP, every label still on the slot moved,
-// or labelP alone for a separate word or a frame a word each.
+// Returns the labels of fnP's jda entry word, labelP's as framesTakeWord
+// gave it, their number in *countP.
+// They are every label still on the slot moved, newly allocated, or labelP
+// alone for a separate word or a frame a word each.
 const FrameSlot *
 framesEntryWord(FuncInfo *fnP, const char *labelP, int *countP)
 {
@@ -4639,6 +4927,11 @@ int s;
         s = frSlotOf(fnP->slotsP, fnP->slotCount, labelP);
         return slotsOn(fnP->slotsP, fnP->slotCount, s, countP);
     }
+    if( fnP->jdaSplit && fnP->framesP && fnP->framesP->groupP )
+    {
+        *countP = fnP->framesP->groupCount;
+        return fnP->framesP->groupP;
+    }
     oneP = frAlloc(sizeof(FrameSlot));
     oneP->labelP = labelP;
     pP = fnP->defP->typeP->paramsP;
@@ -4649,7 +4942,7 @@ int s;
     return oneP;
 }
 
-// Write bank b's area, when its frames are shared, its slots with every
+// Writes bank b's area, when its frames are shared, its slots with every
 // label on its slot, then the pointer entries' words of its members of
 // cycles, which no save covers.
 void
@@ -4677,7 +4970,7 @@ FuncInfo *fnP;
     fprintf(outP, "\n");
 }
 
-// Write -map's line for bank b's frames, the area's slots, the frames'
+// Writes -map's line for bank b's frames, the area's slots, the frames'
 // words unshared and shared each alone, the bound, and whether the search
 // proved the slots the fewest.
 void
@@ -4710,7 +5003,7 @@ FrBank *bkP;
     }
 }
 
-// Write the dump's lines for the banks' areas, each bank's, then each
+// Writes the dump's lines for the banks' areas, each bank's, then each
 // word's place in it, by slot.
 static void
 dumpAreas(FILE *outP)
@@ -4757,7 +5050,7 @@ int s;
     }
 }
 
-// Write every function's frame lines (-dump-ir), in the order first
+// Writes every function's -dump-ir frame lines, in the order first
 // generated, then the banks' areas.
 void
 framesDumpWrite(FILE *outP)

@@ -1,11 +1,12 @@
 // malloc.c - c1's heap, malloc, calloc, realloc and free, and
 // <pdp1/heap.h>'s heap_free, over the runs of words c1 sets aside and
-// lists in __c1_hruns (banks.c).
+// lists in __c1_hruns, which the compiler's banks.c writes.
 // It is linked only when the program reaches one of them, and only then
 // is a heap set aside.
 //
 // 06-Dec-2026 claude - comments cleaned for the release.
 // 07-Dec-2026 claude - function definitions and locals laid out to the standard.
+// 16-Dec-2026 claude - comments cleaned for the release.
 
 #include <stdlib.h>
 #include <errno.h>
@@ -21,7 +22,8 @@
 extern unsigned *__c1_hruns[];
 
 // A block is a header word, its size in words with the header, then its
-// words; the pointer returned is the byte address of the first.
+// words.
+// The pointer returned is the byte address of the first.
 // A run is below 0200000 words, so the sign bit is free to mark a free
 // block, whose first word then links the next free block.
 // A free block needs both, so no block is smaller than MIN_WORDS, and a
@@ -48,13 +50,13 @@ void __c1_heapfault(unsigned at);
 
 typedef struct Block
 {
-    unsigned size;              // words, the header's included; FREE
+    unsigned size;              // words, the header's included, and FREE
     struct Block *nextP;        // a free block's next, in address order
 } Block;
 
 // The free list is circular and in address order, but for the one place
-// where it wraps from its highest block to its lowest (K&R's malloc).
-// gBase is its sentinel, of size 0, so no request takes it, and never
+// where it wraps from its highest block to its lowest, as in K&R's malloc.
+// gBase is its sentinel, of size 0, so no request takes it, and it is never
 // joined.
 // A search starts at the block after gRoveP, where the last one ended, so
 // the small pieces at the front are not searched every time.
@@ -73,15 +75,15 @@ static int gReady;
 #define JOIN 1
 #endif
 
-// The block n words past bP.
+// Returns the block n words past bP.
 static Block *
 wordsPast(Block *bP, unsigned n)
 {
     return (Block *)((unsigned *)bP + n);
 }
 
-// The words a request of n chars takes, its header's included, two chars
-// a word, rounded up, and never fewer than MIN_WORDS.
+// Returns the words a request of n chars takes, its header's included, two
+// chars a word, rounded up, and never fewer than MIN_WORDS.
 // It is written so that n at UINT_MAX does not carry out of the word.
 static unsigned
 wordsFor(size_t n)
@@ -96,7 +98,7 @@ unsigned words;
     return words;
 }
 
-// The free block after which b belongs in address order.
+// Returns the free block after which b belongs in address order.
 // It is the one below b with the next above it, or the list's highest
 // block when b is above them all or below them all.
 static Block *
@@ -116,7 +118,7 @@ Block *pP;
     return pP;
 }
 
-// Put block b, its size in its header, on the free list, joined with a
+// Puts block b, its size in its header, on the free list, joined with a
 // free block that ends where it starts or starts where it ends.
 static void
 release(Block *bP)
@@ -152,7 +154,7 @@ unsigned words;
     gRoveP = pP;
 }
 
-// Make the free list from the runs, each run of MIN_WORDS or more one free
+// Makes the free list from the runs, each run of MIN_WORDS or more one free
 // block, put on the list as free puts a block back.
 static void
 heapStart(void)
@@ -180,7 +182,7 @@ int words;
     gReady = 1;
 }
 
-// A block of at least n chars, first fit from the roving start.
+// Allocates a block of at least n chars, first fit from the roving start.
 // Returns its first char, or NULL with errno ENOMEM when no free block is
 // large enough.
 void *
@@ -211,8 +213,9 @@ unsigned words;
             }
             else
             {
-                // taken from the head of the free block, so that realloc
-                // can grow the last block taken into what follows it
+                // The block is taken from the head of the free block, so
+                // that realloc can grow the last block taken into what
+                // follows it.
                 restP = wordsPast(pP, need);
                 restP->size = (FREE | (words - need));
                 restP->nextP = pP->nextP;
@@ -233,12 +236,13 @@ unsigned words;
 }
 
 #ifdef __C1_HEAPCHECK
-// -heapcheck's test of a pointer given to free or realloc, not NULL.
-// It must be an even byte address whose header word is in one of the
-// heap's runs, live and not free, of MIN_WORDS or more, the block ending
-// inside that run.
-// Anything else stops the program in fault 7 at the call at, the return
-// word of free's or realloc's caller.
+// Checks a pointer, not NULL, given to free or realloc under -heapcheck.
+// A pointer that is not a live block's stops the program in fault 7 at the
+// call at, the return word of free's or realloc's caller.
+// Notes:
+// - A live block's pointer is an even byte address whose header word is in
+//   one of the heap's runs, live and not free, of MIN_WORDS or more, the
+//   block ending inside that run.
 static void
 heapCheck(void *ptrP, unsigned at)
 {
@@ -268,8 +272,8 @@ int k;
 }
 #endif
 
-// Give back the block at ptr, from malloc, calloc or realloc; a NULL ptr
-// is ignored.
+// Gives back the block at ptr, from malloc, calloc or realloc.
+// A NULL ptr is ignored.
 void
 free(void *ptrP)
 {
@@ -288,7 +292,7 @@ unsigned at;
     release((Block *)((unsigned *)ptrP - 1));
 }
 
-// A block of count objects of size chars, every word zeroed.
+// Allocates a block of count objects of size chars, every word zeroed.
 // Returns its first char, or NULL with errno ENOMEM when the product
 // passes size_t or no free block is large enough.
 void *
@@ -320,11 +324,11 @@ size_t n;
     return ptrP;
 }
 
-// The block at ptr resized to n chars, its contents kept up to the
-// smaller size; realloc(NULL, n) is malloc(n), and realloc(ptr, 0) frees
-// ptr.
-// Returns the block's first char, or NULL for n 0, or NULL with errno
-// ENOMEM when it cannot grow, the block then unchanged.
+// Resizes the block at ptr to n chars, its contents kept up to the smaller
+// size, as malloc(n) for a NULL ptr and as free for n 0.
+// Returns the block's first char, or NULL for n 0 or with errno ENOMEM.
+// Notes:
+// - ENOMEM means the block could not grow and is unchanged.
 void *
 realloc(void *ptrP, size_t n)
 {
@@ -420,7 +424,7 @@ unsigned at;
     return newP;
 }
 
-// The words of the free blocks, their headers' included.
+// Returns the words of the free blocks, their headers' included.
 unsigned
 heap_free(void)
 {

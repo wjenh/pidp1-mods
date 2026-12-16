@@ -1,10 +1,15 @@
-/* recurse.c - functions that call themselves, factorials to 13! as long
-   (two words, 36 bits), the Towers of Hanoi, and a calculator whose three
+/* recurse.c - functions that call themselves.
+   It prints factorials to 13!, each a long of two words, 36 bits.
+   Then it solves the Towers of Hanoi and runs a calculator whose three
    functions call one another at each parenthesis.
    After its examples the calculator reads expressions from the console
    until an empty line.
    The console is the typewriter while sense switch 6 is on, else DCS2
-   line 0 (telnet to port 2030; the program waits for the call).
+   line 0.
+   For DCS2, telnet to port 2030.
+   The program waits for the call.
+
+   16-Dec-2026 claude - comments cleaned for the release.
 */
 
 #include <stdio.h>
@@ -14,7 +19,7 @@ static char *gP;
 static int gMoves;
 static int gBad;
 
-// n! by n * (n - 1)!, each call waiting on the next, 13 deep at 13!.
+// Returns n! by n * (n - 1)!, each call waiting on the next, 13 deep at 13!.
 static long fact(int n)
 {
     if( n <= 1 )
@@ -24,8 +29,9 @@ static long fact(int n)
     return (n * fact(n - 1));
 }
 
-// Move n disks from peg from to peg to, the n - 1 above out of the way,
-// the largest across, the n - 1 back on top.
+// Moves n disks from peg from to peg to.
+// The n - 1 above go out of the way, the largest goes across, and the
+// n - 1 go back on top of it.
 // Shows each move when show is set.
 static void hanoi(int n, int from, int to, int spare, int show)
 {
@@ -44,6 +50,7 @@ static void hanoi(int n, int from, int to, int spare, int show)
 
 static int expr(void);
 
+// Moves gP past any blanks.
 static void skipSpaces(void)
 {
     while( *gP == ' ' )
@@ -52,8 +59,9 @@ static void skipSpaces(void)
     }
 }
 
-// A number, a negated factor, or a parenthesized expression, which calls
-// expr again, so the recursion is factor, term, expr, factor.
+// Returns the value of a number, a negated factor, or a parenthesized
+// expression, which calls expr again.
+// So the recursion is factor, term, expr, factor.
 static int factor(void)
 {
     int v;
@@ -93,7 +101,7 @@ static int factor(void)
     return v;
 }
 
-// Factors joined by * and /, left to right.
+// Returns the value of factors joined by * and /, left to right.
 static int term(void)
 {
     int v;
@@ -123,7 +131,7 @@ static int term(void)
     return v;
 }
 
-// Terms joined by + and -, left to right.
+// Returns the value of terms joined by + and -, left to right.
 static int expr(void)
 {
     int v;
@@ -145,7 +153,7 @@ static int expr(void)
     return v;
 }
 
-// Evaluate the string sP and print it with its value, or "?" when it is
+// Evaluates the string sP and prints it with its value, or "?" when it is
 // not an expression.
 static void calc(char *sP)
 {
@@ -165,6 +173,7 @@ static void calc(char *sP)
     }
 }
 
+// Runs the examples, then the calculator on lines typed at the console.
 int main(void)
 {
     int n;

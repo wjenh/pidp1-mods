@@ -1,10 +1,11 @@
 // fiodec.c - <pdp1/fiodec.h>, FIODEC blocks, three 6-bit codes a word, the
 // first in the top bits, packed from C strings and read back, and written
 // to the console.
-// A block is laid out as c1 lays out a __fiodec literal (the compiler's
-// fiodec.c).
+// A block is laid out as the compiler's fiodec.c lays out a __fiodec
+// literal.
 //
 // 07-Dec-2026 claude - function definitions and locals laid out to the standard.
+// 16-Dec-2026 claude - comments cleaned for the release.
 
 #include <pdp1/console.h>
 #include <pdp1/fiodec.h>
@@ -13,16 +14,16 @@
 void __c1_tyocode(int code);
 
 #define FIO_NONE 0300       // an entry for a character with no code
-#define FIO_CASE 0300       // an entry's case bits: 0100 lower, 0200 upper
+#define FIO_CASE 0300       // an entry's case bits, 0100 lower and 0200 upper
 
-#define FW_COUNT 0          // fioWalk's how; count, and copy to dst
+#define FW_COUNT 0          // fioWalk's how, to count and copy to dst
 #define FW_TTY 1            // each code typed as it is
 #define FW_PUNCH 2          // each code punched as it is
 #define FW_ASCII 3          // each character to the console as ASCII
 
 // Each ASCII character's entry, the case bits, then the 6-bit code, as the
-// run-time's __fiotab holds them (newline the carriage return 077, return
-// no code).
+// run-time's __fiotab holds them.
+// Newline is the carriage return 077, and return has no code.
 static const unsigned char gFioA2F[128] =
 {
     0300, 0300, 0300, 0300, 0300, 0300, 0300, 0300,
@@ -45,8 +46,8 @@ static const unsigned char gFioA2F[128] =
 
 // Each code's ASCII character, lower case for codes 0 to 077, upper case
 // 0100 above, as the run-time's __tyitab.
-// It is 0 for one that is no character (the shifts, the ribbon's colors,
-// codes the typewriter lacks).
+// It is 0 for a code that is no character, such as the shifts, the
+// ribbon's colors and codes the typewriter lacks.
 static const unsigned char gFioF2A[128] =
 {
     ' ', '1', '2', '3', '4', '5', '6', '7',
@@ -73,7 +74,7 @@ static int gFpCodes;        // how many, 0 to 2
 static int gFpWords;        // the words the block has so far
 static int gFpMax;          // the words dst has
 
-// Add one code to the block fiodec_pack is making, writing each word that
+// Adds one code to the block fiodec_pack is making, writing each word that
 // fills while dst has room.
 // __word's << is logical, so the first code's top bit reaches the word's
 // top bit.
@@ -94,7 +95,7 @@ fpPut(int code)
     }
 }
 
-// Pack src into the block dst of nwords words, dropping characters with no
+// Packs src into the block dst of nwords words, dropping characters with no
 // code.
 // Returns the words written, or -1 when the block does not fit.
 int
@@ -141,7 +142,7 @@ int current;
     return (gFpWords + 1);
 }
 
-// Walk the block src to its first stop code, as how says.
+// Walks the block src to its first stop code, as how says.
 // With FW_COUNT, the characters are copied to dst while fewer than
 // size - 1 are there.
 // Returns the characters the block holds.
@@ -210,8 +211,8 @@ int c;
     }
 }
 
-// The block src as a C string in dst, cut to size - 1 characters.
-// Returns the characters the block holds, which may be more than dst got.
+// Unpacks the block src as a C string in dst, cut to size - 1 characters.
+// Returns the characters the block holds, which can be more than dst got.
 int
 fiodec_unpack(char *dst, const __word *src, int size)
 {
@@ -225,15 +226,15 @@ int count;
     return count;
 }
 
-// The characters the block src holds.
+// Returns the characters the block src holds.
 int
 fiodec_len(const __word *src)
 {
     return fioWalk(src, FW_COUNT, NULL, 0);
 }
 
-// Write the block src to the console, as codes on the typewriter and the
-// punch, as ASCII on any other.
+// Writes the block src to the console, as codes on the typewriter and the
+// punch, and as ASCII on any other.
 void
 fiodec_puts(const __word *src)
 {

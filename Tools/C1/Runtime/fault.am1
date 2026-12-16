@@ -1,40 +1,46 @@
 // fault.am1 - c1's run-time error stop.
 // A run-time error prints "fault N at AAAAAA" on a line by itself, N the
 // error's code and AAAAAA the octal address of the failing instruction.
-// It then closes every descriptor the program may have open (the library's
-// __c1_closeall, under C1_CLOSEALL) and a DCS2 line it opened (dcs.am1's
-// __dcsend, under C1_DCS), stops the Type 340 (display.am1's __t340end,
-// under C1_T340END), and halts with AC the code N and IO errno (C1_ERRNO,
-// crt0.am1's), or 0 in a program without it.
-// Continue halts again, the same.
+// It then closes every descriptor the program may have open, by the
+// library's __c1_closeall under C1_CLOSEALL.
+// It closes a DCS2 line the program opened, by dcs.am1's __dcsend under
+// C1_DCS, and stops the Type 340, by display.am1's __t340end under
+// C1_T340END.
+// It halts with AC the code N and IO errno, by crt0.am1's C1_ERRNO, or IO 0
+// in a program without errno.
+// Continue halts again with the same registers.
 // The message goes through putchar when the console is linked
 // (C1_CONSOLE), straight to the punch otherwise.
 // Bank 0, extend mode on.
 //
-// Under C1_BREAK (a program with a break handler) breaks are turned off
+// Under C1_BREAK, in a program with a break handler, breaks are turned off
 // first.
 //
 // Codes, each with the address it names:
 //   1  division by zero, at the div.
-//   2  the recursion stack overflows, under -stackcheck (stack.am1), at
-//      the jsp that called __push.
-//   6  C's abort, under C1_ABORT, at the jsp that called it (or, for a
-//      tail call's jmp, at the jsp that called the function making it).
+//   2  the recursion stack overflows under -stackcheck, at the jsp that
+//      called stack.am1's __push or __schk.
+//   6  C's abort, under C1_ABORT, at the jsp that called it.
+//      For a tail call's jmp, at the jsp that called the function making
+//      it.
 //   7  under -heapcheck (C1_HEAPFAULT), a free or realloc of a pointer that
-//      is not a live block, at the program's call of it (lib/malloc.c).
+//      is not a live block, at the program's call of it.
+//      Lib/malloc.c makes the check.
 //   8  under C1_SIGDIE, raise's default action for any signal but
 //      SIGABRT's 6, at the program's call of raise.
-//   9  a longjmp at break level, at its call (setjmp.am1).
+//   9  a longjmp at break level, at its call.
+//      setjmp.am1 makes the check.
 //
 // 06-Dec-2026 claude - comments cleaned for the release.
+// 16-Dec-2026 claude - comments cleaned for the release.
 
 #ifdef C1_HEAPFAULT
-// void __c1_heapfault(unsigned at) -- fault 7.
+// void __c1_heapfault(unsigned at) -- stops with fault 7.
 // Entry: at in ____c1_heapfault_p1, the return address of the program's
 //        call of free or realloc, read by c1's built-in __c1_caller().
 // Exit:  never returns.
-// Called by the C convention; the return address in AC, the library's, is
-// never used.
+// Called by the C convention.
+// The return address in AC, the library's, is never used.
 // One is added so __fault, which steps back two words, names the program's
 // call.
 c___c1_heapfault,
@@ -46,10 +52,11 @@ c___c1_heapfault,
 #endif
 
 #ifdef C1_SIGDIE
-// void __c1_sigdie(int code, unsigned at) -- raise's default action for a
-// signal.
-// Entry: code, 6 or 8, in ____c1_sigdie_p1; at in ____c1_sigdie_p2, the
-//        return address of the program's call of raise.
+// void __c1_sigdie(int code, unsigned at) -- takes raise's default action
+// for a signal, a fault with code.
+// Entry: code, 6 or 8, in ____c1_sigdie_p1.
+//        at in ____c1_sigdie_p2, the return address of the program's call
+//        of raise.
 // Exit:  never returns.
 // Called by the C convention.
 // One is added so __fault, which steps back two words, names that call.
@@ -62,13 +69,14 @@ c___c1_sigdie,
 #endif
 
 #ifdef C1_ABORT
-// void abort(void) -- fault 6.
+// void abort(void) -- stops with fault 6.
 // Exit:  never returns.
 // Called by the C convention, with the return address in AC.
 // One is added so __fault, which steps back two words, names the call's
 // jsp.
-// Under C1_SIGNAL, SIGABRT's handler runs first; abort stops whatever it
-// does, unless it leaves by longjmp.
+// Under C1_SIGNAL, SIGABRT's handler runs first.
+// abort stops whatever the handler does, unless the handler leaves by
+// longjmp.
 c_abort,
     dac __fltpc
     idx __fltpc
@@ -79,15 +87,17 @@ c_abort,
     jmp __fault
 #endif
 
-// __fdiv -- division by zero, fault 1.
+// __fdiv -- stops with fault 1, division by zero.
 // Entry: by jsp from the word after a div that did not skip, which is
-//        division by zero for the compiled code's dividends; the div is
-//        two words before the return address.
+//        division by zero for the compiled code's dividends.
+//        The div is two words before the return address.
 // Exit:  never returns, except under C1_SIGNAL, where SIGFPE's handler runs
-//        first, and when it returns, or the signal is ignored, the division
+//        first.
+//        When the handler returns, or the signal is ignored, the division
 //        gives 0 with the overflow flag clear.
-// On that return AC = 0, the quotient, and IO = 0, the remainder, a long's
-// pair the same; neither is preserved.
+// On that return AC = 0, the quotient, and IO = 0, the remainder.
+// A long's pair is the same.
+// Neither AC nor IO is preserved.
 __fdiv,
     dac __fltpc
 #ifdef C1_SIGNAL
@@ -104,9 +114,10 @@ __fdivs,
 #endif
     law 1
 
-// __fault -- print the fault's line, close what is open, and halt.
-// Entry: AC = the code; __fltpc = the return address of a jsp just after
-//        the failing instruction's word.
+// __fault -- prints the fault's line, closes what is open, and halts.
+// Entry: AC = the code.
+//        __fltpc = the return address of a jsp just after the failing
+//        instruction's word.
 // Exit:  never returns.
 // Entered by jmp.
 __fault,
@@ -170,7 +181,7 @@ __fltstop,
     hlt
     jmp __fltstop
 
-// __fltstr -- print the string of one character a word, zero-ended, at the
+// __fltstr -- prints the string of one character a word, zero-ended, at the
 // bank-0 address in __fltsp.
 // AC and IO are not preserved.
 // Called via jsp.
@@ -185,7 +196,7 @@ __fltsl,
     idx __fltsp
     jmp __fltsl
 
-// __fltch -- print the character in __fltc.
+// __fltch -- prints the character in __fltc.
 // AC and IO are not preserved.
 // Called via jsp.
 __fltch,

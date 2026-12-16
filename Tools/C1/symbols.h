@@ -1,6 +1,6 @@
 // symbols.h - c1's scopes and symbols.
-// Each scope holds ordinary identifiers and tags; names are interned in one
-// table.
+// Each scope holds ordinary identifiers and tags.
+// Names are interned in one table.
 
 #ifndef SYMBOLS_H
 #define SYMBOLS_H
@@ -55,19 +55,19 @@ struct Symbol
     int endChecked;         // the end-of-file checks have seen it
     int paramIndex;         // a parameter's position, from 1
     const char *asmNameP;   // the am1 symbol the code generator gave it
-    int mayNegZero;         // the -0 pass: a local may hold -0 (negzero.c)
+    int mayNegZero;         // a local may hold -0, by negzero.c's -0 pass
     int onesMay;            // ... an unsigned local's word may be all ones
     SrcLoc defLoc;          // a file-scope object's defining declaration,
-                            // where #pragma bank pins it; fileP NULL if none
+                            // where #pragma bank pins it, fileP NULL if none
     int isInline;           // a function some declaration calls inline
     int externDecl;         // ... and a file-scope one with extern, or
                             // without inline, makes its definition external
     int inlineDef;          // its definition is an inline definition, local
-                            // to this file (C99 6.7.4p7); set at file's end
+                            // to this file (C99 6.7.4p7), set at file's end
     int inlineChecked;      // the end-of-file inline checks have seen it
     int isComplit;          // the unnamed object of a compound literal
     int blockWord;          // its first word in its recursive function's
-                            // activation block, from 1; 0 for a variable
+                            // activation block, from 1, or 0 for a variable
                             // with a frame word
 };
 

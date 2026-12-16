@@ -7,7 +7,10 @@
    rand.
    A caller hanging up ends the game.
    The console is the typewriter while sense switch 6 is on, else DCS2
-   line 0 (telnet to port 2030).
+   line 0.
+   For DCS2, telnet to port 2030.
+
+   16-Dec-2026 claude - comments cleaned for the release.
 */
 
 #include <stdio.h>
@@ -16,14 +19,15 @@
 
 static char gLine[40];
 
-// Write the prompt and read a line into gLine.
-// Returns 1 for a line, 0 at the end of input (a lost caller).
+// Writes the prompt and reads a line into gLine.
+// Returns 1 for a line, or 0 at the end of input, as when a caller hangs up.
 static int ask(const char *promptP)
 {
     printf("%s", promptP);
     return (fgets(gLine, 40, stdin) != NULL);
 }
 
+// Plays rounds of the game until the player answers anything but y.
 int main(void)
 {
     unsigned seed;

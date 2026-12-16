@@ -1,8 +1,8 @@
 /*
  * grammar.y - c1's C89 grammar, for bison.
  * Each action hands its pieces to check.c, which enters declarations into
- * the scopes at once and returns checked, typed tree nodes; nothing is
- * deferred to a later pass.
+ * the scopes immediately and returns checked, typed tree nodes.
+ * Nothing is deferred to a later pass.
  *
  * The lexer returns TYPE_NAME for a name visible as a typedef, so a
  * typedef must be entered before the token after its declarator is read.
@@ -11,12 +11,14 @@
  * Declaration specifiers come in two shapes, those that already name a
  * type (ds_basic, ds_tn) and those that do not (ds_nt).
  * After a type has been named, a TYPE_NAME can only be a declarator's
- * name, so the typed shapes take the declarator that accepts one; this
- * lets a block redeclare a typedef name ("typedef int T; ... { int T; }").
+ * name, so the typed shapes take the declarator that accepts one.
+ * This lets a block redeclare a typedef name, as in
+ * "typedef int T; ... { int T; }".
  *
  * The specifiers of the declaration being read are pushed on a stack
  * (specPush) when their nonterminal is reduced, so each declarator's action
- * can reach them; every rule that consumes specifiers pops them.
+ * can reach them.
+ * Every rule that consumes specifiers pops them.
  */
 
 %{
@@ -34,7 +36,8 @@ StrLit *lexConcat(StrLit *aP, StrLit *bP);
 Node *gUnitP = NULL;
 
 // The file's item list and the innermost block's, each appended at its
-// tail; a function's body does not then make the file's list walk again.
+// tail.
+// A function's body then does not make the file's list walk again.
 static TreeTail gUnitTail;
 static TreeTail gBlockTail;
 
@@ -87,7 +90,8 @@ static TreeTail gBlockTail;
 %token RETURN "return" SHORT "short" SIGNED "signed" SIZEOF "sizeof"
 %token STATIC "static" STRUCT "struct" SWITCH "switch" TYPEDEF "typedef"
 %token UNION "union" UNSIGNED "unsigned" VOID "void" VOLATILE "volatile"
-%token WHILE "while" WORD "__word" FIODEC "__fiodec" DPY "__dpy" DPYI "__dpyi"
+%token WHILE "while" WORD "__word" FIODEC "__fiodec" TYPE340 "__type340"
+%token DPY "__dpy" DPYI "__dpyi"
 %token SBS "__sbs" ASM "__asm"
 %token ROTL "__builtin_stdc_rotate_left" ROTR "__builtin_stdc_rotate_right"
 %token BOOL "_Bool" INLINE "inline" RESTRICT "restrict"
@@ -171,8 +175,8 @@ declaration
     ;
 
 /* C99's declaration in a for (6.8.5) declares objects only, so there is
-   no empty form; forDeclaration refuses any other storage class than auto
-   and register. */
+   no empty form.
+   forDeclaration refuses any other storage class than auto and register. */
 for_declaration
     : decl_specs_typed init_declarator_list ';'
                                         { $$ = forDeclaration($1, checkTakePending($2)); specPop(); }
@@ -362,9 +366,9 @@ enumerator
     ;
 
 /* Declarators.
-   A typed declarator may be named by a TYPE_NAME; inside parentheses only
-   an IDENTIFIER names one, so "int (T)" in a parameter list stays a
-   function taking a T, as C requires. */
+   A typed declarator may be named by a TYPE_NAME.
+   Inside parentheses only an IDENTIFIER names one, so "int (T)" in a
+   parameter list stays a function taking a T, as C requires. */
 
 declarator
     : pointer direct_declarator         { $$ = declAddPointers($2, $1); }
@@ -626,6 +630,8 @@ primary_expression
     | CONSTANT
     | string_literal                    { $$ = exprString($1, @1); }
     | FIODEC '(' string_literal ')'     { $$ = exprFiodec($3, @1); }
+    | TYPE340 '(' assignment_expression ')'
+                                        { $$ = exprType340($3, @1); }
     | DPY '(' ')'                       { $$ = exprDpy(NULL, 1, @1); }
     | DPY '(' argument_expression_list ')'
                                         { $$ = exprDpy($3, 1, @1); }
@@ -810,7 +816,7 @@ constant_expression
 
 %%
 
-// Report a syntax error at the token the parser stopped on.
+// Reports a syntax error at the token the parser stopped on.
 void
 yyerror(const char *msgP)
 {

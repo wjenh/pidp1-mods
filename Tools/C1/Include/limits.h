@@ -1,9 +1,12 @@
 /* limits.h - c1's integer limits.
-   char is 9 bits, plain char unsigned; int and short are 18-bit ones'
-   complement; unsigned int and unsigned short are 18 bits; long is
-   36-bit ones' complement, with 36 value bits unsigned.
+   char is 9 bits, and plain char is unsigned.
+   int and short are 18-bit ones' complement.
+   unsigned int and unsigned short are 18 bits.
+   long is 36-bit ones' complement, with 36 value bits unsigned.
    Ones' complement is symmetric, so each minimum is the negated maximum.
    Every value is written in octal.
+
+   16-Dec-2026 claude - comments cleaned for the release.
 */
 
 #ifndef _C1_LIMITS_H

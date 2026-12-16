@@ -1,7 +1,8 @@
 // ir.h - c1's intermediate form, each instruction gen.c writes, decoded.
 // An instruction keeps its text, which the writer, the peephole pass and
-// banks.c read, and beside it carries its opcode's row of the table, a
-// record of what its operand is, and the tree node it computes.
+// banks.c read.
+// It also carries its opcode's row of the table, a record of what its
+// operand is, and the tree node it computes.
 
 #ifndef IR_H
 #define IR_H
@@ -29,8 +30,9 @@ typedef enum OpRole
     ROLE_MEM,                   // a word it reads or writes, "i W" through W
     ROLE_IMM,                   // law's number, its complement, or address
     ROLE_SHIFT,                 // a shift count, "9s"
-    ROLE_TARGET,                // a label, a function's entry, a routine;
-                                // "i W" the word W holding the target
+    ROLE_TARGET,                // a label, a function's entry, a routine,
+                                // or with "i W" the word W holding the
+                                // target
     ROLE_DATA,                  // a word of data after a call
     ROLE_FIELD,                 // dpy's intensity field, or none
     ROLE_OVCALL                 // %%ovcall's "overlay, entry"
@@ -49,9 +51,11 @@ enum
 // One row of the opcode table, for a mnemonic as gen.c writes it.
 typedef struct OpInfo
 {
-    const char *nameP;          // "lac", "jmp i", "sza i"; "" a data word
+    const char *nameP;          // "lac", "jmp i", "sza i", or "" for a
+                                // data word
     int words;                  // the words it assembles to
-    int time;                   // its microseconds, direct; -1 none given
+    int time;                   // its microseconds, direct, or -1 when
+                                // none is given
     int reads;                  // LOC_ bits
     int writes;                 // LOC_ bits
     int flags;                  // OPF_ bits
@@ -67,8 +71,10 @@ typedef enum OperandKind
     OPND_RUNTIME,               // a word of the run-time (__la, __args)
     OPND_ABS,                   // a word at a numeric address
     OPND_CONST,                 // a pool literal holding a number
-    OPND_IMM,                   // an immediate number (law, a data word)
-    OPND_ADDR,                  // an address: law sym, [sym], a data word
+    OPND_IMM,                   // an immediate number, law's or a data
+                                // word's
+    OPND_ADDR,                  // an address, as law sym, [sym] or a data
+                                // word
     OPND_LABEL,                 // a label of the function
     OPND_ENTRY,                 // a C function's entry
     OPND_ROUTINE,               // a run-time routine (__ldb, __push)
@@ -88,7 +94,7 @@ typedef enum NameClass
     NAME_LABEL,                 // F<n>L<k>
     NAME_ENTRY,                 // a function: c_f, Bc_f, F<n>i
     NAME_STRING,                // Str<k>
-    NAME_FIODEC                 // Fio<k>
+    NAME_FIODEC                 // Fio<k>, and __type340's T3<k>
 } NameClass;
 
 // An operand, interned once a function by its text and role.
@@ -103,9 +109,9 @@ typedef struct Operand
     int fn;                     // a frame word's function, F<fn>
     char part;                  // a frame word's part: r p a t z q b s
     int index;                  // and its number, p<index>
-    long offset;                // words past baseP; chars past its first
-                                // for a byte address
-    int byte;                   // an address: a byte address, baseP*2 +
+    long offset;                // words past baseP, or chars past its
+                                // first for a byte address
+    int byte;                   // set for a byte address, baseP*2 +
                                 // offset
     unsigned long bits;         // a number's 18 bits, a shift's count
     Symbol *symP;               // the C object, when a helper recorded one
@@ -126,8 +132,8 @@ typedef struct Block
     struct Insn *lastP;         // its last entry
     int isEntry;                // the function is entered here
     int isAsm;                  // an __asm statement's lines
-    int toExit;                 // it may leave the function (a return, a
-                                // tail call)
+    int toExit;                 // it may leave the function, by a return
+                                // or a tail call
     int setjmpRet;              // it starts where a setjmp returns, which
                                 // each longjmp to it returns to again
     int succCount;
@@ -141,7 +147,8 @@ typedef struct Block
 typedef struct Flow
 {
     const char *nameP;          // the function's label
-    int fn;                     // its number, its frame's F<fn>; -1 none
+    int fn;                     // its number, its frame's F<fn>, or -1
+                                // for none
     struct Insn *codeP;         // its list
     int count;
     Block **blocksPP;           // in the list's order
@@ -154,9 +161,9 @@ struct DfFunc;
 extern int gIrNoRecognize;
 // Control: no edge from a call to a setjmp's return.
 extern int gIrNoSetjmpEdges;
-// While set (loops.c's region trials), the block holding each of these
-// entries, or the first block after one that is in none, is an entry as the
-// list's start is.
+// While set, during loops.c's region trials, the block holding each of
+// these entries, or the first block after one that is in none, is an entry
+// as the list's start is.
 // Each is a way in from the code the list was cut from.
 extern struct Insn *const *gIrEntriesPP;
 extern int gIrEntries;

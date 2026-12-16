@@ -7,13 +7,16 @@
 //
 // A count is passed negated, so isp, which skips once the count reaches
 // +0, ends the loop after that many words, at least one.
+//
+// 16-Dec-2026 claude - comments cleaned for the release.
 
-// __mcpy -- copy a block of words.
+// __mcpy -- copies a block of words.
 // Entry: __mcs = the source's word address, __mcd = the destination's,
 //        __mcn = minus the count.
 // Exit:  __mcs and __mcd are left past the blocks, __mcn is +0.
 // AC is not preserved, IO is preserved.
-// Called via jsp; lives in bank 0.
+// Called via jsp.
+// Lives in bank 0.
 __mcpy,
     dac __mcr
 __mcpl,
@@ -25,11 +28,12 @@ __mcpl,
     jmp __mcpl
     jmp i __mcr
 
-// __mclr -- zero a block of words.
+// __mclr -- zeroes a block of words.
 // Entry: __mcd = the block's word address, __mcn = minus the count.
 // Exit:  __mcd is left past the block, __mcn is +0.
 // AC is not preserved, IO is preserved.
-// Called via jsp; lives in bank 0.
+// Called via jsp.
+// Lives in bank 0.
 __mclr,
     dac __mcr
 __mczl,

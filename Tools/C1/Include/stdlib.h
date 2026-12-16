@@ -4,31 +4,37 @@
    a program.
    exit(status) runs the functions atexit registered, last first, then
    leaves status in the start-up code's word __status, as a return from
-   main does, and halts; Continue halts again.
-   _Exit halts the same way without them; abort is fault 6, as __fault
-   reports it, and runs none.
+   main does, and halts.
+   Continue halts again.
+   _Exit halts the same way without running them.
+   abort is fault 6, as __fault reports it, and runs none.
    strtod reads C's decimal floating form, rounded once, half away from
-   zero, as a constant in source is; a value past the range sets errno to
-   ERANGE and gives HUGE_VAL, signed, and a value below it ERANGE and 0.
+   zero, as a constant in source is.
+   A value past the range sets errno to ERANGE and gives HUGE_VAL, signed,
+   and a value below the range sets ERANGE and gives 0.
    strtof and strtold are strtod, since float converts from double and
    long double is double.
    strtol and strtoul past their range set errno to ERANGE and give
    LONG_MIN, LONG_MAX or ULONG_MAX.
    qsort is a heap sort, using no recursion stack.
-   There is no environment and no command processor; getenv returns NULL
-   for every name, system(NULL) returns 0 and system of a command -1.
-   A char is a whole character, so MB_CUR_MAX is 1 and the multibyte
+   There is no environment and no command processor.
+   getenv returns NULL for every name, system(NULL) returns 0 and system
+   of a command -1.
+   A char is an entire character, so MB_CUR_MAX is 1 and the multibyte
    functions are not provided.
 
    malloc, calloc, realloc and free share the heap c1 sets aside when a
-   program reaches them, 1024 words unless #pragma heap names its size,
-   its bank, or all, every word left free.
-   A request of n chars is (n + 1) / 2 words and a header word; the
-   pointer returned serves any type.
+   program reaches them.
+   It is 1024 words unless #pragma heap names its size, its bank, or all,
+   which takes every word left free.
+   A request of n chars is (n + 1) / 2 words and a header word.
+   The pointer returned serves any type.
    Failure returns NULL with errno ENOMEM.
-   malloc(0) returns a distinct block; realloc(p, 0) frees p and returns
-   NULL.
-   <pdp1/heap.h>'s heap_free tells the words free.
+   malloc(0) returns a distinct block.
+   realloc(p, 0) frees p and returns NULL.
+   <pdp1/heap.h>'s heap_free returns the words free.
+
+   16-Dec-2026 claude - comments cleaned for the release.
 */
 
 #ifndef _C1_STDLIB_H

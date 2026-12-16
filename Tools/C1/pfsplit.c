@@ -1,7 +1,7 @@
 // pfsplit.c - c1's printf with a literal format.
 // A call of printf, sprintf or fprintf whose format is a string literal is
 // rewritten, once the program is linked and before what it reaches is
-// found, as a comma expression of calls of lib/printf.c's __pf_ entries.
+// found, as a comma expression of calls of Lib/printf.c's __pf_ entries.
 // The sink is chosen, each run of the format's characters written, each
 // conversion written with its flags and width as constants, and the count
 // taken only when the call's value is used.
@@ -11,22 +11,28 @@
 // A split call writes each piece in turn, where the call computed every
 // argument before the first character, so a conversion's argument must
 // give the same value when it is computed later.
-// So no call, no store, no division (a fault would come after some
-// output), no floating conversion to an integer, nothing volatile.
+// An argument therefore holds no call, no store, no division, since a
+// fault would come after some output, no floating conversion to an
+// integer, and nothing volatile.
 // For sprintf, whose output is memory, an argument also reads no memory but
 // a variable whose address is not taken and that no other file can name,
 // an automatic or a static.
-// A call with any other argument is kept, as is a format with *, a
-// precision outside the floating forms, a conversion format would write
-// out as it stands, or an argument of the wrong kind for its conversion.
+// A call with any other argument is kept.
+// So is a call with any of these:
+// - a format with *
+// - a precision outside the floating forms, unless the library writes it
+//   (__C1_PF_PREC, pfFormatsPrec)
+// - the +, space or # flag, likewise (__C1_PF_FLAGS, pfFormatsFlags)
+// - a conversion format would write out as it stands
+// - an argument of the wrong kind for its conversion
 //
 // Whether a program's calls are split at all is main.c's choice.
 // It is never at -O0 or under -fno-printf-split, always under -O, and at
 // the default and -Os when trial builds show the program's words do not
 // grow.
-//
 
 #include <stdio.h>
+#include <stdlib.h>
 #include <string.h>
 
 #include "check.h"
@@ -34,7 +40,7 @@
 #include "opt.h"
 #include "symbols.h"
 
-// A conversion's how, as lib/printf.c reads it, its letter and its flags.
+// A conversion's how, as Lib/printf.c reads it, its letter and its flags.
 #define PF_LEFT 0200
 #define PF_ZERO 0400
 #define PF_PLUS 01000
@@ -45,9 +51,11 @@
 #define MAX_PIECES 128
 #define MAX_WIDTH 99999
 
-int gPfSplit = 0;               // the program's calls are split (main.c)
+int gPfSplit = 0;               // main.c's choice to split the calls
 int gPfSplitAllowed = 1;        // -fno-printf-split clears it
 int gPfSplitNoWidth = 0;        // -fcontrol-split-no-width drops the width
+int gPfPrecOff = 0;             // -fcontrol-no-pf-prec: pfFormatsPrec is 0
+int gPfFlagsOff = 0;            // -fcontrol-no-pf-flags: pfFormatsFlags is 0
 
 typedef enum PfKind
 {
@@ -60,9 +68,9 @@ typedef enum PieceKind
 {
     PIECE_TEXT,                 // format chars [start, start + len)
     PIECE_PERCENT,              // %%, a '%' of the text
-    PIECE_INT,                  // __pf_int
-    PIECE_STR,                  // __pf_s
-    PIECE_LONG,                 // __pf_long
+    PIECE_INT,                  // __pf_int, __pf_ip with a precision
+    PIECE_STR,                  // __pf_s, __pf_sp with a precision
+    PIECE_LONG,                 // __pf_long, __pf_lp with a precision
     PIECE_FLT                   // __pf_flt
 } PieceKind;
 
@@ -94,8 +102,12 @@ static int gOwnFprintf;
 static int gCandidates;
 static int gSplitCount;
 static int gRewrite;            // the walk rewrites, rather than counts
-static Plan gPlan;              // the call being planned; static as it is
-                                // large, and the walk that plans recurses
+static int gPrecOn;             // the library has __C1_PF_PREC's entries,
+                                // by pfFormatsPrec, read for each walk
+static int gFlagsOn;            // the library has __C1_PF_FLAGS's flags,
+                                // by pfFormatsFlags, likewise
+static Plan gPlan;              // the call being planned, static as it is
+                                // large and the walk that plans recurses
 
 // A split call's place and the function the program called there, so a
 // break-level refusal names printf, not the entry that reached a device.
@@ -108,8 +120,8 @@ typedef struct SplitAt
 
 static SplitAt *gSplitAtP;
 
-// The string literal a format argument is, through its decay and its
-// conversions to const char *, or NULL.
+// Returns the string literal a format argument is, through its decay and
+// its conversions to const char *, or NULL when it is none.
 static StrLit *
 literalOf(Node *nP)
 {
@@ -121,7 +133,8 @@ literalOf(Node *nP)
     return ( (nP && (nP->kind == N_STRING))?nP->strP:NULL );
 }
 
-// The identifier a call's function expression names directly, or NULL.
+// Returns the identifier a call's function expression names directly, or
+// NULL when it names none.
 static Node *
 calleeIdent(Node *fP)
 {
@@ -132,16 +145,17 @@ calleeIdent(Node *fP)
     return ( (fP && (fP->kind == N_IDENT) && fP->symP && (fP->symP->kind == SYM_FUNC))?fP:NULL );
 }
 
-// Nonzero when an operand's type is an integer or a pointer, so no
-// floating routine (which may fault under -fpcheck) computes it.
+// Returns nonzero when an operand's type is an integer or a pointer, so no
+// floating routine, which may fault under -fpcheck, computes it.
 static int
 notFloating(Node *nP)
 {
     return ( nP && nP->typeP && !typeIsFloating(nP->typeP) );
 }
 
-// Nonzero when nP gives the same value computed after some of the call's
-// output as before all of it (see the file header); strict for sprintf.
+// Returns nonzero when nP gives the same value computed after some of the
+// call's output as before all of it, as the file header describes.
+// strict is set for sprintf.
 static int
 lateSafe(Node *nP, int strict)
 {
@@ -170,8 +184,8 @@ Symbol *symP;
         }
         // sprintf's buffer could be this word only through its address.
         // An automatic's, or a static's of this file alone, is known
-        // untaken once the file is checked; another file may take an
-        // external one's.
+        // untaken once the file is checked.
+        // Another file may take an external one's.
         return ( !symP->addressTaken && (symP->linkage != LINK_EXTERNAL) && (symP->storage != SC_EXTERN) );
     case N_CONV:
     case N_CAST:
@@ -215,8 +229,8 @@ Symbol *symP;
     }
 }
 
-// Add a piece to planP.
-// Returns 0 when it has no room.
+// Adds a piece to planP.
+// Returns 1, or 0 when it has no room.
 static int
 addPiece(Plan *planP, PieceKind kind, int start, int len)
 {
@@ -236,10 +250,10 @@ Piece *pP;
     return 1;
 }
 
-// Read the format as lib/printf.c's format reads it, its conversions
+// Reads the format as Lib/printf.c's format reads it, its conversions
 // taking argsPP[0 .. argCount).
 // Returns 1 when every piece is one a split call writes the same, its
-// arguments safe to compute late.
+// arguments safe to compute late, else 0.
 static int
 planFormat(Plan *planP, Node **argsPP, int argCount)
 {
@@ -291,15 +305,15 @@ Piece *pP;
             {
                 how |= PF_ZERO;
             }
-            else if( floating && (i < len) && (cP[i] == '+') )
+            else if( (floating || gFlagsOn) && (i < len) && (cP[i] == '+') )
             {
                 how |= PF_PLUS;
             }
-            else if( floating && (i < len) && (cP[i] == ' ') )
+            else if( (floating || gFlagsOn) && (i < len) && (cP[i] == ' ') )
             {
                 how |= PF_SPACE;
             }
-            else if( floating && (i < len) && (cP[i] == '#') )
+            else if( (floating || gFlagsOn) && (i < len) && (cP[i] == '#') )
             {
                 how |= PF_ALT;
             }
@@ -324,7 +338,7 @@ Piece *pP;
                 return 0;
             }
         }
-        if( floating && (i < len) && (cP[i] == '.') )
+        if( (floating || gPrecOn) && (i < len) && (cP[i] == '.') )
         {
             i++;
             prec = 0;
@@ -405,12 +419,28 @@ Piece *pP;
         }
         else
         {
-            // The + space # flags and a precision belong to the floating
-            // forms alone; format reads them and ignores them elsewhere,
+            // The + space # flags belong to the floating forms alone
+            // but under __C1_PF_FLAGS, where the entries take them in how
+            // and write them as format does.
+            // Without it format reads them and ignores them elsewhere,
             // which the split does not copy.
-            if( (how & (PF_PLUS | PF_SPACE | PF_ALT)) || (prec >= 0) )
+            // A precision is the same, but under __C1_PF_PREC, where %s
+            // and the integers' entries with a precision write it and %c
+            // ignores it, as format does.
+            if( (how & (PF_PLUS | PF_SPACE | PF_ALT)) && !gFlagsOn )
             {
                 return 0;
+            }
+            if( prec >= 0 )
+            {
+                if( !gPrecOn )
+                {
+                    return 0;
+                }
+                if( c == 'c' )
+                {
+                    prec = -1;
+                }
             }
             if( isLong && strchr("diuoxX", c) )
             {
@@ -465,9 +495,9 @@ Piece *pP;
     return ( next == argCount );
 }
 
-// Plan callP.
+// Plans callP.
 // Returns 1 when it is a call of the library's printf, sprintf or fprintf
-// that can be split, *planP then its pieces.
+// that can be split, with its pieces in *planP, else 0.
 static int
 planCall(Node *callP, Plan *planP)
 {
@@ -527,7 +557,7 @@ int fmtIndex;
     return planFormat(planP, (argsPP + fmtIndex + 1), (count - fmtIndex - 1));
 }
 
-// Note the names the program's own files (not the library's) define.
+// Notes the names the program's files, not the library's, define.
 static void
 noteOwn(Node *itemsP)
 {
@@ -549,9 +579,9 @@ const char *nameP;
 
 // The rewrite.
 
-// An identifier for the library's entry nameP, or NULL when the library
-// has none (it was compiled without __C1_PF_ENTRIES, or without the
-// conversions' section).
+// Returns an identifier for the library's entry nameP, or NULL when the
+// library has none because it was compiled without __C1_PF_ENTRIES or
+// without the conversions' section.
 static Node *
 entryIdent(const char *nameP, SrcLoc loc)
 {
@@ -571,7 +601,7 @@ Node *nP;
     return nP;
 }
 
-// An int constant.
+// Returns an int constant.
 static Node *
 intConst(long long value, SrcLoc loc)
 {
@@ -583,8 +613,8 @@ Type *typeP;
     return treeConst(loc, typeP, bits);
 }
 
-// The call of entry nameP with the arguments argsPP[0 .. count), or NULL
-// when the library has no such entry.
+// Returns the call of entry nameP with the arguments argsPP[0 .. count),
+// or NULL when the library has no such entry.
 static Node *
 entryCall(const char *nameP, Node **argsPP, int count, SrcLoc loc)
 {
@@ -625,7 +655,8 @@ int i;
     return exprCall(fnP, listP, loc);
 }
 
-// The call writing the text run [start, start + len) of the format.
+// Returns the call writing the text run [start, start + len) of the
+// format, or NULL when the library has no entry for it.
 // One char is written by __pf_chr, more as a string literal by __pf_str.
 static Node *
 textCall(const StrLit *fmtP, int start, int len, SrcLoc loc)
@@ -647,7 +678,8 @@ Node *argsPP[1];
     return entryCall("__pf_str", argsPP, 1, loc);
 }
 
-// The call writing one piece.
+// Returns the call writing one piece, or NULL when the library has no
+// entry for it.
 static Node *
 pieceCall(const Plan *planP, const Piece *pP, SrcLoc loc)
 {
@@ -666,24 +698,26 @@ Node *argsPP[4];
     argsPP[0] = pP->argP;
     argsPP[1] = intConst(pP->how, loc);
     argsPP[2] = intConst(pP->width, loc);
+    argsPP[3] = intConst(pP->prec, loc);
+    // A precision outside the floating forms goes to the entry that takes
+    // one, so the others keep their three arguments.
     switch( pP->kind )
     {
     case PIECE_INT:
-        return entryCall("__pf_int", argsPP, 3, loc);
+        return ( (pP->prec >= 0)?entryCall("__pf_ip", argsPP, 4, loc):entryCall("__pf_int", argsPP, 3, loc) );
     case PIECE_STR:
-        return entryCall("__pf_s", argsPP, 3, loc);
+        return ( (pP->prec >= 0)?entryCall("__pf_sp", argsPP, 4, loc):entryCall("__pf_s", argsPP, 3, loc) );
     case PIECE_LONG:
-        return entryCall("__pf_long", argsPP, 3, loc);
+        return ( (pP->prec >= 0)?entryCall("__pf_lp", argsPP, 4, loc):entryCall("__pf_long", argsPP, 3, loc) );
     default:
-        argsPP[3] = intConst(pP->prec, loc);
         return entryCall("__pf_flt", argsPP, 4, loc);
     }
 }
 
-// Rewrite callP, planned, as its pieces' calls joined by commas, with the
-// count when its value is used (and always for sprintf, whose end writes
-// the terminating zero).
-// Returns 0, callP untouched, when the library lacks an entry.
+// Rewrites callP, planned, as its pieces' calls joined by commas, with the
+// count when its value is used, and always for sprintf, whose end writes
+// the terminating zero.
+// Returns 1, or 0 with callP untouched when the library lacks an entry.
 static int
 rewriteCall(Node *callP, Plan *planP, int unused)
 {
@@ -766,6 +800,7 @@ int i;
 
 static void visitNode(Node *nP, int unused);
 
+// Visits each node of a list, its values used.
 static void
 visitList(Node *nP)
 {
@@ -775,8 +810,9 @@ visitList(Node *nP)
     }
 }
 
-// Find the calls to split under nP, whose value is unused when the context
-// discards it; rewrite them under gRewrite, else count them.
+// Finds the calls to split under nP, whose value is unused when the context
+// discards it.
+// It rewrites them under gRewrite, else counts them.
 static void
 visitNode(Node *nP, int unused)
 {
@@ -828,7 +864,7 @@ visitNode(Node *nP, int unused)
     }
 }
 
-// Each function of one of the program's own files.
+// Visits each function of one of the program's files.
 static void
 visitUnit(Node *itemsP)
 {
@@ -843,9 +879,9 @@ Node *nP;
     }
 }
 
-// Whether any call of the program's own files may be split, read before
+// Counts the calls of the program's files that may be split, read before
 // the library is compiled.
-// Returns the count of such calls.
+// Returns the count, 0 when none may be.
 int
 pfSplitCandidates(void)
 {
@@ -853,26 +889,30 @@ pfSplitCandidates(void)
     gOwnSprintf = 0;
     gOwnFprintf = 0;
     progEachOwnUnit(noteOwn);
+    gPrecOn = pfFormatsPrec();
+    gFlagsOn = pfFormatsFlags();
     gCandidates = 0;
     gRewrite = 0;
     progEachOwnUnit(visitUnit);
     return gCandidates;
 }
 
-// Split every call that can be, in the program's own files.
+// Splits every call that can be split in the program's files.
 // progLink calls it before main's reach is found, when gPfSplit is set.
 void
 pfSplitRewrite(void)
 {
     gSplitCount = 0;
+    gPrecOn = pfFormatsPrec();
+    gFlagsOn = pfFormatsFlags();
     gRewrite = 1;
     progEachOwnUnit(visitUnit);
     gRewrite = 0;
     optCountsAdd("printf", OPT_PRINTF_SPLIT, gSplitCount);
 }
 
-// The function the program called where a call was split at loc's line,
-// or NULL when none was, for callgraph.c's break-level refusals.
+// Returns the function the program called where a call was split at loc's
+// line, or NULL when none was, for callgraph.c's break-level refusals.
 const char *
 pfSplitCallName(SrcLoc loc)
 {
@@ -888,12 +928,436 @@ SplitAt *atP;
     return NULL;
 }
 
-// printf's C99 forms and freopen's putchar.
+// printf's C99 forms, its precision and its +, space and # flags outside
+// the floating forms, and freopen's putchar.
+//
+// Each of the three printf forms is compiled into the library only when a
+// literal of the program's files holds one.
+// The scan is narrow, counting only the literals that are formats, when
+// the program's every format can be seen.
+// Every format can be seen when each call of a format function has as its
+// format a literal, a null pointer, or the format parameter of the
+// function it is in, untouched there.
+// A format function is one of the library's printf family, or a function
+// of the program's or a package's that passes its format parameter
+// straight on to one.
+// Otherwise, or under #pragma formats(all), the scan is broad and counts
+// every literal of the program's files.
 
-static int gC99Found;           // a literal holding a C99 form was seen
+#define FAMILY_MAX 8
 
-// Nonzero when the conversion of the format text cP[i ..), just past its
-// '%', uses a form lib/printf.c compiles only on demand.
+// The library's printf family, each with its format's argument, from 0.
+static const struct
+{
+    const char *nameP;
+    int fmtIndex;
+} gFamily[FAMILY_MAX] = {
+    { "printf", 0 }, { "fprintf", 1 }, { "sprintf", 1 }, { "snprintf", 2 },
+    { "vprintf", 0 }, { "vfprintf", 1 }, { "vsprintf", 1 }, { "vsnprintf", 2 }
+};
+
+// A function of the program's or a package's files.
+typedef struct FmtDef
+{
+    Node *defP;                 // its N_FUNCDEF
+    Node *unitP;                // its file's items, which alone see a static
+    int fmtIndex;               // its format parameter's argument, from 0,
+                                // or -1 when it passes no format on
+} FmtDef;
+
+// A format function, a library one of gFamily or one of the FmtDefs.
+typedef struct FmtFunc
+{
+    const char *nameP;
+    int isStatic;               // seen by unitP's file alone
+    Node *unitP;
+    int fmtIndex;
+} FmtFunc;
+
+// One check of the program's formats.
+typedef struct FmtScan
+{
+    FmtDef *defsP;              // every function of the program and packages
+    int defCount;
+    int defCap;
+    FmtFunc *funcsP;            // the format functions found so far
+    int funcCount;
+    int funcCap;
+    StrLit **litsPP;            // the formats of the program's files
+    int litCount;
+    int litCap;
+    Node *unitP;                // the file being walked
+    int own;                    // the file is the program's, not a package's
+    FmtDef *inP;                // the function being walked, or NULL
+    int finding;                // the walk looks for functions passing a
+                                // format on, rather than checking each call
+    int changed;                // the finding walk found one
+    int broad;                  // a format the walk cannot see was found
+    int (*specP)(const unsigned short *cP, int len, int i); // the broad scan's test
+    int found;                  // the broad scan found a literal it accepts
+} FmtScan;
+
+static FmtScan gScan;           // static, as progEachOwnUnit's visitors
+                                // take only a file's items
+
+// Grows an array of count items of size bytes to hold one more.
+// Returns the array, which may have moved.
+static void *
+growArray(void *arrayP, int count, int *capP, size_t size)
+{
+    if( count < *capP )
+    {
+        return arrayP;
+    }
+    *capP = ((*capP * 2) + 32);
+    arrayP = realloc(arrayP, ((size_t)*capP * size));
+    if( !arrayP )
+    {
+        diagFatal("out of memory");
+    }
+    return arrayP;
+}
+
+// Adds a format function.
+static void
+addFmtFunc(FmtScan *sP, const char *nameP, int isStatic, Node *unitP, int fmtIndex)
+{
+FmtFunc *fP;
+
+    sP->funcsP = growArray(sP->funcsP, sP->funcCount, &sP->funcCap, sizeof(FmtFunc));
+    fP = &sP->funcsP[sP->funcCount];
+    sP->funcCount++;
+    fP->nameP = nameP;
+    fP->isStatic = isStatic;
+    fP->unitP = unitP;
+    fP->fmtIndex = fmtIndex;
+}
+
+// Notes each function a file of the program or a package defines.
+static void
+noteDefs(Node *itemsP)
+{
+FmtScan *sP;
+Node *nP;
+FmtDef *dP;
+
+    sP = &gScan;
+    for( nP = itemsP; nP; nP = nP->nextP )
+    {
+        if( (nP->kind != N_FUNCDEF) || !nP->symP )
+        {
+            continue;
+        }
+        sP->defsP = growArray(sP->defsP, sP->defCount, &sP->defCap, sizeof(FmtDef));
+        dP = &sP->defsP[sP->defCount];
+        sP->defCount++;
+        dP->defP = nP;
+        dP->unitP = itemsP;
+        dP->fmtIndex = -1;
+    }
+}
+
+// Returns the format function an identifier in the file unitP names, or
+// NULL when it names none.
+static FmtFunc *
+fmtFuncOf(FmtScan *sP, Node *identP)
+{
+Symbol *symP;
+int i;
+FmtFunc *fP;
+
+    symP = identP->symP;
+    if( !symP || (symP->kind != SYM_FUNC) )
+    {
+        return NULL;
+    }
+    for( i = 0; i < sP->funcCount; i++ )
+    {
+        fP = &sP->funcsP[i];
+        if( strcmp(fP->nameP, symP->nameP) != 0 )
+        {
+            continue;
+        }
+        if( fP->isStatic )
+        {
+            if( (symP->linkage == LINK_INTERNAL) && (fP->unitP == sP->unitP) )
+            {
+                return fP;
+            }
+        }
+        else if( symP->linkage != LINK_INTERNAL )
+        {
+            return fP;
+        }
+    }
+    return NULL;
+}
+
+// Returns nonzero when the tree under nP stores to the parameter symP.
+static int
+storesTo(Node *nP, Symbol *symP)
+{
+Node *lvalP;
+
+    for( ; nP; nP = nP->nextP )
+    {
+        switch( nP->kind )
+        {
+        case N_ASSIGN:
+        case N_OPASSIGN:
+        case N_PREINC:
+        case N_PREDEC:
+        case N_POSTINC:
+        case N_POSTDEC:
+            lvalP = nP->aP;
+            while( lvalP && ((lvalP->kind == N_CONV) || (lvalP->kind == N_CAST)) )
+            {
+                lvalP = lvalP->aP;
+            }
+            if( lvalP && (lvalP->kind == N_IDENT) && (lvalP->symP == symP) )
+            {
+                return 1;
+            }
+            break;
+        default:
+            break;
+        }
+        if( storesTo(nP->aP, symP) || storesTo(nP->bP, symP) || storesTo(nP->cP, symP) ||
+            storesTo(nP->dP, symP) )
+        {
+            return 1;
+        }
+    }
+    return 0;
+}
+
+// Returns the parameter of the function being walked that a format
+// argument is, through its conversions, when the function never changes
+// it, else NULL.
+static Symbol *
+paramOf(FmtScan *sP, Node *nP)
+{
+    while( nP && ((nP->kind == N_CONV) || (nP->kind == N_CAST)) &&
+           ((nP->op == CV_PTR) || (nP->op == CV_NONE)) )
+    {
+        nP = nP->aP;
+    }
+    if( !sP->inP || !nP || (nP->kind != N_IDENT) || !nP->symP || !nP->symP->isParam ||
+        (nP->symP->paramIndex < 1) )
+    {
+        return NULL;
+    }
+    if( nP->symP->addressTaken || storesTo(sP->inP->defP->aP, nP->symP) )
+    {
+        return NULL;
+    }
+    return nP->symP;
+}
+
+// Returns nonzero when a format argument is a null pointer constant,
+// through its conversions.
+// err(1, NULL) writes no format.
+static int
+isNullFormat(Node *nP)
+{
+    while( nP && ((nP->kind == N_CONV) || (nP->kind == N_CAST)) &&
+           ((nP->op == CV_PTR) || (nP->op == CV_NONE) || (nP->op == CV_INT2PTR) || (nP->op == CV_INT)) )
+    {
+        nP = nP->aP;
+    }
+    return ( nP && (nP->kind == N_CONST) && (nP->bits == 0) && !nP->nameP );
+}
+
+// Checks the format of callP, a call of the format function fP.
+static void
+checkFormat(FmtScan *sP, Node *callP, const FmtFunc *fP)
+{
+Node *argP;
+StrLit *litP;
+Symbol *paramP;
+int i;
+
+    argP = callP->bP;
+    for( i = 0; argP && (i < fP->fmtIndex); i++ )
+    {
+        argP = argP->nextP;
+    }
+    litP = ( argP?literalOf(argP):NULL );
+    if( sP->finding )
+    {
+        // A function passing its format parameter on is a format
+        // function at that parameter.
+        paramP = ( (argP && !litP)?paramOf(sP, argP):NULL );
+        if( paramP && (sP->inP->fmtIndex < 0) )
+        {
+            sP->inP->fmtIndex = (paramP->paramIndex - 1);
+            addFmtFunc(sP, sP->inP->defP->symP->nameP, (sP->inP->defP->symP->linkage == LINK_INTERNAL),
+                       sP->inP->unitP, sP->inP->fmtIndex);
+            sP->changed = 1;
+        }
+        return;
+    }
+    if( litP )
+    {
+        // A package's literals are not counted, as the broad scan does not.
+        if( sP->own )
+        {
+            sP->litsPP = growArray(sP->litsPP, sP->litCount, &sP->litCap, sizeof(StrLit *));
+            sP->litsPP[sP->litCount] = litP;
+            sP->litCount++;
+        }
+        return;
+    }
+    if( argP && isNullFormat(argP) )
+    {
+        return;
+    }
+    paramP = ( argP?paramOf(sP, argP):NULL );
+    if( paramP && ((paramP->paramIndex - 1) == sP->inP->fmtIndex) )
+    {
+        // Its callers' formats are checked at their calls.
+        return;
+    }
+    sP->broad = 1;
+}
+
+// Walks the tree under nP, checking each call of a format function, or
+// under finding looking for the functions that pass a format on.
+static void
+checkTree(FmtScan *sP, Node *nP)
+{
+Node *identP;
+FmtFunc *fP;
+
+    for( ; nP && !sP->broad; nP = nP->nextP )
+    {
+        if( nP->kind == N_CALL )
+        {
+            identP = calleeIdent(nP->aP);
+            fP = ( identP?fmtFuncOf(sP, identP):NULL );
+            if( fP )
+            {
+                checkFormat(sP, nP, fP);
+                checkTree(sP, nP->bP);
+                continue;
+            }
+        }
+        else if( (nP->kind == N_IDENT) && !sP->finding && fmtFuncOf(sP, nP) )
+        {
+            // Its address is taken, and a call through it is not seen.
+            sP->broad = 1;
+            return;
+        }
+        checkTree(sP, nP->aP);
+        checkTree(sP, nP->bP);
+        checkTree(sP, nP->cP);
+        checkTree(sP, nP->dP);
+    }
+}
+
+// Walks one file's items.
+static void
+checkUnit(FmtScan *sP, Node *itemsP)
+{
+Node *nP;
+int i;
+
+    sP->unitP = itemsP;
+    for( nP = itemsP; nP && !sP->broad; nP = nP->nextP )
+    {
+        sP->inP = NULL;
+        if( nP->kind == N_FUNCDEF )
+        {
+            for( i = 0; i < sP->defCount; i++ )
+            {
+                if( sP->defsP[i].defP == nP )
+                {
+                    sP->inP = &sP->defsP[i];
+                    break;
+                }
+            }
+            if( sP->finding && sP->inP && (sP->inP->fmtIndex >= 0) )
+            {
+                continue;
+            }
+            checkTree(sP, nP->aP);
+        }
+        else if( !sP->finding )
+        {
+            // A file-scope object's initializer, a table naming printf.
+            checkTree(sP, nP->aP);
+        }
+    }
+}
+
+// Walks one of the program's files.
+static void
+checkOwnUnit(Node *itemsP)
+{
+    gScan.own = 1;
+    checkUnit(&gScan, itemsP);
+}
+
+// Walks one of a package's files.
+static void
+checkPackageUnit(Node *itemsP)
+{
+    gScan.own = 0;
+    checkUnit(&gScan, itemsP);
+}
+
+// Returns nonzero when the program's every format can be seen, with the
+// formats of its files in sP->litsPP.
+static int
+formatsSeen(FmtScan *sP)
+{
+int i;
+int j;
+int shadowed;
+
+    sP->defCount = 0;
+    sP->funcCount = 0;
+    sP->litCount = 0;
+    sP->broad = 0;
+    progEachOwnUnit(noteDefs);
+    progEachPackageUnit(noteDefs);
+    // A library function is not the library's where the program or a
+    // package defines its name.
+    for( i = 0; i < FAMILY_MAX; i++ )
+    {
+        shadowed = 0;
+        for( j = 0; j < sP->defCount; j++ )
+        {
+            if( (sP->defsP[j].defP->symP->linkage != LINK_INTERNAL) &&
+                (strcmp(sP->defsP[j].defP->symP->nameP, gFamily[i].nameP) == 0) )
+            {
+                shadowed = 1;
+            }
+        }
+        if( !shadowed )
+        {
+            addFmtFunc(sP, gFamily[i].nameP, 0, NULL, gFamily[i].fmtIndex);
+        }
+    }
+    // The functions passing a format on, each found raising the next.
+    sP->finding = 1;
+    do
+    {
+        sP->changed = 0;
+        progEachOwnUnit(checkOwnUnit);
+        progEachPackageUnit(checkPackageUnit);
+    } while( sP->changed );
+    sP->finding = 0;
+    progEachOwnUnit(checkOwnUnit);
+    if( !sP->broad )
+    {
+        progEachPackageUnit(checkPackageUnit);
+    }
+    return !sP->broad;
+}
+
+// Returns nonzero when the conversion of the format text cP[i ..), just
+// past its '%', uses a form Lib/printf.c compiles only on demand.
 // Those are the length hh, z, j or t, and the conversion p or n.
 static int
 specIsC99(const unsigned short *cP, int len, int i)
@@ -921,9 +1385,55 @@ specIsC99(const unsigned short *cP, int len, int i)
     return ( (i < len) && ((cP[i] == 'p') || (cP[i] == 'n')) );
 }
 
-// Nonzero when the literal holds a conversion specIsC99 accepts.
+// Returns nonzero when the conversion of the format text cP[i ..), just
+// past its '%', has a precision and is one whose precision Lib/printf.c
+// compiles only on demand.
+// Those are %s, %c and an integer's, with a length between allowed.
 static int
-literalIsC99(const StrLit *strP)
+specHasPrec(const unsigned short *cP, int len, int i)
+{
+int dot;
+
+    dot = 0;
+    while( (i < len) && cP[i] && (cP[i] < 0200) && strchr("-+ #0123456789.*", (char)cP[i]) )
+    {
+        dot |= (cP[i] == '.');
+        i++;
+    }
+    while( (i < len) && cP[i] && (cP[i] < 0200) && strchr("hlLzjt", (char)cP[i]) )
+    {
+        i++;
+    }
+    return ( dot && (i < len) && cP[i] && (cP[i] < 0200) && strchr("cdiouxXs", (char)cP[i]) );
+}
+
+// Returns nonzero when the conversion of the format text cP[i ..), just
+// past its '%', has the +, space or # flag and is one whose flags
+// Lib/printf.c compiles only on demand.
+// Those are %s, %c and an integer's, with a width, a precision and a
+// length between allowed.
+// Only the flags format reads are counted, those before the width.
+static int
+specHasFlags(const unsigned short *cP, int len, int i)
+{
+int flag;
+
+    flag = 0;
+    while( (i < len) && cP[i] && (cP[i] < 0200) && strchr("-0+ #", (char)cP[i]) )
+    {
+        flag |= ((cP[i] != '-') && (cP[i] != '0'));
+        i++;
+    }
+    while( (i < len) && cP[i] && (cP[i] < 0200) && strchr("0123456789.*hlLzjt", (char)cP[i]) )
+    {
+        i++;
+    }
+    return ( flag && (i < len) && cP[i] && (cP[i] < 0200) && strchr("cdiouxXs", (char)cP[i]) );
+}
+
+// Returns nonzero when the literal holds a conversion specP accepts.
+static int
+literalHas(const StrLit *strP, int (*specP)(const unsigned short *cP, int len, int i))
 {
 int i;
 
@@ -938,7 +1448,7 @@ int i;
             i++;
             continue;
         }
-        if( specIsC99(strP->charsP, strP->len, (i + 1)) )
+        if( specP(strP->charsP, strP->len, (i + 1)) )
         {
             return 1;
         }
@@ -946,40 +1456,104 @@ int i;
     return 0;
 }
 
-// Look for such a literal anywhere under nP, initializers included.
+// Looks for a literal holding a conversion gScan.specP accepts anywhere
+// under nP, initializers included.
 static void
-scanC99(Node *nP)
+scanLiterals(Node *nP)
 {
-    for( ; nP && !gC99Found; nP = nP->nextP )
+    for( ; nP && !gScan.found; nP = nP->nextP )
     {
-        if( (nP->kind == N_STRING) && nP->strP && literalIsC99(nP->strP) )
+        if( (nP->kind == N_STRING) && nP->strP && literalHas(nP->strP, gScan.specP) )
         {
-            gC99Found = 1;
+            gScan.found = 1;
             return;
         }
-        scanC99(nP->aP);
-        scanC99(nP->bP);
-        scanC99(nP->cP);
-        scanC99(nP->dP);
+        scanLiterals(nP->aP);
+        scanLiterals(nP->bP);
+        scanLiterals(nP->cP);
+        scanLiterals(nP->dP);
     }
 }
 
-// Nonzero when a string literal of the program's own files holds a
-// conversion with C99's hh, z, j or t, or a %p or %n.
-// It sets lib/printf.c's __C1_PF_C99 (devices.c), read before the library
-// is compiled.
-// A literal never used as a format may count too, at the cost of the code.
+// Returns nonzero when a literal of the program's files that may be a
+// format holds a conversion specP accepts.
+// Only a format counts when every format can be seen and no
+// #pragma formats(all) is read, else any literal counts.
+static int
+formatsHold(int (*specP)(const unsigned short *cP, int len, int i))
+{
+FmtScan *sP;
+int i;
+
+    sP = &gScan;
+    if( !devFormatsAll() && formatsSeen(sP) )
+    {
+        for( i = 0; i < sP->litCount; i++ )
+        {
+            if( literalHas(sP->litsPP[i], specP) )
+            {
+                return 1;
+            }
+        }
+        return 0;
+    }
+    sP->specP = specP;
+    sP->found = 0;
+    progEachOwnUnit(scanLiterals);
+    return sP->found;
+}
+
+// Returns nonzero when a format of the program's files holds a conversion
+// with C99's hh, z, j or t, or a %p or %n.
+// devices.c sets Lib/printf.c's __C1_PF_C99 by it, before the library is
+// compiled.
+// Notes:
+// - Where a format cannot be seen, any literal counts, at the cost of the
+//   code (formatsHold).
 int
 pfFormatsC99(void)
 {
-    gC99Found = 0;
-    progEachOwnUnit(scanC99);
-    return gC99Found;
+    return formatsHold(specIsC99);
+}
+
+// Returns nonzero when a format of the program's files holds a precision on
+// %s, %c or an integer's conversion.
+// devices.c sets Lib/printf.c's __C1_PF_PREC by it, before the library is
+// compiled, and a split call writes such a conversion only when it is set.
+// Notes:
+// - -fcontrol-no-pf-prec makes it 0, for testing.
+// - Where a format cannot be seen, any literal counts (formatsHold).
+int
+pfFormatsPrec(void)
+{
+    if( gPfPrecOff )
+    {
+        return 0;
+    }
+    return formatsHold(specHasPrec);
+}
+
+// Returns nonzero when a format of the program's files holds the +, space
+// or # flag on %s, %c or an integer's conversion.
+// devices.c sets Lib/printf.c's __C1_PF_FLAGS by it, before the library is
+// compiled, and a split call writes such a conversion only when it is set.
+// Notes:
+// - -fcontrol-no-pf-flags makes it 0, for testing.
+// - Where a format cannot be seen, any literal counts (formatsHold), at
+//   the cost of the code, since "100% done" holds a % d.
+int
+pfFormatsFlags(void)
+{
+    if( gPfFlagsOff )
+    {
+        return 0;
+    }
+    return formatsHold(specHasFlags);
 }
 
 static Symbol *gSputcharP;      // the library's __c1_sputchar
 
-// Make each use of the external putchar under nP name gSputcharP.
+// Makes each use of the external putchar under nP name gSputcharP.
 static void
 redirectNode(Node *nP)
 {
@@ -998,9 +1572,9 @@ redirectNode(Node *nP)
     }
 }
 
-// In a program that names freopen, make its own calls of putchar (the
-// run-time's, which writes the console) calls of the library's
-// __c1_sputchar, which writes stdout wherever it is.
+// In a program that names freopen, makes its calls of the run-time's
+// putchar, which writes the console, calls of the library's __c1_sputchar,
+// which writes stdout wherever it is.
 // The library's calls stay the console's.
 void
 pfRedirectPutchar(void)

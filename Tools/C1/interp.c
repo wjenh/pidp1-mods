@@ -6,7 +6,7 @@
 //
 // Every word has the address am1 gave it.
 // A second assembly with -d writes the listing, whose words are the first
-// memory image (the tape's), and the symbol table, whose labels place each
+// memory image, the tape's, and the symbol table, whose labels place each
 // function's instructions.
 // Each label's address is checked against the count of the instructions
 // before it, and each instruction against the word am1 assembled for it, so
@@ -14,19 +14,23 @@
 // A pointer is then the machine's number, and a return address one jmp i
 // can use.
 //
-// Extend mode is always on (crt0.am1 turns it on), so an indirect word gives
-// a 16-bit address, and jsp and jda leave the overflow flag, the extend bit
-// and the 16-bit return address in AC.
-// The start-up and end of crt0.am1, and the run-time's byte (bytes.am1),
-// stack (stack.am1), block (block.am1), console output (console.am1, to the
-// punch), fault (fault.am1, abort and -heapcheck's __c1_heapfault among it)
-// and exit routines are modeled from their headers' contracts.
-// Anything else the program runs (an IOT, another run-time routine, an
-// overlay, __asm) stops it "not modeled", when it runs, not when it is
+// Extend mode is always on, since crt0.am1 turns it on.
+// An indirect word therefore gives a 16-bit address, and jsp and jda leave
+// the overflow flag, the extend bit and the 16-bit return address in AC.
+// The start-up and end of crt0.am1 are modeled from their headers'
+// contracts, as are these run-time routines:
+// - the byte routines of bytes.am1
+// - the stack routines of stack.am1
+// - the block routines of block.am1
+// - console output, console.am1's putchar and block write, to the punch
+// - the fault routines of fault.am1, abort and -heapcheck's __c1_heapfault
+//   among them
+// - the exit routines
+// Anything else the program runs, such as an IOT, another run-time routine,
+// an overlay or __asm, stops it "not modeled" when it runs, not when it is
 // linked.
-// So does a division by zero or abort in a program with signals
-// (C1_SIGNAL), whose dispatch (signal.am1) is not modeled, and raise's
-// __c1_sigraise.
+// So do raise's __c1_sigraise and a division by zero or abort in a program
+// with signals (C1_SIGNAL), whose dispatch in signal.am1 is not modeled.
 
 #include <ctype.h>
 #include <dirent.h>
@@ -66,7 +70,7 @@ typedef enum ShiftKind
     SH_RCL, SH_RCR, SH_SCL, SH_SCR
 } ShiftKind;
 
-// The skip group's conditions (F15D, Skip Group), its address bits.
+// The skip group's conditions, its address bits (F15D, Skip Group).
 enum
 {
     SK_ZERO_AC = 0100,
@@ -81,7 +85,8 @@ typedef enum Handler
 {
     H_NONE,
     H_LDB, H_STB, H_PUSH, H_POP, H_POPX, H_MCPY, H_MCLR, H_PUTCHAR, H_GETC,
-    H_FDIV, H_FAULT, H_EXIT, H_ABORT, H_MAINRET, H_ENDDONE, H_HEAPFAULT, H_SCHK, H_STAG
+    H_FDIV, H_FAULT, H_EXIT, H_ABORT, H_MAINRET, H_ENDDONE, H_HEAPFAULT, H_SCHK, H_STAG,
+    H_CONWRITE, H_CONRUN
 } Handler;
 
 // How a step leaves the run.
@@ -89,7 +94,8 @@ typedef enum Outcome
 {
     OUT_GO,                     // keep running
     OUT_ENDED,                  // the program ended
-    OUT_STOPPED                 // not modeled, the step limit, an internal error
+    OUT_STOPPED                 // not modeled, the step limit, or an
+                                // internal error
 } Outcome;
 
 // One instruction of the IR at its address, decoded for the model.
@@ -99,11 +105,12 @@ typedef struct XInsn
     const FuncInfo *fnP;
     unsigned addr;
     XOp op;
-    int ind;                    // through the word ("i W", "jmp i")
+    int ind;                    // through the word, "i W" or "jmp i"
     int pool;                   // a pool literal, "[x]", val its value
     int negImm;                 // law i N
     int bad;                    // the operand could not be evaluated
-    long val;                   // the operand's value, an address or a number
+    long val;                   // the operand's value, an address or a
+                                // number
     unsigned long skipBits;     // a skip's conditions
     int invert;                 // a skip with "i", its sense reversed
     ShiftKind shift;
@@ -112,8 +119,9 @@ typedef struct XInsn
     int code6;                  // a memory reference's opcode, bits 0-5
 } XInsn;
 
-// A symbol from am1's table; a name a bank's copy defines again (bytes.am1)
-// has one entry a bank, chained by sameP.
+// A symbol from am1's table.
+// A name a bank's copy defines again, as in bytes.am1, has one entry a
+// bank, chained by sameP.
 typedef struct ISym
 {
     const char *nameP;
@@ -157,6 +165,7 @@ static unsigned gStopAddr;
 
 // Names.
 
+// Returns the bucket of a name in the symbol tables.
 static unsigned
 hashName(const char *nameP, size_t len)
 {
@@ -171,8 +180,8 @@ size_t i;
     return ( h % SYM_BUCKETS );
 }
 
-// The first symbol of the name, its other banks' copies chained after it;
-// NULL for none.
+// Returns the first symbol of the name, its other banks' copies chained
+// after it, or NULL for none.
 static ISym *
 symFirst(ISym **tablePP, const char *nameP, size_t len)
 {
@@ -188,7 +197,9 @@ ISym *sP;
     return NULL;
 }
 
-// Add a symbol at an address, or a run-time label's file (addr unused).
+// Adds a symbol at an address, or a run-time label's file with addr
+// unused.
+// Returns the symbol.
 static ISym *
 symAdd(ISym **tablePP, const char *nameP, unsigned addr)
 {
@@ -212,8 +223,8 @@ ISym *firstP;
     return sP;
 }
 
-// The address of a name seen from a bank, the bank's copy, else the one
-// definition, else bank 0's.
+// Finds the address of a name seen from a bank, the bank's copy, else the
+// one definition, else bank 0's.
 // Returns 0 when the name is undefined or ambiguous, 1 with *addrP set
 // otherwise.
 static int
@@ -251,8 +262,8 @@ int count;
     return 0;
 }
 
-// The address of a run-time or start-up word by name, bank 0's.
-// Returns 0 with a report when it is missing.
+// Finds the address of a run-time or start-up word by name, bank 0's.
+// Returns 1 with *addrP set, or 0 with a report when it is missing.
 static int
 wordOf(const char *nameP, unsigned *addrP)
 {
@@ -264,7 +275,8 @@ wordOf(const char *nameP, unsigned *addrP)
     return 0;
 }
 
-// The value of a #define of the header, or NULL when it is not defined.
+// Returns the value of a #define of the header, or NULL when it is not
+// defined.
 static const char *
 defineOf(const char *nameP)
 {
@@ -284,8 +296,10 @@ Define *dP;
 
 static int evalSum(const char **pPP, int bank, unsigned here, long *valueP);
 
-// A number (octal, am1's default), a character constant, a name with an
-// optional ":bank", ".", a parenthesized sum, or a negated factor.
+// Evaluates a factor, which is an octal number, a character constant, a
+// name with an optional ":bank", ".", a parenthesized sum, or a negated
+// factor.
+// Returns nonzero with *valueP set when it can be evaluated.
 static int
 evalFactor(const char **pPP, int bank, unsigned here, long *valueP)
 {
@@ -384,7 +398,8 @@ int tagBank;
     return 0;
 }
 
-// Factors joined by * and /.
+// Evaluates factors joined by * and /.
+// Returns nonzero with *valueP set when they can be evaluated.
 static int
 evalProduct(const char **pPP, int bank, unsigned here, long *valueP)
 {
@@ -419,7 +434,8 @@ char op;
     return 1;
 }
 
-// Products joined by + and -.
+// Evaluates products joined by + and -.
+// Returns nonzero with *valueP set when they can be evaluated.
 static int
 evalSum(const char **pPP, int bank, unsigned here, long *valueP)
 {
@@ -443,7 +459,7 @@ char op;
     return 1;
 }
 
-// Evaluate the whole of textP as seen from the instruction at here.
+// Evaluates the whole of textP as seen from the instruction at here.
 // Returns nonzero with *valueP set when it can be.
 static int
 evalText(const char *textP, unsigned here, long *valueP)
@@ -458,7 +474,7 @@ const char *pP;
     return 1;
 }
 
-// 18 bits of a value.
+// Returns 18 bits of a value.
 // A negative is its magnitude's complement, as am1 folds it.
 static unsigned long
 wordOfValue(long value)
@@ -473,7 +489,7 @@ wordOfValue(long value)
 // Decoding.
 
 // A mnemonic's model, its operation and, for a memory reference, its
-// opcode's bits 0-5 (F15D's operation codes, the indirect bit clear).
+// opcode's bits 0-5, the indirect bit clear (F15D, operation codes).
 typedef struct XName
 {
     const char *nameP;
@@ -533,7 +549,7 @@ static const XName gNames[] =
     { NULL, X_UNMODELED, 0, 0, 0 }
 };
 
-// The words an IR entry assembles to, as the writers count them.
+// Returns the words an IR entry assembles to, as the writers count them.
 static int
 insnWords(const Insn *iP)
 {
@@ -548,7 +564,7 @@ insnWords(const Insn *iP)
     return 1;
 }
 
-// Decode an instruction at its address for the model.
+// Decodes an instruction at its address for the model.
 static void
 decode(XInsn *xP, const Insn *iP, const FuncInfo *fnP, unsigned addr)
 {
@@ -701,10 +717,10 @@ int i;
     }
 }
 
-// Nonzero when the word am1 assembled at the instruction's address is the
-// instruction.
-// It checks the opcode of a memory reference, its address where it is not
-// rewritten through a pool word (banks.c), its pool word's value, and the
+// Returns nonzero when the word am1 assembled at the instruction's address
+// is the instruction.
+// It checks the opcode of a memory reference, its address where banks.c
+// has not rewritten it through a pool word, its pool word's value, and the
 // whole word of an operate, a skip or a shift.
 static int
 wordMatches(const XInsn *xP, unsigned long word)
@@ -809,7 +825,7 @@ int i;
 
 // Reading am1's outputs.
 
-// Nonzero when pP starts with six octal digits.
+// Returns nonzero when pP starts with six octal digits.
 static int
 sixOctal(const char *pP)
 {
@@ -825,7 +841,7 @@ int i;
     return 1;
 }
 
-// Read the listing's words, "  LINE: AAAAAA WWWWWW text", into memory.
+// Reads the listing's words, "  LINE: AAAAAA WWWWWW text", into memory.
 // Returns nonzero when it cannot be read.
 static int
 readListing(const char *pathP)
@@ -882,7 +898,7 @@ FILE *fP;
     return 0;
 }
 
-// Read am1's symbol table, "AAAAAA T NAME LINE" after its three header
+// Reads am1's symbol table, "AAAAAA T NAME LINE" after its three header
 // lines.
 // Returns nonzero when it cannot be read.
 static int
@@ -919,7 +935,7 @@ FILE *fP;
     return 0;
 }
 
-// Read the C1_ defines at the head of the program's .am1.
+// Reads the C1_ defines at the head of the program's .am1.
 // Returns nonzero when it cannot be read.
 static int
 readDefines(const char *pathP)
@@ -959,8 +975,8 @@ int n;
     return 0;
 }
 
-// The labels of the run-time sources, each with its file, so a stop can
-// name the file of the routine it reached.
+// Reads the labels of the run-time sources, each with its file, so a stop
+// can name the file of the routine it reached.
 static void
 readRuntimeLabels(const char *dirP)
 {
@@ -1018,7 +1034,7 @@ char *pP;
     closedir(dP);
 }
 
-// The run-time file defining a name, or NULL.
+// Returns the run-time file defining a name, or NULL when none does.
 static const char *
 runtimeFileOf(const char *nameP)
 {
@@ -1032,7 +1048,7 @@ ISym *sP;
 
 static int gMapErrors;
 
-// Report a defect of the address map, the first few in full.
+// Reports a defect of the address map, the first few in full.
 static void
 mapError(const char *fmtP, const char *aP, unsigned x, unsigned y)
 {
@@ -1045,9 +1061,9 @@ mapError(const char *fmtP, const char *aP, unsigned x, unsigned y)
     gMapErrors++;
 }
 
-// The words banks.c writes for an instruction of fnP's that calls into an
-// automatic overlay, a jsp, or a tail call's jmp, written as am1's %%ovcall
-// (and the tail call's jmp i through fnP's return word).
+// Returns the words banks.c writes for an instruction of fnP's that calls
+// into an automatic overlay, a jsp, or a tail call's jmp, written as am1's
+// %%ovcall, with the tail call's jmp i through fnP's return word.
 // Returns 0 for any other.
 static int
 autoOvlWords(const Insn *iP, const FuncInfo *fnP)
@@ -1076,12 +1092,13 @@ const FuncInfo *calleeP;
     return ( irOpInfo("%%ovcall")->words + ((iP->flags & INSN_TAIL)?1:0) );
 }
 
-// Place each instruction of a list at its address, from its first label's,
+// Places each instruction of a list at its address, from its first label's,
 // counting the words of each entry.
 // Every later label must fall where am1 put it, and every instruction must
 // be the word am1 assembled there.
-// An __asm block's labels are local to it (am1's local and endloc), so
-// am1's table has none of them; the count places them.
+// Notes:
+// - An __asm block's labels are local to it, by am1's local and endloc, so
+//   am1's table has none of them, and the count places them.
 static void
 mapList(const Insn *firstP, const FuncInfo *fnP, int bank)
 {
@@ -1162,9 +1179,9 @@ char text[600];
     }
 }
 
-// The entries of a line of c1's text code, as the IR holds them.
+// Builds the entries of a line of c1's text code, as the IR holds them.
 // "NAME," is a label, "NAME, WORD" a label and a word of data, "op arg" an
-// instruction; a comment after "//" is dropped.
+// instruction, and a comment after "//" is dropped.
 // Returns the entries, linked, or NULL for a line with none.
 static Insn *
 textEntries(const char *lineP)
@@ -1247,7 +1264,7 @@ size_t len;
     return iP;
 }
 
-// Append a line's entries to a list.
+// Appends a line's entries to a list.
 static void
 appendText(Insn **firstPP, Insn **lastPP, const char *lineP)
 {
@@ -1271,7 +1288,7 @@ Insn *iP;
     }
 }
 
-// Place a function's jump tables, the lines gen.c writes after its frame,
+// Places a function's jump tables, the lines gen.c writes after its frame,
 // each a label, then a jmp to each case.
 static void
 mapTables(const FuncInfo *fnP)
@@ -1292,8 +1309,8 @@ Insn *lastP;
     }
 }
 
-// Place the pointer entry gen.c writes for a run-time function whose
-// address is taken (genWritePtrEntries).
+// Places the pointer entry genWritePtrEntries writes for a run-time
+// function whose address is taken.
 // It moves the arguments from __args to the function's parameters, then
 // jumps to the function, its return address kept in the entry's word.
 static void
@@ -1349,9 +1366,9 @@ int k;
     }
 }
 
-// The offset of the first code word of the run-time routine labeled
-// labelP, 1 when its first parameter's word is its entry (gen.c's
-// genJdaEntries), else 0.
+// Returns the offset of the first code word of the run-time routine
+// labeled labelP, 1 when its first parameter's word is its entry, as
+// genJdaEntries writes it, else 0.
 static int
 codeOffset(const char *labelP)
 {
@@ -1367,7 +1384,7 @@ FuncInfo *fnP;
     return 0;
 }
 
-// Put a handler at every copy of a routine, at its entry.
+// Puts a handler at every copy of a routine, at its entry.
 static void
 handlerAt(const char *nameP, int offset, Handler h)
 {
@@ -1379,9 +1396,9 @@ ISym *sP;
     }
 }
 
-// Build the map of every function's instructions and the modeled routines'
-// entries.
-// Returns nonzero, reported, on any defect.
+// Builds the map of every function's instructions and the modeled
+// routines' entries.
+// Returns nonzero on any defect, after reporting it.
 static int
 buildMap(void)
 {
@@ -1423,6 +1440,8 @@ ISym *sP;
     handlerAt("__mcpy", 0, H_MCPY);
     handlerAt("__mclr", 0, H_MCLR);
     handlerAt("c_putchar", codeOffset("c_putchar"), H_PUTCHAR);
+    handlerAt("c_console_write", 0, H_CONWRITE);
+    handlerAt("c___c1_conrun", 0, H_CONRUN);
     handlerAt("c___c1_getc", 0, H_GETC);
     handlerAt("__fdiv", 0, H_FDIV);
     handlerAt("__fault", 0, H_FAULT);
@@ -1444,7 +1463,7 @@ ISym *sP;
 
 // The machine.
 
-// The address after a, counting within its bank.
+// Returns the address after a, counting within its bank.
 // In extend mode only PC bits 6-17 count (F15D).
 static unsigned
 nextAddr(unsigned a)
@@ -1452,7 +1471,7 @@ nextAddr(unsigned a)
     return ( (a & 0170000) | ((a + 1) & 07777) );
 }
 
-// What jsp and jda leave in AC.
+// Returns what jsp and jda leave in AC.
 // That is the overflow flag in bit 0, extend mode in bit 1, the 16-bit
 // address in bits 2-17 (F15D, Enter Extend Mode).
 static unsigned long
@@ -1461,8 +1480,8 @@ returnWord(unsigned a)
     return ( (gOV?SIGN_BIT:0) | EXTEND_BIT | (a & ADDR_MASK) );
 }
 
-// The ones' complement sum, the end-around carry added back, unless the
-// control drops it.
+// Returns the ones' complement sum, the end-around carry added back unless
+// the control drops it.
 static unsigned long
 onesSum(unsigned long a, unsigned long b)
 {
@@ -1476,9 +1495,9 @@ unsigned long s;
     return s;
 }
 
-// add, per F15D, Add.
-// A result of minus zero is made plus zero; like-signed operands giving the
-// other sign set the overflow flag.
+// Returns the sum add leaves in AC (F15D, Add).
+// A result of minus zero is made plus zero.
+// Like-signed operands giving the other sign set the overflow flag.
 static unsigned long
 doAdd(unsigned long a, unsigned long m)
 {
@@ -1496,9 +1515,10 @@ unsigned long r;
     return r;
 }
 
-// sub, per F15D, Subtract.
+// Returns the difference sub leaves in AC (F15D, Subtract).
 // Unlike-signed operands must leave the original AC's sign, or the
-// overflow flag is set; minus zero survives only (-0) - (+0).
+// overflow flag is set.
+// Minus zero survives only (-0) - (+0).
 static unsigned long
 doSub(unsigned long a, unsigned long m)
 {
@@ -1516,7 +1536,8 @@ unsigned long r;
     return r;
 }
 
-// idx and isp's one more, no overflow, -1 becoming plus zero (F15D, Index).
+// Returns idx's and isp's one more, with no overflow and -1 becoming plus
+// zero (F15D, Index).
 static unsigned long
 plusOne(unsigned long m)
 {
@@ -1530,17 +1551,17 @@ unsigned long r;
     return r;
 }
 
-// A word's magnitude, 17 bits.
+// Returns a word's magnitude, 17 bits.
 static unsigned long
 magnitude(unsigned long w)
 {
     return ( (w & SIGN_BIT)?((~w) & 0377777UL):(w & 0377777UL) );
 }
 
-// mul, per F15D, Multiply.
+// Models mul (F15D, Multiply).
 // The 34-bit magnitude goes from AC bit 1 to IO bit 16, the sign in AC bit
-// 0 and IO bit 17, a negative product the complement of the whole; a zero
-// product is plus zero.
+// 0 and IO bit 17, a negative product the complement of the whole.
+// A zero product is plus zero.
 static void
 doMul(unsigned long m)
 {
@@ -1562,7 +1583,7 @@ unsigned long long p;
     gIO = (unsigned long)( p & WORD_MASK );
 }
 
-// div, per F15D, Divide.
+// Models div (F15D, Divide).
 // Returns nonzero to skip.
 static int
 doDiv(unsigned long m)
@@ -1606,7 +1627,7 @@ int negative;
     return 1;
 }
 
-// One place of a shift or rotate (F15D, Shift Group).
+// Shifts or rotates one place (F15D, Shift Group).
 // An arithmetic shift keeps the sign and fills from it.
 // The combined registers are AC then IO, IO an 18-bit magnitude extension
 // of AC.
@@ -1673,7 +1694,8 @@ unsigned long sign;
 
 // Reports.
 
-// The C source line an instruction computes, as "file:line", or "".
+// Returns the C source line an instruction computes, as "file:line", or ""
+// when it has none.
 static const char *
 whereOf(const XInsn *xP)
 {
@@ -1687,8 +1709,8 @@ static char text[600];
     return text;
 }
 
-// The routine at an address, by its label, or the nearest label before it
-// and the words past it, with its run-time file when it has one.
+// Returns the routine at an address, by its label, or the nearest label
+// before it and the words past it, with its run-time file when it has one.
 static const char *
 routineAt(unsigned a)
 {
@@ -1725,7 +1747,7 @@ unsigned b;
     return text;
 }
 
-// Stop the run "not modeled", naming what was reached and from where.
+// Stops the run "not modeled", naming what was reached and from where.
 static Outcome
 notModeled(const char *whatP)
 {
@@ -1745,7 +1767,7 @@ const char *fromP;
     return OUT_STOPPED;
 }
 
-// Stop the run on a defect of the model or the map.
+// Stops the run on a defect of the model or the map.
 static Outcome
 internalError(const char *whatP, const XInsn *xP)
 {
@@ -1754,7 +1776,7 @@ internalError(const char *whatP, const XInsn *xP)
     return OUT_STOPPED;
 }
 
-// Note that the program has ended, with its status and how.
+// Notes that the program has ended, with its status and how.
 static Outcome
 ended(void)
 {
@@ -1773,7 +1795,7 @@ unsigned long status;
 
 // The start and the ends.
 
-// Zero words [from, to), full addresses.
+// Zeroes words [from, to), full addresses.
 static void
 zeroWords(unsigned long from, unsigned long to)
 {
@@ -1785,7 +1807,7 @@ unsigned long a;
     }
 }
 
-// Copy words to [to, end) from from, full addresses.
+// Copies words to [to, end) from from, full addresses.
 static void
 copyWords(unsigned long from, unsigned long to, unsigned long end)
 {
@@ -1797,7 +1819,7 @@ copyWords(unsigned long from, unsigned long to, unsigned long end)
     }
 }
 
-// Clear a start-up word when the program has it.
+// Clears a start-up word when the program has it.
 static void
 clearWord(const char *nameP)
 {
@@ -1809,7 +1831,7 @@ unsigned a;
     }
 }
 
-// The value of a define naming an address, as am1 reads it in bank 0.
+// Finds the value of a define naming an address, as am1 reads it in bank 0.
 // Returns nonzero with *addrP set when it can be evaluated.
 static int
 defineAddr(const char *nameP, unsigned *addrP)
@@ -1827,8 +1849,8 @@ long value;
     return 1;
 }
 
-// The value of a define used as a constant word, as am1 assembles it in a
-// literal, all 18 bits, not an address's 16.
+// Finds the value of a define used as a constant word, as am1 assembles it
+// in a literal, all 18 bits, not an address's 16.
 // Returns nonzero with *wordP set when it can be evaluated.
 static int
 defineWord(const char *nameP, unsigned long *wordP)
@@ -1848,9 +1870,9 @@ long value;
     return 1;
 }
 
-// Model crt0.am1's start-up before main, then call main by jsp, its return
-// modeled at __stop.
-// Returns nonzero, reported, when the program's words are missing.
+// Models crt0.am1's start-up before main, then calls main by jsp, its
+// return modeled at __stop.
+// Returns nonzero when the program's words are missing, after reporting it.
 static int
 startUp(void)
 {
@@ -1898,6 +1920,24 @@ unsigned long consWord;
     if( defineOf("C1_PTRIO") )
     {
         clearWord("__prpend");
+    }
+    // The start-up sets the standard streams' descriptors, which freopen
+    // may have moved, back to 1 and 2.
+    if( defineOf("C1_STDOUT") )
+    {
+        if( !defineAddr("C1_STDOUT", &a) )
+        {
+            return 1;
+        }
+        gMem[a] = 1;
+    }
+    if( defineOf("C1_STDERR") )
+    {
+        if( !defineAddr("C1_STDERR", &a) )
+        {
+            return 1;
+        }
+        gMem[a] = 2;
     }
     if( defineOf("C1_RUNS") )
     {
@@ -1973,17 +2013,18 @@ unsigned long consWord;
     return 0;
 }
 
-// Begin every end, once __status is set; atexitToo at main's return and
-// exit.
+// Begins every end, once __status is set.
+// atexitToo is set at main's return and exit.
 static Outcome
 beginEnd(int atexitToo)
 {
 unsigned a;
 
     // atexit's functions run by the library's __c1_atexitrun, then the
-    // descriptors are closed by the library's __c1_closeall (the IR runs
-    // each, returning to __stop + 1, whose handler goes on to the next),
-    // then come the DCS2 line and the Type 340, which the program never
+    // descriptors are closed by the library's __c1_closeall.
+    // The IR runs each, returning to __stop + 1, whose handler goes on to
+    // the next.
+    // Then come the DCS2 line and the Type 340, which the program never
     // reached if it got here.
     if( atexitToo && defineOf("C1_ATEXIT") )
     {
@@ -2010,9 +2051,9 @@ unsigned a;
     return OUT_GO;
 }
 
-// The end after the descriptors.
-// A DCS2 line the program opened is not modeled; __t340end's dla stops a
-// list the model never started.
+// Models the end after the descriptors.
+// A DCS2 line the program opened is not modeled.
+// __t340end's dla stops a list the model never started.
 static Outcome
 finishEnd(void)
 {
@@ -2025,9 +2066,9 @@ unsigned a;
     return ended();
 }
 
-// Write one character on the console.
-// The punch takes its low 8 bits (console.am1); the typewriter and DCS2 are
-// not modeled.
+// Writes one character on the console.
+// The punch takes its low 8 bits, as in console.am1.
+// The typewriter and DCS2 are not modeled.
 static Outcome
 consoleOut(unsigned long c)
 {
@@ -2055,7 +2096,50 @@ unsigned long cons;
     return OUT_GO;
 }
 
-// Model fault.am1, "\nfault N at AAAAAA\n" on the console, AAAAAA the word
+// Models console.am1's console_write (stop 0) and __c1_conrun (stop 1).
+// Each writes the chars from the byte address in p1P's word, up to the
+// count in p2P's, as putchar writes them, stopping before a NUL when stop
+// is set.
+// AC is the chars taken, 0 for a count of 0 or less.
+static Outcome
+modelConrun(const char *p1P, const char *p2P, int stop)
+{
+unsigned a1;
+unsigned a2;
+unsigned long ret;
+unsigned long b;
+unsigned long n;
+unsigned long w;
+unsigned long c;
+unsigned long taken;
+Outcome r;
+
+    ret = gAC;
+    if( !wordOf(p1P, &a1) || !wordOf(p2P, &a2) )
+    {
+        return OUT_STOPPED;
+    }
+    b = gMem[a1];
+    n = ( (gMem[a2] & SIGN_BIT)?0:gMem[a2] );
+    for( taken = 0; taken < n; taken++ )
+    {
+        w = gMem[((b + taken) >> 1) & ADDR_MASK];
+        c = ( ((b + taken) & 1)?(w & 0777):((w >> 9) & 0777) );
+        if( (c == 0) && stop )
+        {
+            break;
+        }
+        if( (r = consoleOut(c)) != OUT_GO )
+        {
+            return r;
+        }
+    }
+    gAC = taken;
+    gPC = (unsigned)( ret & ADDR_MASK );
+    return OUT_GO;
+}
+
+// Models fault.am1, "\nfault N at AAAAAA\n" on the console, AAAAAA the word
 // two before __fltpc's address, then the end, as main's.
 static Outcome
 fault(unsigned long code)
@@ -2109,7 +2193,8 @@ int i;
 
 // The modeled routines.
 
-// The word of a name in the routine's bank (a copy of bytes.am1).
+// Returns the word of a name in the routine's bank, which holds a copy of
+// bytes.am1.
 static unsigned long *
 bankWord(const char *nameP, unsigned entry)
 {
@@ -2122,8 +2207,8 @@ unsigned a;
     return &gMem[a];
 }
 
-// __ldb, by jda, loads the char at the byte address deposited in __ldb, the
-// high half for an even address.
+// Models __ldb, which by jda loads the char at the byte address deposited
+// in __ldb, the high half for an even address.
 // It leaves the word address in __ldb itself, and IO as rcr 1s leaves it,
 // the half in its sign.
 static Outcome
@@ -2154,8 +2239,8 @@ unsigned long *wP;
     return OUT_GO;
 }
 
-// __stb, by jda, stores the char deposited in __stb into the half the byte
-// address in IO names, the other half kept.
+// Models __stb, which by jda stores the char deposited in __stb into the
+// half the byte address in IO names, the other half kept.
 // It leaves AC the char, IO as rcr 1s leaves it.
 static Outcome
 modelStb(unsigned entry)
@@ -2196,7 +2281,7 @@ unsigned long b;
     return OUT_GO;
 }
 
-// Copy words, a negated count of them run by isp until it reaches plus
+// Copies words, a negated count of them run by isp until it reaches plus
 // zero, so at least one, as the run-time's loops do.
 static void
 copyCounted(unsigned long *fromP, unsigned long *toP, unsigned long *countP)
@@ -2210,8 +2295,8 @@ copyCounted(unsigned long *fromP, unsigned long *toP, unsigned long *countP)
     } while( *countP & SIGN_BIT );
 }
 
-// __push, by jsp, with the run's full address and minus its count after
-// the call, puts the words onto the stack at __stp.
+// Models __push, which by jsp, with the run's full address and minus its
+// count after the call, puts the words onto the stack at __stp.
 // Under -stackcheck a run that does not fit below C1_STEND faults with code
 // 2 at the jsp.
 static Outcome
@@ -2232,8 +2317,8 @@ int tagged;
     {
         return OUT_STOPPED;
     }
-    // In a program that reaches longjmp (C1_LONGJMP) the two words follow
-    // the run as its tag, and the check counts them.
+    // In a program that reaches longjmp, under C1_LONGJMP, the two words
+    // follow the run as its tag, and the check counts them.
     tagged = ( defineOf("C1_LONGJMP") != NULL );
     ret = ( gAC & ADDR_MASK );
     gMem[sfrom] = gMem[ret];
@@ -2276,10 +2361,10 @@ int tagged;
     return OUT_GO;
 }
 
-// __schk, by jsp, under -stackcheck, once an activation block's
-// reservation has moved __stp, faults with code 2 at the jsp for a stack
-// past C1_STEND, __fltpc one past its return address; else it returns.
-// AC is clobbered.
+// Models __schk, which by jsp, under -stackcheck, once an activation
+// block's reservation has moved __stp, faults with code 2 at the jsp for a
+// stack past C1_STEND, __fltpc one past its return address.
+// Otherwise it returns, with AC not preserved.
 static Outcome
 modelSchk(void)
 {
@@ -2313,10 +2398,12 @@ unsigned long ret;
     return OUT_GO;
 }
 
-// __stag, by jsp, in a program that reaches longjmp, once an activation
-// block's reservation has moved __stp, stores the block's count of words,
-// which follows the call, at __stp as the block's tag.
-// __stp moves past it, and the return is past the word; AC is clobbered.
+// Models __stag, which by jsp, in a program that reaches longjmp, once an
+// activation block's reservation has moved __stp, stores the block's count
+// of words, which follows the call, at __stp as the block's tag.
+// Notes:
+// - __stp moves past the tag, and the return is past the word.
+// - AC is not preserved.
 static Outcome
 modelStag(void)
 {
@@ -2337,9 +2424,9 @@ unsigned long ret;
     return OUT_GO;
 }
 
-// __pop and __popx, by jsp, drop words first (__popx's extra word, or under
-// C1_LONGJMP __pop's two tag words), then restore the run from the top of
-// the stack, AC from __sac.
+// Models __pop and __popx, which by jsp drop words first, __popx's extra
+// word or under C1_LONGJMP __pop's two tag words, then restore the run from
+// the top of the stack, AC from __sac.
 static Outcome
 modelPop(int extra)
 {
@@ -2377,8 +2464,8 @@ unsigned long ret;
     return OUT_GO;
 }
 
-// __mcpy and __mclr, by jsp, copy a block from __mcs, or zero it, at
-// __mcd, minus its count in __mcn, leaving both past the blocks.
+// Models __mcpy and __mclr, which by jsp copy a block from __mcs, or zero
+// it, at __mcd, minus its count in __mcn, leaving both past the blocks.
 static Outcome
 modelBlock(int clear)
 {
@@ -2407,7 +2494,7 @@ unsigned long ret;
     return OUT_GO;
 }
 
-// Run the modeled routine entered at the PC.
+// Runs the modeled routine entered at the PC.
 static Outcome
 runHandler(Handler h)
 {
@@ -2449,6 +2536,10 @@ Outcome r;
         gIO = gMem[a];
         gPC = (unsigned)( ret & ADDR_MASK );
         return OUT_GO;
+    case H_CONWRITE:
+        return modelConrun("__console_write_p1", "__console_write_p2", 0);
+    case H_CONRUN:
+        return modelConrun("____c1_conrun_p1", "____c1_conrun_p2", 1);
     case H_GETC:
         if( !wordOf("__cons", &a) )
         {
@@ -2463,8 +2554,8 @@ Outcome r;
         gAC = ( (~1UL) & WORD_MASK );
         return OUT_GO;
     case H_FDIV:
-        // With signals a division by zero raises SIGFPE (signal.am1), whose
-        // handler the model does not run.
+        // With signals a division by zero raises SIGFPE by signal.am1,
+        // whose handler the model does not run.
         if( defineOf("C1_SIGNAL") )
         {
             return notModeled("SIGFPE's dispatch (signal.am1)");
@@ -2493,7 +2584,7 @@ Outcome r;
     case H_ABORT:
         // fault.am1's c_abort sets __fltpc one past the return address, so
         // the fault names the call's jsp.
-        // With signals SIGABRT's dispatch (signal.am1) comes first, which
+        // With signals SIGABRT's dispatch in signal.am1 comes first, which
         // the model does not run.
         if( defineOf("C1_SIGNAL") )
         {
@@ -2542,8 +2633,8 @@ Outcome r;
 
 // The instructions.
 
-// The address a memory reference names, direct, or through the word (a
-// pool word's value its address).
+// Returns the address a memory reference names, direct, or through the
+// word, a pool word's value being its address.
 // Pool literals read as their value.
 static unsigned
 operandAddr(const XInsn *xP)
@@ -2559,7 +2650,7 @@ operandAddr(const XInsn *xP)
     return (unsigned)( (unsigned long)xP->val & ADDR_MASK );
 }
 
-// The word a memory reference reads.
+// Returns the word a memory reference reads.
 static unsigned long
 readOperand(const XInsn *xP)
 {
@@ -2570,7 +2661,7 @@ readOperand(const XInsn *xP)
     return gMem[operandAddr(xP)];
 }
 
-// Store into the word a memory reference names.
+// Stores into the word a memory reference names.
 // Returns nonzero when it names a pool literal, which compiled code never
 // stores into.
 static int
@@ -2584,7 +2675,7 @@ writeOperand(const XInsn *xP, unsigned long w)
     return 0;
 }
 
-// Run one instruction.
+// Runs one instruction.
 static Outcome
 step(const XInsn *xP)
 {
@@ -2773,9 +2864,9 @@ int i;
     return OUT_GO;
 }
 
-// Run the program, its start-up, main and an end.
-// Returns INTERP_ENDED when the program ends, INTERP_STOPPED when it stops
-// not modeled, at the step limit, or on an internal error, reported.
+// Runs the program, its start-up, main and an end.
+// Returns INTERP_ENDED when the program ends, or INTERP_STOPPED, reported,
+// when it stops not modeled, at the step limit or on an internal error.
 int
 interpRun(const char *lstPathP, const char *symPathP, const char *am1PathP, const char *runtimeDirP)
 {

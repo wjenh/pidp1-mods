@@ -1,9 +1,14 @@
-/*
- * A calculator.
- * It supports +, -, *, /, (, ), -n, and integer numbers.
- *
- * Input is the typewriter if sense switch 6 is on, else DCS2 line 0.
- * For DCS2, telnet to port 2030; the program waits for a connection.
+/* calc.c - a calculator of integer expressions, with +, -, *, /,
+   parentheses and a leading - that negates.
+   It parses by recursive descent, so a parenthesized expression is a
+   recursive call.
+   The console is the typewriter while sense switch 6 is on, else DCS2
+   line 0.
+   For DCS2, telnet to port 2030.
+   The program waits for the connection.
+
+   16-Dec-2026 claude - comments cleaned for the release, the prompt's
+   operator list corrected, and the unused fact() removed.
 */
 
 #include <stdio.h>
@@ -17,14 +22,15 @@ static int term(void);
 static void calc(char *sP);
 static void skipSpaces(void);
 
+// Reads an expression a line and prints its value, until an empty line or
+// the end of the input.
 int
 main(void)
 {
-int n;
 char *nlP;
 
-    printf("Type an expression and RETURN; an empty line ends.\n");
-    printf("=, -, /, *, (, ), , -n, and integer numbers are allowed.\n");
+    printf("Type an expression and RETURN. An empty line ends.\n");
+    printf("+, -, *, /, (, ), -n, and integer numbers are allowed.\n");
     for( ;; )
     {
         printf("> ");
@@ -46,16 +52,7 @@ char *nlP;
     return 0;
 }
 
-// n! by n * (n - 1)!: each call waits on the next, 13 deep at 13!.
-static long fact(int n)
-{
-    if( n <= 1 )
-    {
-        return 1L;
-    }
-    return (n * fact(n - 1));
-}
-
+// Moves gP past any blanks.
 static void
 skipSpaces(void)
 {
@@ -65,9 +62,11 @@ skipSpaces(void)
     }
 }
 
-// A number, a negated factor, or a parenthesized expression, which calls
-// expr again: the recursion is factor, term, expr, factor.
-static int factor(void)
+// Returns a number, a negated factor, or a parenthesized expression.
+// A parenthesized expression calls expr again, so the recursion runs
+// factor, term, expr, factor.
+static int
+factor(void)
 {
 int v;
 
@@ -106,7 +105,7 @@ int v;
     return v;
 }
 
-// Factors joined by * and /, left to right.
+// Returns the value of factors joined by * and /, left to right.
 static int
 term(void)
 {
@@ -126,7 +125,7 @@ int d;
             d = factor();
             if( d == 0 )
             {
-                // division by zero would stop the program in __fault
+                // A division by zero would stop the program with a fault.
                 gBad = 1;
                 return 0;
             }
@@ -137,7 +136,7 @@ int d;
     return v;
 }
 
-// Terms joined by + and -, left to right.
+// Returns the value of terms joined by + and -, left to right.
 static int
 expr(void)
 {
@@ -160,8 +159,8 @@ int v;
     return v;
 }
 
-// Evaluate the string sP and print it with its value, or "?" when it is
-// not an expression.
+// Evaluates the string sP and prints it with its value, or with "?" when
+// it is not an expression.
 static void
 calc(char *sP)
 {

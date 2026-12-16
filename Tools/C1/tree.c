@@ -13,7 +13,7 @@
 #include "tree.h"
 #include "symbols.h"
 
-// size bytes of zeroed memory.
+// Returns size bytes of zeroed memory.
 // Out of memory is fatal.
 void *
 treeAlloc(size_t size)
@@ -28,7 +28,7 @@ void *P;
     return P;
 }
 
-// A copy of the string, from treeAlloc.
+// Returns a copy of the string, allocated by treeAlloc.
 char *
 treeStrdup(const char *sP)
 {
@@ -41,7 +41,7 @@ size_t len;
     return copyP;
 }
 
-// A new node of the kind at loc, every other field zero.
+// Returns a new node of the kind at loc, every other field zero.
 Node *
 treeNew(NodeKind kind, SrcLoc loc)
 {
@@ -53,7 +53,7 @@ Node *nP;
     return nP;
 }
 
-// An integer constant of the type, holding the pattern bits.
+// Returns an integer constant of the type, holding the pattern bits.
 Node *
 treeConst(SrcLoc loc, Type *typeP, TaBits bits)
 {
@@ -65,8 +65,8 @@ Node *nP;
     return nP;
 }
 
-// Split one line of an __asm text, [lineP, lineP + len), into its label
-// and its code (tree.h's AsmLine).
+// Splits one line of an __asm text, [lineP, lineP + len), into its label
+// and its code, as an AsmLine.
 // A label is a name, then blanks, then a comma, as am1 writes one.
 void
 treeAsmLine(const char *lineP, size_t len, AsmLine *outP)
@@ -116,7 +116,8 @@ const char *nameEndP;
     outP->codeLen = (size_t)(endP - lineP);
 }
 
-// The list listP with itemP added at its end; either may be NULL.
+// Returns the list listP with itemP added at its end.
+// Either can be NULL.
 Node *
 treeAppend(Node *listP, Node *itemP)
 {
@@ -133,9 +134,10 @@ Node *nP;
     return listP;
 }
 
-// treeAppend for the parser's file and block item lists, which grow only at
-// their end; *kP holds the last list appended to and its last node, so the
-// next item of that list is linked there without a walk to its end.
+// Returns treeAppend's result for the parser's file and block item lists,
+// which grow only at their end.
+// *kP holds the last list appended to and its last node, so the next item
+// of that list is linked there without a walk to its end.
 Node *
 treeAppendTail(Node *listP, Node *itemP, TreeTail *kP)
 {
@@ -172,9 +174,10 @@ Node *nP;
     return listP;
 }
 
-// Write a constant as its octal pattern and its value, "0777776 (-1)".
-// A floating one is its double's three words and its value, "0000001
-// 0200000 0000000 (1)", for a float too, which is folded as a double.
+// Writes a constant as its octal pattern and its value, "0777776 (-1)".
+// A floating constant, a float included, is folded as a double.
+// It is written as the double's three words and its value,
+// "0000001 0200000 0000000 (1)".
 static void
 treeDumpConstText(FILE *outP, Type *typeP, TaBits bits)
 {
@@ -204,13 +207,13 @@ TaKind kind;
     }
 }
 
-// The dump's name for an expression node kind.
+// Returns the dump's name for an expression node kind.
 static const char *
 treeKindName(NodeKind kind)
 {
 static const char *namesP[] =
 {
-    "const", "string", "fiodec", "ident", "neg", "compl", "not", "addr",
+    "const", "string", "fiodec", "type340", "ident", "neg", "compl", "not", "addr",
     "deref", "preinc", "predec", "postinc", "postdec", "mul", "div", "mod",
     "add", "sub", "shl", "shr", "lt", "gt", "le", "ge", "eq", "ne", "and",
     "xor", "or", "land", "lor", "assign", "opassign", "cond", "comma",
@@ -225,9 +228,10 @@ static const char *namesP[] =
     return "?";
 }
 
-// The name of any node kind, statements too, for -dump-ir's tags.
+// Returns the name of any node kind, statements included, for -dump-ir's
+// tags.
 // The two kinds after the last are gen.c's operand and object-initializing
-// nodes (gen.h).
+// nodes, declared in gen.h.
 const char *
 treeNodeName(NodeKind kind)
 {
@@ -250,7 +254,7 @@ static const char *namesP[] =
     return "?";
 }
 
-// The dump's name for a conversion kind.
+// Returns the dump's name for a conversion kind.
 static const char *
 treeConvName(int op)
 {
@@ -263,7 +267,7 @@ static const char *namesP[] =
     return namesP[op];
 }
 
-// Write string characters, escaping all but printable ASCII.
+// Writes string characters, escaping all but printable ASCII.
 static void
 treeDumpChars(FILE *outP, StrLit *strP)
 {
@@ -290,7 +294,7 @@ unsigned c;
     fputc('"', outP);
 }
 
-// Write an expression as an S-expression: (kind 'type' operands...).
+// Writes an expression as an S-expression, (kind 'type' operands...).
 static void
 treeDumpExpr(FILE *outP, Node *nP)
 {
@@ -303,7 +307,7 @@ Node *argP;
     }
     if( nP->kind == N_DESIGINIT )
     {
-        // A designated element, written as its source wrote it:
+        // A designated element is written as its source wrote it, as in
         // (desig .pos[2] init).
         fprintf(outP, "(desig ");
         for( argP = nP->aP; argP; argP = argP->nextP )
@@ -361,6 +365,7 @@ Node *argP;
         return;
     case N_STRING:
     case N_FIODEC:
+    case N_TYPE340:
         fprintf(outP, "(%s '%s' ", treeKindName(nP->kind), typeName(nP->typeP));
         treeDumpChars(outP, nP->strP);
         fputc(')', outP);
@@ -423,7 +428,7 @@ Node *argP;
     }
 }
 
-// Write depth levels of indentation.
+// Writes depth levels of indentation.
 static void
 treeIndent(FILE *outP, int depth)
 {
@@ -435,7 +440,7 @@ int i;
     }
 }
 
-// The dump's name for a storage class, with a leading space, or "".
+// Returns the dump's name for a storage class, with a leading space, or "".
 static const char *
 treeStorageText(int storage)
 {
@@ -454,7 +459,7 @@ treeStorageText(int storage)
     }
 }
 
-// Write one declaration of an object, function, typedef or enumeration
+// Writes one declaration of an object, function, typedef or enumeration
 // constant, with its size and its initializer.
 static void
 treeDumpDecl(FILE *outP, Node *nP, int depth)
@@ -497,7 +502,7 @@ Symbol *symP;
     }
 }
 
-// Write a struct or union's layout, or an enum's name.
+// Writes a struct or union's layout, or an enum's name.
 static void
 treeDumpTag(FILE *outP, Tag *tagP, int depth)
 {
@@ -515,7 +520,8 @@ Member *mP;
         treeIndent(outP, depth + 1);
         if( mP->isField )
         {
-            // Its bits in the word at its offset, bit 0 the high end.
+            // A field's bits lie in the word at its offset, bit 0 the high
+            // end.
             fprintf(outP, "field %s: %s offset %d bit %d width %d\n", mP->nameP?mP->nameP:"(unnamed)", typeName(mP->typeP), mP->offset, mP->bitPos, mP->bitWidth);
             continue;
         }
@@ -525,7 +531,7 @@ Member *mP;
 
 static void treeDumpStmt(FILE *outP, Node *nP, int depth);
 
-// Write a line naming a statement, with an optional expression after it.
+// Writes a line naming a statement, with an optional expression after it.
 static void
 treeDumpLine(FILE *outP, int depth, const char *wordP, Node *exprP)
 {
@@ -539,7 +545,7 @@ treeDumpLine(FILE *outP, int depth, const char *wordP, Node *exprP)
     fputc('\n', outP);
 }
 
-// Write a statement and everything inside it.
+// Writes a statement and everything inside it.
 static void
 treeDumpStmt(FILE *outP, Node *nP, int depth)
 {
@@ -633,8 +639,8 @@ Node *itemP;
         }
         return;
     case N_DECL:
-        // A file-scope compound literal's object is skipped; its complit
-        // node shows it where it is written.
+        // A file-scope compound literal's object is skipped.
+        // Its complit node shows the object where it is written.
         if( nP->symP && nP->symP->isComplit )
         {
             return;
@@ -650,9 +656,10 @@ Node *itemP;
     }
 }
 
-// Write a function definition with its type, its parameters and its body.
+// Writes a function definition with its type, its parameters and its body.
 // The node's type is the definition's, whose parameters are the ones the
-// body sees; the symbol's may be an earlier prototype's.
+// body sees.
+// The symbol's type can be an earlier prototype's.
 static void
 treeDumpFunction(FILE *outP, Node *nP)
 {
@@ -668,7 +675,7 @@ Param *pP;
     treeDumpStmt(outP, nP->aP, 1);
 }
 
-// Write the -dump-tree listing of a translation unit's external
+// Writes the -dump-tree listing of a translation unit's external
 // declarations, in order.
 void
 treeDumpUnit(FILE *outP, Node *unitP)

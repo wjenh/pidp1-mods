@@ -1,33 +1,50 @@
-// console.am1 - c1's run-time console, one character out (putchar) or in
-// (__c1_getc) on the console of the moment.
-// That is the word __cons, 0 the paper-tape punch, 1 the typewriter, 2 DCS2
+// console.am1 -- c1's run-time console.
+// It writes one character (putchar) or a run of them (console_write,
+// linked as C1_CONWRITE) on the console of the moment, and reads one
+// character (__c1_getc).
+// The word __cons holds the console.
+// It is 0 for the paper-tape punch, 1 for the typewriter and 2 for DCS2
 // line 0 (dcs.am1, linked as C1_DCS).
-// The start-up code sets __cons (crt0.am1); console_punch, console_tty,
-// console_dcs and console_auto change it, and console_which reads it
-// (<pdp1/console.h>).
+// The start-up code in crt0.am1 sets __cons.
+// console_punch, console_tty, console_dcs and console_auto change it, and
+// console_which reads it (<pdp1/console.h>).
 // c1 copies this file into a program that calls any of them.
-// Bank 0, extend mode on; uses the PDP-1D's lai.
+// Needs bank 0 and extend mode on, and uses the PDP-1D's lai.
 //
 // The punch takes the character's low 8 bits as they are, and has no
 // input.
 // The typewriter takes FIODEC with case shifts.
-// Each ASCII character is looked up in __fiotab and a shift code is typed
+// Each ASCII character is looked up in __fiotab, and a shift code is typed
 // first whenever its case is not the one last typed.
-// __pccase holds that case, 0 when unknown (the start-up code clears it,
-// since another program may have left the typewriter in either case), and
-// a shift key typed sets it too, since the typewriter has one case for its
-// keys and its printing.
-// A newline is the carriage return, which also feeds a line; a character
-// with no FIODEC form is dropped.
-// A key is read through __tyitab, the inverse of __fiotab, the case unknown
-// read as lower; the typewriter prints what is typed, so nothing is echoed
-// here.
+// __pccase holds that case, and is 0 when the case is unknown.
+// The start-up code clears it, since another program may have left the
+// typewriter in either case.
+// A shift key typed also sets it, since the typewriter has one case for
+// its keys and its printing.
+// A newline is the carriage return, which also feeds a line.
+// A character with no FIODEC form is dropped.
+// A key is read through __tyitab, the inverse of __fiotab, and an unknown
+// case reads as lower.
+// The typewriter prints what is typed, so nothing is echoed here.
 // Sense switch 3 turned on while a read waits, on either console, is read
 // as 003, the library's ^C (__gcsw3).
+// Under C1_ALWAIT, which c1 defines in a program that reaches the alarm,
+// a read's wait on either console also tests the alarm.
+// SIGALRM's handler runs there, and the read then waits on
+// (signal.am1's __c1_alwait).
+// Under C1_INTRW, which c1 defines in a program whose console input is the
+// line editor's or none, a ^C is also looked for after each newline
+// putchar writes and after each block write's run.
+// SIGINT is raised there (__iwtst, __conint).
+// 16-Dec-2026 claude - comments cleaned for the release.
 
-// int putchar(int c) -- write c on the console.
+// int putchar(int c) -- writes c on the console.
 // Entry: c in __putchar_p1.
 // Exit:  AC = c.
+//        SIGHUP is raised first when the write dropped the DCS2 caller
+//        (dcs.am1's __dcshup).
+//        Under C1_INTRW, SIGINT is raised first when a newline's write
+//        found a ^C (__conint).
 // AC is the result, IO is not preserved.
 // Called by the C convention, with the return address in AC.
 // Under C1_JDA_PUTCHAR, which c1 defines above -O0 when a call gains by
@@ -57,7 +74,10 @@ __pcdcs,
     and [0377]
     dac __dsch
     jsp __dcsput
-    jmp __pcdone
+    jmp __pcdone                // skipped when the call dropped the caller
+    lio __pcrtn
+    lac __putchar_p1
+    jmp __dcshup                // SIGHUP, then c returned
 #endif
 
     // The table word holds characters 2n and 2n+1, the even one high.
@@ -110,15 +130,39 @@ __pcout,
     tyo
 __pcdone,
     lac __putchar_p1
+#ifdef C1_INTRW
+    sad [012]                   // skip unless a newline
+    jmp __pcnl
+#endif
     jmp i __pcrtn
 
-// int __c1_getc(void) -- the next character typed on the console, waiting
-// for it, unedited (the library's getchar collects and edits a line from
-// these).
-// Exit:  AC = the ASCII character, or -1 (EOF) on the punch, which has no
-//        input, and when the DCS2 caller is lost.
-//        AC = 003, which no typewriter key gives, when sense switch 3 is
-//        turned on while it waits (__gcsw3), the library's ^C as a DCS2
+#ifdef C1_INTRW
+    // A newline was written, so look for a ^C.
+    // SIGINT is raised in place of the return, as SIGHUP is, so putchar is
+    // not active while a handler runs.
+__pcnl,
+    jsp __iwtst
+    sza                         // skip if none was taken
+    jmp __pcint
+    lac __putchar_p1
+    jmp i __pcrtn
+__pcint,
+    lio __pcrtn
+    lac __putchar_p1
+    jmp __conint                // SIGINT, then c returned
+#endif
+
+// int __c1_getc(void) -- waits for the next character typed on the
+// console and returns it unedited.
+// The library's getchar collects and edits a line from these.
+// Exit:  AC = the ASCII character.
+//        AC = -1 (EOF) on the punch, which has no input, and when the DCS2
+//        caller is lost.
+//        SIGHUP is raised first when this read dropped the caller
+//        (dcs.am1's __dcshup).
+//        AC = 003 when sense switch 3 is turned on while the read waits
+//        (__gcsw3).
+//        No typewriter key gives 003, so it is the library's ^C, as a DCS2
 //        caller's 003 is.
 // AC is the result, IO is not preserved.
 // Called by the C convention.
@@ -137,10 +181,13 @@ c___c1_getc,
 #ifdef C1_DCS
 __gcdcs,
     jsp __dcsget
-    jmp i __gcrtn
+    jmp i __gcrtn               // skipped when the call dropped the caller
+    lio __gcrtn                 // AC -1
+    jmp __dcshup                // SIGHUP, then EOF returned
 #endif
 
-    // Program flag 1 is set when a key is struck; tyi leaves it set.
+    // Program flag 1 is set when a key is struck.
+    // tyi leaves it set.
 __gctty,
     szf i 1                     // skip once a key is struck
 #ifdef C1_GETC
@@ -201,17 +248,25 @@ __gcucs,
 
 #ifdef C1_GETC
 __gctsw,
+#ifdef C1_ALWAIT
+    jsp c___c1_alwait           // in signal.am1, raises SIGALRM once due
+#endif
     jsp __gcsw3
     sza i                       // skip if it fired
     jmp __gctty
     jmp i __gcrtn               // AC 003, the library's ^C
+#endif
 
-// __gcsw3 -- test sense switch 3, the console's interrupt, read on each pass
-// of a console read's wait, the typewriter's here and DCS2's in dcs.am1.
+#if defined(C1_GETC) || defined(C1_INTRW)
+// __gcsw3 -- tests sense switch 3, the console's interrupt.
+// A console read's wait tests it on each pass, the typewriter's here and
+// DCS2's in dcs.am1.
+// Under C1_INTRW a write's test (__iwtst) also tests it.
 // It fires when it is seen on after it was last seen off.
-// __gcarm is 1 once it is seen off, and the start-up code clears it, so a
-// switch already on at the first read waits to be turned off and on again,
-// and so does one that has just fired.
+// __gcarm is 1 once the switch is seen off, and the start-up code clears
+// it.
+// A switch already on at the first test therefore waits to be turned off
+// and on again, and so does one that has just fired.
 // Exit:  AC = 003 when it fires, else 0.
 // AC is the result, IO is preserved.
 // Called via jsp.
@@ -232,11 +287,158 @@ __g3on,
     jmp i __g3rtn
 #endif
 
-// void console_punch(void), void console_tty(void) -- the console is the
-// punch, or the typewriter, from here on.
-// int console_which(void) -- the console of the moment, CONSOLE_PUNCH 0,
-// CONSOLE_TTY 1 or CONSOLE_DCS 2.
-// AC is not preserved (console_which's is the result), IO is preserved.
+#ifdef C1_INTRW
+// __iwtst -- looks for a ^C at a console write.
+// On DCS2 it takes a waiting 003 by dcs.am1's __dcsiw, which holds any
+// other character for the next read.
+// On either console it tests sense switch 3 (__gcsw3).
+// The punch has no ^C.
+// A ^C taken while SIGINT is ignored is dropped.
+// On DCS2 a ^C taken is echoed as ^C and a newline, as the line editor
+// echoes it.
+// Under C1_TIOINTR, defined in a program that reaches tcsetattr, nothing
+// is looked for while termios.c's __c1_tiointr is set.
+// It is set when ISIG is cleared or VINTR is another key, so the next read
+// takes the character as the settings say.
+// Exit:  AC = 0 when no ^C was taken or it is ignored.
+//        Otherwise AC is not 0, and __iwsig holds the signal to raise,
+//        2 for SIGINT, or 1 for SIGHUP when the echo dropped the DCS2
+//        caller.
+// AC is the result, IO is not preserved.
+// Called via jsp.
+__iwtst,
+    dac __iwrtn
+#ifdef C1_TIOINTR
+    lac i [C1_TIOINTR]
+    sza                         // skip unless a ^C at a write is data
+    jmp __iwno
+#endif
+    lac __cons
+    sad [1]                     // skip unless the typewriter
+    jmp __iwtty
+#ifdef C1_DCS
+    sad [2]                     // skip unless DCS2
+    jmp __iwdcs
+#endif
+__iwno,
+    cla
+    jmp i __iwrtn
+__iwtty,
+    jsp __gcsw3
+    sza i                       // skip if it fired
+    jmp i __iwrtn               // AC 0
+#ifdef C1_SIGNAL
+    jsp __iwign
+#endif
+    jmp __iwint
+#ifdef C1_DCS
+__iwdcs,
+    jsp __dcsiw
+    sza i                       // skip if a ^C was taken
+    jmp i __iwrtn               // AC 0
+#ifdef C1_SIGNAL
+    jsp __iwign
+#endif
+    law 0136                    // ^
+    dac __dsch
+    jsp __iwput
+    law 0103                    // C
+    dac __dsch
+    jsp __iwput
+    law 012
+    dac __dsch
+    jsp __iwput
+#endif
+__iwint,
+    law 2                       // SIGINT
+    dac __iwsig
+    jmp i __iwrtn
+
+#ifdef C1_SIGNAL
+// __iwign -- returns to __iwtst's caller with AC 0 when SIGINT is
+// ignored, even while another signal's handler runs, as the line editor
+// does.
+// Otherwise it returns to the word after the jsp.
+// A program that never names signal has only the default disposition, so
+// __iwtst does not call it there.
+// AC is not preserved, IO is preserved.
+// Called via jsp, from __iwtst alone.
+__iwign,
+    dac __iwprt
+    law 2                       // SIGINT
+    add [C1_SIGDISP]
+    dac __iwp                   // its disposition's full address
+    lac i __iwp
+    sad [1]                     // skip unless SIG_IGN
+    jmp __iwno
+    jmp i __iwprt
+#endif
+
+#ifdef C1_DCS
+// __iwput -- sends __dsch for the echo, by dcs.am1's __dcsput.
+// When the send drops the caller, __iwtst returns at once and asks for
+// SIGHUP in place of SIGINT.
+// AC and IO are not preserved.
+// Called via jsp, from __iwtst alone.
+__iwput,
+    dac __iwprt
+    jsp __dcsput
+    jmp i __iwprt               // skipped when the call dropped the caller
+    law 1                       // SIGHUP
+    dac __iwsig
+    jmp i __iwrtn
+#endif
+
+// __conint -- raises the signal __iwtst asked for, in place of a console
+// write's return, putchar's or the block write's.
+// The write is therefore not active while a handler runs.
+// Entry: AC = the write's result, IO = its return word, __iwsig = the
+//        signal.
+// Exit:  to that return word with AC the result, once the handler returns.
+//        signal.am1's __sigint raises SIGINT, and dcs.am1's __dcshup
+//        raises SIGHUP.
+//        Under SIG_DFL, or while a handler runs, the program ends as
+//        exit(130) does, or exit(129) for SIGHUP, through main's return
+//        path (crt0.am1's __crtend).
+// IO is passed on unchanged.
+// Jumped to.
+__conint,
+    dac __iwres
+#ifdef C1_DCS
+    lac __iwsig
+    sad [1]                     // skip unless SIGHUP
+    jmp __cihup
+#endif
+    lac __iwres
+#ifdef C1_SIGNAL
+    jmp __sigint
+#else
+    law 0d130
+    jmp __crtend
+#endif
+#ifdef C1_DCS
+__cihup,
+    lac __iwres
+    jmp __dcshup
+#endif
+
+__iwrtn, 0
+#if defined(C1_SIGNAL) || defined(C1_DCS)
+__iwprt, 0
+#endif
+__iwsig, 0
+__iwres, 0
+#ifdef C1_SIGNAL
+__iwp, 0
+#endif
+#endif
+
+// void console_punch(void), void console_tty(void) -- make the punch, or
+// the typewriter, the console from here on.
+// int console_which(void) -- returns the console of the moment,
+// CONSOLE_PUNCH 0, CONSOLE_TTY 1 or CONSOLE_DCS 2.
+// AC is not preserved, and is console_which's result.
+// IO is preserved.
 // Called by the C convention.
 c_console_punch,
     dac __cnrtn
@@ -252,9 +454,148 @@ c_console_which,
     lac __cons
     jmp i __cnrtn
 
+#ifdef C1_CONWRITE
+// int console_write(const char *s, int n) -- sends s[0] to s[n-1] on the
+// console, a NUL included.
+// These are the characters putchar would send one at a time
+// (<pdp1/console.h>).
+// int __c1_conrun(const char *s, int n) -- does the same, but stops before
+// a NUL.
+// The library's puts, fputs and printf use it (stdio.c's __c1_conputs).
+// Exit:  AC = the characters taken.
+//        That is n, or 0 when n is 0 or less, or for __c1_conrun the
+//        characters before the NUL.
+//        It is fewer when this call dropped the DCS2 caller, counting the
+//        character whose send found the caller lost.
+//        SIGHUP is then raised first, as putchar raises it (dcs.am1's
+//        __dcshup).
+//        A line already lost takes every character and drops them.
+//        Under C1_INTRW, SIGINT is raised first when the run, once sent,
+//        found a ^C (__conint).
+// No entry is active while SIGHUP's handler runs, so the characters after
+// the dropped one are left for the caller to send again.
+// AC is the result, IO is not preserved.
+// Called by the C convention.
+// DCS2's characters go a word at a time by dcs.am1's __cwdcs.
+// The typewriter's and the punch's go a character at a time through
+// putchar's code, which types the case shifts.
+// Those devices' time is the cost there, not the call.
+c_console_write,
+    dac __cwrtn
+    dzm __cwnul
+    lac __console_write_p1
+    dac __cws
+    lac __console_write_p2
+    jmp __cwgo
+c___c1_conrun,
+    dac __cwrtn
+    law 1
+    dac __cwnul
+    lac ____c1_conrun_p1
+    dac __cws
+    lac ____c1_conrun_p2
+__cwgo,
+    dac __cwtot
+    sma                         // skip if n is negative
+    sza i                       // skip if n is above 0
+    jmp __cwnone
+    cma
+    dac __cwn                   // minus n, which isp counts to +0
+    lac __cws                   // the byte address
+    cli
+    rcr 1s
+    dac __cwp                   // its word
+    dio __cwh                   // bit 0 set for the low half
+#ifdef C1_DCS
+    lac __cons
+    sad [2]                     // skip unless DCS2
+    jmp __cwdcs
+#endif
+
+    // A character at a time through putchar, for the typewriter, the
+    // punch, and a DCS2 line already lost (__cwdcs).
+__cwpl,
+    lac i __cwp
+    lio __cwh
+    spi                         // skip for the high half, IO positive
+    jmp __cwlo
+    rar 9s
+__cwlo,
+    and [0777]
+    sza i                       // skip unless a NUL
+    jmp __cwz
+__cwpc,
+    dac __putchar_p1
+#ifdef C1_JDA_PUTCHAR
+    jsp c_putchar+01
+#else
+    jsp c_putchar
+#endif
+    lac __cwh
+    xor [0400000]
+    dac __cwh
+    sma                         // skip if the next char is the low half
+    idx __cwp
+    isp __cwn
+    jmp __cwpl
+__cwall,
+    lac __cwtot
+#ifdef C1_INTRW
+    jmp __cwfin
+#else
+    jmp i __cwrtn
+#endif
+__cwz,
+    lac __cwnul
+    sza i                       // skip if a NUL ends the run
+    jmp __cwpc                  // AC 0, the NUL sent
+__cwend,
+    lac __cwtot                 // the chars before this one
+    add __cwn
+#ifdef C1_INTRW
+    jmp __cwfin
+#else
+    jmp i __cwrtn
+#endif
+__cwnone,
+    cla
+    jmp i __cwrtn
+
+#ifdef C1_INTRW
+    // The run is sent, so look for a ^C once.
+    // SIGINT is raised in place of the return, as putchar raises it.
+__cwfin,
+    dac __cwres
+    jsp __iwtst
+    sza                         // skip if none was taken
+    jmp __cwint
+    lac __cwres
+    jmp i __cwrtn
+__cwint,
+    lio __cwrtn
+    lac __cwres
+    jmp __conint                // SIGINT, then the chars taken returned
+
+__cwres, 0
+#endif
+
+__cwrtn, 0
+__console_write_p1, 0
+__console_write_p2, 0
+____c1_conrun_p1, 0
+____c1_conrun_p2, 0
+__cws, 0
+__cwtot, 0
+__cwn, 0
+__cwp, 0
+__cwh, 0
+__cwnul, 0
+#endif
+
 #ifdef C1_FIOCODE
-// void __c1_tyocode(int code) -- type one FIODEC code as it is, whatever
-// the console (<pdp1/fiodec.h>'s fiodec_puts).
+// void __c1_tyocode(int code) -- types one FIODEC code as it is, whatever
+// the console.
+// <pdp1/fiodec.h>'s fiodec_puts uses it.
 // A shift typed sets __pccase, so a later putchar shifts only when it must.
 // AC and IO are not preserved.
 // Called by the C convention.
@@ -304,7 +645,7 @@ __pccode, 0
 __pccase, 0
 __gcrtn, 0
 __gcch, 0
-#ifdef C1_GETC
+#if defined(C1_GETC) || defined(C1_INTRW)
 __g3rtn, 0
 __gcarm, 0
 #endif
@@ -382,12 +723,13 @@ __fiotab,
     0203377                     // ~ 0177
 
 // FIODEC to ASCII, __fiotab inverted.
-// Entry k is code k in lower case for k below 0100, code k-0100 in upper
-// case above; two 9-bit entries a word, entry 2n in the high half.
-// An entry is 0 for a code that reads as no character (the shifts, the
-// color codes, codes the typewriter lacks).
-// A code with no case (space, tab, backspace, carriage return) is in both
-// halves.
+// Entry k is code k in lower case for k below 0100, and code k-0100 in
+// upper case above.
+// Each word holds two 9-bit entries, entry 2n in the high half.
+// An entry is 0 for a code that reads as no character, such as the shifts,
+// the color codes and the codes the typewriter lacks.
+// A code with no case, such as space, tab, backspace and carriage return,
+// is in both halves.
 __tyitab,
     0040061                     // lower 000 001: space 1
     0062063                     // lower 002 003: 2 3

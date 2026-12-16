@@ -1,8 +1,8 @@
 // tree.h - c1's checked syntax tree, and the memory every part of the
 // compiler allocates from.
 // The grammar's actions build the tree through check.c, so every node here
-// is already typed, with C's implicit conversions present as N_CONV nodes;
-// later passes read it as it stands.
+// is already typed, with C's implicit conversions present as N_CONV nodes.
+// Later passes read the tree as it stands.
 
 #ifndef TREE_H
 #define TREE_H
@@ -20,10 +20,15 @@ typedef struct Symbol Symbol;
 typedef enum NodeKind
 {
     // expressions
-    N_CONST,        // integer constant: bits, typeP; nameP "error" marks the
-                    // stand-in for an expression that failed its checks
-    N_STRING,       // string literal: strP; an array of char
-    N_FIODEC,       // __fiodec("..."): strP; a word pointer to the text
+    N_CONST,        // an integer constant, its value in bits.
+                    // nameP "error" marks the stand-in for an expression
+                    // that failed its checks.
+    N_STRING,       // a string literal in strP, an array of char
+    N_FIODEC,       // __fiodec("...") in strP, a word pointer to the text
+    N_TYPE340,      // __type340("..."), strP its text as written.
+                    // It is a const int array of its packed words.
+                    // Once its value is taken it is a pointer to them, the
+                    // block T3<k>.
     N_IDENT,        // symP
     N_NEG,
     N_COMPL,
@@ -53,29 +58,31 @@ typedef enum NodeKind
     N_LAND,
     N_LOR,
     N_ASSIGN,
-    N_OPASSIGN,     // op is the binary node kind; aP the lvalue, bP the operand
+    N_OPASSIGN,     // op the binary node kind, aP the lvalue, bP the operand
     N_COND,
     N_COMMA,
     N_CALL,         // aP the function (a pointer to it), bP the argument list
-    N_DPY,          // __dpy(x, y): aP x, bP y, op the intensity level 0-7
-    N_DPYI,         // __dpyi(x, y): the same, without the wait
-    N_SBS,          // __sbs(k): op the break system's instruction, 0 to 3
-    N_ROTL,         // a rotate left (<pdp1/rotate.h>): aP the value,
-                    // bP the count, an int; typeP's width 9, 18 or 36
+    N_DPY,          // __dpy(x, y), aP x, bP y, op the intensity level 0-7
+    N_DPYI,         // __dpyi(x, y), the same without the wait
+    N_SBS,          // __sbs(k), op the break system's instruction, 0 to 3
+    N_ROTL,         // a rotate left from <pdp1/rotate.h>, aP the value,
+                    // bP the count, an int.
+                    // typeP's width is 9, 18 or 36.
     N_ROTR,         // the same, right
     N_MEMBER,       // aP the struct or union, memberP
-    N_COMPLIT,      // C99's ( type-name ) { ... }: typeP the unnamed
-                    // object's type, aP its checked initializer, op 1 for
-                    // static storage (file scope), 0 for automatic
-    N_CAST,        // an explicit cast; op is the conversion kind
-    N_CONV,         // an implicit conversion; op is the conversion kind
+    N_COMPLIT,      // C99's ( type-name ) { ... }, typeP the unnamed
+                    // object's type, aP its checked initializer.
+                    // op is 1 for static storage at file scope, 0 for
+                    // automatic.
+    N_CAST,        // an explicit cast, op the conversion kind
+    N_CONV,         // an implicit conversion, op the conversion kind
     // statements
     N_EXPRSTMT,
     N_COMPOUND,     // aP the list of items
     N_IF,
     N_WHILE,
     N_DO,
-    N_FOR,          // aP init, bP condition, cP step, dP body; any may be NULL
+    N_FOR,          // aP init, bP condition, cP step, dP body, any NULL
     N_SWITCH,
     N_CASE,         // bits the value, aP the statement
     N_DEFAULT,
@@ -85,9 +92,9 @@ typedef enum NodeKind
     N_CONTINUE,
     N_RETURN,
     N_NULLSTMT,
-    N_ASM,          // __asm("..."): nameP the text, each %name a '\001';
-                    // aP the names' N_IDENT nodes, in order; strP the
-                    // text as written; bits the line count
+    N_ASM,          // __asm("..."), nameP the text with each %name a '\001'.
+                    // aP holds the names' N_IDENT nodes, in order.
+                    // strP is the text as written, bits the line count.
     // declarations
     N_DECL,         // symP, aP the checked initializer
     N_TAGDEF,       // tagP
@@ -95,24 +102,32 @@ typedef enum NodeKind
     // C99's designators, in an initializer list as parsed only.
     // The checked list holds its elements in member or index order without
     // them.
-    N_DESIGINIT,    // a designated element: aP the designators, in order,
+    N_DESIGINIT,    // a designated element, aP the designators in order,
                     // bP the initializer
-    N_DESIGMEMBER,  // .name: nameP
-    N_DESIGINDEX,   // [constant]: aP the index, unchecked
-    N_INITLIST      // aP the list of elements, in member or index order;
-                    // memberP a union's initialized member; op INIT_GAP
-                    // for a subobject nothing initializes, which is zero
+    N_DESIGMEMBER,  // .name, in nameP
+    N_DESIGINDEX,   // [constant], aP the index, unchecked
+    N_INITLIST      // aP the list of elements, in member or index order.
+                    // memberP is a union's initialized member.
+                    // op INIT_GAP marks a subobject nothing initializes,
+                    // which is zero.
 } NodeKind;
 
 // The op of an N_INITLIST standing in a checked list for a subobject that
-// no initializer reaches (one a designator skipped), so the list stays in
-// member or index order; it adds nothing, and the subobject is zero.
+// no initializer reaches, such as one a designator skipped.
+// It keeps the list in member or index order.
+// It adds nothing, and the subobject is zero.
 #define INIT_GAP 1
+
+// The op of an N_CONST folded from a ~.
+// Its conversion to an unsigned type then takes its bits under
+// #pragma complement(bits), or warns without the pragma.
+// A constant folded from it again loses the mark.
+#define CONST_COMPL 1
 
 // Conversion kinds, for N_CONV and N_CAST.
 typedef enum ConvKind
 {
-    CV_NONE,        // same representation (a qualifier, a struct to itself)
+    CV_NONE,        // same representation, as a qualifier or a struct to itself
     CV_INT,         // integer to integer, __word included
     CV_PTR,         // pointer to pointer, same addressing
     CV_BYTE2WORD,   // byte address to word address
@@ -122,13 +137,13 @@ typedef enum ConvKind
     CV_DECAY,       // array to a pointer to its first element
     CV_FUNC2PTR,    // function to a pointer to it
     CV_VOID,        // the value is discarded
-    CV_I2F,         // integer to floating: exact to double, rounded to float
-    CV_F2I,         // floating to integer: truncated toward zero
-    CV_F2F          // floating to floating: to float rounds, else nothing
+    CV_I2F,         // integer to floating, exact to double, rounded to float
+    CV_F2I,         // floating to integer, truncated toward zero
+    CV_F2F          // floating to floating, rounded to float, else unchanged
 } ConvKind;
 
-// A string literal's characters, each up to 9 bits; len excludes the
-// terminating zero C adds.
+// A string literal's characters, each up to 9 bits.
+// len excludes the terminating zero C adds.
 typedef struct StrLit
 {
     unsigned short *charsP;
@@ -155,9 +170,10 @@ struct Node
     int isLvalue;
 };
 
-// One line of an __asm text, split into the label it starts with
-// ("name,"), if any, and the code after it, its "//" comment cut off and
-// blanks trimmed.
+// One line of an __asm text, split into the label it starts with, if any,
+// and the code after it.
+// The label is written "name,".
+// The code has its "//" comment cut off and its blanks trimmed.
 typedef struct AsmLine
 {
     const char *labelP;

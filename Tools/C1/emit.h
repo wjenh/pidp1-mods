@@ -13,11 +13,15 @@
 // A C object an __asm line names, with its am1 symbol, its C name and where
 // the statement is, so banks.c can count the use and refuse one in another
 // bank.
+// A label of the am1 files on the command line is recorded the same way,
+// with unit set and both names the label's, since it ties the block to the
+// files' bank (am1unit.c).
 typedef struct AsmUse
 {
     const char *labelP;
     const char *nameP;
     SrcLoc loc;
+    int unit;
     struct AsmUse *nextP;
 } AsmUse;
 
@@ -34,11 +38,11 @@ enum
                                 // load, which the IO parking left to the
                                 // bank's coalescing (opt.c's optParkLate)
     INSN_FACTORED = 010,        // a word of a routine factor.c made, or a
-                                // call of one; no later round takes it for
-                                // a copy
+                                // call of one, which no later round takes
+                                // for a copy
     INSN_ADDR = 020             // an add or subtract of pointer arithmetic,
-                                // which within C's rules never overflows;
-                                // the facts take it as leaving the
+                                // which within C's rules never overflows,
+                                // so the facts take it as leaving the
                                 // overflow flag as it was
 };
 
@@ -55,20 +59,21 @@ typedef enum UnsKind
     UNS_LESS,                   // AC's sign set when x < y, by y's load, xor
                                 // [0400000], dac t, x's load, xor
                                 // [0400000], sub t, szo, cma
-    UNS_MODPOW2,                // not unsigned; AC = A % 2^k, A an int, by
-                                // div; and [2^k - 1] where A is 0 or more
-                                // and not -0
-    UNS_DIVCONST                // AC = A / d by div, d a constant; a
-                                // multiply where A's range has one, an
+    UNS_MODPOW2,                // AC = A % 2^k for an int A, not unsigned,
+                                // by div, or by and [2^k - 1] where A is
+                                // 0 or more and not -0
+    UNS_DIVCONST                // AC = A / d by div, d a constant, or by
+                                // a multiply where A's range has one, an
                                 // int's, or an unsigned's when A is below
                                 // 2^17
 } UnsKind;
 
 // A wide sequence gen.c wrote for an 18-bit unsigned operation, recorded
-// on its first instruction, so the range facts (loops.c) may put a short
+// on its first instruction, so the range facts of loops.c can put a short
 // form in its place where they show the operands below 2^17.
-// A copy of an instruction (unrolling, a hoist) carries the pointer but is
-// not the one the record names, so only the original is taken.
+// A copy of an instruction, made by unrolling or a hoist, carries the
+// pointer but is not the one the record names, so only the original is
+// taken.
 typedef struct UnsGroup
 {
     UnsKind kind;
@@ -80,13 +85,14 @@ typedef struct UnsGroup
     const char *tP;             // + and -: the temporaries t and u, for the
     const char *uP;             // B-small form
     struct Insn *partsPP[6];    // UNS_LESS: from its first xor, the xor,
-                                // dac t, xor, sub t, szo and cma; the
-                                // record is on the two xors
+                                // dac t, xor, sub t, szo and cma, with
+                                // the record on the two xors
     const char *maskP;          // UNS_MODPOW2: the literal 2^k - 1
     long divisor;               // UNS_DIVCONST: d
     int isUnsigned;             // UNS_DIVCONST: A is unsigned
     struct Insn *aInsnP;        // UNS_DIVCONST: the lio naming A, where A
-                                // is not in AC (an unsigned's operand)
+                                // is not in AC, as for an unsigned's
+                                // operand
     int shared;                 // UNS_DIVCONST: a later % takes its div's
                                 // remainder, so it stays a div
 } UnsGroup;
@@ -103,48 +109,50 @@ typedef struct UnsGroup
 typedef struct Insn
 {
     const char *labelP;
-    const char *opP;            // the mnemonic, "lac" or "jmp i"; "" for data
+    const char *opP;            // the mnemonic, "lac" or "jmp i", or ""
+                                // for data
     const char *argP;           // the operand, or NULL
     int isSkip;                 // it may skip the next instruction
     int deleted;
     struct Insn *nextP;
-    int raw;                    // an __asm line, 1 one word, 2 none (the
-                                // block's local and endloc); never
+    int raw;                    // an __asm line, 1 one word, 2 none, as
+                                // the block's local and endloc, never
                                 // rewritten, merged or deleted
     AsmUse *usesP;              // the C objects a raw word names
     int flags;                  // INSN_KEEP, INSN_TAIL, INSN_PARK,
                                 // INSN_FACTORED, INSN_ADDR
     const char *commentP;       // a comment's text, written after "// "
-    const OpInfo *infoP;        // its opcode's row; NULL for a label, a
-                                // comment, an __asm line
-    const Operand *operandP;    // its operand's record; NULL for none
+    const OpInfo *infoP;        // its opcode's row, or NULL for a label,
+                                // a comment or an __asm line
+    const Operand *operandP;    // its operand's record, or NULL for none
     Node *nodeP;                // the tree node it computes, or NULL
     const char **targetsPP;     // a jump table's jmp i, the table's labels,
-                                // which gen.c records (ir.c's flow graph)
+                                // which gen.c records for ir.c's flow
+                                // graph
     int targetCount;
     int afterSkip;              // the word before it may skip it, so no pass
-                                // may delete it (opt.c sets it each round)
+                                // may delete it, set by opt.c each round
     UnsGroup *unsP;             // the unsigned group it starts, or NULL
-    int weight;                 // how often it runs, for bank 0's room;
-                                // 8 to the power of its innermost
+    int weight;                 // how often it runs, for bank 0's room,
+                                // as 8 to the power of its innermost
                                 // loop's depth, stamped above -O0 by
-                                // loopsWeigh; 0 unstamped, taken as 1
+                                // loopsWeigh, or 0 unstamped, taken as 1
 } Insn;
 
 // What the peephole pass may do.
 // The driver sets them from -O0, -O and -Os.
 // The control switches are for testing only, each breaking one rule on
 // purpose.
-extern int gEmitFacts;          // the AC and IO facts (not under -O0)
-extern int gEmitJumps;          // the skip and jump rules (not under -O0)
+extern int gEmitFacts;          // the AC and IO facts, off under -O0
+extern int gEmitJumps;          // the skip and jump rules, off under -O0
 extern int gEmitKeepFacts;      // control: memory facts kept over a store
                                 // through a pointer
 extern int gEmitNoInvert;       // control: a skip's jmp deleted, the skip
                                 // left as it was
 extern int gEmitIgnoreKeep;     // control: INSN_KEEP ignored
 extern int gEmitRegCopyFacts;   // lia and lai copy one register's fact to
-                                // the other (the IO parking's; cleared with
-                                // it by -fno-io-park)
+                                // the other, as the IO parking does,
+                                // cleared with it by -fno-io-park
 // Nonzero for a word no fact may be kept about.
 // gen.c sets it for a program with a break handler, NULL otherwise.
 extern int (*gEmitSharedP)(const char *wordP);
@@ -160,6 +168,8 @@ void emitTail(const char *labelP);
 void emitWord(const char *textP);
 void emitRaw(const char *textP, int words, AsmUse *usesP);
 void emitComment(const char *textP);
+Insn *emitCommentHold(void);
+void emitCommentDrop(Insn *heldP);
 Insn *emitLast(void);
 void emitSetInsn(Insn *iP, const char *opP, const char *argP);
 void emitRenameArg(Insn *iP, const char *argP, const char *baseP);

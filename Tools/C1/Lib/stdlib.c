@@ -3,16 +3,18 @@
 // generator, qsort, bsearch, getenv and system, atexit's table and its
 // run, and _Exit.
 // exit is the run-time's, in the start-up code, since it ends where main's
-// return does; abort is the run-time's fault 6 (fault.am1).
+// return does.
+// abort is the run-time's fault 6, in fault.am1.
 //
 // 07-Dec-2026 claude - function definitions and locals laid out to the standard.
+// 16-Dec-2026 claude - comments cleaned for the release.
 
 #include <stdlib.h>
 #include <errno.h>
 #include <limits.h>
 
-// The decimal conversion's arithmetic, the run-time's fconv.am1 (after
-// FOCAL's fpconv.ac), takes a number's digits, one at a time, then its
+// The decimal conversion's arithmetic, the run-time's fconv.am1, modeled
+// on FOCAL's fpconv.ac, takes a number's digits, one at a time, then its
 // power of ten.
 // __c1_fcvend returns 1 past the range, -1 below it.
 int __c1_fcvbeg(void);
@@ -25,17 +27,23 @@ int __c1_fcvend(int x, double *p);
 // RMUL is 5 mod 8 and RADD odd, so every 17-bit value comes round once in
 // 2^17 calls.
 // RMUL is the low 17 bits of the ANSI C example generator's multiplier.
-// The low bits of such a generator repeat with short periods; take
-// rand() / k, not rand() % k, where that matters.
+// The low bits of such a generator repeat with short periods.
+// Where that matters, take rand() / k, not rand() % k.
 #define RMUL 20077u
 #define RADD 12345u
+
+// The most an int can hold for atol's next digit to keep it an int,
+// (INT_MAX - 9) / 10.
+// It is used at -O alone.
+#define ATOL_WCUT ((INT_MAX - 9) / 10)
 
 // The generator's state, xor 1.
 // The start-up code zeroes it on every start, which is then srand(1), as
 // C requires without a call to srand.
 static unsigned gState;
 
-// The magnitude of n; in ones' complement every int's magnitude is an int.
+// Returns the magnitude of n.
+// In ones' complement every int's magnitude is an int.
 int
 abs(int n)
 {
@@ -46,7 +54,7 @@ abs(int n)
     return n;
 }
 
-// The magnitude of n, a long.
+// Returns the magnitude of n, a long.
 long
 labs(long n)
 {
@@ -57,10 +65,9 @@ labs(long n)
     return n;
 }
 
-// The decimal number at the front of s, after white space and an
-// optional sign; 0 when there is none, and overflow is not detected.
-// The char is loaded once into c, here and in the other readers below,
-// since a char through a pointer is a call.
+// Returns the decimal number at the front of s, after white space and an
+// optional sign, or 0 when there is none.
+// Overflow is not detected.
 int
 atoi(const char *sP)
 {
@@ -68,6 +75,8 @@ int n;
 int neg;
 int c;
 
+    // The char is loaded once into c, here and in the other readers below,
+    // since a char through a pointer is a call.
     c = *sP;
     while( (c == ' ') || ((c >= '\t') && (c <= '\r')) )
     {
@@ -90,11 +99,14 @@ int c;
     return ( neg?(-n):n );
 }
 
-// atoi's number as a long, up to LONG_MAX.
+// Returns atoi's number as a long, up to LONG_MAX.
 long
 atol(const char *sP)
 {
 long n;
+#ifdef __C1_OPT_SPEED
+int w;
+#endif
 int neg;
 int c;
 
@@ -110,7 +122,23 @@ int c;
         sP++;
         c = *sP;
     }
+#ifdef __C1_OPT_SPEED
+    // At -O the digits are gathered in an int, w, while w * 10 + 9 cannot
+    // pass INT_MAX, that is while w is no more than ATOL_WCUT.
+    // Each digit is then a mul and an add, where in the long it is a long
+    // multiply and a long add, each a call.
+    // The rest go on in the long, as strtoMag's do.
+    w = 0;
+    while( (c >= '0') && (c <= '9') && (w <= ATOL_WCUT) )
+    {
+        w = ((w * 10) + (c - '0'));
+        sP++;
+        c = *sP;
+    }
+    n = w;
+#else
     n = 0;
+#endif
     while( (c >= '0') && (c <= '9') )
     {
         n = ((n * 10) + (c - '0'));
@@ -120,11 +148,13 @@ int c;
     return ( neg?(-n):n );
 }
 
-// The floating number at the front of sP, rounded once, half away from
-// zero, as the same text in source is; *endPP, when endPP is not NULL, is
-// the char after it, or sP when there is none, the result then 0.
-// Past the range it is HUGE_VAL with the sign and ERANGE; a number not
-// zero below it is 0 and ERANGE.
+// Returns the floating number at the front of sP, rounded once, half away
+// from zero, as the same text in source is, or 0 when there is none.
+// Past the range it returns HUGE_VAL with the sign, and below it 0, each
+// with ERANGE.
+// Notes:
+// - *endPP, when endPP is not NULL, is set to the char after the number,
+//   or to sP when there is none.
 double
 strtod(const char *sP, char **endPP)
 {
@@ -199,7 +229,8 @@ int c;
         }
         if( (c >= '0') && (c <= '9') )
         {
-            // x 10 + digit, saturating at 100000 without passing 17 bits
+            // x becomes x 10 + digit, saturating at 100000 without passing
+            // 17 bits.
             while( (c >= '0') && (c <= '9') )
             {
                 if( x >= 10000 )
@@ -232,14 +263,14 @@ int c;
     return ( neg?(-v):v );
 }
 
-// strtod's number at the front of sP, 0 when there is none.
+// Returns strtod's number at the front of sP, or 0 when there is none.
 double
 atof(const char *sP)
 {
     return strtod(sP, (char **)0);
 }
 
-// The next pseudo-random number, 0 to RAND_MAX.
+// Returns the next pseudo-random number, 0 to RAND_MAX.
 int
 rand(void)
 {
@@ -254,15 +285,15 @@ unsigned x;
     return x;
 }
 
-// Start the generator's sequence again from seed.
+// Starts the generator's sequence again from seed.
 void
 srand(unsigned seed)
 {
     gState = (seed ^ 1u);
 }
 
-// The quotient and remainder of num by denom, the quotient truncated
-// toward zero, as C99's / and % are.
+// Returns the quotient and remainder of num by denom, the quotient
+// truncated toward zero, as C99's / and % are.
 div_t
 div(int num, int denom)
 {
@@ -273,38 +304,37 @@ div_t r;
     return r;
 }
 
-// div for longs.
-// The remainder is num less the quotient's multiple of denom, a long
-// multiply where % would be a second long division, and +0 when exact,
-// __lsub's result never being -0.
+// Returns div's quotient and remainder for longs.
 ldiv_t
 ldiv(long num, long denom)
 {
 ldiv_t r;
 
+    // The remainder is num less the quotient's multiple of denom, a long
+    // multiply where % would be a second long division.
+    // It is +0 when exact, since __lsub's result is never -0.
     r.quot = (num / denom);
     r.rem = (num - (r.quot * denom));
     return r;
 }
 
-// strtod's number made a float, which it converts to.
+// Returns strtod's number as a float, which it converts to.
 float
 strtof(const char *sP, char **endPP)
 {
     return strtod(sP, endPP);
 }
 
-// strtod's number, a long double being a double.
+// Returns strtod's number, a long double being a double.
 long double
 strtold(const char *sP, char **endPP)
 {
     return strtod(sP, endPP);
 }
 
-// The value of c as a digit, letters 10 to 35 in either case, one copy for
-// strtol's family here and scanf.c's integer fields.
-// Returns the value, or 36, past every base, for any other char, EOF and
-// scanf.c's WEND included.
+// Returns the value of c as a digit, letters 10 to 35 in either case, or
+// 36, past every base, for any other char, EOF and scanf.c's WEND included.
+// One copy serves strtol's family here and scanf.c's integer fields.
 int
 __c1_digitof(int c)
 {
@@ -323,18 +353,20 @@ __c1_digitof(int c)
     return 36;
 }
 
-// The magnitude at the front of s, for strtol and strtoul, with *negP its
-// sign, *overP set past limit, and *endPP as strtol gives it.
-// Returns the magnitude, limit when it overflowed, 0 for no number or a
-// base outside 0 and 2 to 36 (errno then EINVAL).
+// Returns the magnitude at the front of s for strtol and strtoul, limit
+// when it overflows, 0 for no number, or 0 with EINVAL for a base outside
+// 0 and 2 to 36.
+// Notes:
+// - *negP is the sign, *overP is set past limit, and *endPP is as strtol
+//   gives it.
 static unsigned long
 strtoMag(const char *sP, char **endPP, int base, unsigned long limit, int *negP, int *overP)
 {
 // The number is white space, an optional sign, then digits in base 2
 // to 36.
-// Base 0 takes the base from the digits as a constant in source does
-// (0x hexadecimal, a leading 0 octal, else decimal), and base 16
-// allows the 0x.
+// Base 0 takes the base from the digits as a constant in source does.
+// 0x is hexadecimal, a leading 0 octal, and anything else decimal.
+// Base 16 allows the 0x.
 // Past limit the digits are still consumed.
 const char *pP;
 unsigned long acc;
@@ -370,8 +402,8 @@ int c;
         pP++;
         c = *pP;
     }
-    // A 0x is the base's only when a hexadecimal digit follows it; else
-    // the number is the 0 alone and ends at the x.
+    // A 0x is the base's only when a hexadecimal digit follows it.
+    // Otherwise the number is the 0 alone and ends at the x.
     if( ((base == 0) || (base == 16)) && (c == '0') && ((pP[1] == 'x') || (pP[1] == 'X')) && (__c1_digitof(pP[2]) < 16) )
     {
         pP += 2;
@@ -389,9 +421,9 @@ int c;
         return 0;
     }
     // The digits are gathered in an int, w, while w * base + d cannot pass
-    // INT_MAX (w no more than wcut), each digit then a mul and an add,
-    // where in the unsigned long it is two long compares, a long multiply
-    // and a long add, each a call.
+    // INT_MAX, that is while w is no more than wcut.
+    // Each digit is then a mul and an add, where in the unsigned long it is
+    // two long compares, a long multiply and a long add, each a call.
     // limit is past INT_MAX for both callers, so the int never reaches it.
     // The digits after the hand-off go to the unsigned long, acc, whose
     // cutoff is worked out only then.
@@ -438,10 +470,10 @@ int c;
     return acc;
 }
 
-// The integer at the front of s in base 0 or 2 to 36, as strtoMag reads
-// it; *endPP, when endPP is not NULL, is the char after it, or s.
-// Past the range it is LONG_MAX or LONG_MIN with ERANGE; LONG_MIN in ones'
-// complement is -LONG_MAX, so one limit serves both signs.
+// Returns the integer at the front of s in base 0 or 2 to 36, as strtoMag
+// reads it, and sets *endPP, when endPP is not NULL, to the char after it,
+// or to s.
+// Past the range it returns LONG_MAX or LONG_MIN with ERANGE.
 long
 strtol(const char *sP, char **endPP, int base)
 {
@@ -449,6 +481,8 @@ unsigned long mag;
 int neg;
 int over;
 
+    // LONG_MIN in ones' complement is -LONG_MAX, so one limit serves both
+    // signs.
     mag = strtoMag(sP, endPP, base, (unsigned long)LONG_MAX, &neg, &over);
     if( neg )
     {
@@ -457,8 +491,8 @@ int over;
     return (long)mag;
 }
 
-// strtol's number as an unsigned long, past the range ULONG_MAX with
-// ERANGE.
+// Returns strtol's number as an unsigned long, or ULONG_MAX with ERANGE
+// past the range.
 // A minus sign negates the value in the unsigned type, as C has it, so
 // "-1" is ULONG_MAX.
 unsigned long
@@ -476,12 +510,20 @@ int over;
     return mag;
 }
 
-// Swap the size chars at a and b.
-// They go by words when both are at a word and size is even, as every
-// element of a qsort is when its base and size are, a word loaded and
-// stored each way where a char is four byte calls; else a char at a time.
+// Swaps the size chars at a and b.
+// Notes:
+// - They go by words when both are at a word and size is even, as every
+//   element of a qsort is when its base and size are.
+//   A word is loaded and stored each way, where a char is four byte calls.
+//   Otherwise they go a char at a time.
+// - At -O qsort decides that once, as wide, for every swap.
+#ifdef __C1_OPT_SPEED
+static void
+swapChars(char *aP, char *bP, int size, int wide)
+#else
 static void
 swapChars(char *aP, char *bP, int size)
+#endif
 {
 char *endP;
 unsigned *wP;
@@ -491,7 +533,11 @@ unsigned w;
 char t;
 
     endP = aP + size;
+#ifdef __C1_OPT_SPEED
+    if( wide )
+#else
     if( ((((unsigned)aP | (unsigned)bP) | (unsigned)size) & 1u) == 0 )
+#endif
     {
         wP = (unsigned *)aP;
         vP = (unsigned *)bP;
@@ -516,7 +562,56 @@ char t;
     }
 }
 
-// Move element root of the heap of n elements at base down until neither
+#ifdef __C1_OPT_SPEED
+// Moves element root of the heap of n elements at base down until neither
+// child is above it, the larger child taking its place at each level.
+// wide is as swapChars takes it.
+// Notes:
+// - At -O the root's char offset, off, is multiplied once.
+//   A child's, (2 root + 1) size, is then twice it and one size more, an
+//   add instead of a multiply.
+//   It is worked only once child is below n, so it stays within the object.
+// - Root 0, every call of the sort's second phase, needs no multiply.
+static void
+siftDown(char *baseP, int root, int n, int size, int wide, int (*comparP)(const void *, const void *))
+{
+int child;
+int off;
+char *rootP;
+char *childP;
+
+    off = 0;
+    if( root != 0 )
+    {
+        off = (root * size);
+    }
+    rootP = baseP + off;
+    for( ;; )
+    {
+        child = ((root * 2) + 1);
+        if( child >= n )
+        {
+            break;
+        }
+        off = ((off + off) + size);
+        childP = baseP + off;
+        if( ((child + 1) < n) && ((*comparP)(childP, (childP + size)) < 0) )
+        {
+            child++;
+            off = (off + size);
+            childP = childP + size;
+        }
+        if( (*comparP)(rootP, childP) >= 0 )
+        {
+            break;
+        }
+        swapChars(rootP, childP, size, wide);
+        root = child;
+        rootP = childP;
+    }
+}
+#else
+// Moves element root of the heap of n elements at base down until neither
 // child is above it, the larger child taking its place at each level.
 static void
 siftDown(char *baseP, int root, int n, int size, int (*comparP)(const void *, const void *))
@@ -547,12 +642,50 @@ char *childP;
         root = child;
     }
 }
+#endif
 
-// Sort the n elements of size chars at base into the order compar gives,
-// by a heap sort, with no recursion, so nothing on the recursion stack,
-// and n log n compares at worst.
-// An element's index times its size is a char offset within one object,
-// below 2^17, so the arithmetic is in int.
+// Sorts the n elements of size chars at base into the order compar gives,
+// by a heap sort with no recursion, so nothing on the recursion stack, and
+// n log n compares at worst.
+// Notes:
+// - An element's index times its size is a char offset within one object,
+//   below 2^17, so the arithmetic is in int.
+#ifdef __C1_OPT_SPEED
+// At -O swapChars' path is decided once, as wide, and the second loop's
+// element steps back by a subtract, not a multiply.
+void
+qsort(void *baseP, size_t n, size_t size, int (*comparP)(const void *, const void *))
+{
+char *bP;
+char *lastP;
+int count;
+int width;
+int wide;
+int i;
+
+    if( n < 2 )
+    {
+        return;
+    }
+    bP = baseP;
+    count = (int)n;
+    width = (int)size;
+    wide = ( (((unsigned)bP | (unsigned)width) & 1u) == 0 );
+    // Make the heap from the last parent back to the root.
+    for( i = ((count / 2) - 1); i >= 0; i-- )
+    {
+        siftDown(bP, i, count, width, wide, comparP);
+    }
+    // The largest goes to the end of the part still a heap.
+    lastP = bP + ((count - 1) * width);
+    for( i = (count - 1); i > 0; i-- )
+    {
+        swapChars(bP, lastP, width, wide);
+        siftDown(bP, 0, i, width, wide, comparP);
+        lastP = lastP - width;
+    }
+}
+#else
 void
 qsort(void *baseP, size_t n, size_t size, int (*comparP)(const void *, const void *))
 {
@@ -580,9 +713,10 @@ int i;
         siftDown(bP, 0, i, width, comparP);
     }
 }
+#endif
 
-// The element of the n of size chars at base, sorted in compar's order,
-// that compar finds equal to key, by halving.
+// Finds by halving the element of the n of size chars at base, sorted in
+// compar's order, that compar finds equal to key.
 // Returns a pointer to it, or NULL when there is none.
 void *
 bsearch(const void *keyP, const void *baseP, size_t n, size_t size, int (*comparP)(const void *, const void *))
@@ -618,15 +752,14 @@ int c;
     return NULL;
 }
 
-// The environment's value for name; the PDP-1 has no environment.
-// Returns NULL for every name.
+// Returns NULL for every name, since the PDP-1 has no environment.
 char *
 getenv(const char *nameP)
 {
     return NULL;
 }
 
-// Run a command; the PDP-1 has no command processor.
+// Runs no command, since the PDP-1 has no command processor.
 // Returns 0 for NULL, which asks whether there is one, and -1 for a
 // command.
 int
@@ -643,14 +776,14 @@ system(const char *commandP)
 // At the end of main and at exit the start-up code calls __c1_atexitrun,
 // which calls them last first (C89 7.10.4.2), with breaks off and before
 // the descriptors are closed.
-// __fault (so abort) and _Exit run none.
+// __fault, and so abort, and _Exit run none.
 // C asks for at least 32.
 #define ATEXIT_MAX 32
 
 static void (*gAtexit[ATEXIT_MAX])(void);
 static int gAtexitCount;        // the start-up code zeroes it on every start
 
-// Register func to be called at the program's normal end.
+// Registers func to be called at the program's normal end.
 // Returns 0, or nonzero when the table is full.
 int
 atexit(void (*funcP)(void))
@@ -664,14 +797,15 @@ atexit(void (*funcP)(void))
     return 0;
 }
 
-// Call the functions atexit registered, the last first.
+// Calls the functions atexit registered, the last first.
 // The start-up code calls it by its label, at main's return and at exit,
-// only when atexit is reached (callgraph.c).
+// only when atexit is reached, as the compiler's callgraph.c finds.
 void
 __c1_atexitrun(void)
 {
     // Each is taken off the table before its call, so one that calls exit
-    // (which C leaves undefined) runs only those left.
+    // runs only those left.
+    // C leaves such a call undefined.
     while( gAtexitCount > 0 )
     {
         gAtexitCount--;
@@ -679,7 +813,7 @@ __c1_atexitrun(void)
     }
 }
 
-// End the program as exit does, with none of atexit's functions run.
+// Ends the program as exit does, with none of atexit's functions run.
 void
 _Exit(int status)
 {

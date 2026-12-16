@@ -1,16 +1,17 @@
 // plotter.c - <pdp1/plotter.h>, the CalComp plotter.
 // Each command waits for the plotter's free flag and starts it without
-// the IOT's wait, so the program computes while the pen moves; a command
-// given while the plotter is busy would be lost.
+// the IOT's wait, so the program computes while the pen moves.
+// A command given while the plotter is busy would be lost.
 //
 // 07-Dec-2026 claude - function definitions and locals laid out to the standard.
+// 16-Dec-2026 claude - comments cleaned for the release.
 
 #include <pdp1/plotter.h>
 
 int __c1_iot(int bits, int io);
 
-// The plotter's commands (Am1Includes' PLOTTER/plotterdefs.ah), the device
-// and pulse bits __c1_iot takes.
+// The plotter's commands, as Am1Includes' PLOTTER/plotterdefs.ah has them,
+// in the device and pulse bits __c1_iot takes.
 // Pulses of one group combine by OR.
 #define PL_PU 01473         // pen up
 #define PL_PR 02173         // pen right
@@ -19,15 +20,15 @@ int __c1_iot(int bits, int io);
 #define PL_PL 03173         // pen left
 #define PL_UD 03273         // drum up, in pen left's group
 #define PL_PD 03473         // pen down
-#define PL_NOP 00073        // nothing; loads the plotter
-#define PL_CKS 00033        // cks: the status word in IO
-#define PL_FREE 02000       // cks bit 7, the plotter free (plottercks's default)
+#define PL_NOP 00073        // nothing, but loads the plotter
+#define PL_CKS 00033        // cks, the status word in IO
+#define PL_FREE 02000       // cks bit 7, the plotter free, by plottercks's default
 
 static int gPlotX;
 static int gPlotY;
 static int gPlotOn;         // plnop has been given
 
-// Wait until the plotter is free.
+// Waits until the plotter is free.
 // Until the program's first command the flag reads 0 whatever the
 // plotter's state, so that command is plnop.
 void
@@ -43,7 +44,7 @@ plot_wait(void)
     }
 }
 
-// Start the command bits once the plotter is free.
+// Starts the command bits once the plotter is free.
 static void
 plotCmd(int bits)
 {
@@ -51,14 +52,14 @@ plotCmd(int bits)
     __c1_iot(bits, 0);
 }
 
-// Lower or lift the pen.
+// Lowers or lifts the pen.
 void
 plot_pen(int down)
 {
     plotCmd( down?PL_PD:PL_PU );
 }
 
-// One step by dx's and dy's signs.
+// Takes one step by dx's and dy's signs.
 void
 plot_step(int dx, int dy)
 {
@@ -86,7 +87,8 @@ int bits;
         }
         else if( dy < 0 )
         {
-            // pen left and drum down are in different groups, so two steps
+            // Pen left and drum down are in different groups, so this takes
+            // two steps.
             plotCmd(PL_PL);
             bits = PL_DD;
         }
@@ -115,7 +117,7 @@ int bits;
     plotCmd(bits);
 }
 
-// A straight line of dx, dy steps.
+// Draws a straight line of dx, dy steps.
 void
 plot_move(int dx, int dy)
 {
@@ -170,21 +172,21 @@ int k;
     }
 }
 
-// A straight line to (x, y).
+// Draws a straight line to (x, y).
 void
 plot_to(int x, int y)
 {
     plot_move((x - gPlotX), (y - gPlotY));
 }
 
-// The carriage position the library keeps.
+// Returns the carriage position the library keeps.
 int
 plot_x(void)
 {
     return gPlotX;
 }
 
-// The drum position the library keeps.
+// Returns the drum position the library keeps.
 int
 plot_y(void)
 {

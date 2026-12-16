@@ -1,11 +1,12 @@
 // sbs.am1 - c1's break routine, copied by c1 into bank 0 of a program with
 // a handler (#pragma interrupt).
-// Every sequence break stores AC in location 0, the PC word in 1 (the
-// overflow flag in bit 0, extend mode in bit 1, the 16-bit PC) and IO in 2,
-// and runs location 3, which c1 writes as jmp __brk.
+// Every sequence break stores AC in location 0, the PC word in 1 and IO in
+// 2, and runs location 3, which c1 writes as jmp __brk.
+// The PC word holds the overflow flag in bit 0, extend mode in bit 1 and
+// the 16-bit PC.
 // The break turns extend mode off (F-15D, "Sequence break operations with
-// extended memory") and leaves the overflow flag as it was; the return,
-// jmp i 1, puts both back with the PC.
+// extended memory") and leaves the overflow flag as it was.
+// The return, jmp i 1, puts both back with the PC.
 //
 // The handler is a C function, void f(void), called by the C convention,
 // with the return address in AC at its entry.
@@ -26,8 +27,10 @@
 // a longjmp there stops with fault 9.
 // The one channel cannot be broken in on, so __ljbrk is simply cleared
 // after.
+//
+// 16-Dec-2026 claude - comments cleaned for the release.
 
-// __brk -- the break routine.
+// __brk -- runs the handler for a sequence break.
 // Entry: by jmp __brk from location 3, with the interrupted AC in 0, its
 //        PC word in 1 and its IO in 2.
 // Exit:  jmp i 1, back to the interrupted code.
@@ -35,7 +38,7 @@
 // Lives in bank 0.
 __brk,
     eem                         // the compiled code runs with extend mode on
-    szo                         // and the overflow flag clear; szo clears it
+    szo                         // and overflow clear, as szo leaves it
     nop
 #ifdef C1_SIGNAL
     lac __sigact

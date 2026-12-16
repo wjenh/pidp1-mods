@@ -1,9 +1,12 @@
 /* float.h - c1's floating types' characteristics.
    A value is M 2^(e-35), 2^34 <= M < 2^35, rounded half away from zero.
-   double is three words, M's 35 bits and -2048 <= e <= 2047; float is
-   two, 27 significant bits and -255 <= e <= 255; long double is double.
+   double is three words, M's 35 bits and -2048 <= e <= 2047.
+   float is two words, 27 significant bits and -255 <= e <= 255.
+   long double is double.
    Each limit's literal is the shortest that reads back to its exact
    value.
+
+   16-Dec-2026 claude - comments cleaned for the release.
 */
 
 #ifndef _C1_FLOAT_H
@@ -12,8 +15,8 @@
 #define FLT_RADIX 2
 #define FLT_ROUNDS 1                /* to the nearest, a tie away from zero */
 
-/* float arithmetic is done at double's precision and range; a float
-   constant is rounded to float as its literal is read. */
+/* float arithmetic is done at double's precision and range.
+   A float constant is rounded to float as its literal is read. */
 #define FLT_EVAL_METHOD 1
 
 /* Digits that carry any double, long double's being the same, to text

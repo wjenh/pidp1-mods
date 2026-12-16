@@ -3,16 +3,18 @@
 //
 // A floating constant's TaBits are a double's three words, word 0 in bits
 // 53 to 36.
-// Word 0 is the exponent e, ones' complement; word 1 the sign, then M's
-// top 17 bits; word 2 M's low 18 bits.
-// The value is M * 2^(e - 35), 2^34 <= M < 2^35, zero all zero, never -0.
-// A float-typed constant has the same form with M's low 8 bits zero (a
-// float is a storage format), and is packed into its two words only when
-// stored (taFloatWords).
+// Word 0 is the exponent e, ones' complement.
+// Word 1 is the sign, then M's top 17 bits, and word 2 is M's low 18 bits.
+// The value is M * 2^(e - 35), with 2^34 <= M < 2^35.
+// Zero is all zero, never -0.
+// A float-typed constant has the same form with M's low 8 bits zero, since
+// a float is a storage format.
+// taFloatWords packs it into its two words only when it is stored.
 //
 // Every result is the exact one rounded once, half away from zero.
-// Past the type's top it is the largest value with the sign (TA_OVERFLOW),
-// below its bottom zero (TA_UNDERFLOW, for literals only).
+// Past the type's top it is the largest value with the sign, with
+// TA_OVERFLOW.
+// Below the type's bottom it is zero, with TA_UNDERFLOW for literals only.
 
 #include <stdlib.h>
 #include <string.h>
@@ -36,8 +38,9 @@ typedef struct FFormat
 static const FFormat gDouble = { 35, -2048, 2047 };
 static const FFormat gFloat = { 27, -255, 255 };
 
-// An unpacked value, s the sign, e the exponent, m the magnitude (0 for
-// zero), 2^34 <= m < 2^35.
+// An unpacked value, s the sign, e the exponent and m the magnitude, with
+// 2^34 <= m < 2^35.
+// m is 0 for zero.
 typedef struct FVal
 {
     int s;
@@ -45,12 +48,14 @@ typedef struct FVal
     unsigned long long m;
 } FVal;
 
+// Returns the format of a floating kind, float's for TA_F27, else double's.
 static const FFormat *
 formatOf(TaKind kind)
 {
     return ( (kind == TA_F27)?&gFloat:&gDouble );
 }
 
+// Returns a constant's words unpacked.
 static FVal
 unpackBits(TaBits bits)
 {
@@ -74,6 +79,7 @@ unsigned long long w2;
     return v;
 }
 
+// Returns an unpacked value packed into a constant's words.
 static TaBits
 packBits(FVal v)
 {
@@ -89,7 +95,7 @@ unsigned long long w1;
     return ( (w0 << 36) | (w1 << 18) | (v.m & W18) );
 }
 
-// The largest value of the format, with sign s.
+// Returns the largest value of the format, with sign s.
 static FVal
 largest(const FFormat *fP, int s)
 {
@@ -101,6 +107,7 @@ FVal v;
     return v;
 }
 
+// Returns the number of bits in n, up to its highest one.
 static int
 bitLength(U128 n)
 {
@@ -115,8 +122,9 @@ int b;
     return b;
 }
 
-// n * 2^z with sign s, n > 0, rounded to the format's bits half away from
-// zero; its exponent not checked against the range.
+// Returns n * 2^z with sign s, n > 0, rounded to the format's bits half away
+// from zero.
+// The exponent is not checked against the range.
 static FVal
 roundTo(int s, U128 n, int z, const FFormat *fP)
 {
@@ -150,8 +158,9 @@ U128 m;
     return v;
 }
 
-// roundTo, then the range check; past the top the largest value
-// (TA_OVERFLOW), below the bottom zero.
+// Returns roundTo's value checked against the range.
+// Past the top it is the largest value, with TA_OVERFLOW, and below the
+// bottom it is zero.
 static FVal
 finish(int s, U128 n, int z, const FFormat *fP, TaStatus *statusP)
 {
@@ -172,14 +181,14 @@ FVal v;
     return v;
 }
 
-// Nonzero when the constant is zero.
+// Returns nonzero when the constant is zero.
 int
 taFloatIsZero(TaBits bits)
 {
     return ( unpackBits(bits).m == 0 );
 }
 
-// -1, 0 or 1 as a is below, equal to or above b.
+// Returns -1, 0 or 1 as a is below, equal to or above b.
 int
 taFloatCompare(TaBits a, TaBits b)
 {
@@ -213,7 +222,7 @@ int c;
     return ( (sx < 0)?-c:c );
 }
 
-// -a; zero stays zero.
+// Returns -a, zero staying zero.
 TaBits
 taFloatNeg(TaBits a)
 {
@@ -227,9 +236,9 @@ FVal v;
     return packBits(v);
 }
 
-// a op b for TA_ADD, TA_SUB, TA_MUL and TA_DIV at double's 35 bits.
-// A division by zero gives the largest value with the dividend's sign,
-// 0 / 0 zero, and TA_DIVZERO.
+// Returns a op b for TA_ADD, TA_SUB, TA_MUL and TA_DIV at double's 35 bits.
+// A division by zero gives TA_DIVZERO and the largest value with the
+// dividend's sign, or zero for 0 / 0.
 TaBits
 taFloatBinary(TaOp op, TaBits a, TaBits b, TaStatus *statusP)
 {
@@ -311,8 +320,9 @@ U128 r;
     }
 }
 
-// A double rounded to float (the conversion); past float's top its largest
-// value with the sign and TA_OVERFLOW, below its bottom zero.
+// Returns a double rounded to float, as the conversion does.
+// Past float's top it is the largest value with the sign, with TA_OVERFLOW,
+// and below float's bottom it is zero.
 TaBits
 taFloatToFloat(TaBits a, TaStatus *statusP)
 {
@@ -327,8 +337,9 @@ FVal v;
     return packBits(finish(v.s, v.m, v.e - 35, &gFloat, statusP));
 }
 
-// An integer constant of kind fromKind as a double, exactly (35 bits hold
-// every signed type's values); -0 is 0.
+// Returns an integer constant of kind fromKind as a double, -0 being 0.
+// The conversion is exact for every signed type, since 35 bits hold its
+// values.
 TaBits
 taFloatFromInt(TaKind fromKind, TaBits bits)
 {
@@ -343,8 +354,8 @@ FVal v;
     }
     status = TA_OK;
     // An unsigned long from 2^35 is halved, its low bit dropped, and
-    // doubled, as float.am1's __fltou does; an odd one truncates toward 0,
-    // the nearest lower double.
+    // doubled, as float.am1's __fltou does.
+    // An odd one truncates toward 0, to the nearest lower double.
     if( value >= (long long)M35_LIM )
     {
         v = finish(0, (U128)(value >> 1), 1, &gDouble, &status);
@@ -354,8 +365,8 @@ FVal v;
     return packBits(v);
 }
 
-// A floating constant converted to the integer kind toKind, truncated
-// toward zero; out of the kind's range the largest value with the sign and
+// Returns a floating constant as integer kind toKind, truncated toward zero.
+// Out of the kind's range it is the largest value with the sign, with
 // TA_OVERFLOW.
 TaBits
 taFloatToInt(TaBits a, TaKind toKind, TaStatus *statusP)
@@ -422,8 +433,8 @@ TaBits out;
     return out;
 }
 
-// A double or float constant as the words it is stored in, three for
-// TA_F35 and two for TA_F27.
+// Puts in wordsP the words a double or float constant is stored in, three
+// for TA_F35 and two for TA_F27.
 // Returns the count.
 int
 taFloatWords(TaBits bits, TaKind kind, unsigned long wordsP[3])
@@ -452,8 +463,8 @@ unsigned long long f;
     return 2;
 }
 
-// The value as a host long double, for the tree dump only (x86's long
-// double holds every one exactly).
+// Returns the value as a host long double, for the tree dump only.
+// x86's long double holds every value exactly.
 long double
 taFloatHost(TaBits bits)
 {
@@ -486,6 +497,7 @@ typedef struct Big
     int cap;
 } Big;
 
+// Starts an empty big integer with room for cap limbs, 4 at least.
 static void
 bigInit(Big *bP, int cap)
 {
@@ -494,6 +506,7 @@ bigInit(Big *bP, int cap)
     bP->count = 0;
 }
 
+// Frees a big integer's limbs.
 static void
 bigFree(Big *bP)
 {
@@ -501,6 +514,7 @@ bigFree(Big *bP)
     bP->limbsP = NULL;
 }
 
+// Grows a big integer's room to at least need limbs, the added limbs zero.
 static void
 bigGrow(Big *bP, int need)
 {
@@ -516,7 +530,7 @@ int old;
     memset(bP->limbsP + old, 0, (size_t)(bP->cap - old) * sizeof(unsigned int));
 }
 
-// b = b * mul + add.
+// Sets b to b * mul + add.
 static void
 bigMulAdd(Big *bP, unsigned int mul, unsigned int add)
 {
@@ -538,6 +552,7 @@ int i;
     }
 }
 
+// Returns the number of bits in b, up to its highest one.
 static int
 bigBits(const Big *bP)
 {
@@ -558,6 +573,7 @@ int b;
     return ( ((bP->count - 1) * 32) + b );
 }
 
+// Returns bit i of b, 0 outside its limbs.
 static int
 bigBit(const Big *bP, int i)
 {
@@ -568,7 +584,7 @@ bigBit(const Big *bP, int i)
     return (int)((bP->limbsP[i / 32] >> (i % 32)) & 1);
 }
 
-// dst = src * 2^k.
+// Sets dst to src * 2^k.
 static void
 bigShl(Big *dstP, const Big *srcP, int k)
 {
@@ -594,6 +610,7 @@ unsigned long long w;
     }
 }
 
+// Returns -1, 0 or 1 as a is below, equal to or above b.
 static int
 bigCmp(const Big *aP, const Big *bP)
 {
@@ -613,7 +630,7 @@ int i;
     return 0;
 }
 
-// a = a - b, a >= b.
+// Sets a to a - b, a >= b.
 static void
 bigSub(Big *aP, const Big *bP)
 {
@@ -634,7 +651,7 @@ int i;
     }
 }
 
-// floor(num / den) when it is below 2^60, by binary long division.
+// Returns floor(num / den), when it is below 2^60, by binary long division.
 // num is consumed.
 static U128
 bigQuotient(Big *numP, const Big *denP)
@@ -659,15 +676,14 @@ int i;
 }
 
 // The digits' integer D takes no digit once it reaches 2^DIGIT_BITS, as
-// the run-time's strtod (float.am1) does, whose D stops at 20 17-bit limbs.
+// the run-time's strtod in float.am1 does, whose D stops at 20 17-bit limbs.
 // A digit dropped before the point counts as a power of ten, one after it
 // not at all, so a constant and atof of the same text agree.
 #define DIGIT_BITS 323
 
-// Read C's decimal floating form at textP into *bitsP, rounded once to
-// kind, and the count of characters read into *countP (0 for no number).
-// Returns TA_OK, TA_OVERFLOW (the largest value given) or TA_UNDERFLOW
-// (zero given for a nonzero number).
+// Reads C's decimal floating form at textP into *bitsP, rounded once to kind.
+// *countP is the count of characters read, 0 for no number.
+// Returns TA_OK, TA_OVERFLOW with the largest value or TA_UNDERFLOW with zero.
 TaStatus
 taFloatRead(const char *textP, TaKind kind, TaBits *bitsP, int *countP)
 {
@@ -702,8 +718,8 @@ TaStatus status;
     frac = 0;
     dropped = 0;
     bigInit(&d, (int)(strlen(textP) / 9) + 4);
-    // No sign is read; a constant's minus is an operator, and strtod reads
-    // the sign itself.
+    // No sign is read.
+    // A constant's minus is an operator, and strtod reads the sign itself.
     // At least one digit, before or after an optional point, is needed.
     while( (*pP >= '0') && (*pP <= '9') )
     {
@@ -779,7 +795,8 @@ TaStatus status;
     }
     e10 = ((x + dropped) - frac);
     // sig counts D's digits from its first nonzero one.
-    // Past 10^700 either way no digit string reaches the range (10^+-617).
+    // Past 10^700 either way no digit string reaches the range, which ends
+    // near 10^+-617.
     size = (e10 + sig);
     if( size > 700 )
     {
@@ -818,11 +835,11 @@ TaStatus status;
         {
             bigMulAdd(&den, 10, 0);
         }
-        // The quotient D 2^k / 10^-e10 has fP->bits + 5 or 6 bits, all
-        // half-away rounding reads, and fits its 128.
-        // A D longer than that over the divisor (up to 2^323 over as little
-        // as 10) takes a k below 0, the divisor shifted up instead, the
-        // quotient the same.
+        // The quotient D 2^k / 10^-e10 has fP->bits + 5 or 6 bits, all that
+        // half-away rounding reads, and fits in a U128.
+        // A D longer than that over the divisor, up to 2^323 over as little
+        // as 10, takes a k below 0.
+        // The divisor is then shifted up instead, for the same quotient.
         k = ((fP->bits + 5) + bigBits(&den)) - bigBits(&d);
         if( k >= 0 )
         {

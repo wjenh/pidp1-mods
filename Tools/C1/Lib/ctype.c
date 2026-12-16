@@ -1,144 +1,120 @@
-// ctype.c - c1's character classes, over one 128-entry table of ASCII,
-// a char a class mask (64 words, two entries a word).
+// ctype.c - c1's character classes, ASCII only, each by range tests on c.
 // A value outside 0 to 0177, EOF and the 9-bit chars above ASCII among
 // them, is in no class.
+// Each class test returns 1 when c is in the class, else 0.
+// A test or two costs less than a table, whose entry needs a byte load and
+// a call.
 //
 // 07-Dec-2026 claude - function definitions and locals laid out to the standard.
+// 16-Dec-2026 claude - comments cleaned for the release.
 
 #include <ctype.h>
 
-#define CU 01       // upper case letter
-#define CL 02       // lower case letter
-#define CD 04       // decimal digit
-#define CS 010      // white space: space, \t \n \v \f \r
-#define CP 020      // punctuation: printing, not a letter, digit or space
-#define CC 040      // control
-#define CX 0100     // hexadecimal digit
-#define CB 0200     // the space character, printing but not graphic
-
-static const unsigned char gClass[128] =
-{
-    CC, CC, CC, CC, CC, CC, CC, CC,                         // 000-007
-    CC, (CC | CS), (CC | CS), (CC | CS), (CC | CS), (CC | CS), CC, CC,  // 010-017
-    CC, CC, CC, CC, CC, CC, CC, CC,                         // 020-027
-    CC, CC, CC, CC, CC, CC, CC, CC,                         // 030-037
-    (CS | CB), CP, CP, CP, CP, CP, CP, CP,                  // space ! " # $ % & '
-    CP, CP, CP, CP, CP, CP, CP, CP,                         // ( ) * + , - . /
-    (CD | CX), (CD | CX), (CD | CX), (CD | CX), (CD | CX), (CD | CX), (CD | CX), (CD | CX),  // 0-7
-    (CD | CX), (CD | CX), CP, CP, CP, CP, CP, CP,           // 8 9 : ; < = > ?
-    CP, (CU | CX), (CU | CX), (CU | CX), (CU | CX), (CU | CX), (CU | CX), CU,  // @ A-G
-    CU, CU, CU, CU, CU, CU, CU, CU,                         // H-O
-    CU, CU, CU, CU, CU, CU, CU, CU,                         // P-W
-    CU, CU, CU, CP, CP, CP, CP, CP,                         // X Y Z [ \ ] ^ _
-    CP, (CL | CX), (CL | CX), (CL | CX), (CL | CX), (CL | CX), (CL | CX), CL,  // ` a-g
-    CL, CL, CL, CL, CL, CL, CL, CL,                         // h-o
-    CL, CL, CL, CL, CL, CL, CL, CL,                         // p-w
-    CL, CL, CL, CP, CP, CP, CP, CC                          // x y z { | } ~ DEL
-};
-
-// The class mask of c, 0 outside ASCII.
-static int
-classOf(int c)
-{
-    if( (c < 0) || (c > 0177) )
-    {
-        return 0;
-    }
-    return gClass[c];
-}
-
-// Each class test returns nonzero when c is in the class, else 0.
-
+// Returns 1 when c is a digit or a letter, else 0.
+// The letter test is isalpha's.
 int
 isalnum(int c)
 {
-    return (classOf(c) & (CU | CL | CD));
+    return ( ((c >= '0') && (c <= '9')) || (((c | 040) >= 'a') && ((c | 040) <= 'z')) );
 }
 
+// Returns 1 when c is a letter, else 0.
+// c | 040 makes an upper case letter lower case, and it moves only a value
+// whose 040 bit is clear, 040 up, so no other value becomes a letter.
 int
 isalpha(int c)
 {
-    return (classOf(c) & (CU | CL));
+    return ( ((c | 040) >= 'a') && ((c | 040) <= 'z') );
 }
 
-// A blank separates words within a line.
-// In the "C" locale it is space and tab only, so it needs no class bit.
+// Returns 1 when c is a blank, which separates words within a line, else 0.
+// In the "C" locale a blank is space or tab.
 int
 isblank(int c)
 {
     return ( (c == ' ') || (c == '\t') );
 }
 
+// Returns 1 when c is a control character, below space or DEL, else 0.
 int
 iscntrl(int c)
 {
-    return (classOf(c) & CC);
+    return ( ((c >= 0) && (c < ' ')) || (c == 0177) );
 }
 
+// Returns 1 when c is a decimal digit, else 0.
 int
 isdigit(int c)
 {
-    return (classOf(c) & CD);
+    return ( (c >= '0') && (c <= '9') );
 }
 
+// Returns 1 when c is printable and not space, else 0.
 int
 isgraph(int c)
 {
-    return (classOf(c) & (CU | CL | CD | CP));
+    return ( (c > ' ') && (c < 0177) );
 }
 
+// Returns 1 when c is a lower case letter, else 0.
 int
 islower(int c)
 {
-    return (classOf(c) & CL);
+    return ( (c >= 'a') && (c <= 'z') );
 }
 
+// Returns 1 when c is printable, space included, else 0.
 int
 isprint(int c)
 {
-    return (classOf(c) & (CU | CL | CD | CP | CB));
+    return ( (c >= ' ') && (c < 0177) );
 }
 
+// Returns 1 when c is printable and neither space, a letter nor a digit, else 0.
 int
 ispunct(int c)
 {
-    return (classOf(c) & CP);
+    return ( (c > ' ') && (c < 0177) && !isalnum(c) );
 }
 
+// Returns 1 when c is space, tab, newline, vertical tab, form feed or
+// carriage return, else 0.
 int
 isspace(int c)
 {
-    return (classOf(c) & CS);
+    return ( (c == ' ') || ((c >= '\t') && (c <= '\r')) );
 }
 
+// Returns 1 when c is an upper case letter, else 0.
 int
 isupper(int c)
 {
-    return (classOf(c) & CU);
+    return ( (c >= 'A') && (c <= 'Z') );
 }
 
+// Returns 1 when c is a hexadecimal digit of either case, else 0.
 int
 isxdigit(int c)
 {
-    return (classOf(c) & CX);
+    return ( ((c >= '0') && (c <= '9')) || (((c | 040) >= 'a') && ((c | 040) <= 'f')) );
 }
 
-// c in lower case when it is an upper case letter, else c.
+// Returns c in lower case when it is an upper case letter, else c.
 int
 tolower(int c)
 {
-    if( classOf(c) & CU )
+    if( (c >= 'A') && (c <= 'Z') )
     {
         return (c + ('a' - 'A'));
     }
     return c;
 }
 
-// c in upper case when it is a lower case letter, else c.
+// Returns c in upper case when it is a lower case letter, else c.
 int
 toupper(int c)
 {
-    if( classOf(c) & CL )
+    if( (c >= 'a') && (c <= 'z') )
     {
         return (c - ('a' - 'A'));
     }

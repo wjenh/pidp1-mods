@@ -3,34 +3,39 @@
 // and vfscanf a stream, through one scanner that reads a char at a time
 // and pushes back at most one, as C's does.
 // The source is chosen by static words rather than a function pointer, as
-// printf.c's sink is; nothing here recurses, so the static frames are safe.
+// printf.c's sink is.
+// Nothing here recurses, so the static frames are safe.
 //
 // Each source is compiled only for a program that names a function using
-// it (devices.c), so a program carries no source it does not use.
-// The string is always compiled (it is reached only through sscanf), the
-// console under __C1_SCANF_CON (scanf, vscanf), a stream under
-// __C1_SCANF_FILE (fscanf, vfscanf).
-// Those four also compile ungetc (__C1_UNGETC), which puts the char a scan
-// stopped at back on the stream, or on stdin for the console, so the next
-// getchar or fgetc reads it.
+// it, as the compiler's devices.c finds, so a program carries no source it
+// does not use.
+// The string is always compiled, since it is reached only through sscanf.
+// The console is compiled under __C1_SCANF_CON, for scanf and vscanf, and
+// a stream under __C1_SCANF_FILE, for fscanf and vfscanf.
+// Those four also compile ungetc, under __C1_UNGETC.
+// ungetc puts the char a scan stopped at back on the stream, or on stdin
+// for the console, so the next getchar or fgetc reads it.
 // The console is getchar's edited line, or stdin wherever freopen put it.
 //
 // The conversions are %d %i %u %o %x %X %c %s %[ %p %n %%, with the *
-// suppression, a width, and the lengths hh (a char), h, z and t (a word),
-// l and j (a long), L; ll, %a and %A and any other conversion stop the
-// scan.
+// suppression, a width, and these lengths:
+//     hh for a char, h, z and t for a word, l and j for a long, and L.
+// ll, %a and %A and any other conversion stop the scan.
 // The input item is the longest run, within the width, that is or begins
-// a valid one, and one that only begins one is a matching failure, so
-// "0xg" by %x and "1e+x" by %f fail at their last char.
+// a valid one.
+// A run that only begins one is a matching failure, so "0xg" by %x and
+// "1e+x" by %f fail at their last char.
 // An integer's magnitude is gathered in its target's arithmetic and
-// saturates at the target's limit, errno ERANGE, as strtol's; under
-// __C1_LONG it is gathered in an unsigned long, and only there are l and j
-// accepted.
+// saturates at the target's limit with errno ERANGE, as strtol's does.
+// Under __C1_LONG it is gathered in an unsigned long, and only there are l
+// and j accepted.
 // %e %f %g %E %G %F take the digits to fconv.am1's decimal conversion as
-// strtod does, so the words are strtod's for the same text; they are
-// compiled only when the program uses a floating type (__C1_FLOAT).
+// strtod does, so the words are strtod's for the same text.
+// They are compiled only when the program uses a floating type, under
+// __C1_FLOAT.
 //
 // 07-Dec-2026 claude - function definitions and locals laid out to the standard.
+// 16-Dec-2026 claude - comments cleaned for the release.
 
 #include <errno.h>
 #include <limits.h>
@@ -53,12 +58,13 @@ typedef int SVal;
 #endif
 
 // The value of c as a digit, 36 for any other char, EOF and WEND
-// included; stdlib.c's, which strtol's family shares.
+// included.
+// It is stdlib.c's, which strtol's family shares.
 int __c1_digitof(int c);
 
 #ifdef __C1_FLOAT
 // The decimal conversion's arithmetic, the run-time's fconv.am1, as
-// strtod uses it (stdlib.c).
+// stdlib.c's strtod uses it.
 int __c1_fcvbeg(void);
 int __c1_fcvdig(int v, int frac);
 int __c1_fcvend(int x, double *p);
@@ -71,8 +77,8 @@ static FILE *gFileP;            // fscanf's stream, or NULL for the console
 static int gCount;              // chars this call has read, for %n
 static int gLeft;               // chars the current field may still take
 
-// The source's next char, counted.
-// Returns it, or EOF at the end of the source's input.
+// Returns the source's next char, counted, or EOF at the end of the
+// source's input.
 static int
 get(void)
 {
@@ -108,8 +114,9 @@ int c;
     return c;
 }
 
-// Push c, the char get or next last returned, back on the source, and
-// give it back to the field's width; EOF and WEND, no char, are not.
+// Pushes c, the char get or next last returned, back on the source, and
+// gives it back to the field's width.
+// EOF and WEND, which are no char, are not pushed back.
 static void
 unget(int c)
 {
@@ -137,8 +144,8 @@ unget(int c)
 #endif
 }
 
-// The field's next char, within its width.
-// Returns it, EOF at the end of the input, or WEND once the width is used.
+// Returns the field's next char, within its width, EOF at the end of the
+// input, or WEND once the width is used.
 static int
 next(void)
 {
@@ -150,15 +157,15 @@ next(void)
     return get();
 }
 
-// Nonzero for C's white space, blank, tab, newline, vertical tab, form
-// feed and return.
+// Returns nonzero for C's white space, blank, tab, newline, vertical tab,
+// form feed and return, else 0.
 static int
 isBlank(int c)
 {
     return ( (c == ' ') || ((c >= '\t') && (c <= '\r')) );
 }
 
-// Read past white space, leaving the next char unread.
+// Reads past white space, leaving the next char unread.
 // Returns that char, or EOF when the input ended first.
 static int
 skipSpace(void)
@@ -175,20 +182,21 @@ int c;
 }
 
 
-// The result for a field that read no valid item, EOF (an input failure)
-// when the input ended before the field read a char, else 0 (a matching
-// failure); start is gCount when the field began, c the char that ended it.
+// Returns EOF, an input failure, when the input ended before the field read
+// a char, else 0, a matching failure, for a field with no valid item.
+// start is gCount when the field began, and c the char that ended it.
 static int
 failure(int start, int c)
 {
     return ( ((c == EOF) && (gCount == start))?EOF:0 );
 }
 
-// An integer field, an optional sign, then digits in base, which 0 takes
-// from the digits (0x hexadecimal, a leading 0 octal) and which 16 lets
-// begin with 0x; the magnitude saturates at limit with ERANGE.
-// Returns 1 with *magP and *negP set, *overP when it saturated, 0 for a
-// matching failure, EOF when the input ended first.
+// Scans an integer field, an optional sign, then digits in base.
+// Returns 1 with *magP and *negP set, and *overP when it saturated at limit
+// with ERANGE, 0 for a matching failure, or EOF when the input ended first.
+// Notes:
+// - Base 0 takes the base from the digits, 0x hexadecimal and a leading 0
+//   octal, and base 16 lets the digits begin with 0x.
 static int
 scanInt(int base, Mag limit, Mag *magP, int *negP, int *overP)
 {
@@ -221,7 +229,7 @@ int wcut;
         c = next();
         if( (c == 'x') || (c == 'X') )
         {
-            // 0x begins a hexadecimal item, which needs a digit after it
+            // 0x begins a hexadecimal item, which needs a digit after it.
             c = next();
             if( __c1_digitof(c) >= 16 )
             {
@@ -245,8 +253,9 @@ int wcut;
 #ifdef __C1_LONG
     // Mag is an unsigned long here, so the digits are gathered first in an
     // int, w, while w * base + d cannot pass the lesser of limit and
-    // INT_MAX (w no more than wcut), a mul and an add a digit where Mag's
-    // are calls, so a %d of an int costs no long arithmetic.
+    // INT_MAX, that is while w is no more than wcut.
+    // Each digit is then a mul and an add, where Mag's are calls, so a %d
+    // of an int costs no long arithmetic.
     // The digits after the hand-off go to Mag, whose cutoff is worked out
     // only then.
     if( d < base )
@@ -300,7 +309,7 @@ int wcut;
     return 1;
 }
 
-// Store an integer field's value, the magnitude mag with the sign neg, as
+// Stores an integer field's value, the magnitude mag with the sign neg, as
 // the conversion's target, through cP for a char, else through wP, a word
 // pointer to an int, an unsigned or a long.
 static void
@@ -356,7 +365,7 @@ SVal v;
     }
 }
 
-// The limit of an integer conversion's target of size, signed or not.
+// Returns the limit of an integer conversion's target of size, signed or not.
 static Mag
 limitOf(int size, int isSigned)
 {
@@ -373,9 +382,10 @@ limitOf(int size, int isSigned)
     return ( isSigned?(Mag)INT_MAX:UINT_MAX );
 }
 
-// Nonzero when c is in the scan set from sP up to eP, its ] not included.
+// Returns nonzero when c is in the scan set from sP up to eP, its ] not
+// included, else 0.
 // a-z is a range when the - stands between two chars, the first not above
-// the second; any other - is itself, as glibc reads a set.
+// the second, and any other - is itself, as glibc reads a set.
 static int
 inSet(const char *sP, const char *eP, int c)
 {
@@ -402,11 +412,13 @@ inSet(const char *sP, const char *eP, int c)
 }
 
 #ifdef __C1_FLOAT
-// A floating field, an optional sign, digits with an optional point, one
-// digit at least, then an optional exponent, which once begun needs a
-// digit; past the range ERANGE and HUGE_VAL, below it ERANGE and 0.
-// Returns 1 with *vP set, 0 for a matching failure, EOF when the input
+// Scans a floating field, an optional sign, digits with an optional point,
+// one digit at least, then an optional exponent, which once begun needs a
+// digit.
+// Returns 1 with *vP set, 0 for a matching failure, or EOF when the input
 // ended first.
+// Notes:
+// - Past the range *vP is HUGE_VAL, and below it 0, each with ERANGE.
 static int
 scanFloat(double *vP)
 {
@@ -469,8 +481,8 @@ int c;
         }
         while( (c >= '0') && (c <= '9') )
         {
-            // x 10 + digit, saturating at 100000, far past the range,
-            // without passing 17 bits
+            // x becomes x 10 + digit, saturating at 100000, far past the
+            // range, without passing 17 bits.
             if( x >= 10000 )
             {
                 x = 100000;
@@ -499,7 +511,7 @@ int c;
 }
 #endif
 
-// Read the current source as fmtP directs, storing through the pointers
+// Reads the current source as fmtP directs, storing through the pointers
 // in ap.
 // Returns the count of items assigned, or EOF when the input ended before
 // the first conversion completed.
@@ -588,7 +600,7 @@ double v;
             fmtP++;
             if( *fmtP == 'l' )
             {
-                // long long is not built
+                // long long is not built.
                 return assigned;
             }
             size = SZ_LONG;
@@ -622,7 +634,8 @@ double v;
                 goto ended;
             }
         }
-        // set after the skip, whose unget gives a char back to the width
+        // The width is set after the skip, whose unget gives a char back to
+        // the width.
         gLeft = ( (width > 0)?width:FIELD_MAX );
         cP = NULL;
         wP = NULL;
@@ -688,7 +701,8 @@ double v;
             break;
 
         case 'p':
-            // printf's %p, the word address in octal, then +1 for a low half
+            // This reads printf's %p, the word address in octal, then +1 for
+            // a low half.
             r = scanInt(8, 0177777, &mag, &neg, &over);
             if( r != 1 )
             {
@@ -723,7 +737,7 @@ double v;
         case '[':
             if( size == SZ_LONG )
             {
-                // wide chars are not built
+                // Wide chars are not built.
                 return assigned;
             }
             setP = NULL;
@@ -731,8 +745,8 @@ double v;
             negate = 0;
             if( conv == '[' )
             {
-                // the set; a ^ first negates it, and a ] after that is a
-                // member
+                // In the set a ^ first negates it, and a ] after that is a
+                // member.
                 setP = fmtP;
                 if( *setP == '^' )
                 {
@@ -761,7 +775,8 @@ double v;
             start = gCount;
             if( conv == 'c' )
             {
-                // exactly the width's chars, 1 when none, and no 0 after them
+                // %c reads exactly the width's chars, 1 when none, and
+                // stores no 0 after them.
                 if( width == 0 )
                 {
                     width = 1;
@@ -868,7 +883,8 @@ double v;
 #endif
 
         default:
-            // %a, %A and any conversion C has not or c1 does not build
+            // %a, %A and any conversion C does not have or c1 does not
+            // build stop the scan.
             return assigned;
         }
         continue;
@@ -886,7 +902,7 @@ ended:
     return ( done?assigned:EOF );
 }
 
-// Read the string sP as fmtP directs.
+// Reads the string sP as fmtP directs.
 // Returns the count of items assigned, or EOF when sP ended before the
 // first conversion completed.
 int
@@ -902,7 +918,7 @@ int count;
     return count;
 }
 
-// sscanf with its pointers in ap.
+// Reads as sscanf does, with its pointers in ap.
 int
 vsscanf(const char *sP, const char *fmtP, va_list ap)
 {
@@ -911,7 +927,7 @@ vsscanf(const char *sP, const char *fmtP, va_list ap)
 }
 
 #ifdef __C1_SCANF_CON
-// Read the console, or stdin wherever freopen put it, as fmtP directs.
+// Reads the console, or stdin wherever freopen put it, as fmtP directs.
 // Returns the count of items assigned, or EOF when the input ended before
 // the first conversion completed.
 int
@@ -930,7 +946,7 @@ int count;
     return count;
 }
 
-// scanf with its pointers in ap.
+// Reads as scanf does, with its pointers in ap.
 int
 vscanf(const char *fmtP, va_list ap)
 {
@@ -943,7 +959,7 @@ vscanf(const char *fmtP, va_list ap)
 #endif
 
 #ifdef __C1_SCANF_FILE
-// Read the stream as fmtP directs.
+// Reads the stream as fmtP directs.
 // Returns the count of items assigned, or EOF when the stream's input
 // ended before the first conversion completed.
 int
@@ -960,7 +976,7 @@ int count;
     return count;
 }
 
-// fscanf with its pointers in ap.
+// Reads as fscanf does, with its pointers in ap.
 int
 vfscanf(FILE *streamP, const char *fmtP, va_list ap)
 {

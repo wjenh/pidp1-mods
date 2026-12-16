@@ -1,17 +1,19 @@
 // devices.c - c1's #pragma device, the drivers a program has.
 // #pragma device(name, ...) may appear in any of the program's files, and
 // the union of all of them is kept.
-// The names are tty, ptr, ptp, dcs, drum, microtape, lpt, plotter, fs and
-// ufs.
-// fs is the file system on whichever of drum and microtape is also named,
-// so fs with neither is an error at its line.
+// The names are tty, ptr, ptp, dcs, drum, microtape, lpt, plotter, fs, ufs
+// and disk, the IBM 1301.
+// fs is the file system on whichever of drum, microtape and disk is also
+// named, so fs with none of them is an error at its line.
 // fs(N) gives the volumes it mounts at once, N 1 to FOPEN_MAX (2 without),
 // and fs(N, F) also the volume files open at once, F 1 to FOPEN_MAX - 3
 // (5 without), each with its block buffer.
 // ufs is the host's files, through IOT 40, needing no other device.
 // ufs(N), N 1 to FOPEN_MAX - 3 (5 without), is the host files open at
-// once, each with a buffer; ufs(buffered) buffers their writes too, and
-// ufs(N, buffered) does both, in either order.
+// once, each with a buffer; ufs(buffered) buffers their writes too.
+// ufs(binary) opens every host file binary, as fopen's "b" does, for a
+// program whose sources cannot say "b", such as a BSD program's.
+// Any of the three may be given together, in any order.
 // lpt is the Type 62 line printer and lpt(64) the Type 64; no program can
 // tell them apart, so the program says which, and lpt(62) and lpt(64) in
 // one program are an error.
@@ -42,8 +44,23 @@
 //   __C1_SCANF_CON (scanf, vscanf) and stream source __C1_SCANF_FILE
 //   (fscanf, vfscanf), each with __C1_UNGETC for the char a scan pushes
 //   back.
+// The console's termios settings are compiled likewise, in two parts.
+// The core the curses set, __C1_TERMIOS, is compiled for a program or
+// package that names tcsetattr, or tcflush, which drops the line editor's
+// input.
+// The rest, __C1_TERMIOS_ALL, is compiled only when the program's own files
+// name tcsetattr.
+// The library's and the packages' waits test the alarm, __C1_ALARM, only
+// when the program's own files name alarm or setitimer.
+// devPackageDefines gives that name before the packages are compiled.
 // printf's C99 forms, __C1_PF_C99, are compiled for a program one of whose
-// string literals holds one (pfsplit.c's pfFormatsC99).
+// formats holds one, as pfsplit.c's pfFormatsC99 finds.
+// Its precision on %s, %c and the integers, __C1_PF_PREC, is compiled
+// likewise by pfFormatsPrec, and its +, space and # flags there,
+// __C1_PF_FLAGS, by pfFormatsFlags.
+// Where a format cannot be seen, such as one kept in a table, any string
+// literal of the program's counts.
+// #pragma formats(all) makes any literal count everywhere.
 // #pragma tmpdir "PATH" names the volume for tmpfile and tmpnam as
 // __C1_TMPDIR, a string the library places only when it reaches them.
 // PATH is at most 15 chars, so PATH:TMPnnnn fits L_tmpnam (PATH/TMPnnnn
@@ -74,7 +91,8 @@ enum
     DEV_FS = 0100,
     DEV_LPT = 0200,
     DEV_PLOTTER = 0400,
-    DEV_UFS = 01000
+    DEV_UFS = 01000,
+    DEV_DISK = 02000
 };
 
 static const struct
@@ -94,6 +112,7 @@ static const struct
     { "lpt", DEV_LPT, NULL },
     { "plotter", DEV_PLOTTER, NULL },
     { "ufs", DEV_UFS, "-D__C1_DEV_UFS=1" },
+    { "disk", DEV_DISK, "-D__C1_DEV_DISK=1" },
     { NULL, 0, NULL }
 };
 
@@ -102,7 +121,7 @@ static const struct
 static const char *const gStreamNames[] =
 {
     "open", "close", "read", "write", "lseek", "fcntl", "devctl",
-    "fopen", "fclose", "fgetc", "getc", "fputc", "putc", "fputs", "fprintf",
+    "fopen", "fdopen", "fclose", "fgetc", "getc", "fputc", "putc", "fputs", "fprintf",
     "fread", "fwrite", "fseek", "ftell", "feof", "ferror", "clearerr",
     "fflush", "fileno",
     "ungetc", "rewind", "fgetpos", "fsetpos", "freopen", "setbuf", "setvbuf",
@@ -124,6 +143,9 @@ static const char *const gFreopenNames[] = { "freopen", NULL };
 static const char *const gTmpfileNames[] = { "tmpfile", NULL };
 static const char *const gBoundNames[] = { "snprintf", "vsnprintf", NULL };
 static const char *const gSignalNames[] = { "signal", NULL };
+static const char *const gTermiosNames[] = { "tcsetattr", "tcflush", NULL };
+static const char *const gAlarmNames[] = { "alarm", "setitimer", NULL };
+static const char *const gTermiosAllNames[] = { "tcsetattr", NULL };
 
 #define TMPDIR_MAX 15           // L_tmpnam 24, less ":TMPnnnn" and the zero
 
@@ -135,7 +157,9 @@ static SrcLoc gFsLoc;           // where fs was first named
 static int gLptType = 0;        // lpt(N)'s N, 0 when not given
 static int gUfsFiles = 0;       // ufs(N)'s N, the largest named, 0 when none
 static int gUfsBuffered = 0;    // ufs(buffered) was named
+static int gUfsBinary = 0;      // ufs(binary) was named
 static char gTmpDir[TMPDIR_MAX + 1];    // #pragma tmpdir's path, "" when none
+static int gFormatsAll = 0;     // a #pragma formats(all) was read
 
 // Skip blanks.
 static const char *
@@ -196,7 +220,7 @@ long count;
 }
 
 // ufs's parentheses, pP just past the '(', a number of host files, 1 to
-// UFS_MAX, and buffered, each at most once, in either order, between
+// UFS_MAX, buffered and binary, each at most once, in any order, between
 // commas.
 // Returns the text after the ')', or NULL with the error reported at loc.
 static const char *
@@ -206,9 +230,11 @@ const char *startP;
 long count;
 int gotCount;
 int gotBuffered;
+int gotBinary;
 
     gotCount = 0;
     gotBuffered = 0;
+    gotBinary = 0;
     for( ;; )
     {
         pP = skipBlanks(pP);
@@ -232,12 +258,20 @@ int gotBuffered;
             {
                 pP++;
             }
-            if( gotBuffered || ((pP - startP) != 8) || (strncmp(startP, "buffered", 8) != 0) )
+            if( !gotBuffered && ((pP - startP) == 8) && (strncmp(startP, "buffered", 8) == 0) )
+            {
+                gotBuffered = 1;
+                gUfsBuffered = 1;
+            }
+            else if( !gotBinary && ((pP - startP) == 6) && (strncmp(startP, "binary", 6) == 0) )
+            {
+                gotBinary = 1;
+                gUfsBinary = 1;
+            }
+            else
             {
                 break;
             }
-            gotBuffered = 1;
-            gUfsBuffered = 1;
         }
         pP = skipBlanks(pP);
         if( *pP == ')' )
@@ -250,7 +284,7 @@ int gotBuffered;
         }
         pP++;
     }
-    diagError(loc, "#pragma device: ufs(...) takes a number of host files, 1 to %d, and buffered, each at most once", UFS_MAX);
+    diagError(loc, "#pragma device: ufs(...) takes a number of host files, 1 to %d, buffered and binary, each at most once", UFS_MAX);
     return NULL;
 }
 
@@ -437,6 +471,51 @@ size_t len;
     return 1;
 }
 
+// Reads a #pragma formats(all) from textP, a #pragma line's text after
+// "pragma", reporting errors at loc.
+// Returns nonzero when it is a #pragma formats, zero for any other.
+// Notes:
+// - formats(all) makes every string literal of the program's count as a
+//   format that may hold one of printf's forms compiled on demand.
+int
+devFormatsPragma(SrcLoc loc, const char *textP)
+{
+const char *pP;
+
+    if( (strncmp(textP, "formats", 7) != 0) || ((textP[7] != '(') && (textP[7] != ' ') && (textP[7] != '\t') && (textP[7] != '\n') && (textP[7] != '\0')) )
+    {
+        return 0;
+    }
+    pP = skipBlanks(textP + 7);
+    if( *pP == '(' )
+    {
+        pP = skipBlanks(pP + 1);
+        if( strncmp(pP, "all", 3) == 0 )
+        {
+            pP = skipBlanks(pP + 3);
+            if( *pP == ')' )
+            {
+                gFormatsAll = 1;
+                pP = skipBlanks(pP + 1);
+                if( (*pP != '\n') && (*pP != '\0') )
+                {
+                    diagError(loc, "unexpected text after #pragma formats(all)");
+                }
+                return 1;
+            }
+        }
+    }
+    diagError(loc, "#pragma formats takes (all) alone");
+    return 1;
+}
+
+// Returns nonzero when the program has a #pragma formats(all).
+int
+devFormatsAll(void)
+{
+    return gFormatsAll;
+}
+
 // Nonzero when the program has a #pragma device.
 int
 devAny(void)
@@ -449,9 +528,9 @@ devAny(void)
 void
 devCheck(void)
 {
-    if( (gDevMask & DEV_FS) && !(gDevMask & (DEV_DRUM | DEV_MICROTAPE)) )
+    if( (gDevMask & DEV_FS) && !(gDevMask & (DEV_DRUM | DEV_MICROTAPE | DEV_DISK)) )
     {
-        diagError(gFsLoc, "#pragma device: fs needs drum or microtape named too");
+        diagError(gFsLoc, "#pragma device: fs needs drum, microtape or disk named too");
     }
 }
 
@@ -483,13 +562,20 @@ devFsLibrary(FILE *outP)
     {
         fprintf(outP, "#include <MICROTAPE/mtmount.ac>\n#include <MICROTAPE/mtformat.ac>\n");
     }
+    // The disk's layer is in devio.am1 (C1_FSDISK) and calls fsRdDir and
+    // fsFormatVol, which only the other devices' layers bring in.
+    if( gDevMask & DEV_DISK )
+    {
+        fprintf(outP, "#include <FILESYSTEM/fsformat.ac>\n");
+    }
     // The library is bank-safe and called by farjda, so it may be in any
     // bank; it ends with its constants.
     fprintf(outP, "    constants\n");
 }
 
 // Write, for devio.am1's __c1_fscall, which devices' mounts and formats
-// the file system's library has (C1_FSDRUM, C1_FSMT).
+// the file system's library has (C1_FSDRUM, C1_FSMT), and whether it has
+// the disk's layer (C1_FSDISK).
 void
 devFsDefines(FILE *outP)
 {
@@ -500,6 +586,22 @@ devFsDefines(FILE *outP)
     if( gDevMask & DEV_MICROTAPE )
     {
         fprintf(outP, "#define C1_FSMT\n");
+    }
+    if( gDevMask & DEV_DISK )
+    {
+        fprintf(outP, "#define C1_FSDISK\n");
+    }
+}
+
+// Gives the preprocessor, through addArg, the names the packages' files are
+// compiled with, which the library's files then see too.
+// The one such name is the alarm's waits, __C1_ALARM.
+void
+devPackageDefines(void (*addArg)(const char *argP))
+{
+    if( progOwnNamesAny(gAlarmNames) )
+    {
+        addArg("-D__C1_ALARM=1");
     }
 }
 
@@ -542,6 +644,14 @@ int i;
     {
         addArg("-D__C1_SIGNAL=1");
     }
+    if( progNamesAny(gTermiosNames) )
+    {
+        addArg("-D__C1_TERMIOS=1");
+    }
+    if( progOwnNamesAny(gTermiosAllNames) )
+    {
+        addArg("-D__C1_TERMIOS_ALL=1");
+    }
     if( progNamesAny(gScanfConNames) )
     {
         addArg("-D__C1_SCANF_CON=1");
@@ -553,6 +663,14 @@ int i;
     if( pfFormatsC99() )
     {
         addArg("-D__C1_PF_C99=1");
+    }
+    if( pfFormatsPrec() )
+    {
+        addArg("-D__C1_PF_PREC=1");
+    }
+    if( pfFormatsFlags() )
+    {
+        addArg("-D__C1_PF_FLAGS=1");
     }
     if( gTmpDir[0] )
     {
@@ -607,6 +725,10 @@ int i;
         if( gUfsBuffered )
         {
             addArg("-D__C1_UFS_WBUF=1");
+        }
+        if( gUfsBinary )
+        {
+            addArg("-D__C1_UFS_BINARY=1");
         }
     }
 }

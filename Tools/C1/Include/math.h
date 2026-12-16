@@ -1,29 +1,35 @@
-/* math.h - c1's mathematical functions, lib/math.c, lib/fma.c and
-   lib/mathfl.c.
+/* math.h - c1's mathematical functions, Lib/math.c, Lib/fma.c and
+   Lib/mathfl.c.
    sqrt, exp, log, sin, cos and atan are FOCAL's, each a fixed sequence of
-   once-rounded operations; the rest of C89's are built on them, and
-   C99's in C over those.
+   once-rounded operations.
+   The rest of C89's are built on them, and C99's in C over those.
    Results are not correctly rounded.
    They are within about 2^-31 of the exact value, nine significant
-   digits, but sin, cos and tan only while |x| is below about 205887, and
-   pow less as |y ln x| grows, to about seven digits at the range's edge.
-   C99's are within about 2^-30, and the exact ones (copysign to scalbn)
-   and fma are exact.
-   A domain error sets errno to EDOM and returns 0; a result past the
-   range sets ERANGE and returns HUGE_VAL with its sign, and one below it
-   returns 0.
+   digits.
+   sin, cos and tan hold that only while |x| is below about 205887.
+   pow loses accuracy as |y ln x| grows, to about seven digits at the
+   range's edge.
+   C99's are within about 2^-30.
+   fma and the exact functions, copysign to scalbn, are exact.
+   A domain error sets errno to EDOM and returns 0.
+   A result past the range sets ERANGE and returns HUGE_VAL with its
+   sign, and one below the range returns 0.
    The functions never stop under -fpcheck, which governs the operators
    only.
 
    There is no infinity and no NaN.
    INFINITY is a float constant that overflows, as C99 asks then, so c1
-   warns where it is used (an error under -fpcheck); NAN is not defined;
+   warns where it is used, and under -fpcheck it is an error.
+   NAN is not defined.
    isinf and isnan are 0, isfinite 1, and fpclassify FP_ZERO or
    FP_NORMAL, no value being subnormal.
    A float function computes as the double one, its result rounded to
-   float (past float's range ERANGE and HUGE_VALF), and long double is
-   double.
+   float.
+   Past float's range it sets ERANGE and returns HUGE_VALF.
+   long double is double.
    llround and llrint need long long, which c1 does not have.
+
+   16-Dec-2026 claude - comments cleaned for the release.
 */
 
 #ifndef _C1_MATH_H

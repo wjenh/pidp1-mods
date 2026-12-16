@@ -19,15 +19,17 @@
    int and 32 a long.
    The fast ones are the word for 8 and 16, since a char is half a word,
    reached by its byte address, and a long for 32.
-   intptr_t is int, since a byte address is at most 0377777, INT_MAX (16
-   banks of 4096 words, two chars a word).
+   intptr_t is int, since a byte address is at most 0377777, INT_MAX.
+   That is 16 banks of 4096 words, two chars a word.
    <signal.h>'s sig_atomic_t is an int, so its limits here are an int's.
    wchar_t and wint_t are left out with the wide headers, so WCHAR_* and
    WINT_* are not defined.
 
    INTN_C and UINTN_C give a constant of int_leastN_t's or
-   uint_leastN_t's type after the integer promotions; a char's promotes
-   to int, so INT8_C and UINT8_C add no suffix.
+   uint_leastN_t's type after the integer promotions.
+   A char's type promotes to int, so INT8_C and UINT8_C add no suffix.
+
+   16-Dec-2026 claude - comments cleaned for the release.
 */
 
 #ifndef _C1_STDINT_H

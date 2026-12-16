@@ -7,20 +7,22 @@
 
 #include "gen.h"
 
-// -fno-tail-merge clears it.
+// Tail merging, which -fno-tail-merge turns off.
 extern int gFactorTailMerge;
-// Control: the word before a copy's tail may be a skip, which then skips
-// the jump that replaces the tail instead of the tail's first instruction.
+// A control under which the word before a copy's tail may be a skip, which
+// then skips the jump that replaces the tail instead of the tail's first
+// instruction.
 extern int gFactorTailSkipBefore;
-// Procedural abstraction, under -Os only; -fno-factor clears it.
+// Procedural abstraction, under -Os only, which -fno-factor turns off.
 extern int gFactorAbstract;
-// -factor-steps N: the windows the search may look at before it stops.
+// The windows the search may look at before it stops, set by -factor-steps N.
 extern long gFactorSteps;
-// Control: every routine entered by jsp, AC taken as dead at each copy's
-// start, so a sequence that reads AC first reads the jsp's return word.
+// A control under which every routine is entered by jsp, AC taken as dead
+// at each copy's start, so a sequence that reads AC first reads the jsp's
+// return word.
 extern int gFactorAcDead;
-// Control: copies inside a loop taken as any other (normally refused), so
-// a loop's turns pay the routine's call and return.
+// A control under which copies inside a loop, normally refused, are taken
+// as any other, so a loop's turns pay the routine's call and return.
 extern int gFactorInLoops;
 
 void factorTailMerge(FuncInfo *fnP);

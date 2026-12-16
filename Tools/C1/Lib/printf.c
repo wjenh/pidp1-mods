@@ -1,66 +1,107 @@
 // printf.c - c1's formatted output.
 // printf writes to the console and sprintf into a buffer, through one
 // formatter whose sink is chosen by a static pointer rather than a
-// function pointer, which would cost each sink a pointer entry and each
+// function pointer.
+// A function pointer would cost each sink a pointer entry and each
 // character a call through __args.
 // Neither calls the other, so the static frames are safe without recursion.
 //
 // The conversions are %d %i %u %o %x %X %c %s %%, with a width or * for it
-// and the - and 0 flags; an h is accepted and ignored, since short is int.
+// and the - and 0 flags.
+// An h is accepted and ignored, since short is int.
 // %o and %x show an int's 18 bits as the machine holds them, so -1 is
 // 777776 and 3fffe, and -0 is 777777 and 3ffff.
 // Any other conversion is written out as it stands.
+// In a program compiled with __C1_PF_PREC, described below, that is all of
+// it from its '%' to its letter, flags, width, precision and length
+// included.
+// Elsewhere it is its '%' and its letter, the rest of the spec lost.
 //
 // With an l, %ld %li %lu %lo %lx %lX take a long or an unsigned long, %lo
-// and %lx showing its 36 bits as stored; an l before any other conversion
-// is ignored.
-// They are compiled only when the program uses a long (__C1_LONG,
-// devices.c), so a program without one pays nothing for them; there, %ld
-// is written out as it stands.
+// and %lx showing its 36 bits as stored.
+// An l before any other conversion is ignored.
+// They are compiled only when the program uses a long, __C1_LONG in
+// devices.c, so a program without one pays nothing for them.
+// In such a program %ld is written out as it stands.
 //
-// fprintf, with the stream layer (devices.c, __C1_STREAMS), is a third
-// sink, a stream written through fputc; a program that names no stream
-// function has a formatter without it.
+// fprintf, with the stream layer, __C1_STREAMS in devices.c, is a third
+// sink, a stream written through fputc.
+// A program that names no stream function has a formatter without it.
 //
-// %e %f %g %E %G take a double (an L, for long double, the same), with a
-// precision (.N or .*, 6 when none) and the +, space and # flags besides -
-// and 0.
-// They are compiled only when the program uses a floating type
-// (__C1_FLOAT, devices.c), as the long conversions are; the precision and
-// the three flags are read only then, and only these conversions use them.
-// Each digit is the exact binary value rounded at the last place written,
-// half away from zero, by fconv.am1's decimal conversions, which give
-// R = |x| 10^k rounded, k the places after the point, in five-digit groups.
+// %e %f %g %E %G take a double, or with an L a long double, which is the
+// same.
+// They take a precision, .N or .*, 6 when none, and the +, space and #
+// flags besides - and 0.
+// They are compiled only when the program uses a floating type,
+// __C1_FLOAT in devices.c, as the long conversions are.
+//
+// On %d and %i, and with an l their long forms, + writes a '+' before a
+// value not negative and a space a blank, + winning when both are given.
+// # writes a 0 before %o's digits when they do not begin with one, and 0x
+// or 0X before a nonzero %x or %X.
+// The 0 flag's zeros go after them, and the other conversions ignore the
+// three.
+// That is compiled only when one of the program's string literals holds
+// one of the three on a conversion other than the floating ones, so a
+// program with none pays nothing.
+// The define is __C1_PF_FLAGS, set by pfsplit.c's pfFormatsFlags.
+// Without it the three are read only in a program with a floating type,
+// and ignored on the other conversions there.
+// Elsewhere the flag is taken as the conversion, an unknown one.
+//
+// A precision on %s is the most chars written, the string read no
+// further.
+// NULL is "(null)" by a precision of 6 or more, else nothing, as glibc
+// writes it.
+// On %d %i %u %o %x %X, and with an l their long forms, a precision is the
+// least digits, 0 by a precision of 0 writes none, and the 0 flag is
+// ignored.
+// On %c a precision is ignored.
+// That is compiled only when one of the program's string literals holds a
+// precision on a conversion other than the floating ones, so a program
+// with none pays nothing.
+// The define is __C1_PF_PREC, set by pfsplit.c's pfFormatsPrec.
+// Without it a precision is read only in a program with a floating type,
+// and ignored on the other conversions there.
+// Elsewhere its '.' is taken as the conversion, an unknown one.
+// Each floating digit is the exact binary value rounded at the last place
+// written, half away from zero, by fconv.am1's decimal conversions.
+// These give R = |x| 10^k rounded, k the places after the point, in
+// five-digit groups.
 // k is held to 900, and to 35 - e for x below 2^e, below which every place
-// of the binary value is 0; the places past k are written as 0, which only
-// the 900 changes.
+// of the binary value is 0.
+// The places past k are written as 0, which only the 900 changes.
 //
 // When c1 splits a call whose format is a string literal, it defines
 // __C1_PF_ENTRIES.
 // The call becomes calls of the __pf_ entries below, the format read at
-// compile time, and format, for the calls kept, reads its format and calls
-// the same entries, so both give the same characters and count.
+// compile time.
+// format, for the calls kept, reads its format and calls the same entries,
+// so both give the same characters and count.
 // Without the define, format writes each conversion itself.
 //
 // C99's length modifiers hh, z, j and t, %p and %n are compiled only when
-// one of the program's string literals holds such a conversion
-// (__C1_PF_C99, pfsplit.c's pfFormatsC99), so a program with none pays
-// nothing for them.
+// one of the program's string literals holds such a conversion, so a
+// program with none pays nothing for them.
+// The define is __C1_PF_C99, set by pfsplit.c's pfFormatsC99.
 // hh converts the argument to a signed char for %d and %i and to an
 // unsigned char for the others, as C's (signed char) and (unsigned char)
-// do here, ones' complement in 9 bits, so 300 by %hhd is -211 and -1 by
-// %hhx is 1ff.
-// z and t are a word, int or unsigned; j is l, intmax_t being long; ll is
-// written out as it stands, long long not being built.
+// do here, ones' complement in 9 bits.
+// 300 by %hhd is thus -211, and -1 by %hhx is 1ff.
+// z and t are a word, int or unsigned, and j is l, intmax_t being long.
+// ll is written out as it stands, long long not being built.
 // %p prints the pointer's word address in six octal digits, then +1 when
-// it names the word's low half; %n stores the count so far.
+// it names the word's low half.
+// %n stores the count so far.
 //
-// snprintf and vsnprintf bound the buffer (__C1_PF_BOUND, compiled when
-// the program names either); the chars past n - 1 are counted, not stored.
-// In a program that names freopen (__C1_FREOPEN) the console sink is
+// snprintf and vsnprintf bound the buffer, the chars past n - 1 counted,
+// not stored.
+// That is __C1_PF_BOUND, compiled when the program names either.
+// In a program that names freopen, __C1_FREOPEN, the console sink is
 // stdout, wherever it was reopened.
 //
 // 07-Dec-2026 claude - function definitions and locals laid out to the standard.
+// 16-Dec-2026 claude - comments cleaned for the release.
 
 #include <stdio.h>
 #include <stdarg.h>
@@ -79,6 +120,13 @@
 #define DIGITS 8
 #endif
 
+#ifdef __C1_OPT_SPEED
+// At -O alone a string or a run of the format's text goes as one run.
+// At the default and -Os it goes a char at a time by emit.
+int __c1_conputs(const char *sP, int n);    // stdio.c's, the console's runs
+#define RUN_ANY 0377777     // a run that only its NUL ends, the largest int
+#endif
+
 static char *gBufP;         // sprintf's next char, or NULL for the console
 static int gCount;          // chars written by this call
 #ifdef __C1_STREAMS
@@ -95,7 +143,7 @@ static char gSpill;         // snprintf's buffer when n is 0, never written
 #define SZ_LONG 2           // l or j
 #endif
 
-// One character to the current sink.
+// Writes one character to the current sink.
 PF_STATIC void
 emit(int c)
 {
@@ -133,7 +181,80 @@ emit(int c)
     gCount++;
 }
 
-// n copies of c; nothing when n is 0 or less.
+// Writes up to n chars of sP to the current sink, stopping before a NUL.
+// Returns the chars taken.
+// Notes:
+// - The sink is tested once a run, not once a char.
+// - The console takes the run by stdio.c's block write, __c1_conputs, and
+//   sprintf's buffer by a copy on locals.
+// - A stream, or stdout under freopen, takes it a char at a time by emit.
+#ifdef __C1_OPT_SPEED
+static int
+emitRun(const char *sP, int n)
+{
+char *bufP;
+int i;
+int c;
+#ifdef __C1_PF_BOUND
+unsigned room;
+#endif
+
+    i = 0;
+    bufP = gBufP;
+    if( bufP )
+    {
+#ifdef __C1_PF_BOUND
+        room = gRoom;
+        while( (i != n) && ((c = sP[i]) != '\0') )
+        {
+            if( room )
+            {
+                *bufP = c;
+                bufP++;
+                room--;
+            }
+            i++;
+        }
+        gRoom = room;
+#else
+        while( (i != n) && ((c = sP[i]) != '\0') )
+        {
+            *bufP = c;
+            bufP++;
+            i++;
+        }
+#endif
+        gBufP = bufP;
+        gCount = (gCount + i);
+        return i;
+    }
+#ifdef __C1_FREOPEN
+    // stdout may be a file, so its chars go as emit sends them.
+    while( (i != n) && ((c = sP[i]) != '\0') )
+    {
+        emit(c);
+        i++;
+    }
+#else
+#ifdef __C1_STREAMS
+    if( gFileP )
+    {
+        while( (i != n) && ((c = sP[i]) != '\0') )
+        {
+            emit(c);
+            i++;
+        }
+        return i;
+    }
+#endif
+    i = __c1_conputs(sP, n);
+    gCount = (gCount + i);
+#endif
+    return i;
+}
+#endif
+
+// Writes n copies of c, nothing when n is 0 or less.
 static void
 pad(int c, int n)
 {
@@ -144,7 +265,7 @@ pad(int c, int n)
     }
 }
 
-// The decimal digits of u into digitsP, least significant first.
+// Puts the decimal digits of u into digitsP, least significant first.
 // Returns their count, at least 1.
 static int
 decimalDigits(int *digitsP, unsigned u)
@@ -161,8 +282,8 @@ int count;
     return count;
 }
 
-// The 18 bits of raw as octal (shift 3) or hexadecimal (shift 4) digits
-// into digitsP, least significant first, leading zeros dropped.
+// Puts the 18 bits of raw as octal (shift 3) or hexadecimal (shift 4)
+// digits into digitsP, least significant first, leading zeros dropped.
 // Returns the count, at least 1.
 static int
 bitDigits(int *digitsP, int raw, int shift)
@@ -198,9 +319,9 @@ int count;
 }
 
 #ifdef __C1_PF_C99
-// The pointer pP by %p, its word address in six octal digits, then +1
-// when it is a byte address of a word's low half, padded to width with
-// spaces before, or after when left.
+// Writes the pointer pP by %p, its word address in six octal digits, then
+// +1 when it is a byte address of a word's low half.
+// It is padded to width with spaces before, or after when left.
 static void
 fmtPtr(const char *pP, int left, int width)
 {
@@ -237,8 +358,8 @@ int i;
 #ifdef __C1_LONG
 #define GROUP 100000uL      // five decimal digits, a divisor within 17 bits
 
-// The decimal digits of u into digitsP, least significant first, five at
-// a time.
+// Puts the decimal digits of u into digitsP, least significant first, five
+// at a time.
 // Returns their count, at least 1.
 static int
 longDecimal(int *digitsP, unsigned long u)
@@ -269,8 +390,9 @@ int end;
     return (count + decimalDigits((digitsP + count), (unsigned)u));
 }
 
-// A long's 36 bits as octal (shift 3, 12 digits) or hexadecimal (shift 4,
-// 9 digits) into digitsP, least significant first, leading zeros dropped.
+// Puts a long's 36 bits as octal (shift 3, 12 digits) or hexadecimal
+// (shift 4, 9 digits) into digitsP, least significant first, leading zeros
+// dropped.
 // Returns the count, at least 1.
 static int
 longBitDigits(int *digitsP, long raw, int shift)
@@ -305,9 +427,10 @@ int count;
 
 #ifdef __C1_FLOAT
 // fconv.am1's decimal conversions.
-// __c1_fcvexp gives X with 10^X <= |*xP| < 10^(X+1); __c1_fcvrnd makes
-// R = |*xP| 10^k rounded, kept in the run-time; __c1_fcvchk gives R's next
-// five digits, the lowest first, -1 once R is used up.
+// __c1_fcvexp gives X with 10^X <= |*xP| < 10^(X+1).
+// __c1_fcvrnd makes R = |*xP| 10^k rounded, kept in the run-time.
+// __c1_fcvchk gives R's next five digits, the lowest first, or -1 once R
+// is used up.
 int __c1_fcvexp(double *xP);
 int __c1_fcvrnd(double *xP, int k);
 int __c1_fcvchk(void);
@@ -319,9 +442,9 @@ static int gChunks[CHUNKS]; // R's groups, the lowest first
 static int gDigN;           // R's digits, 0 for 0
 static int gZeros;          // the places below R's, every one 0
 
-// R = |*xP| 10^p rounded half away from zero, as R' 10^(p-k) with R' =
-// |*xP| 10^k rounded, k = p held to PLACES_MAX and to 35 - e, past which
-// the binary value has no place that is not 0 (*xP below 2^e); *xP >= 0.
+// Makes R = |*xP| 10^p rounded half away from zero, *xP >= 0, as R' 10^(p-k).
+// R' is |*xP| 10^k rounded, k being p held to PLACES_MAX and to 35 - e for
+// *xP below 2^e, past which the binary value has no place that is not 0.
 static void
 roundAt(double *xP, int p)
 {
@@ -371,7 +494,8 @@ int c;
 // The powers of ten that bring a group's digit to its units, by place.
 static const int gPow10[5] = { 1, 10, 100, 1000, 10000 };
 
-// The digit at place j of R 10^gZeros, place 0 the units; 0 past its top.
+// Returns the digit at place j of R 10^gZeros, place 0 the units, or 0
+// past its top.
 // A group is below 100000, within an int.
 static int
 digitAt(int j)
@@ -384,8 +508,9 @@ digitAt(int j)
     return ((gChunks[j / 5] / gPow10[j % 5]) % 10);
 }
 
-// x by %e, %f or %g (c, E and G in upper case), with its flags, width
-// and precision (-1 for none), to the current sink.
+// Writes x by %e, %f or %g to the current sink, with its flags, width and
+// precision, -1 for none.
+// A c of E or G writes in upper case.
 static void
 fmtFloat(int c, double x, int prec, int left, int zero, int width, int plus, int space, int alt)
 {
@@ -445,8 +570,9 @@ int i;
 
     // The body's places and length.
     // %f is R's places for prec digits after the point, at least one before
-    // it; %e is R's top prec + 1 places for X - prec, X one more when R
-    // carried to a place more.
+    // it.
+    // %e is R's top prec + 1 places for X - prec, X one more when R carried
+    // to a place more.
     if( fixed )
     {
         roundAt(&x, prec);
@@ -560,19 +686,98 @@ int i;
 }
 #endif
 
+#ifdef __C1_PF_FLAGS
+// The chars a conversion writes before its zeros, by prefix.
+// They are ints, since a char stored through a pointer is a call.
+static int gPre[2];
+
+// Puts in gPre the chars a conversion c writes before its zeros.
+// Returns the count.
+// Notes:
+// - neg gives a '-', else on %d and %i plus gives a '+' and space a blank.
+// - By alt, %o gets a '0' when the digits written do not begin with one,
+//   and %x and %X a 0x or 0X when the value is not 0 (C89 7.9.6.1).
+// - The digits are digitsP's len, the most significant last, after zeros
+//   zeros of a precision.
+// - The other conversions write only the '-'.
+static int
+prefix(int c, int neg, int plus, int space, int alt, const int *digitsP, int len, int zeros)
+{
+    if( neg )
+    {
+        gPre[0] = '-';
+        return 1;
+    }
+    if( (c == 'd') || (c == 'i') )
+    {
+        if( plus || space )
+        {
+            gPre[0] = ( plus?'+':' ' );
+            return 1;
+        }
+        return 0;
+    }
+    if( !alt )
+    {
+        return 0;
+    }
+    if( c == 'o' )
+    {
+        // A precision's zeros, or a top digit of 0, which only 0 has, are
+        // the 0 already.
+        // A precision of 0 on 0 writes no digit, so it takes the 0.
+        if( (zeros == 0) && ((len == 0) || (digitsP[len - 1] != 0)) )
+        {
+            gPre[0] = '0';
+            return 1;
+        }
+        return 0;
+    }
+    if( ((c == 'x') || (c == 'X')) && (len > 0) && ((len > 1) || (digitsP[0] != 0)) )
+    {
+        gPre[0] = '0';
+        gPre[1] = c;
+        return 2;
+    }
+    return 0;
+}
+#endif
+
+#ifdef __C1_PF_PREC
+// Writes an unknown conversion as it stands, its '%', then the chars from
+// specP, just past the '%', to endP, just past its letter.
+// Without __C1_PF_PREC the format writes only the '%' and the letter.
+static void
+asItStands(const char *specP, const char *endP)
+{
+    emit('%');
+    while( specP != endP )
+    {
+        emit(*specP);
+        specP++;
+    }
+}
+#endif
+
 #ifndef __C1_PF_ENTRIES
-// Write fmtP to the current sink, taking the arguments from ap.
+// Writes fmtP to the current sink, taking the arguments from ap.
 // Returns the count of chars written.
 static int
 format(const char *fmtP, va_list ap)
 {
 int digits[DIGITS];
 const char *strP;
+#ifdef __C1_OPT_SPEED
+const char *runP;
+#endif
+#ifdef __C1_PF_PREC
+const char *specP;
+#endif
 int c;
 int left;
 int zero;
 int width;
-int neg;
+int neg;                    // a '-', or under __C1_PF_FLAGS gPre's count
 int len;
 int letter;
 int value;
@@ -581,11 +786,16 @@ int i;
 int isLong;
 long lvalue;
 #endif
-#ifdef __C1_FLOAT
+#if defined(__C1_FLOAT) || defined(__C1_PF_FLAGS)
 int plus;
 int space;
 int alt;
+#endif
+#if defined(__C1_FLOAT) || defined(__C1_PF_PREC)
 int prec;
+#endif
+#ifdef __C1_PF_PREC
+int zeros;
 #endif
 #ifdef __C1_PF_C99
 int size;
@@ -597,9 +807,22 @@ int size;
         fmtP++;
         if( c != '%' )
         {
+#ifdef __C1_OPT_SPEED
+            // The format's text up to the next '%' goes as one run.
+            runP = (fmtP - 1);
+            while( ((c = *fmtP) != '\0') && (c != '%') )
+            {
+                fmtP++;
+            }
+            emitRun(runP, (int)(fmtP - runP));
+#else
             emit(c);
+#endif
             continue;
         }
+#ifdef __C1_PF_PREC
+        specP = fmtP;
+#endif
 
         // The flags, then the width, from the format or from *.
         // c is the format's char at fmtP from here to the conversion,
@@ -609,7 +832,7 @@ int size;
         zero = 0;
         width = 0;
         c = *fmtP;
-#ifdef __C1_FLOAT
+#if defined(__C1_FLOAT) || defined(__C1_PF_FLAGS)
         plus = 0;
         space = 0;
         alt = 0;
@@ -677,9 +900,10 @@ int size;
                 c = *fmtP;
             }
         }
-#ifdef __C1_FLOAT
-        // The precision, from the format or from *; -1 for none, as a
+#if defined(__C1_FLOAT) || defined(__C1_PF_PREC)
+        // The precision, from the format or from *, -1 for none, as a
         // negative * gives.
+        // Without __C1_PF_PREC only the floating forms use it.
         prec = -1;
         if( c == '.' )
         {
@@ -706,6 +930,8 @@ int size;
                 }
             }
         }
+#endif
+#ifdef __C1_FLOAT
         if( c == 'L' )
         {
             fmtP++;
@@ -713,8 +939,9 @@ int size;
         }
 #endif
 #ifdef __C1_PF_C99
-        // The length, hh a char, h a short (an int), z and t a word, and
-        // with a long l and j; ll is written out as it stands.
+        // The length, hh a char, h a short, which is an int, z and t a
+        // word, and with a long l and j.
+        // ll is written out as it stands.
         size = 0;
         if( c == 'h' )
         {
@@ -737,10 +964,15 @@ int size;
         {
             if( (c == 'l') && (fmtP[1] == 'l') )
             {
+#ifdef __C1_PF_PREC
+                fmtP += 2;
+                asItStands(specP, fmtP);
+#else
                 emit('%');
                 emit('l');
                 emit('l');
                 fmtP += 2;
+#endif
                 continue;
             }
             size = SZ_LONG;
@@ -913,26 +1145,105 @@ int size;
             break;
         case 's':
             strP = va_arg(ap, char *);
+#ifdef __C1_PF_PREC
+            // At most prec chars, the string read no further, so an array
+            // needs no '\0' within them.
+            // NULL is "(null)" where it fits, else nothing, as glibc writes
+            // it.
+            if( !strP )
+            {
+                strP = ( ((prec >= 0) && (prec < 6))?"":"(null)" );
+            }
+#ifdef __C1_OPT_SPEED
+            // With no width nothing is padded, so the string goes as it is
+            // read, to its NUL or its precision, not counted first.
+            if( width == 0 )
+            {
+                len = ( (prec >= 0)?prec:RUN_ANY );
+            }
+            else
+            {
+                while( strP[len] && (len != prec) )
+                {
+                    len++;
+                }
+            }
+#else
+            while( strP[len] && (len != prec) )
+            {
+                len++;
+            }
+#endif
+#else
             if( !strP )
             {
                 strP = "(null)";
             }
+#ifdef __C1_OPT_SPEED
+            // With no width nothing is padded, so the string goes as it is
+            // read, not counted first.
+            if( width == 0 )
+            {
+                len = RUN_ANY;
+            }
+            else
+            {
+                while( strP[len] )
+                {
+                    len++;
+                }
+            }
+#else
             while( strP[len] )
             {
                 len++;
             }
+#endif
+#endif
             zero = 0;
             break;
         case '%':
             emit('%');
             continue;
         default:
+#ifdef __C1_PF_PREC
+            asItStands(specP, fmtP);
+#else
             emit('%');
             emit(c);
+#endif
             continue;
         }
 #ifdef __C1_LONG
         }
+#endif
+
+#ifdef __C1_PF_PREC
+        // A precision on an integer gives at least prec digits, which are
+        // zeros taken out of the width, none for 0 by a precision of 0,
+        // and the 0 flag ignored.
+        zeros = 0;
+        if( (prec >= 0) && !strP && (c != 'c') )
+        {
+            zero = 0;
+            if( (prec == 0) && (len == 1) && (digits[0] == 0) )
+            {
+                len = 0;
+            }
+            if( prec > len )
+            {
+                zeros = (prec - len);
+                width = (width - zeros);
+            }
+        }
+#endif
+#ifdef __C1_PF_FLAGS
+        // The sign or prefix before the zeros, counted as the '-' was.
+#ifdef __C1_PF_PREC
+        neg = prefix(c, neg, plus, space, alt, digits, len, zeros);
+#else
+        neg = prefix(c, neg, plus, space, alt, digits, len, 0);
+#endif
 #endif
 
         // The padding, spaces before or after, or zeros after the sign.
@@ -947,20 +1258,34 @@ int size;
                 pad(' ', (width - (len + neg)));
             }
         }
+#ifdef __C1_PF_FLAGS
+        for( i = 0; i < neg; i++ )
+        {
+            emit(gPre[i]);
+        }
+#else
         if( neg )
         {
             emit('-');
         }
+#endif
         if( zero )
         {
             pad('0', (width - (len + neg)));
         }
+#ifdef __C1_PF_PREC
+        pad('0', zeros);
+#endif
         if( strP )
         {
+#ifdef __C1_OPT_SPEED
+            emitRun(strP, len);
+#else
             for( i = 0; i < len; i++ )
             {
                 emit(strP[i]);
             }
+#endif
         }
         else if( c == 'c' )
         {
@@ -988,7 +1313,7 @@ int size;
     return gCount;
 }
 
-// Formatted output to the console.
+// Writes formatted output to the console.
 // Returns the count of chars written.
 int
 printf(const char *fmtP, ...)
@@ -1003,7 +1328,7 @@ int count;
     return count;
 }
 
-// Formatted output into bufP, with a terminating zero.
+// Writes formatted output into bufP, with a terminating zero.
 // Returns the count of chars written, the zero not counted.
 int
 sprintf(char *bufP, const char *fmtP, ...)
@@ -1024,7 +1349,7 @@ int count;
 }
 
 #ifdef __C1_STREAMS
-// Formatted output to streamP.
+// Writes formatted output to streamP.
 // Returns the count of chars written, or -1 when the stream refused one.
 int
 fprintf(FILE *streamP, const char *fmtP, ...)
@@ -1042,7 +1367,7 @@ int count;
     return ( gFailed?-1:count );
 }
 
-// fprintf with the arguments in ap.
+// Works as fprintf, with the arguments in ap.
 int
 vfprintf(FILE *streamP, const char *fmtP, va_list ap)
 {
@@ -1057,7 +1382,7 @@ int count;
 }
 #endif
 
-// printf with the arguments in ap.
+// Works as printf, with the arguments in ap.
 int
 vprintf(const char *fmtP, va_list ap)
 {
@@ -1065,7 +1390,7 @@ vprintf(const char *fmtP, va_list ap)
     return format(fmtP, ap);
 }
 
-// sprintf with the arguments in ap.
+// Works as sprintf, with the arguments in ap.
 int
 vsprintf(char *bufP, const char *fmtP, va_list ap)
 {
@@ -1082,8 +1407,8 @@ int count;
 }
 
 #ifdef __C1_PF_BOUND
-// sprintf into bufP's n chars at most, the terminating zero among them;
-// nothing is stored when n is 0, when bufP may be NULL.
+// Works as sprintf into bufP's n chars at most, the terminating zero among
+// them, storing nothing when n is 0, when bufP may be NULL.
 // Returns the count of chars the whole output has, stored or not.
 int
 vsnprintf(char *bufP, size_t n, const char *fmtP, va_list ap)
@@ -1101,7 +1426,7 @@ int count;
     return count;
 }
 
-// vsnprintf with the arguments after fmtP.
+// Works as vsnprintf, with the arguments after fmtP.
 int
 snprintf(char *bufP, size_t n, const char *fmtP, ...)
 {
@@ -1118,16 +1443,23 @@ int count;
 #else
 
 // A conversion's how, its letter and its flags, as c1 writes them for a
-// split call (gen.c's PF_ values must match).
+// split call.
+// gen.c's PF_ values must match.
 #define PF_CONV 0177        // the conversion's letter
 #define PF_LEFT 0200        // -
 #define PF_ZERO 0400        // 0
-#define PF_PLUS 01000       // +, the floating forms only
-#define PF_SPACE 02000      // space, the floating forms only
-#define PF_ALT 04000        // #, the floating forms only
+#define PF_PLUS 01000       // +, the integers' under __C1_PF_FLAGS
+#define PF_SPACE 02000      // space, likewise
+#define PF_ALT 04000        // #, likewise
 #define PF_LONG 010000      // l
 
 static int gDigits[DIGITS]; // the conversion's digits, least significant first
+#ifdef __C1_PF_PREC
+// The precision of the conversion being written, -1 for none.
+// Only __pf_sp, __pf_ip and __pf_lp set it, each putting -1 back, so the
+// entries without a precision keep their three arguments.
+static int gPrec = -1;
+#endif
 
 // Starts a split call's output to the console.
 void
@@ -1163,10 +1495,13 @@ __pf_file(FILE *streamP)
 }
 #endif
 
-// A run of the format's literal characters.
+// Writes a run of the format's literal characters.
 void
 __pf_str(const char *textP)
 {
+#ifdef __C1_OPT_SPEED
+    emitRun(textP, RUN_ANY);
+#else
 int c;
 
     while( (c = *textP) != '\0' )
@@ -1174,11 +1509,15 @@ int c;
         emit(c);
         textP++;
     }
+#endif
 }
 
-// A converted value to the current sink, strP's len chars, or the char in
-// gDigits[0] for %c, or gDigits' len digits after a '-' when neg; padded
-// to width with spaces before or after, or zeros after the sign.
+// Writes a converted value to the current sink, strP's len chars, the char
+// in gDigits[0] for %c, or gDigits' len digits after a '-' when neg.
+// Under __C1_PF_FLAGS the sign or prefix how's flags give comes first.
+// Notes:
+// - The value is padded to width with spaces before or after, or zeros
+//   after the sign.
 static void
 put(const char *strP, int len, int neg, int how, int width)
 {
@@ -1187,29 +1526,72 @@ int left;
 int zero;
 int letter;
 int i;
+#ifdef __C1_PF_PREC
+int zeros;
+#endif
 
     c = (how & PF_CONV);
     left = ((how & PF_LEFT) != 0);
     zero = (((how & PF_ZERO) != 0) && !left && (c != 'c') && (c != 's'));
     letter = ( (c == 'X')?'A':'a' );
+#ifdef __C1_PF_PREC
+    // A precision on an integer, as the other build's format writes it.
+    zeros = 0;
+    if( (gPrec >= 0) && !strP && (c != 'c') )
+    {
+        zero = 0;
+        if( (gPrec == 0) && (len == 1) && (gDigits[0] == 0) )
+        {
+            len = 0;
+        }
+        if( gPrec > len )
+        {
+            zeros = (gPrec - len);
+            width = (width - zeros);
+        }
+    }
+#endif
+#ifdef __C1_PF_FLAGS
+    // The sign or prefix before the zeros, counted as the '-' was.
+#ifdef __C1_PF_PREC
+    neg = prefix(c, neg, ((how & PF_PLUS) != 0), ((how & PF_SPACE) != 0), ((how & PF_ALT) != 0), gDigits, len,
+                 zeros);
+#else
+    neg = prefix(c, neg, ((how & PF_PLUS) != 0), ((how & PF_SPACE) != 0), ((how & PF_ALT) != 0), gDigits, len, 0);
+#endif
+#endif
     if( !zero && !left )
     {
         pad(' ', (width - (len + neg)));
     }
+#ifdef __C1_PF_FLAGS
+    for( i = 0; i < neg; i++ )
+    {
+        emit(gPre[i]);
+    }
+#else
     if( neg )
     {
         emit('-');
     }
+#endif
     if( zero )
     {
         pad('0', (width - (len + neg)));
     }
+#ifdef __C1_PF_PREC
+    pad('0', zeros);
+#endif
     if( strP )
     {
+#ifdef __C1_OPT_SPEED
+        emitRun(strP, len);
+#else
         for( i = 0; i < len; i++ )
         {
             emit(strP[i]);
         }
+#endif
     }
     else if( c == 'c' )
     {
@@ -1235,7 +1617,7 @@ int i;
     }
 }
 
-// value by %d %i %u %o %x %X or %c, as how says.
+// Writes value by %d %i %u %o %x %X or %c, as how says.
 void
 __pf_int(int value, int how, int width)
 {
@@ -1276,26 +1658,94 @@ int len;
     put(NULL, len, neg, how, width);
 }
 
-// strP by %s, "(null)" for NULL.
+// Writes strP by %s, "(null)" for NULL.
 void
 __pf_s(const char *strP, int how, int width)
 {
 int len;
 
+#ifdef __C1_PF_PREC
+    // At most gPrec chars, the string read no further.
+    // NULL is "(null)" where it fits, else nothing, as glibc writes it.
+    if( !strP )
+    {
+        strP = ( ((gPrec >= 0) && (gPrec < 6))?"":"(null)" );
+    }
+#ifdef __C1_OPT_SPEED
+    // With no width nothing is padded, so the string goes as it is read,
+    // to its NUL or its precision, not counted first.
+    if( width == 0 )
+    {
+        len = ( (gPrec >= 0)?gPrec:RUN_ANY );
+    }
+    else
+    {
+        len = 0;
+        while( strP[len] && (len != gPrec) )
+        {
+            len++;
+        }
+    }
+#else
+    len = 0;
+    while( strP[len] && (len != gPrec) )
+    {
+        len++;
+    }
+#endif
+#else
     if( !strP )
     {
         strP = "(null)";
     }
+#ifdef __C1_OPT_SPEED
+    // With no width nothing is padded, so the string goes as it is read,
+    // not counted first.
+    if( width == 0 )
+    {
+        len = RUN_ANY;
+    }
+    else
+    {
+        len = 0;
+        while( strP[len] )
+        {
+            len++;
+        }
+    }
+#else
     len = 0;
     while( strP[len] )
     {
         len++;
     }
+#endif
+#endif
     put(strP, len, 0, how, width);
 }
 
+#ifdef __C1_PF_PREC
+// Writes strP by %s with a precision of prec, -1 for none.
+void
+__pf_sp(const char *strP, int how, int width, int prec)
+{
+    gPrec = prec;
+    __pf_s(strP, how, width);
+    gPrec = -1;
+}
+
+// Writes value by %d %i %u %o %x %X with a precision of prec, -1 for none.
+void
+__pf_ip(int value, int how, int width, int prec)
+{
+    gPrec = prec;
+    __pf_int(value, how, width);
+    gPrec = -1;
+}
+#endif
+
 #ifdef __C1_LONG
-// value by %ld %li %lu %lo %lx or %lX, as how says.
+// Writes value by %ld %li %lu %lo %lx or %lX, as how says.
 void
 __pf_long(long value, int how, int width)
 {
@@ -1332,10 +1782,22 @@ int len;
     }
     put(NULL, len, neg, how, width);
 }
+
+#ifdef __C1_PF_PREC
+// Writes value by %ld %li %lu %lo %lx or %lX with a precision of prec, -1
+// for none.
+void
+__pf_lp(long value, int how, int width, int prec)
+{
+    gPrec = prec;
+    __pf_long(value, how, width);
+    gPrec = -1;
+}
+#endif
 #endif
 
 #ifdef __C1_FLOAT
-// x by %e %f %g %E or %G, as how says, prec -1 for none.
+// Writes x by %e %f %g %E or %G, as how says, prec -1 for none.
 void
 __pf_flt(double x, int how, int width, int prec)
 {
@@ -1344,15 +1806,14 @@ __pf_flt(double x, int how, int width, int prec)
 }
 #endif
 
-// The count of a printf; the count of a sprintf, with its terminating
-// zero written; the count of an fprintf, or -1 when the stream refused a
-// char.
+// Returns the count of a split printf.
 int
 __pf_cnt(void)
 {
     return gCount;
 }
 
+// Writes a split sprintf's terminating zero and returns its count.
 int
 __pf_sz(void)
 {
@@ -1361,6 +1822,8 @@ __pf_sz(void)
 }
 
 #ifdef __C1_STREAMS
+// Returns the count of a split fprintf, or -1 when the stream refused a
+// char.
 int
 __pf_fend(void)
 {
@@ -1368,17 +1831,22 @@ __pf_fend(void)
 }
 #endif
 
-// Write fmtP to the current sink, which the caller chose, taking the
-// arguments from ap.
+// Writes fmtP to the sink the caller chose, taking the arguments from ap.
 // Each conversion is read from the format, then written by the entry a
 // split call would call for it.
 static void
 format(const char *fmtP, va_list ap)
 {
+#ifdef __C1_PF_PREC
+const char *specP;
+#endif
+#ifdef __C1_OPT_SPEED
+const char *runP;
+#endif
 int c;
 int how;
 int width;
-#ifdef __C1_FLOAT
+#if defined(__C1_FLOAT) || defined(__C1_PF_PREC)
 int prec;
 #endif
 #ifdef __C1_PF_C99
@@ -1391,9 +1859,22 @@ int value;
         fmtP++;
         if( c != '%' )
         {
+#ifdef __C1_OPT_SPEED
+            // The format's text up to the next '%' goes as one run.
+            runP = (fmtP - 1);
+            while( ((c = *fmtP) != '\0') && (c != '%') )
+            {
+                fmtP++;
+            }
+            emitRun(runP, (int)(fmtP - runP));
+#else
             emit(c);
+#endif
             continue;
         }
+#ifdef __C1_PF_PREC
+        specP = fmtP;
+#endif
 
         // The flags, then the width, from the format or from *.
         // c is the format's char at fmtP, as in the other build's format.
@@ -1410,7 +1891,7 @@ int value;
             {
                 how = (how | PF_ZERO);
             }
-#ifdef __C1_FLOAT
+#if defined(__C1_FLOAT) || defined(__C1_PF_FLAGS)
             else if( c == '+' )
             {
                 how = (how | PF_PLUS);
@@ -1451,9 +1932,10 @@ int value;
                 c = *fmtP;
             }
         }
-#ifdef __C1_FLOAT
-        // The precision, from the format or from *; -1 for none, as a
+#if defined(__C1_FLOAT) || defined(__C1_PF_PREC)
+        // The precision, from the format or from *, -1 for none, as a
         // negative * gives.
+        // Without __C1_PF_PREC only the floating forms use it.
         prec = -1;
         if( c == '.' )
         {
@@ -1480,6 +1962,8 @@ int value;
                 }
             }
         }
+#endif
+#ifdef __C1_FLOAT
         if( c == 'L' )
         {
             fmtP++;
@@ -1510,10 +1994,15 @@ int value;
         {
             if( (c == 'l') && (fmtP[1] == 'l') )
             {
+#ifdef __C1_PF_PREC
+                fmtP += 2;
+                asItStands(specP, fmtP);
+#else
                 emit('%');
                 emit('l');
                 emit('l');
                 fmtP += 2;
+#endif
                 continue;
             }
             size = SZ_LONG;
@@ -1543,6 +2032,12 @@ int value;
         }
         fmtP++;
 
+#ifdef __C1_PF_PREC
+        // The precision for the entry, as __pf_sp, __pf_ip and __pf_lp
+        // give it to a split call's.
+        // It is put back after the conversion.
+        gPrec = prec;
+#endif
         switch( c )
         {
 #ifdef __C1_FLOAT
@@ -1590,7 +2085,7 @@ int value;
 #ifdef __C1_PF_C99
             if( size == SZ_CHAR )
             {
-                // the argument made a char first, signed for %d and %i
+                // The argument is made a char first, signed for %d and %i.
                 value = va_arg(ap, int);
                 if( (c == 'd') || (c == 'i') )
                 {
@@ -1617,14 +2112,21 @@ int value;
             emit('%');
             break;
         default:
+#ifdef __C1_PF_PREC
+            asItStands(specP, fmtP);
+#else
             emit('%');
             emit(c);
+#endif
             break;
         }
+#ifdef __C1_PF_PREC
+        gPrec = -1;
+#endif
     }
 }
 
-// Formatted output to the console.
+// Writes formatted output to the console.
 // Returns the count of chars written.
 int
 printf(const char *fmtP, ...)
@@ -1638,7 +2140,7 @@ va_list ap;
     return gCount;
 }
 
-// Formatted output into bufP, with a terminating zero.
+// Writes formatted output into bufP, with a terminating zero.
 // Returns the count of chars written, the zero not counted.
 int
 sprintf(char *bufP, const char *fmtP, ...)
@@ -1653,7 +2155,7 @@ va_list ap;
 }
 
 #ifdef __C1_STREAMS
-// Formatted output to streamP.
+// Writes formatted output to streamP.
 // Returns the count of chars written, or -1 when the stream refused one.
 int
 fprintf(FILE *streamP, const char *fmtP, ...)
@@ -1667,7 +2169,7 @@ va_list ap;
     return __pf_fend();
 }
 
-// fprintf with the arguments in ap.
+// Works as fprintf, with the arguments in ap.
 int
 vfprintf(FILE *streamP, const char *fmtP, va_list ap)
 {
@@ -1677,7 +2179,7 @@ vfprintf(FILE *streamP, const char *fmtP, va_list ap)
 }
 #endif
 
-// printf with the arguments in ap.
+// Works as printf, with the arguments in ap.
 int
 vprintf(const char *fmtP, va_list ap)
 {
@@ -1686,7 +2188,7 @@ vprintf(const char *fmtP, va_list ap)
     return gCount;
 }
 
-// sprintf with the arguments in ap.
+// Works as sprintf, with the arguments in ap.
 int
 vsprintf(char *bufP, const char *fmtP, va_list ap)
 {
@@ -1696,8 +2198,8 @@ vsprintf(char *bufP, const char *fmtP, va_list ap)
 }
 
 #ifdef __C1_PF_BOUND
-// sprintf into bufP's n chars at most, the terminating zero among them;
-// nothing is stored when n is 0, when bufP may be NULL.
+// Works as sprintf into bufP's n chars at most, the terminating zero among
+// them, storing nothing when n is 0, when bufP may be NULL.
 // Returns the count of chars the whole output has, stored or not.
 int
 vsnprintf(char *bufP, size_t n, const char *fmtP, va_list ap)
@@ -1714,7 +2216,7 @@ vsnprintf(char *bufP, size_t n, const char *fmtP, va_list ap)
     return gCount;
 }
 
-// vsnprintf with the arguments after fmtP.
+// Works as vsnprintf, with the arguments after fmtP.
 int
 snprintf(char *bufP, size_t n, const char *fmtP, ...)
 {

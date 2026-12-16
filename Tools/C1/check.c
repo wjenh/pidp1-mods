@@ -1,17 +1,18 @@
 // check.c - c1's semantic checks, called from the grammar's actions.
-// Declarations are entered into the scopes as they are read; expressions
-// come back typed, with every implicit conversion as an N_CONV node and
-// every constant part folded by targetarith.c in the target's arithmetic.
+// Declarations are entered into the scopes as they are read.
+// Expressions come back typed, with every implicit conversion as an N_CONV
+// node and every constant part folded by targetarith.c in the target's
+// arithmetic.
 //
-// An expression that has failed a check is replaced by an error node (an
-// int constant of the private type gErrTypeP), and every check passes an
-// error node through silently, so one mistake gives one message rather
-// than a cascade.
+// An expression that has failed a check is replaced by an error node, an
+// int constant of the private type gErrTypeP.
+// Every check passes an error node through silently, so one mistake gives
+// one message rather than a cascade.
 //
 // The context kept while reading is the stack of declaration specifiers
-// (see grammar.y), the function being defined, its labels, the enclosing
-// loops and switches, the structs and enums being defined, and the
-// "pending" list of tag definitions and enumeration constants.
+// that grammar.y describes, the function being defined, its labels, the
+// enclosing loops and switches, the structs and enums being defined, and
+// the "pending" list of tag definitions and enumeration constants.
 // The next declaration or statement takes the pending list, so the tree
 // keeps them in source order.
 
@@ -21,6 +22,7 @@
 #include "check.h"
 #include "fiodec.h"
 #include "gen.h"
+#include "t340lit.h"
 
 #define MAX_SPEC_DEPTH 256
 #define MAX_NEST 128
@@ -62,6 +64,14 @@ static int gBlockDepth = 0;
 
 static Node *gPendingP = NULL;
 static int gComplitCount = 0;       // the file's static compound literals
+
+// #pragma complement(bits), found by the scan of the program's files before
+// any is checked, so a pragma in a later file also reaches the earlier ones.
+static int gComplementBits = 0;
+// Set while one of the program's files is checked.
+// The library's and the packages' files keep C's conversion and give no
+// warning for it.
+static int gProgramFile = 0;
 static Type *gErrTypeP = NULL;
 static int gTypesReady = 0;
 
@@ -82,6 +92,7 @@ static struct SetjmpUse *gSetjmpsP = NULL;  // setjmp's names in the function
 int gCheckNoImplicitWarnings = 0;
 int gCheckNoLocalWarnings = 0;
 int gCheckRotateReversed = 0;
+int gCheckRotateIdiom = 1;
 int gCheckMainParams = -1;
 
 static Node *convAssign(Node *nP, Type *toP, SrcLoc loc, const char *contextP);
@@ -89,7 +100,7 @@ static void setjmpAllowTest(Node *condP);
 static void setjmpAllowStmt(Node *exprP);
 static void setjmpRefuseRest(void);
 
-// Make every per-file state empty, for the next translation unit.
+// Empties every per-file state for the next translation unit.
 void
 checkReset(void)
 {
@@ -122,8 +133,8 @@ checkReset(void)
     gSetjmpsP = NULL;
 }
 
-// The pending tag definitions and enumeration constants, followed by
-// itemsP; the pending list is emptied.
+// Returns the pending tag definitions and enumeration constants, followed
+// by itemsP, and empties the pending list.
 Node *
 checkTakePending(Node *itemsP)
 {
@@ -134,14 +145,15 @@ Node *listP;
     return listP;
 }
 
-// Add a node to the pending list.
+// Adds a node to the pending list.
 static void
 checkAddPending(Node *nP)
 {
     gPendingP = treeAppend(gPendingP, nP);
 }
 
-// An error node, which carries no value and silences the checks it reaches.
+// Returns an error node, which carries no value and silences the checks it
+// reaches.
 static Node *
 errNode(SrcLoc loc)
 {
@@ -152,14 +164,14 @@ Node *nP;
     return nP;
 }
 
-// Nonzero for an error node.
+// Returns nonzero for an error node.
 static int
 isErr(Node *nP)
 {
     return ( !nP || (nP->typeP == gErrTypeP) );
 }
 
-// The name gcc gives an operator in "invalid operands" messages.
+// Returns the name gcc gives an operator in "invalid operands" messages.
 static const char *
 opSpelling(NodeKind kind)
 {
@@ -208,7 +220,7 @@ opSpelling(NodeKind kind)
 
 // Declaration specifiers
 
-// A new, empty specifier record at loc.
+// Returns a new, empty specifier record at loc.
 static DeclSpec *
 specNew(SrcLoc loc)
 {
@@ -219,7 +231,7 @@ DeclSpec *sP;
     return sP;
 }
 
-// A storage-class specifier.
+// Returns the specifier record of a storage-class specifier.
 DeclSpec *
 specStorage(int storage, SrcLoc loc)
 {
@@ -231,7 +243,7 @@ DeclSpec *sP;
     return sP;
 }
 
-// A type qualifier.
+// Returns the specifier record of a type qualifier.
 DeclSpec *
 specQual(int qual, SrcLoc loc)
 {
@@ -242,8 +254,9 @@ DeclSpec *sP;
     return sP;
 }
 
-// The function specifier inline, a hint, on a function only, that keeps no
-// code from being written.
+// Returns the specifier record of the function specifier inline.
+// inline is a hint, on a function only, that keeps no code from being
+// written.
 DeclSpec *
 specInline(SrcLoc loc)
 {
@@ -255,7 +268,7 @@ DeclSpec *sP;
     return sP;
 }
 
-// A type-specifier keyword.
+// Returns the specifier record of a type-specifier keyword.
 DeclSpec *
 specWord(int word, SrcLoc loc)
 {
@@ -270,7 +283,7 @@ DeclSpec *sP;
     return sP;
 }
 
-// A struct, union or enum type.
+// Returns the specifier record of a struct, union or enum type.
 DeclSpec *
 specNamed(Type *typeP, SrcLoc loc)
 {
@@ -281,7 +294,8 @@ DeclSpec *sP;
     return sP;
 }
 
-// A typedef name, which the lexer has seen to be one.
+// Returns the specifier record of a typedef name, which the lexer has seen
+// to be one.
 DeclSpec *
 specTypedefName(const char *nameP, SrcLoc loc)
 {
@@ -295,7 +309,7 @@ Symbol *symP;
     return specNamed(symP->typeP, loc);
 }
 
-// The keyword text of a single TW_ bit, for messages.
+// Returns the keyword text of a single TW_ bit, for messages.
 static const char *
 specWordText(int word)
 {
@@ -328,7 +342,7 @@ specWordText(int word)
     }
 }
 
-// Fold the specifiers of bP into aP, reporting the combinations C forbids.
+// Folds the specifiers of bP into aP, reporting the combinations C forbids.
 DeclSpec *
 specMerge(DeclSpec *aP, DeclSpec *bP)
 {
@@ -390,7 +404,7 @@ int dup;
     return aP;
 }
 
-// The basic type named by the keyword set of a specifier record.
+// Returns the basic type named by the keyword set of a specifier record.
 static Type *
 specBasicType(DeclSpec *sP)
 {
@@ -504,22 +518,23 @@ int size;
     {
         return typeBasic((sign == 2)?TY_ULONG:TY_LONG);
     }
-    // Plain int, signed, unsigned, and no type at all (C89's implicit int).
+    // Plain int, signed, unsigned, and no type at all, C89's implicit int.
     return typeBasic((sign == 2)?TY_UINT:TY_INT);
 }
 
-// Nonzero when a declaration's specifiers name no type, NULL standing for
-// no specifiers at all.
-// That is C89's implicit int, which C99 6.7.2p2 requires a diagnostic for.
-// The declaration is still taken as int, so C89 sources compile.
+// Returns nonzero when a declaration's specifiers name no type, NULL
+// standing for no specifiers at all.
+// Notes:
+// - That is C89's implicit int, which C99 6.7.2p2 requires a diagnostic for.
+// - The declaration is still taken as int, so C89 sources compile.
 static int
 specImplicitInt(const DeclSpec *specP)
 {
     return ( !specP || ((specP->words == 0) && !specP->namedP) );
 }
 
-// Nonzero when restrict may qualify the type, a pointer to an object or
-// incomplete type, or an array of them, since an array's qualifiers are
+// Returns nonzero when restrict may qualify the type, a pointer to an object
+// or incomplete type, or an array of them, since an array's qualifiers are
 // its elements' (C99 6.7.3p2).
 static int
 restrictAllowed(Type *typeP)
@@ -531,7 +546,7 @@ restrictAllowed(Type *typeP)
     return typeIsObjectPointer(typeP);
 }
 
-// Resolve the record's type and push it, so the declarators that follow
+// Resolves the record's type and pushes it, so the declarators that follow
 // can reach it with specTop.
 DeclSpec *
 specPush(DeclSpec *sP)
@@ -561,7 +576,7 @@ Type *baseP;
     return sP;
 }
 
-// The specifiers of the innermost declaration being read.
+// Returns the specifiers of the innermost declaration being read.
 DeclSpec *
 specTop(void)
 {
@@ -572,7 +587,7 @@ specTop(void)
     return gSpecStack[gSpecDepth - 1];
 }
 
-// Drop the innermost declaration's specifiers.
+// Drops the innermost declaration's specifiers.
 void
 specPop(void)
 {
@@ -582,8 +597,8 @@ specPop(void)
     }
 }
 
-// Drop every pushed specifier record, at a point where none can be live
-// (between external declarations, and after a syntax error).
+// Drops every pushed specifier record, at a point where none can be live,
+// between external declarations and after a syntax error.
 void
 specClear(void)
 {
@@ -592,7 +607,7 @@ specClear(void)
 
 // Declarators
 
-// A declarator naming nameP, with no derivations yet.
+// Returns a declarator naming nameP, with no derivations yet.
 Declarator *
 declNamed(const char *nameP, SrcLoc loc)
 {
@@ -604,14 +619,15 @@ Declarator *dP;
     return dP;
 }
 
-// A declarator with no name, for a type name or an unnamed parameter.
+// Returns a declarator with no name, for a type name or an unnamed
+// parameter.
 Declarator *
 declAbstract(SrcLoc loc)
 {
     return declNamed(NULL, loc);
 }
 
-// Add a derivation at the outer end of the declarator's list.
+// Adds a derivation at the outer end of the declarator's list.
 static Declarator *
 declAppend(Declarator *dP, Derive *derP)
 {
@@ -629,7 +645,7 @@ Derive *lastP;
     return dP;
 }
 
-// A new derivation of the kind.
+// Returns a new derivation of the kind.
 static Derive *
 deriveNew(DeriveKind kind, SrcLoc loc)
 {
@@ -642,8 +658,8 @@ Derive *derP;
     return derP;
 }
 
-// The declarator with an array derivation; sizeP is the size expression or
-// NULL.
+// Returns the declarator with an array derivation.
+// sizeP is the size expression or NULL.
 Declarator *
 declAddArray(Declarator *dP, Node *sizeP, SrcLoc loc)
 {
@@ -679,7 +695,7 @@ long long value;
     return declAppend(dP, derP);
 }
 
-// The declarator with a function derivation.
+// Returns the declarator with a function derivation.
 Declarator *
 declAddFunction(Declarator *dP, ParamList *paramsP, SrcLoc loc)
 {
@@ -690,14 +706,15 @@ Derive *derP;
     return declAppend(dP, derP);
 }
 
-// The declarator with a list of pointer derivations at its outer end.
+// Returns the declarator with a list of pointer derivations at its outer
+// end.
 Declarator *
 declAddPointers(Declarator *dP, Derive *pointersP)
 {
     return declAppend(dP, pointersP);
 }
 
-// A pointer derivation added outside the list innerP.
+// Returns a pointer derivation added outside the list innerP.
 // In "* const * p" the first '*' read is the outermost, so it goes last.
 Derive *
 derivePointer(int quals, Derive *innerP, SrcLoc loc)
@@ -718,8 +735,8 @@ Derive *lastP;
     return innerP;
 }
 
-// The type a declarator gives to base type baseP, its derivations applied
-// from the outermost in.
+// Returns the type a declarator gives to base type baseP, its derivations
+// applied from the outermost in.
 static Type *
 buildType(Type *baseP, Declarator *dP)
 {
@@ -791,14 +808,14 @@ const char *nameP;
     return typeP;
 }
 
-// The type of a type name (a cast's or sizeof's).
+// Returns the type of a type name, a cast's or sizeof's.
 Type *
 typeFromName(DeclSpec *specP, Declarator *dP)
 {
     return buildType(specP->typeP, dP);
 }
 
-// A parameter's type after C's adjustments.
+// Returns a parameter's type after C's adjustments.
 // An array becomes a pointer to its element, a function a pointer to it.
 static Type *
 paramAdjust(Type *typeP)
@@ -814,7 +831,7 @@ paramAdjust(Type *typeP)
     return typeP;
 }
 
-// One parameter of a prototype.
+// Returns one parameter of a prototype.
 Param *
 paramDeclare(DeclSpec *specP, Declarator *dP, SrcLoc loc)
 {
@@ -823,7 +840,7 @@ Param *pP;
     pP = treeAlloc(sizeof(Param));
     pP->loc = loc;
     pP->nameP = dP?dP->nameP:NULL;
-    // Only a named parameter can lack a type ("register x").
+    // Only a named parameter can lack a type, as in "register x".
     if( specImplicitInt(specP) && pP->nameP && !gCheckNoImplicitWarnings )
     {
         diagWarning(loc, "type defaults to 'int' in declaration of '%s'", pP->nameP);
@@ -841,7 +858,8 @@ Param *pP;
     return pP;
 }
 
-// One name of an old-style identifier list; its type comes later.
+// Returns one name of an old-style identifier list.
+// Its type comes later.
 Param *
 paramIdentifier(const char *nameP, SrcLoc loc)
 {
@@ -853,7 +871,7 @@ Param *pP;
     return pP;
 }
 
-// The parameter list with pP added at its end.
+// Returns the parameter list with pP added at its end.
 Param *
 paramAppend(Param *listP, Param *pP)
 {
@@ -870,9 +888,9 @@ Param *lastP;
     return listP;
 }
 
-// A parameter list.
-// "(void)" is the empty prototype; void anywhere else, or a name used
-// twice, is reported.
+// Returns a parameter list.
+// "(void)" is the empty prototype.
+// void anywhere else, or a name used twice, is reported.
 ParamList *
 paramsNew(Param *firstP, int isVariadic, int isPrototype)
 {
@@ -908,7 +926,7 @@ Param *qP;
 
 // Declarations
 
-// The visible declaration of nameP that has linkage, or NULL.
+// Returns the visible declaration of nameP that has linkage, or NULL.
 static Symbol *
 visibleLinked(const char *nameP)
 {
@@ -922,8 +940,8 @@ Symbol *symP;
     return NULL;
 }
 
-// An unbound symbol to stand for a declaration already reported as wrong,
-// so reading goes on.
+// Returns an unbound symbol to stand for a declaration already reported as
+// wrong, so reading goes on.
 static Symbol *
 declStandIn(const char *nameP, SymKind kind, Type *typeP, SrcLoc loc)
 {
@@ -933,7 +951,7 @@ Symbol *symP;
     return symP;
 }
 
-// Bind a symbol in the innermost scope unless it is bound there already.
+// Binds a symbol in the innermost scope unless it is bound there already.
 static void
 bindOnce(Symbol *symP)
 {
@@ -943,12 +961,13 @@ bindOnce(Symbol *symP)
     }
 }
 
-// Record what one declaration of a function says of inline.
-// A file-scope declaration with extern, or without inline, makes this
-// file's definition an external one (C99 6.7.4p7); one that is all inline,
-// with no extern, leaves it an inline definition, settled at the file's end
-// (checkUnitEnd).
-// Block-scope declarations do not count.
+// Records what one declaration of a function says of inline.
+// Notes:
+// - A file-scope declaration with extern, or without inline, makes this
+//   file's definition an external one (C99 6.7.4p7).
+// - One that is all inline, with no extern, leaves it an inline definition,
+//   settled at the file's end by checkUnitEnd.
+// - Block-scope declarations do not count.
 static void
 noteInline(Symbol *symP, int storage, int isInline, SrcLoc loc)
 {
@@ -967,7 +986,7 @@ noteInline(Symbol *symP, int storage, int isInline, SrcLoc loc)
     }
 }
 
-// Declare a function (isDefinition when its body follows).
+// Declares a function, isDefinition set when its body follows.
 // Every declaration of one name with linkage in a file is one symbol, its
 // type the composite of them all.
 static Symbol *
@@ -1053,11 +1072,12 @@ int linkage;
     return targetP;
 }
 
-// Note a file-scope declaration of an object that may be its definition,
+// Notes a file-scope declaration of an object that may be its definition,
 // the one with an initializer, else the first not 'extern', which C89
 // makes the definition when none is initialized.
-// The symbol's place is its first declaration, so #pragma bank needs this
-// one.
+// Notes:
+// - The symbol's place is its first declaration, so #pragma bank needs this
+//   one.
 static void
 noteDefinition(Symbol *symP, int storage, SrcLoc loc, int hasInit)
 {
@@ -1067,7 +1087,7 @@ noteDefinition(Symbol *symP, int storage, SrcLoc loc, int hasInit)
     }
 }
 
-// Merge a declaration of an object with linkage into an earlier one of the
+// Merges a declaration of an object with linkage into an earlier one of the
 // same name.
 // Kind, type, linkage and definition must agree.
 static Symbol *
@@ -1106,8 +1126,8 @@ declareMergeObject(Symbol *prevP, const char *nameP, Type *typeP, int storage, S
     return prevP;
 }
 
-// Nonzero when an object of the type cannot be modified, because it, or an
-// array's elements, is const-qualified.
+// Returns nonzero when an object of the type cannot be modified, because
+// it, or an array's elements, is const-qualified.
 static int
 isConstObject(Type *typeP)
 {
@@ -1118,7 +1138,7 @@ isConstObject(Type *typeP)
     return ( (typeP->quals & Q_CONST) != 0 );
 }
 
-// Declare an object.
+// Declares an object.
 static Symbol *
 declareObject(const char *nameP, Type *typeP, int storage, SrcLoc loc, int hasInit)
 {
@@ -1233,8 +1253,8 @@ int linkage;
     return symP;
 }
 
-// A declaration between an old-style definition's declarator and its body,
-// which gives a parameter its type.
+// Takes a declaration between an old-style definition's declarator and its
+// body, which gives a parameter its type.
 // Returns NULL, since the parameter is bound when the body begins.
 static Symbol *
 declareOldParam(DeclSpec *specP, Declarator *dP, int hasInit)
@@ -1281,8 +1301,8 @@ Type *typeP;
     return NULL;
 }
 
-// Declare the name a declarator gives, with the specifiers specP (NULL for
-// none, C89's implicit int); hasInit says an initializer follows.
+// Declares the name a declarator gives, with the specifiers specP, NULL for
+// none, C89's implicit int, and hasInit saying an initializer follows.
 // Returns the symbol, or NULL for an old-style parameter's declaration.
 Symbol *
 declareSymbol(DeclSpec *specP, Declarator *dP, int hasInit)
@@ -1352,7 +1372,7 @@ Symbol *symP;
     return declareObject(dP->nameP, typeP, storage, dP->loc, hasInit);
 }
 
-// Check the declaration of a for statement, whose identifiers may only be
+// Checks the declaration of a for statement, whose identifiers may only be
 // objects of storage class auto or register (C99 6.8.5p3).
 // Returns the declaration's nodes.
 Node *
@@ -1384,7 +1404,7 @@ Symbol *symP;
     return itemsP;
 }
 
-// Nonzero when the symbol's object lives for the whole run.
+// Returns nonzero when the symbol's object lives for the entire run.
 static int
 hasStaticDuration(Symbol *symP)
 {
@@ -1393,8 +1413,8 @@ hasStaticDuration(Symbol *symP)
 
 static int isAddressConstant(Node *nP);
 
-// Nonzero when an lvalue designates an object of static duration, or a
-// function, so its address is a constant.
+// Returns nonzero when an lvalue designates an object of static duration,
+// or a function, so its address is a constant.
 static int
 isStaticLvalue(Node *nP)
 {
@@ -1415,8 +1435,8 @@ isStaticLvalue(Node *nP)
     }
 }
 
-// Nonzero for a constant a static initializer may hold, an arithmetic
-// constant or an address constant plus or minus one.
+// Returns nonzero for a constant a static initializer may hold, an
+// arithmetic constant or an address constant plus or minus one.
 static int
 isAddressConstant(Node *nP)
 {
@@ -1425,6 +1445,7 @@ isAddressConstant(Node *nP)
     case N_CONST:
     case N_STRING:
     case N_FIODEC:
+    case N_TYPE340:
         return 1;
     case N_CONV:
     case N_CAST:
@@ -1444,8 +1465,11 @@ isAddressConstant(Node *nP)
 }
 
 static Node *initBraced(Type *typeP, Node *listP, int isStatic, Type **outTypePP);
+static int isT340Element(Type *typeP);
+static Node *t340Words(Node *tP, Type *elemP, Node *restP);
+static Node *initType340(Type *typeP, Node *tP, Type **outTypePP);
 
-// Initialize a scalar from one expression, or from a braced one.
+// Initializes a scalar from one expression, or from a braced one.
 static Node *
 initScalar(Type *typeP, Node *eP, int isStatic)
 {
@@ -1457,6 +1481,16 @@ Node *cP;
         {
             diagError(eP->loc, "empty scalar initializer");
             return errNode(eP->loc);
+        }
+        if( (eP->aP->kind == N_TYPE340) && !typeIsPointer(typeP) )
+        {
+            // In braces it is an element, spliced as in an array's list.
+            // A pointer takes its block's address, as unbraced.
+            if( !isT340Element(typeP) )
+            {
+                return initType340(typeP, eP->aP, NULL);
+            }
+            eP->aP = t340Words(eP->aP, typeP, eP->aP->nextP);
         }
         if( eP->aP->nextP )
         {
@@ -1483,8 +1517,9 @@ Node *cP;
     return cP;
 }
 
-// Initialize a character array from a string literal; the literal's
-// terminating zero is dropped when the array has room only for the rest.
+// Initializes a character array from a string literal.
+// The literal's terminating zero is dropped when the array has room only for
+// the rest.
 static Node *
 initString(Type *typeP, Node *strP, Type **outTypePP)
 {
@@ -1501,14 +1536,96 @@ initString(Type *typeP, Node *strP, Type **outTypePP)
     return strP;
 }
 
-// Nonzero for an array whose elements are a character type.
+// Returns nonzero for an array whose elements are a character type.
 static int
 isCharArray(Type *typeP)
 {
     return ( (typeP->kind == TY_ARRAY) && typeIsCharacter(typeP->baseP) );
 }
 
-// Take the next element from the cursor *curPP, detaching it.
+// Returns nonzero for a one-word integer type, int, unsigned, short or
+// __word, qualified or not.
+// These are the elements a __type340 literal's words initialize.
+static int
+isT340Element(Type *typeP)
+{
+    switch( typeUnqualified(typeP)->kind )
+    {
+    case TY_SHORT:
+    case TY_USHORT:
+    case TY_INT:
+    case TY_UINT:
+    case TY_WORD:
+        return 1;
+    default:
+        return 0;
+    }
+}
+
+// Returns a __type340 literal's words as constants of the element type
+// elemP, chained by nextP, the last one followed by restP.
+// Notes:
+// - Each keeps its 18 bits, so an unsigned element holds the word an int
+//   one does, not the int's value converted.
+static Node *
+t340Words(Node *tP, Type *elemP, Node *restP)
+{
+unsigned int *wordsP;
+Node *headP;
+Node *cP;
+int count;
+int i;
+
+    count = t340Pack(tP->strP->charsP, tP->strP->len, NULL, NULL);
+    wordsP = treeAlloc((size_t)count * sizeof(unsigned int));
+    t340Pack(tP->strP->charsP, tP->strP->len, wordsP, NULL);
+    headP = restP;
+    for( i = (count - 1); i >= 0; i-- )
+    {
+        cP = treeConst(tP->loc, typeUnqualified(elemP), (TaBits)(wordsP[i] & 0777777));
+        cP->nextP = headP;
+        headP = cP;
+    }
+    return headP;
+}
+
+// Initializes typeP from a __type340 literal standing for the entire
+// object.
+// An array of one-word integers takes it as a char array takes a string.
+// Notes:
+// - An unknown size becomes its count of words, and a larger array has its
+//   other elements 0.
+// - A smaller one is refused, since its words have no terminator to drop.
+// - Any other type but a pointer, which its value initializes, is refused.
+static Node *
+initType340(Type *typeP, Node *tP, Type **outTypePP)
+{
+Node *listP;
+long count;
+
+    if( (typeP->kind != TY_ARRAY) || !isT340Element(typeP->baseP) )
+    {
+        diagError(tP->loc, "__type340 text initializes int, unsigned, short or __word elements or a pointer, not '%s'", typeName(typeP));
+        return errNode(tP->loc);
+    }
+    count = tP->typeP->arrayLen;
+    if( (typeP->arrayLen >= 0) && (count > typeP->arrayLen) )
+    {
+        diagError(tP->loc, "__type340 text of %ld words is too long for '%s'", count, typeName(typeP));
+        return errNode(tP->loc);
+    }
+    if( (typeP->arrayLen < 0) && outTypePP )
+    {
+        *outTypePP = typeArray(typeP->baseP, count);
+        typeP = *outTypePP;
+    }
+    listP = treeNew(N_INITLIST, tP->loc);
+    listP->typeP = typeP;
+    listP->aP = t340Words(tP, typeP->baseP, NULL);
+    return listP;
+}
+
+// Takes the next element from the cursor *curPP, detaching it.
 static Node *
 initTake(Node **curPP)
 {
@@ -1523,7 +1640,8 @@ Node *eP;
 // The walk through an object's initializer (C99 6.7.8).
 // The checked list of an aggregate holds its elements in member or index
 // order, an INIT_GAP list for each subobject a designator skipped, so the
-// code and data writers read it in order; a union's names its member.
+// code and data writers read it in order.
+// A union's list names its member.
 // A designator belongs to the innermost braces the source wrote.
 // A level whose braces are elided stops at one and leaves it to the level
 // around it.
@@ -1535,8 +1653,8 @@ Node *eP;
 static char gInitPath[512];
 static size_t gInitPathLen = 0;
 
-// Start the subobjects' names at an object's name ("" for a compound
-// literal).
+// Starts the subobjects' names at an object's name, "" for a compound
+// literal.
 static void
 initPathStart(const char *nameP)
 {
@@ -1544,7 +1662,7 @@ initPathStart(const char *nameP)
     gInitPathLen = strlen(gInitPath);
 }
 
-// The nth named member of a struct or union, or NULL past its last.
+// Returns the nth named member of a struct or union, or NULL past its last.
 // An unnamed bit-field is no subobject of the walk (C99 6.7.8p9).
 static Member *
 initMember(Type *typeP, long n)
@@ -1558,7 +1676,7 @@ Member *mP;
     return mP;
 }
 
-// Add the subobject at pos of an aggregate of typeP to the name.
+// Adds the subobject at pos of an aggregate of typeP to the name.
 // Returns the length to restore.
 static size_t
 initPathPush(Type *typeP, long pos)
@@ -1580,7 +1698,7 @@ Member *mP;
     return oldLen;
 }
 
-// Drop the levels added since the name was len long.
+// Drops the levels added since the name was len long.
 static void
 initPathPop(size_t len)
 {
@@ -1588,7 +1706,7 @@ initPathPop(size_t len)
     gInitPath[len] = '\0';
 }
 
-// Warn that the subobject the walk is at is initialized a second time.
+// Warns that the subobject the walk is at is initialized a second time.
 // The last initializer is the one kept (C99 6.7.8p19).
 static void
 initTwice(SrcLoc loc)
@@ -1601,9 +1719,9 @@ initTwice(SrcLoc loc)
     diagWarning(loc, "'%s' is initialized twice; the last initializer is kept", gInitPath);
 }
 
-// The number of subobjects an aggregate's initializer walks, an array's
-// length (-1 when it is unknown), a struct's named members, or one for a
-// union.
+// Returns the number of subobjects an aggregate's initializer walks, an
+// array's length, -1 when it is unknown, a struct's named members, or one
+// for a union.
 static long
 initLimit(Type *typeP)
 {
@@ -1626,7 +1744,7 @@ long count;
     return count;
 }
 
-// The type of the subobject at pos of an aggregate of typeP.
+// Returns the type of the subobject at pos of an aggregate of typeP.
 static Type *
 initSubType(Type *typeP, long pos)
 {
@@ -1637,14 +1755,15 @@ initSubType(Type *typeP, long pos)
     return initMember(typeP, pos)->typeP;
 }
 
-// Nonzero for an array, struct or union, whose initializer is a list.
+// Returns nonzero for an array, struct or union, whose initializer is a
+// list.
 static int
 isAggregateType(Type *typeP)
 {
     return ( (typeP->kind == TY_ARRAY) || typeIsStructOrUnion(typeP) );
 }
 
-// The stand-in for a subobject of typeP no initializer reaches.
+// Returns the stand-in for a subobject of typeP no initializer reaches.
 static Node *
 initGap(Type *typeP, SrcLoc loc)
 {
@@ -1656,15 +1775,15 @@ Node *nP;
     return nP;
 }
 
-// Nonzero for the stand-in for a subobject nothing initialized yet.
+// Returns nonzero for the stand-in for a subobject nothing initialized yet.
 static int
 isInitGap(Node *nP)
 {
     return ( (nP->kind == N_INITLIST) && (nP->op == INIT_GAP) );
 }
 
-// The element of listP, the checked list of an aggregate of typeP, at
-// pos, or NULL when the list does not reach it yet.
+// Returns the element of listP, the checked list of an aggregate of typeP,
+// at pos, or NULL when the list does not reach it yet.
 // A union's is its one element, whichever member it initializes.
 static Node *
 initSlotGet(Node *listP, Type *typeP, long pos)
@@ -1682,7 +1801,7 @@ Node *eP;
     return eP;
 }
 
-// Put nP into listP, the checked list of an aggregate of typeP, at pos,
+// Puts nP into listP, the checked list of an aggregate of typeP, at pos,
 // in place of what was there.
 // A list too short to reach pos is filled with gaps first.
 static void
@@ -1714,7 +1833,7 @@ long i;
     }
 }
 
-// Find the subobject of an aggregate of typeP that the designator dP
+// Finds the subobject of an aggregate of typeP that the designator dP
 // names, its position stored in *posP.
 // Returns 0 for a designator that does not fit the type, refused by name.
 static int
@@ -1778,13 +1897,14 @@ long pos;
 static Node *initBraced(Type *typeP, Node *listP, int isStatic, Type **outTypePP);
 static void initWalk(Node *listP, Type *typeP, Node **curPP, int isStatic, Node *chainP, int isOwner);
 
-// Initialize the subobject at pos of listP, the checked list of an
+// Initializes the subobject at pos of listP, the checked list of an
 // aggregate of typeP, from the element at the cursor, or with chainP from
 // the rest of a designator chain and then the element.
-// A braced list, a string for a character array, a struct value or a
-// scalar replaces what the subobject held; elements whose braces are
-// elided, and a chain, go on into what an aggregate subobject already
-// holds.
+// Notes:
+// - A braced list, a string for a character array, a struct value or a
+//   scalar replaces what the subobject held.
+// - Elements whose braces are elided, and a chain, go on into what an
+//   aggregate subobject already holds.
 static void
 initSlot(Node *listP, Type *typeP, long pos, Node **curPP, int isStatic, Node *chainP)
 {
@@ -1805,6 +1925,15 @@ int elide;
         initTake(curPP);
         return;
     }
+    if( !chainP && (eP->kind == N_TYPE340) && isT340Element(subP) )
+    {
+        // Its words take the elements from here on, as if written there
+        // one by one.
+        // Brace elision does not descend into it.
+        initTake(curPP);
+        *curPP = t340Words(eP, subP, *curPP);
+        eP = *curPP;
+    }
     oldP = initSlotGet(listP, typeP, pos);
     if( (typeP->kind == TY_UNION) && oldP && (listP->memberP != initMember(typeP, pos)) )
     {
@@ -1824,6 +1953,11 @@ int elide;
         elide = 1;
         if( (subP->kind == TY_ARRAY) && isCharArray(subP) && (eP->kind == N_STRING) )
         {
+            elide = 0;
+        }
+        if( eP->kind == N_TYPE340 )
+        {
+            // The entire subobject's, or refused.
             elide = 0;
         }
         if( typeIsStructOrUnion(subP) && !isErr(eP) && typeIsStructOrUnion(eP->typeP) && (typeUnqualified(eP->typeP)->tagP == subP->tagP) )
@@ -1862,6 +1996,12 @@ int elide;
     {
         newP = initBraced(subP, eP, isStatic, NULL);
     }
+    else if( (eP->kind == N_TYPE340) && !typeIsPointer(subP) )
+    {
+        // Not a one-word integer, which took its words above, nor a
+        // pointer, which takes its block's address below.
+        newP = initType340(subP, eP, NULL);
+    }
     else if( subP->kind == TY_ARRAY )
     {
         newP = initString(subP, eP, NULL);
@@ -1882,13 +2022,14 @@ int elide;
     initPathPop(pathLen);
 }
 
-// Walk the elements at the cursor into listP, the checked list of an
+// Walks the elements at the cursor into listP, the checked list of an
 // aggregate of typeP, from its first subobject, or from where chainP, the
 // rest of a designator chain, puts the walk, and on in order from there.
-// With isOwner the list's braces are written in the source, so a
-// designator at the cursor is this level's.
-// A level whose braces are elided stops at a designator, as it stops once
-// its subobjects are all initialized.
+// Notes:
+// - With isOwner the list's braces are written in the source, so a
+//   designator at the cursor is this level's.
+// - A level whose braces are elided stops at a designator, as it stops once
+//   its subobjects are all initialized.
 static void
 initWalk(Node *listP, Type *typeP, Node **curPP, int isStatic, Node *chainP, int isOwner)
 {
@@ -1940,7 +2081,7 @@ long pos;
     }
 }
 
-// Initialize an object of typeP from a braced list.
+// Initializes an object of typeP from a braced list.
 // An array of unknown size takes its size from the last element the list
 // reaches, stored through outTypePP.
 static Node *
@@ -1985,8 +2126,8 @@ long count;
     return resultP;
 }
 
-// The checked initializer of an object of typeP; *outTypePP is set when an
-// array's size comes from it.
+// Returns the checked initializer of an object of typeP.
+// *outTypePP is set when an array's size comes from it.
 static Node *
 initCheck(Type *typeP, Node *initP, int isStatic, Type **outTypePP)
 {
@@ -1999,6 +2140,10 @@ initCheck(Type *typeP, Node *initP, int isStatic, Type **outTypePP)
         if( isCharArray(typeP) && (initP->kind == N_STRING) )
         {
             return initString(typeP, initP, outTypePP);
+        }
+        if( initP->kind == N_TYPE340 )
+        {
+            return initType340(typeP, initP, outTypePP);
         }
         if( !isErr(initP) )
         {
@@ -2018,7 +2163,8 @@ initCheck(Type *typeP, Node *initP, int isStatic, Type **outTypePP)
     return initScalar(typeP, initP, isStatic);
 }
 
-// The N_DECL node of a declared symbol, with its checked initializer.
+// Returns the N_DECL node of a declared symbol, with its checked
+// initializer.
 Node *
 declInit(Symbol *symP, Node *initP, SrcLoc loc)
 {
@@ -2062,7 +2208,7 @@ Node *checkedP;
     return nP;
 }
 
-// A declaration with no declarators.
+// Checks a declaration with no declarators.
 // "struct S;" declares a new incomplete struct in this scope even when an
 // outer one is visible.
 Node *
@@ -2092,9 +2238,9 @@ Tag *tagP;
 
 // Struct, union and enum tags
 
-// Begin reading the body of a tag.
-// A forward-declared tag in this scope is completed; any other tag of the
-// name here is a redefinition.
+// Begins reading the body of a tag.
+// A forward-declared tag in this scope is completed.
+// Any other tag of the name here is a redefinition.
 Tag *
 tagBegin(TypeKind kind, const char *nameP, SrcLoc loc)
 {
@@ -2137,7 +2283,8 @@ Tag *tagP;
     return tagP;
 }
 
-// Finish a tag's body, laying out a struct or union or completing an enum.
+// Finishes a tag's body, laying out a struct or union or completing an
+// enum.
 // Returns the specifier naming it.
 DeclSpec *
 tagEnd(Tag *tagP, SrcLoc loc)
@@ -2172,8 +2319,8 @@ DeclSpec *specP;
     return specP;
 }
 
-// A tag named without a body, the visible one or a new incomplete one in
-// this scope.
+// Returns the specifier for a tag named without a body, the visible one or
+// a new incomplete one in this scope.
 DeclSpec *
 tagReference(TypeKind kind, const char *nameP, SrcLoc loc)
 {
@@ -2206,7 +2353,7 @@ int outer;
     return specP;
 }
 
-// Append a member to the tag's list, in declaration order.
+// Appends a member to the tag's list, in declaration order.
 static void
 memberAppend(Tag *tagP, Member *newP)
 {
@@ -2223,7 +2370,7 @@ Member *mP;
     mP->nextP = newP;
 }
 
-// Check a bit-field's type and width, widthP its width's expression and
+// Checks a bit-field's type and width, widthP its width's expression and
 // nameP its name, NULL for an unnamed one.
 // Returns its width, or -1, reported, for a field refused.
 static int
@@ -2274,10 +2421,11 @@ int max;
     return (int)value;
 }
 
-// Add a member to the struct or union being defined.
+// Adds a member to the struct or union being defined.
 // widthP, when not NULL, makes it a bit-field of that width, and an unnamed
-// field (dP NULL) is kept for its place.
-// A named field refused becomes an ordinary member, so reading goes on.
+// field, dP NULL, is kept for its place.
+// Notes:
+// - A named field refused becomes an ordinary member, so reading goes on.
 void
 memberDeclare(DeclSpec *specP, Declarator *dP, Node *widthP, SrcLoc loc)
 {
@@ -2343,7 +2491,7 @@ int width;
     memberAppend(tagP, newP);
 }
 
-// Declare an enumeration constant of the enum being defined, an int whose
+// Declares an enumeration constant of the enum being defined, an int whose
 // value is given or one more than the last.
 void
 enumConstant(const char *nameP, Node *valueP, SrcLoc loc)
@@ -2397,7 +2545,8 @@ int depth;
     checkAddPending(nP);
 }
 
-// An initializer list, unchecked until the object it initializes is known.
+// Returns an initializer list, unchecked until the object it initializes is
+// known.
 Node *
 initList(Node *elementsP, SrcLoc loc)
 {
@@ -2412,7 +2561,7 @@ Node *nP;
 // Each is kept as parsed, its name or index unchecked, until the walk
 // through the object it initializes reaches it.
 
-// A member designator, ".name".
+// Returns a member designator, ".name".
 Node *
 desigMember(const char *nameP, SrcLoc loc)
 {
@@ -2423,7 +2572,7 @@ Node *nP;
     return nP;
 }
 
-// An index designator, "[constant]".
+// Returns an index designator, "[constant]".
 Node *
 desigIndex(Node *indexP, SrcLoc loc)
 {
@@ -2434,8 +2583,8 @@ Node *nP;
     return nP;
 }
 
-// gcc's range designator, "[low ... high]", which is not C99, so refused by
-// name.
+// Refuses gcc's range designator, "[low ... high]", by name, since it is not
+// C99.
 // Its low index stands in for it, so the rest of the list is still checked.
 Node *
 desigRange(Node *lowP, Node *highP, SrcLoc loc)
@@ -2445,8 +2594,8 @@ desigRange(Node *lowP, Node *highP, SrcLoc loc)
     return desigIndex(lowP, loc);
 }
 
-// A designated element of an initializer list, its designators in order
-// and the initializer they place.
+// Returns a designated element of an initializer list, its designators in
+// order and the initializer they place.
 Node *
 initDesignated(Node *designatorsP, Node *initP, SrcLoc loc)
 {
@@ -2458,8 +2607,8 @@ Node *nP;
     return nP;
 }
 
-// A compound literal, "( type-name ) { ... }" (C99 6.5.2.5), an unnamed
-// object of the type, initialized as a declared object is.
+// Returns a compound literal, "( type-name ) { ... }" (C99 6.5.2.5), an
+// unnamed object of the type, initialized as a declared object is.
 Node *
 exprCompoundLiteral(Type *typeP, Node *listP, SrcLoc loc)
 {
@@ -2503,7 +2652,7 @@ int isStatic;
     // by an N_DECL put before the declaration the literal is in, so the
     // data writer places it as any static.
     // In a function its words are a block of the frame, initialized where
-    // the expression is evaluated (gen.c's lowerComplits).
+    // the expression is evaluated, by gen.c's lowerComplits.
     if( isStatic )
     {
         gComplitCount++;
@@ -2544,10 +2693,9 @@ int isStatic;
 
 // Functions
 
-// Begin a function definition by declaring the function, opening its scope
+// Begins a function definition by declaring the function, opening its scope
 // and, for a prototype, binding its parameters.
-// Old-style parameters are bound by functionParamsDone, once their
-// declarations have been read.
+// functionParamsDone binds old-style ones once their declarations are read.
 Symbol *
 functionBegin(DeclSpec *specP, Declarator *dP, SrcLoc loc)
 {
@@ -2630,8 +2778,8 @@ int index;
     return symP;
 }
 
-// Once the old-style parameter declarations are read, give each undeclared
-// parameter C89's implicit int and bind them all.
+// Gives each undeclared parameter C89's implicit int and binds them all,
+// once the old-style parameter declarations are read.
 void
 functionParamsDone(void)
 {
@@ -2674,11 +2822,11 @@ int index;
 
 static int stmtCompletes(Node *nP);
 
-// Set by checkStmtCompletes alone, saying which calls never return, in
-// place of isExitCall's three.
+// Set by checkStmtCompletes alone.
+// It says which calls never return, in place of isExitCall's three.
 static int (*gNoReturnCallP)(Node *eP) = NULL;
 
-// Nonzero when condP is an integer constant, its value in *valueP.
+// Returns nonzero when condP is an integer constant, its value in *valueP.
 static int
 condConstant(Node *condP, long long *valueP)
 {
@@ -2690,8 +2838,8 @@ condConstant(Node *condP, long long *valueP)
     return 1;
 }
 
-// Nonzero when a loop's test is always true, absent (a for's) or an
-// integer constant other than 0.
+// Returns nonzero when a loop's test is always true, absent from a for or
+// an integer constant other than 0.
 static int
 condAlwaysTrue(Node *condP)
 {
@@ -2704,8 +2852,8 @@ long long value;
     return ( condConstant(condP, &value) && (value != 0) );
 }
 
-// Nonzero when the expression statement's value is a call of exit, _Exit
-// or abort, none of which returns.
+// Returns nonzero when the expression statement's value is a call of exit,
+// _Exit or abort, none of which returns.
 static int
 isExitCall(Node *eP)
 {
@@ -2732,10 +2880,12 @@ const char *nameP;
     return ( (strcmp(nameP, "exit") == 0) || (strcmp(nameP, "_Exit") == 0) || (strcmp(nameP, "abort") == 0) );
 }
 
-// Nonzero when the statement holds a jump of the kind (N_BREAK or
-// N_CONTINUE) that leaves the statement itself, not one that a loop (or,
-// for a break, a switch) inside it takes for its own.
-// nP is one statement; its nextP is not followed.
+// Returns nonzero when the statement holds a jump of the kind, N_BREAK or
+// N_CONTINUE, that leaves the statement itself.
+// Notes:
+// - A jump that a loop inside it takes, or for a break a switch, does not
+//   count.
+// - nP is one statement, and its nextP is not followed.
 static int
 stmtHasJump(Node *nP, NodeKind kind)
 {
@@ -2762,7 +2912,8 @@ Node *itemP;
     case N_IF:
         return ( stmtHasJump(nP->bP, kind) || stmtHasJump(nP->cP, kind) );
     case N_SWITCH:
-        // A break in a switch is the switch's; a continue goes through it.
+        // A break in a switch is the switch's.
+        // A continue goes through it.
         return ( (kind == N_CONTINUE) && stmtHasJump(nP->bP, kind) );
     case N_CASE:
     case N_DEFAULT:
@@ -2774,8 +2925,8 @@ Node *itemP;
     }
 }
 
-// Nonzero when the statement holds a label, a case or a default, by which
-// control may enter it other than at its start.
+// Returns nonzero when the statement holds a label, a case or a default, by
+// which control may enter it other than at its start.
 static int
 stmtHasLabel(Node *nP)
 {
@@ -2813,8 +2964,8 @@ Node *itemP;
     }
 }
 
-// Nonzero when the switch body holds its own default, not a nested
-// switch's.
+// Returns nonzero when the switch body holds a default of this switch, not
+// of a nested switch.
 static int
 switchHasDefault(Node *nP)
 {
@@ -2852,11 +3003,12 @@ Node *itemP;
     }
 }
 
-// Nonzero when control can reach the end of a list of block items, live
-// saying whether it reaches the first.
-// An item is reached when the one before it completes or it is labeled; an
-// item not reached that holds a label is taken as reached, since a goto or
-// a case may enter it.
+// Returns nonzero when control can reach the end of a list of block items,
+// live saying whether it reaches the first.
+// Notes:
+// - An item is reached when the one before it completes or it is labeled.
+// - An item not reached that holds a label is taken as reached, since a
+//   goto or a case may enter it.
 static int
 listCompletes(Node *firstP, int live)
 {
@@ -2876,9 +3028,9 @@ Node *itemP;
     return live;
 }
 
-// Nonzero when control can leave the statement at its end, taking it as
-// entered at its start.
-// nP is one statement; its nextP is not followed.
+// Returns nonzero when control can leave the statement at its end, taking
+// it as entered at its start.
+// nP is one statement, and its nextP is not followed.
 static int
 stmtCompletes(Node *nP)
 {
@@ -2920,7 +3072,7 @@ Node *deadP;
         // The test is reached by the body's end or by a continue.
         return ( stmtCompletes(nP->bP) || stmtHasJump(nP->bP, N_CONTINUE) );
     case N_SWITCH:
-        // With no default, a value no case matches leaves at once.
+        // With no default, a value no case matches leaves immediately.
         if( stmtHasJump(nP->bP, N_BREAK) || !switchHasDefault(nP->bP) )
         {
             return 1;
@@ -2947,11 +3099,12 @@ Node *deadP;
     }
 }
 
-// Nonzero when control can leave the statement at its end, an expression
-// statement that noReturnCallP finds a call that never returns taken as
-// not completing.
-// It is callgraph.c's question of each function's body; the function-end
-// warning keeps its fixed test (exit, _Exit, abort).
+// Returns nonzero when control can leave the statement at its end, an
+// expression statement that noReturnCallP finds a call that never returns
+// taken as not completing.
+// Notes:
+// - callgraph.c asks it of each function's body.
+// - The function-end warning keeps its fixed test of exit, _Exit and abort.
 int
 checkStmtCompletes(Node *nP, int (*noReturnCallP)(Node *eP))
 {
@@ -2963,7 +3116,7 @@ int completes;
     return completes;
 }
 
-// Note where the compound statement just read closes, for a function
+// Notes where the compound statement just read closes, for a function
 // body's "control reaches end" warning.
 void
 checkBraceClose(SrcLoc loc)
@@ -2971,9 +3124,9 @@ checkBraceClose(SrcLoc loc)
     gCloseLoc = loc;
 }
 
-// Nonzero when typeP is a pointer to a pointer to a plain char, any of the
-// three qualified, an array of pointers counting as the pointer it is
-// adjusted to.
+// Returns nonzero when typeP is a pointer to a pointer to a plain char, any
+// of the three qualified, an array of pointers counting as the pointer it
+// is adjusted to.
 static int
 isCharPtrPtr(Type *typeP)
 {
@@ -2989,10 +3142,9 @@ isCharPtrPtr(Type *typeP)
     return ( typeP->baseP && (typeP->baseP->kind == TY_CHAR) );
 }
 
-// Check a definition of the program's main, which takes no parameters or
-// (int, char **), the old-style list's types already read.
-// The count is recorded for the back end, which gives a main with two its
-// command line.
+// Checks a definition of the program's main, which takes no parameters or
+// (int, char **), and records the count for the back end.
+// The back end gives a main with two parameters its command line.
 static void
 checkMainParams(Symbol *symP)
 {
@@ -3018,10 +3170,9 @@ int count;
     gCheckMainParams = count;
 }
 
-// Finish a function definition, reporting labels used and never defined,
-// and close its scope.
-// Returns the tag definitions read in its specifiers, followed by the
-// N_FUNCDEF node.
+// Finishes a function definition, reporting labels used and never defined,
+// and closes its scope.
+// Returns the tag definitions read in its specifiers, then the N_FUNCDEF.
 Node *
 functionEnd(Symbol *symP, Node *bodyP)
 {
@@ -3057,10 +3208,9 @@ Label *labelP;
     return nP;
 }
 
-// Finish a translation unit.
-// An array still of unknown size gets one element, as C says; an object
-// still of incomplete type, and a static function used but never defined,
-// are reported.
+// Finishes a translation unit, giving an array of unknown size one element,
+// as C says, and reporting an object of incomplete type or a static
+// function used but not defined.
 Node *
 checkUnitEnd(Node *itemsP)
 {
@@ -3112,7 +3262,8 @@ Symbol *symP;
         else if( !symP->externDecl && (symP->linkage == LINK_EXTERNAL) )
         {
             // An inline definition, local to this file, which its calls may
-            // use; the external definition is another file's (C99 6.7.4p7).
+            // use.
+            // The external definition is another file's (C99 6.7.4p7).
             symP->inlineDef = 1;
         }
     }
@@ -3121,7 +3272,8 @@ Symbol *symP;
 
 // Statements
 
-// Open a block; a function's body shares the scope of its parameters.
+// Opens a block.
+// A function's body shares the scope of its parameters.
 void
 blockBegin(void)
 {
@@ -3142,7 +3294,7 @@ blockBegin(void)
     gBlockDepth++;
 }
 
-// Close a block.
+// Closes a block.
 void
 blockEnd(void)
 {
@@ -3156,7 +3308,7 @@ blockEnd(void)
     }
 }
 
-// A compound statement.
+// Returns the node of a compound statement.
 Node *
 stmtCompound(Node *itemsP, SrcLoc loc)
 {
@@ -3167,7 +3319,7 @@ Node *nP;
     return nP;
 }
 
-// An expression statement; its value is discarded.
+// Returns the node of an expression statement, whose value is discarded.
 Node *
 stmtExpr(Node *exprP, SrcLoc loc)
 {
@@ -3179,7 +3331,7 @@ Node *nP;
     return nP;
 }
 
-// The null statement.
+// Returns the node of the null statement.
 Node *
 stmtNull(SrcLoc loc)
 {
@@ -3197,20 +3349,21 @@ static const char *const gAsmDirectives[] =
     "assert", "start", "stop", "constants", "variables", NULL
 };
 
-// Nonzero when c may start a C name, and when it may continue one.
+// Returns nonzero when c may start a C name.
 static int
 asmNameStart(unsigned int c)
 {
     return ( ((c >= 'a') && (c <= 'z')) || ((c >= 'A') && (c <= 'Z')) || (c == '_') );
 }
 
+// Returns nonzero when c may continue a C name.
 static int
 asmNameChar(unsigned int c)
 {
     return ( asmNameStart(c) || ((c >= '0') && (c <= '9')) );
 }
 
-// The object a %name in an __asm text names, as an N_IDENT node.
+// Returns the object a %name in an __asm text names, as an N_IDENT node.
 // Returns NULL, with the error given, for anything else.
 static Node *
 asmName(const char *nameP, SrcLoc loc)
@@ -3243,8 +3396,8 @@ Node *nP;
     return nP;
 }
 
-// Check one statement of an __asm text, %names already marked, which must
-// be one machine word or none (a label, a comment, nothing).
+// Checks one statement of an __asm text, %names already marked, which must
+// be one machine word or none, such as a label, a comment or nothing.
 // number is its line in the text, for the messages.
 static void
 asmCheckLine(const char *lineP, size_t len, int number, SrcLoc loc)
@@ -3289,7 +3442,8 @@ int i;
     }
 }
 
-// __asm("..."), am1 lines emitted where the statement stands.
+// Returns the node of __asm("..."), am1 lines emitted where the statement
+// stands.
 // Each line is checked here, so the generator writes only good text.
 Node *
 stmtAsm(StrLit *strP, SrcLoc loc)
@@ -3309,8 +3463,8 @@ int bad;
 int inComment;
 
     // Each %name is looked up in scope and marked '\001' in the text kept
-    // for the generator, its N_IDENT node added to aP in order; %% is am1's
-    // %.
+    // for the generator, its N_IDENT node added to aP in order.
+    // %% is am1's %.
     textP = treeAlloc(strP->len + 1);
     nameP = treeAlloc(strP->len + 1);
     listP = NULL;
@@ -3402,7 +3556,7 @@ int inComment;
     return nP;
 }
 
-// Refuse __asm outside a function, since c1 places a function's code and
+// Refuses __asm outside a function, since c1 places a function's code and
 // its data by measuring them, and has no place for other words.
 Node *
 asmAtFileScope(SrcLoc loc)
@@ -3413,7 +3567,7 @@ asmAtFileScope(SrcLoc loc)
 
 static Node *rvalue(Node *nP);
 
-// Check a controlling expression, a value of scalar type tested against
+// Checks a controlling expression, a value of scalar type tested against
 // zero.
 static Node *
 checkCondition(Node *condP)
@@ -3434,7 +3588,7 @@ Node *rP;
     return rP;
 }
 
-// An if statement.
+// Returns the node of an if statement.
 Node *
 stmtIf(Node *condP, Node *thenP, Node *elseP, SrcLoc loc)
 {
@@ -3447,7 +3601,7 @@ Node *nP;
     return nP;
 }
 
-// Enter a loop's body, giving break and continue a target.
+// Enters a loop's body, giving break and continue a target.
 void
 loopBegin(void)
 {
@@ -3455,7 +3609,7 @@ loopBegin(void)
     gBreakDepth++;
 }
 
-// Leave a loop's body.
+// Leaves a loop's body.
 static void
 loopEnd(void)
 {
@@ -3463,7 +3617,7 @@ loopEnd(void)
     gBreakDepth--;
 }
 
-// A while statement.
+// Returns the node of a while statement.
 Node *
 stmtWhile(Node *condP, Node *bodyP, SrcLoc loc)
 {
@@ -3476,7 +3630,7 @@ Node *nP;
     return nP;
 }
 
-// A do statement.
+// Returns the node of a do statement.
 Node *
 stmtDo(Node *bodyP, Node *condP, SrcLoc loc)
 {
@@ -3489,7 +3643,8 @@ Node *nP;
     return nP;
 }
 
-// A for statement; any of its three expressions may be absent.
+// Returns the node of a for statement.
+// Any of its three expressions may be absent.
 Node *
 stmtFor(Node *initP, Node *condP, Node *stepP, Node *bodyP, SrcLoc loc)
 {
@@ -3504,11 +3659,13 @@ Node *nP;
     return nP;
 }
 
-// A for statement whose first clause is a declaration, as the block C99
-// makes of it (6.8.5p3), holding the declaration and a for with no first
-// clause, so nothing past the checks sees anything new.
-// The grammar opened its scope before the declaration and closes it after
-// the body.
+// Returns the node of a for statement whose first clause is a declaration,
+// as the block C99 makes of it (6.8.5p3).
+// Notes:
+// - The block holds the declaration and a for with no first clause, so
+//   nothing past the checks sees anything new.
+// - The grammar opened its scope before the declaration and closes it after
+//   the body.
 Node *
 stmtForDecl(Node *declsP, Node *condP, Node *stepP, Node *bodyP, SrcLoc loc)
 {
@@ -3518,7 +3675,7 @@ Node *forP;
     return stmtCompound(treeAppend(declsP, forP), loc);
 }
 
-// Enter a switch.
+// Enters a switch.
 // Its controlling expression, promoted, is the type each case value
 // converts to.
 Node *
@@ -3554,7 +3711,7 @@ Type *typeP;
     return nP;
 }
 
-// Finish a switch statement.
+// Finishes a switch statement.
 Node *
 stmtSwitch(Node *switchP, Node *bodyP)
 {
@@ -3567,8 +3724,8 @@ stmtSwitch(Node *switchP, Node *bodyP)
     return switchP;
 }
 
-// A case label, an integer constant converted to the switch's type and
-// unique within it.
+// Returns the node of a case label, an integer constant converted to the
+// switch's type and unique within it.
 Node *
 stmtCase(Node *valueP, Node *stmtP, SrcLoc loc)
 {
@@ -3617,7 +3774,7 @@ long long value;
     return nP;
 }
 
-// A default label.
+// Returns the node of a default label.
 Node *
 stmtDefault(Node *stmtP, SrcLoc loc)
 {
@@ -3640,7 +3797,7 @@ Node *nP;
     return nP;
 }
 
-// The function's label of the name, created on first mention.
+// Returns the function's label of the name, created on first mention.
 static Label *
 labelFind(const char *nameP)
 {
@@ -3660,7 +3817,7 @@ Label *labelP;
     return labelP;
 }
 
-// A labeled statement.
+// Returns the node of a labeled statement.
 Node *
 stmtLabel(const char *nameP, Node *stmtP, SrcLoc loc)
 {
@@ -3679,7 +3836,8 @@ Label *labelP;
     return nP;
 }
 
-// A goto statement; its label may come later in the function.
+// Returns the node of a goto statement.
+// Its label may come later in the function.
 Node *
 stmtGoto(const char *nameP, SrcLoc loc)
 {
@@ -3697,7 +3855,7 @@ Label *labelP;
     return nP;
 }
 
-// A break statement.
+// Returns the node of a break statement.
 Node *
 stmtBreak(SrcLoc loc)
 {
@@ -3708,7 +3866,7 @@ stmtBreak(SrcLoc loc)
     return treeNew(N_BREAK, loc);
 }
 
-// A continue statement.
+// Returns the node of a continue statement.
 Node *
 stmtContinue(SrcLoc loc)
 {
@@ -3719,9 +3877,9 @@ stmtContinue(SrcLoc loc)
     return treeNew(N_CONTINUE, loc);
 }
 
-// Nonzero when the lvalue nP designates (part of) an automatic or a
-// parameter, a variable of the frame, through members and subscripts, or an
-// automatic compound literal.
+// Returns nonzero when the lvalue nP designates an automatic or a
+// parameter, a variable of the frame, or part of one, through members and
+// subscripts, or an automatic compound literal.
 static int
 isFrameLvalue(Node *nP)
 {
@@ -3759,11 +3917,12 @@ Node *sumP;
     return ( (nP->kind == N_IDENT) && nP->symP && (nP->symP->kind == SYM_VAR) && !hasStaticDuration(nP->symP) );
 }
 
-// Nonzero when a returned pointer value is the address of an automatic or
-// a parameter, &x or an array of the frame decayed, through conversions and
-// casts, a constant or variable added or subtracted, or either arm of a
-// conditional.
-// An address first stored elsewhere is not followed.
+// Returns nonzero when a returned pointer value is the address of an
+// automatic or a parameter, &x or an array of the frame decayed.
+// Notes:
+// - It looks through conversions and casts, a constant or variable added or
+//   subtracted, and either arm of a conditional.
+// - An address first stored elsewhere is not followed.
 static int
 isFrameAddress(Node *nP)
 {
@@ -3797,7 +3956,8 @@ isFrameAddress(Node *nP)
     }
 }
 
-// A return statement, its value converted to the function's result type.
+// Returns the node of a return statement, its value converted to the
+// function's result type.
 Node *
 stmtReturn(Node *exprP, SrcLoc loc)
 {
@@ -3834,7 +3994,7 @@ Type *resultP;
 
 // Expressions
 
-// The bit-field nP designates, or NULL when it is not one.
+// Returns the bit-field nP designates, or NULL when it is not one.
 static Member *
 fieldOf(Node *nP)
 {
@@ -3845,11 +4005,12 @@ fieldOf(Node *nP)
     return NULL;
 }
 
-// Nonzero when nP's value is an unsigned bit-field's of 17 bits or fewer,
-// the field, or an assignment or step of one, whose value is the field's
-// as stored.
-// An 18-bit field fills its word, and its value is the member's unsigned
-// int.
+// Returns nonzero when nP's value is an unsigned bit-field's of 17 bits or
+// fewer, the field, or an assignment or step of one, whose value is the
+// field's as stored.
+// Notes:
+// - An 18-bit field fills its word, and its value is the member's unsigned
+//   int.
 static int
 isUnsignedFieldValue(Node *nP)
 {
@@ -3874,11 +4035,14 @@ Member *mP;
     return ( mP && (mP->bitWidth < BITS_PER_WORD) && (typeUnqualified(lvP->typeP)->kind == TY_UINT) );
 }
 
-// The value of an expression, an array becoming a pointer to its first
-// element, a function a pointer to it, and qualifiers dropping from the
-// type.
-// An unsigned bit-field's value of 17 bits or fewer is an int, which holds
-// all its values (C99 6.3.1.1).
+static Node *t340Address(Node *tP, Type *typeP);
+
+// Returns the value of an expression, an array becoming a pointer to its
+// first element, a function a pointer to it, and qualifiers dropping from
+// the type.
+// Notes:
+// - An unsigned bit-field's value of 17 bits or fewer is an int, which
+//   holds all its values (C99 6.3.1.1).
 static Node *
 rvalue(Node *nP)
 {
@@ -3898,6 +4062,10 @@ Type *typeP;
         return convP;
     }
     typeP = nP->typeP;
+    if( (nP->kind == N_TYPE340) && (typeP->kind == TY_ARRAY) )
+    {
+        return t340Address(nP, typePointer(typeP->baseP));
+    }
     if( typeP->kind == TY_ARRAY )
     {
         convP = treeNew(N_CONV, nP->loc);
@@ -3926,7 +4094,7 @@ Type *typeP;
     return nP;
 }
 
-// The conversion kind between two pointer types.
+// Returns the conversion kind between two pointer types.
 static ConvKind
 pointerConv(Type *fromP, Type *toP)
 {
@@ -3946,7 +4114,7 @@ int toByte;
     return CV_PTR;
 }
 
-// A constant's pattern under a pointer conversion.
+// Returns a constant's pattern under a pointer conversion.
 // A byte address is twice the word address.
 static TaBits
 convFoldPointer(ConvKind kind, TaBits bits)
@@ -3962,7 +4130,7 @@ convFoldPointer(ConvKind kind, TaBits bits)
     return bits;
 }
 
-// Report a floating error condition met while folding, as an error under
+// Reports a floating error condition met while folding, as an error under
 // -fpcheck, since the program would stop there, else as a warning.
 static void
 floatCondition(SrcLoc loc, const char *textP, Type *fromP, Type *toP)
@@ -3977,10 +4145,13 @@ floatCondition(SrcLoc loc, const char *textP, Type *fromP, Type *toP)
     }
 }
 
-// A constant converted between an arithmetic type and a floating one.
-// An integer becomes a double exactly; a float keeps 27 bits, rounded; a
-// floating value becomes an integer truncated toward zero, the largest
-// value with the sign when out of range.
+// Returns a constant converted between an arithmetic type and a floating
+// one.
+// Notes:
+// - An integer becomes a double exactly.
+// - A float keeps 27 bits, rounded.
+// - A floating value becomes an integer truncated toward zero, the largest
+//   value with the sign when out of range.
 static Node *
 foldFloatConv(Node *nP, Type *fromP, Type *toP)
 {
@@ -4010,8 +4181,8 @@ TaStatus status;
 
 static Node *convertTo(Node *nP, Type *toP, int isCast);
 
-// A scalar converted to _Bool (C99 6.3.1.2), 0 when it compares equal to
-// 0, 1 otherwise, so it is the test nP != 0.
+// Returns a scalar converted to _Bool (C99 6.3.1.2), 0 when it compares
+// equal to 0, 1 otherwise, so it is the test nP != 0.
 static Node *
 convertToBool(Node *nP, Type *fromP, Type *toP, int isCast)
 {
@@ -4027,7 +4198,7 @@ Node *convP;
     // A -0 is 0, a long tests both words, a floating value tests against
     // 0.0, a pointer against the null pointer, and a constant is folded.
     // The test's int, 0 or 1, is the _Bool's bits, so the conversion around
-    // it writes no code (CV_NONE).
+    // it, CV_NONE, writes no code.
     testP = exprBinary(N_NE, nP, treeConst(nP->loc, typeBasic(TY_INT), 0), nP->loc);
     if( isErr(testP) )
     {
@@ -4044,9 +4215,176 @@ Node *convP;
     return convP;
 }
 
-// nP converted to toP, a conversion C allows (the caller has checked).
-// Constant operands are folded; a conversion that changes nothing is
-// omitted.
+// Returns nonzero when nP, of the signed integer type fromP, is a ~ result
+// whose conversion to toP, an unsigned integer type, C makes by value.
+// Such a result is a ~ node, or a constant folded from one.
+// Notes:
+// - By value, a ones' complement ~F as an unsigned is its bits plus 1, so
+//   the usual x &= ~F keeps F's lowest bit and clears the bits below it.
+static int
+isComplementToUnsigned(Node *nP, Type *fromP, Type *toP)
+{
+    if( !typeIsInteger(fromP) || !taIsSigned(typeTaKind(fromP)) )
+    {
+        return 0;
+    }
+    if( (toP->kind != TY_CHAR) && (toP->kind != TY_UCHAR) && (toP->kind != TY_USHORT) && (toP->kind != TY_UINT) && (toP->kind != TY_ULONG) )
+    {
+        return 0;
+    }
+    return ( (nP->kind == N_COMPL) || ((nP->kind == N_CONST) && (nP->op == CONST_COMPL)) );
+}
+
+// Returns nP, a ~ result of the signed type fromP, converted to the unsigned
+// toP by its bits, as #pragma complement(bits) asks.
+// Notes:
+// - A long's bits go to an unsigned long as they are, as a rotate's do, and
+//   an int is first widened by value, which copies its sign into the high
+//   word.
+// - A one-word or char type takes them through __word, whose conversions
+//   keep the bits, a long first narrowed to int by value.
+static Node *
+complementByBits(Node *nP, Type *fromP, Type *toP, int isCast)
+{
+Node *convP;
+
+    if( toP->kind == TY_ULONG )
+    {
+        if( fromP->kind != TY_LONG )
+        {
+            nP = convertTo(nP, typeBasic(TY_LONG), 0);
+        }
+        if( nP->kind == N_CONST )
+        {
+            return treeConst(nP->loc, toP, nP->bits);
+        }
+        convP = treeNew(isCast?N_CAST:N_CONV, nP->loc);
+        convP->op = CV_NONE;
+        convP->typeP = toP;
+        convP->aP = nP;
+        return convP;
+    }
+    if( fromP->kind == TY_LONG )
+    {
+        nP = convertTo(nP, typeBasic(TY_INT), 0);
+    }
+    nP = convertTo(nP, typeBasic(TY_WORD), 0);
+    return convertTo(nP, toP, isCast);
+}
+
+// Returns 0 when textP, a #pragma line's text after "pragma", is another
+// pragma, 1 when it is complement(bits), and -1 when it is complement
+// written any other way.
+static int
+complementPragmaText(const char *textP)
+{
+const char *pP;
+
+    if( (strncmp(textP, "complement", 10) != 0) || ((textP[10] != '(') && (textP[10] != ' ') && (textP[10] != '\t') && (textP[10] != '\n') && (textP[10] != '\0')) )
+    {
+        return 0;
+    }
+    pP = (textP + 10);
+    while( (*pP == ' ') || (*pP == '\t') )
+    {
+        pP++;
+    }
+    if( strncmp(pP, "(bits)", 6) != 0 )
+    {
+        return -1;
+    }
+    pP += 6;
+    while( (*pP == ' ') || (*pP == '\t') )
+    {
+        pP++;
+    }
+    return ( ((*pP == '\n') || (*pP == '\0'))?1:-1 );
+}
+
+// Takes a #pragma line's text after "pragma" when it is complement, which
+// the scan of the program's files has already acted on, its error at loc.
+// Returns 1 when the pragma is complement, else 0.
+int
+checkComplementPragma(SrcLoc loc, const char *textP)
+{
+int form;
+
+    form = complementPragmaText(textP);
+    if( form < 0 )
+    {
+        diagError(loc, "#pragma complement takes (bits) alone");
+    }
+    return ( form != 0 );
+}
+
+// Sets #pragma complement(bits) when the preprocessed text [textP, textP +
+// len) of one of the program's files holds it, before any is checked.
+// A line is taken as the lexer takes a #pragma, from its start.
+void
+checkComplementScan(const char *textP, size_t len)
+{
+const char *pP;
+const char *endP;
+const char *lineEndP;
+char line[128];
+size_t n;
+
+    pP = textP;
+    endP = (textP + len);
+    while( pP < endP )
+    {
+        lineEndP = memchr(pP, '\n', (size_t)(endP - pP));
+        if( !lineEndP )
+        {
+            lineEndP = endP;
+        }
+        while( (pP < lineEndP) && ((*pP == ' ') || (*pP == '\t')) )
+        {
+            pP++;
+        }
+        if( (pP < lineEndP) && (*pP == '#') )
+        {
+            // The line is copied so its text ends as the lexer's does.
+            n = (size_t)(lineEndP - pP);
+            if( n >= sizeof(line) )
+            {
+                n = (sizeof(line) - 1);
+            }
+            memcpy(line, pP, n);
+            line[n] = '\0';
+            pP = (line + 1);
+            while( (*pP == ' ') || (*pP == '\t') )
+            {
+                pP++;
+            }
+            if( strncmp(pP, "pragma", 6) == 0 )
+            {
+                pP += 6;
+                while( (*pP == ' ') || (*pP == '\t') )
+                {
+                    pP++;
+                }
+                if( complementPragmaText(pP) == 1 )
+                {
+                    gComplementBits = 1;
+                }
+            }
+        }
+        pP = (lineEndP + 1);
+    }
+}
+
+// Says whether the file checked next is one of the program's files, which
+// #pragma complement(bits) and its warning reach.
+void
+checkProgramFile(int programFile)
+{
+    gProgramFile = programFile;
+}
+
+// Returns nP converted to toP, a conversion C allows, as the caller has
+// checked, its constant operands folded.
+// A conversion that changes nothing is omitted.
 static Node *
 convertTo(Node *nP, Type *toP, int isCast)
 {
@@ -4082,6 +4420,19 @@ Node *convP;
             nP->typeP = toP;
             return nP;
         }
+        if( gProgramFile && isComplementToUnsigned(nP, fromP, toP) )
+        {
+            if( gComplementBits )
+            {
+                return complementByBits(nP, fromP, toP, isCast);
+            }
+            // A -0, ~0, is also warned of, since by value it becomes 0, not
+            // all ones.
+            if( (nP->kind == N_CONST) && ((taToValue(typeTaKind(fromP), nP->bits) < 0) || taIsNegZero(typeTaKind(fromP), nP->bits)) )
+            {
+                diagWarning(nP->loc, "'~' of a signed constant converted to 'unsigned' by its value (its bits plus 1); write the constant unsigned or use #pragma complement(bits)");
+            }
+        }
         kind = CV_INT;
         if( nP->kind == N_CONST )
         {
@@ -4090,8 +4441,8 @@ Node *convP;
     }
     else if( (typeIsFloating(fromP) && typeIsArithmetic(toP)) || (typeIsArithmetic(fromP) && typeIsFloating(toP)) )
     {
-        // A cast to float rounds even a float, whose value may hold more; a
-        // cast between equal types otherwise changes nothing.
+        // A cast to float rounds even a float, whose value may hold more.
+        // A cast between equal types otherwise changes nothing.
         if( (fromP->kind == toP->kind) && (!isCast || (toP->kind != TY_FLOAT)) )
         {
             return nP;
@@ -4152,8 +4503,8 @@ Node *convP;
     return convP;
 }
 
-// Nonzero for a null pointer constant, an integer constant expression of
-// value 0 or one cast to void *.
+// Returns nonzero for a null pointer constant, an integer constant
+// expression of value 0 or one cast to void *.
 static int
 isNullConstant(Node *nP)
 {
@@ -4168,9 +4519,9 @@ isNullConstant(Node *nP)
     return ( typeIsVoidPointer(nP->typeP) && (nP->bits == 0) );
 }
 
-// nP converted as by assignment to an object of type toP, with the
+// Returns nP converted as by assignment to an object of type toP, with the
 // conversions C applies without a cast and the errors for the rest.
-// contextP names the assignment in messages ("initialization", "return").
+// contextP names the assignment in messages, "initialization" or "return".
 static Node *
 convAssign(Node *nP, Type *toP, SrcLoc loc, const char *contextP)
 {
@@ -4261,8 +4612,8 @@ int ok;
     return errNode(loc);
 }
 
-// The default argument promotions, the integer promotions and float to
-// double.
+// Applies the default argument promotions, the integer promotions and float
+// to double.
 static Node *
 defaultPromote(Node *nP)
 {
@@ -4283,7 +4634,8 @@ defaultPromote(Node *nP)
 }
 
 // The rotates <pdp1/rotate.h> declares, each name, which way it turns, and
-// the type of its value and its result; the count is an int.
+// the type of its value and its result.
+// The count is an int.
 static const struct
 {
     const char *nameP;
@@ -4299,11 +4651,12 @@ static const struct
     { "__rar9", N_ROTR, TY_UCHAR }
 };
 
-// A rotate of valueP by countP, an int, the width typeP's.
-// Under -fcontrol-rotate-reversed it turns the other way, except in
-// lib/rotate.c's routines for a count not constant (__c1_rot9, 18 and 36).
-// A reversed rotate calls one with its count's sign changed, and their
-// turns reversed too would turn it back.
+// Returns a rotate of valueP by countP, an int, the width typeP's.
+// Notes:
+// - Under -fcontrol-rotate-reversed it turns the other way, except in
+//   Lib/rotate.c's routines for a count not constant, __c1_rot9, 18 and 36.
+// - A reversed rotate calls one with its count's sign changed, and
+//   reversing their turns also would turn it back.
 static Node *
 rotateNode(NodeKind kind, Node *valueP, Node *countP, Type *typeP, SrcLoc loc)
 {
@@ -4320,12 +4673,13 @@ Node *nP;
     return nP;
 }
 
-// callP, a checked direct call of symP with count arguments, as the rotate
-// it names when symP is one of <pdp1/rotate.h>'s, declared as the header
-// declares it; any other call as it is.
-// The header's names are the implementation's (C's __), so one declared
-// otherwise is refused rather than called as a function the library does
-// not have.
+// Returns callP, a checked direct call of symP with count arguments, as the
+// rotate it names when symP is one of <pdp1/rotate.h>'s, declared as the
+// header declares it, and any other call as it is.
+// Notes:
+// - The header's names are the implementation's, with C's __, so one
+//   declared otherwise is refused rather than called as a function the
+//   library does not have.
 static Node *
 callRotate(Node *callP, Symbol *symP, int count, SrcLoc loc)
 {
@@ -4388,14 +4742,14 @@ typedef struct SetjmpUse
 
 #define SETJMP_PLACES "the whole test of an if, switch or loop, '!' of it or its comparison with an integer constant as that test, or a statement of its own"
 
-// Nonzero for <setjmp.h>'s __setjmp, which is setjmp.
+// Returns nonzero for <setjmp.h>'s __setjmp, which is setjmp.
 static int
 isSetjmpSym(const Symbol *symP)
 {
     return ( (symP->kind == SYM_FUNC) && (symP->linkage != LINK_INTERNAL) && (strcmp(symP->nameP, "__setjmp") == 0) );
 }
 
-// nP without its implicit integer conversions.
+// Returns nP without its implicit integer conversions.
 static Node *
 setjmpStrip(Node *nP)
 {
@@ -4406,8 +4760,8 @@ setjmpStrip(Node *nP)
     return nP;
 }
 
-// When nP, its conversions aside, is a direct call of setjmp, mark its name
-// as in a place C99 allows.
+// Marks the name of a direct call of setjmp as in a place C99 allows, when
+// nP, its conversions aside, is one.
 // Returns nonzero when it was one.
 static int
 setjmpAllowCall(Node *nP)
@@ -4436,9 +4790,9 @@ SetjmpUse *uP;
     return 0;
 }
 
-// Allow setjmp in a controlling expression as the whole of it, the operand
-// of '!' that is the whole of it, or one operand of a comparison with an
-// integer constant that is the whole of it.
+// Allows setjmp in a controlling expression as the entire expression, the
+// operand of '!' that is the entire expression, or one operand of a
+// comparison with an integer constant that is the entire expression.
 static void
 setjmpAllowTest(Node *condP)
 {
@@ -4481,8 +4835,7 @@ Node *bP;
     }
 }
 
-// Allow setjmp as the whole of an expression statement, cast to void or
-// not.
+// Allows setjmp as an entire expression statement, cast to void or not.
 static void
 setjmpAllowStmt(Node *exprP)
 {
@@ -4493,7 +4846,7 @@ setjmpAllowStmt(Node *exprP)
     setjmpAllowCall(exprP);
 }
 
-// At the function's end, refuse every setjmp no statement allowed, at its
+// Refuses, at the function's end, every setjmp no statement allowed, at its
 // line.
 static void
 setjmpRefuseRest(void)
@@ -4502,7 +4855,8 @@ SetjmpUse *uP;
 SetjmpUse *nextP;
 SetjmpUse *inOrderP;
 
-    // The list was built last first, so reverse it to report in line order.
+    // The list was built last first, so it is reversed to report in line
+    // order.
     inOrderP = NULL;
     for( uP = gSetjmpsP; uP; uP = nextP )
     {
@@ -4520,7 +4874,7 @@ SetjmpUse *inOrderP;
     gSetjmpsP = NULL;
 }
 
-// A name used in an expression.
+// Returns the node of a name used in an expression.
 Node *
 exprIdent(const char *nameP, SrcLoc loc)
 {
@@ -4564,8 +4918,8 @@ SetjmpUse *uP;
     return nP;
 }
 
-// A string literal, an lvalue array of char, its length counting the
-// terminating zero.
+// Returns the node of a string literal, an lvalue array of char, its length
+// counting the terminating zero.
 Node *
 exprString(StrLit *strP, SrcLoc loc)
 {
@@ -4578,10 +4932,11 @@ Node *nP;
     return nP;
 }
 
-// __fiodec("..."), the text packed three FIODEC codes a word (fiodec.c),
-// given as a word pointer to the block.
-// A character with no code is an error here, so the generator packs only
-// good text.
+// Returns the node of __fiodec("..."), the text packed three FIODEC codes a
+// word by fiodec.c, given as a word pointer to the block.
+// Notes:
+// - A character with no code is an error here, so the generator packs only
+//   good text.
 Node *
 exprFiodec(StrLit *strP, SrcLoc loc)
 {
@@ -4609,10 +4964,56 @@ unsigned int c;
     return nP;
 }
 
-// A floating constant from its text as the lexer matched it, a double, a
-// float with the suffix f or F, or a long double with l or L.
-// Its value is rounded once to its type (taFloatRead); past the range it is
-// the largest value, below it zero, each with a warning.
+// Returns the node of __type340("..."), Type 340 text packed by am1's rules
+// in t340lit.c, an lvalue const int array of its words, as a string literal
+// is a char array.
+// Notes:
+// - The words are packed here for their count, an unknown escape warned of
+//   here alone, and packed again where they are written.
+// - The lexer keeps the literal's text as written, so argP is a string
+//   literal with its escapes unread.
+Node *
+exprType340(Node *argP, SrcLoc loc)
+{
+Node *nP;
+int count;
+
+    if( isErr(argP) )
+    {
+        return errNode(loc);
+    }
+    if( argP->kind != N_STRING )
+    {
+        diagError(loc, "__type340's argument must be a string literal");
+        return errNode(loc);
+    }
+    count = t340Pack(argP->strP->charsP, argP->strP->len, NULL, &loc);
+    nP = treeNew(N_TYPE340, loc);
+    nP->strP = argP->strP;
+    nP->typeP = typeArray(typeQualified(typeBasic(TY_INT), Q_CONST), count);
+    nP->isLvalue = 1;
+    return nP;
+}
+
+// Returns a __type340 literal's value, the address of its words' block, a
+// constant as __fiodec's is, of pointer type typeP.
+static Node *
+t340Address(Node *tP, Type *typeP)
+{
+Node *nP;
+
+    nP = treeNew(N_TYPE340, tP->loc);
+    nP->strP = tP->strP;
+    nP->typeP = typeP;
+    return nP;
+}
+
+// Returns a floating constant from its text as the lexer matched it, a
+// double, a float with the suffix f or F, or a long double with l or L.
+// Notes:
+// - taFloatRead rounds its value once to its type.
+// - Past the range it is the largest value, below it zero, each with a
+//   warning.
 Node *
 exprFloat(const char *textP, SrcLoc loc)
 {
@@ -4644,7 +5045,7 @@ char suffix;
     return treeConst(loc, typeP, bits);
 }
 
-// *pointerP, the object or function it points to.
+// Returns *pointerP, the object or function it points to.
 static Node *
 makeDeref(Node *pointerP, SrcLoc loc)
 {
@@ -4664,7 +5065,7 @@ Type *targetP;
     return nP;
 }
 
-// Check that a pointer operand of + or - points to a complete object type.
+// Checks that a pointer operand of + or - points to a complete object type.
 // Returns nonzero when it passes.
 static int
 checkPointerArith(Type *pointerP, SrcLoc loc)
@@ -4690,9 +5091,9 @@ Type *targetP;
     return 1;
 }
 
-// pointerP + intP (or - with kind N_SUB), the pointer moved by intP
+// Returns pointerP + intP, or - with kind N_SUB, the pointer moved by intP
 // elements.
-// The integer is promoted; the code generator scales it.
+// The integer is promoted, and the code generator scales it.
 static Node *
 makePointerArith(NodeKind kind, Node *pointerP, Node *intP, SrcLoc loc)
 {
@@ -4709,7 +5110,7 @@ Node *nP;
     return nP;
 }
 
-// arrayP[indexP], which C defines as *(arrayP + indexP).
+// Returns arrayP[indexP], which C defines as *(arrayP + indexP).
 Node *
 exprIndex(Node *arrayP, Node *indexP, SrcLoc loc)
 {
@@ -4743,8 +5144,8 @@ Node *sumP;
     return makeDeref(sumP, loc);
 }
 
-// A function call, its arguments checked against a prototype, or given the
-// default promotions without one.
+// Returns a function call, its arguments checked against a prototype, or
+// given the default promotions without one.
 Node *
 exprCall(Node *fnP, Node *argsP, SrcLoc loc)
 {
@@ -4826,10 +5227,12 @@ int i;
     return nP;
 }
 
-// __dpy(x, y) and __dpyi(x, y), the Type 30's dpy with its wait (wait set)
-// and without, with an optional third argument, the intensity level 0 to 7.
-// __dpy's value is the light pen's hit, 1 or 0; __dpyi's is void, since a
-// dpy that does not wait sees no hit.
+// Returns __dpy(x, y) or __dpyi(x, y), the Type 30's dpy with its wait,
+// wait set, or without, with an optional third argument, the intensity
+// level 0 to 7.
+// Notes:
+// - __dpy's value is the light pen's hit, 1 or 0.
+// - __dpyi's is void, since a dpy that does not wait sees no hit.
 Node *
 exprDpy(Node *argsP, int wait, SrcLoc loc)
 {
@@ -4862,8 +5265,8 @@ int i;
         diagError(loc, "'%s' takes two or three arguments", nameP);
         return errNode(loc);
     }
-    // op holds the level, 4 (a plain dpy's) when none is given; x and y
-    // become int.
+    // op holds the level, 4, a plain dpy's, when none is given.
+    // x and y become int.
     nP = treeNew(wait?N_DPY:N_DPYI, loc);
     nP->op = 4;
     for( i = 0; i < count; i++ )
@@ -4904,11 +5307,12 @@ int i;
     return nP;
 }
 
-// __sbs(k), the sequence break system's instruction k, a constant 0 to 3,
-// one of esm, lsm, cbs or isb (<pdp1/sbs.h>'s sbs_on, sbs_off, sbs_clear
-// and sbs_request); its type is void.
-// Turning breaks on in a program with no handler is refused later, once
-// every #pragma interrupt is known (callgraph.c).
+// Returns __sbs(k), the sequence break system's instruction k, a constant 0
+// to 3, one of esm, lsm, cbs or isb, of type void.
+// Notes:
+// - These are <pdp1/sbs.h>'s sbs_on, sbs_off, sbs_clear and sbs_request.
+// - callgraph.c refuses turning breaks on in a program with no handler
+//   later, once every #pragma interrupt is known.
 Node *
 exprSbs(Node *argsP, SrcLoc loc)
 {
@@ -4936,16 +5340,16 @@ long long k;
     return nP;
 }
 
-// gcc's name for the rotate of kind.
+// Returns gcc's name for the rotate of kind.
 static const char *
 rotateAliasName(NodeKind kind)
 {
     return ( (kind == N_ROTL)?"__builtin_stdc_rotate_left":"__builtin_stdc_rotate_right" );
 }
 
-// gcc's __builtin_stdc_rotate_left(x, n) and __builtin_stdc_rotate_right
-// (x, n), aliases of the rotates, the result of x's type.
-// n is any integer, a negative constant warned of as gcc warns.
+// Returns gcc's __builtin_stdc_rotate_left(x, n) or
+// __builtin_stdc_rotate_right(x, n), aliases of the rotates, the result of
+// x's type, n any integer, a negative constant warned of as gcc warns.
 Node *
 exprRotate(Node *argsP, NodeKind kind, SrcLoc loc)
 {
@@ -5034,9 +5438,9 @@ int i;
     {
         diagWarning(loc, "rotate count is negative");
     }
-    // An n whose values an int cannot hold (an unsigned's 18 bits, a long)
-    // is first taken modulo the width in its type, so its rotate stays the
-    // right way.
+    // An n whose values an int cannot hold, an unsigned's 18 bits or a
+    // long, is first taken modulo the width in its type, so its rotate stays
+    // the right way.
     countTypeP = typeUnqualified(countP->typeP);
     switch( countTypeP->kind )
     {
@@ -5056,7 +5460,7 @@ int i;
     return rotateNode(kind, args[0], countP, typeP, loc);
 }
 
-// Refuse gcc's rotates named without a call, since they have no address.
+// Refuses gcc's rotates named without a call, since they have no address.
 Node *
 exprRotateName(NodeKind kind, SrcLoc loc)
 {
@@ -5064,7 +5468,7 @@ exprRotateName(NodeKind kind, SrcLoc loc)
     return errNode(loc);
 }
 
-// objP.name, or objP->name when arrow is set.
+// Returns objP.name, or objP->name when arrow is set.
 Node *
 exprMember(Node *objP, const char *nameP, int arrow, SrcLoc loc)
 {
@@ -5117,7 +5521,8 @@ Member *mP;
     return nP;
 }
 
-// Nonzero when the struct or union has a const member, at any depth.
+// Returns nonzero when the struct or union has a const member, at any
+// depth.
 static int
 hasConstMember(Type *typeP)
 {
@@ -5137,8 +5542,8 @@ Member *mP;
     return 0;
 }
 
-// Check that nP is a modifiable lvalue, the operand of what (an
-// assignment, an increment).
+// Checks that nP is a modifiable lvalue, the operand of what, such as an
+// assignment or an increment.
 // Returns nonzero when it is.
 static int
 checkModifiable(Node *nP, const char *whatP, SrcLoc loc)
@@ -5177,7 +5582,7 @@ checkModifiable(Node *nP, const char *whatP, SrcLoc loc)
     return 1;
 }
 
-// ++ and --, before or after the operand.
+// Returns ++ or --, before or after the operand.
 Node *
 exprIncDec(NodeKind kind, Node *opP, SrcLoc loc)
 {
@@ -5207,7 +5612,7 @@ const char *whatP;
     return nP;
 }
 
-// Mark the variable an lvalue is part of as having its address taken.
+// Marks the variable an lvalue is part of as having its address taken.
 static void
 markAddressTaken(Node *nP)
 {
@@ -5221,7 +5626,8 @@ markAddressTaken(Node *nP)
     }
 }
 
-// The truth value of a constant, nonzero for bits other than 0 and -0.
+// Returns the truth value of a constant, nonzero for bits other than 0 and
+// -0.
 static int
 constTruth(Node *nP)
 {
@@ -5236,7 +5642,59 @@ constTruth(Node *nP)
     return ( taToValue(typeTaKind(nP->typeP), nP->bits) != 0 );
 }
 
-// The unary operators &, *, -, ~ and !.
+// Stores in *offsetP the offset in chars of lvalue nP from a null pointer
+// constant, through ->, . and constant subscripts, offsetof's classic form.
+// Returns 1 when nP has such an offset, else 0, a negative offset included.
+static int
+nullOffset(Node *nP, long long *offsetP)
+{
+Node *pP;
+long long index;
+int size;
+
+    if( nP->kind == N_MEMBER )
+    {
+        if( !nullOffset(nP->aP, offsetP) )
+        {
+            return 0;
+        }
+        *offsetP += nP->memberP->offset;
+        return 1;
+    }
+    if( nP->kind != N_DEREF )
+    {
+        return 0;
+    }
+    pP = nP->aP;
+    *offsetP = 0;
+    // A subscript's constant index, then the array or pointer indexed.
+    if( (pP->kind == N_ADD) || (pP->kind == N_SUB) )
+    {
+        if( !exprIntConstant(pP->bP, &index) || isErr(pP->bP) )
+        {
+            return 0;
+        }
+        size = typeSize(pP->typeP->baseP);
+        *offsetP = ( (pP->kind == N_ADD)?index:-index ) * size;
+        pP = pP->aP;
+    }
+    if( (pP->kind == N_CONV) && (pP->op == CV_DECAY) )
+    {
+        if( !nullOffset(pP->aP, &index) )
+        {
+            return 0;
+        }
+        *offsetP += index;
+        return ( *offsetP >= 0 );
+    }
+    if( (pP->kind == N_CONST) && typeIsPointer(pP->typeP) && (pP->bits == 0) )
+    {
+        return ( *offsetP >= 0 );
+    }
+    return 0;
+}
+
+// Returns the node of a unary operator, &, *, -, ~ or !.
 Node *
 exprUnary(NodeKind kind, Node *opP, SrcLoc loc)
 {
@@ -5244,6 +5702,7 @@ Node *nP;
 Node *oP;
 Type *typeP;
 TaBits bits;
+long long offset;
 
     if( isErr(opP) )
     {
@@ -5251,6 +5710,10 @@ TaBits bits;
     }
     if( kind == N_ADDR )
     {
+        if( (opP->kind == N_TYPE340) && (opP->typeP->kind == TY_ARRAY) )
+        {
+            return t340Address(opP, typePointer(opP->typeP));
+        }
         if( (opP->typeP->kind != TY_FUNCTION) && !opP->isLvalue )
         {
             diagError(loc, "lvalue required as unary '&' operand");
@@ -5267,10 +5730,24 @@ TaBits bits;
             diagError(loc, "cannot take address of bit-field '%s'", opP->memberP->nameP);
             return errNode(loc);
         }
+        typeP = typePointer(opP->typeP);
+        // offsetof's classic form, &((T *)0)->m, is an address constant,
+        // so the casts around it fold to an integer constant.
+        if( nullOffset(opP, &offset) && (offset <= 0377777) )
+        {
+            if( typeIsByteAddressed(typeP) )
+            {
+                return treeConst(loc, typeP, (TaBits)offset);
+            }
+            if( (offset & 1) == 0 )
+            {
+                return treeConst(loc, typeP, (TaBits)(offset >> 1));
+            }
+        }
         markAddressTaken(opP);
         nP = treeNew(N_ADDR, loc);
         nP->aP = opP;
-        nP->typeP = typePointer(opP->typeP);
+        nP->typeP = typeP;
         return nP;
     }
     oP = rvalue(opP);
@@ -5327,10 +5804,16 @@ TaBits bits;
         bits = taUnary((kind == N_NEG)?TA_NEG:TA_COMPL, typeTaKind(oP->typeP), oP->bits);
         if( kind == N_NEG )
         {
-            // Unary minus is arithmetic, which never gives -0; ~ keeps it.
+            // Unary minus is arithmetic, which never gives -0.
+            // ~ keeps it.
             bits = taNormalize(typeTaKind(oP->typeP), bits);
         }
-        return treeConst(loc, oP->typeP, bits);
+        nP = treeConst(loc, oP->typeP, bits);
+        if( kind == N_COMPL )
+        {
+            nP->op = CONST_COMPL;
+        }
+        return nP;
     }
     nP = treeNew(kind, loc);
     nP->aP = oP;
@@ -5338,7 +5821,7 @@ TaBits bits;
     return nP;
 }
 
-// Unary +, the promoted operand, never an lvalue.
+// Returns unary +, the promoted operand, never an lvalue.
 Node *
 exprUnaryPlus(Node *opP, SrcLoc loc)
 {
@@ -5367,7 +5850,8 @@ Node *nP;
     return nP;
 }
 
-// The size of a type as sizeof gives it, after checking sizeof may apply.
+// Returns the size of a type as sizeof gives it, after checking sizeof may
+// apply.
 static Node *
 sizeofType(Type *typeP, SrcLoc loc)
 {
@@ -5395,7 +5879,7 @@ TaBits bits;
     return treeConst(loc, typeBasic(TY_UINT), bits);
 }
 
-// sizeof applied to an expression, which is not evaluated.
+// Returns sizeof applied to an expression, which is not evaluated.
 Node *
 exprSizeofExpr(Node *opP, SrcLoc loc)
 {
@@ -5412,14 +5896,14 @@ exprSizeofExpr(Node *opP, SrcLoc loc)
     return sizeofType(opP->typeP, loc);
 }
 
-// sizeof applied to a type name.
+// Returns sizeof applied to a type name.
 Node *
 exprSizeofType(Type *typeP, SrcLoc loc)
 {
     return sizeofType(typeP, loc);
 }
 
-// An explicit cast.
+// Returns an explicit cast.
 Node *
 exprCast(Type *typeP, Node *opP, SrcLoc loc)
 {
@@ -5466,7 +5950,7 @@ Node *nP;
     return nP;
 }
 
-// Report invalid operands of a binary operator.
+// Reports invalid operands of a binary operator.
 // Returns an error node.
 static Node *
 badOperands(NodeKind kind, Node *aP, Node *bP, SrcLoc loc)
@@ -5475,7 +5959,7 @@ badOperands(NodeKind kind, Node *aP, Node *bP, SrcLoc loc)
     return errNode(loc);
 }
 
-// The TaOp of an arithmetic or bitwise node kind.
+// Returns the TaOp of an arithmetic or bitwise node kind.
 static TaOp
 taOpOf(NodeKind kind)
 {
@@ -5504,7 +5988,8 @@ taOpOf(NodeKind kind)
     }
 }
 
-// A binary node of the kind and result type over two converted operands.
+// Returns a binary node of the kind and result type over two converted
+// operands.
 static Node *
 makeBinary(NodeKind kind, Type *typeP, Node *aP, Node *bP, SrcLoc loc)
 {
@@ -5517,10 +6002,12 @@ Node *nP;
     return nP;
 }
 
-// A floating +, -, * or / over operands of a common floating type, folded
-// at double's precision when both are constants, a float result included.
-// A division by a constant zero is left to the run-time, as an integer one
-// is.
+// Returns a floating +, -, * or / over operands of a common floating type,
+// folded at double's precision when both are constants, a float result
+// included.
+// Notes:
+// - A division by a constant zero is left to the run-time, as an integer
+//   one is.
 static Node *
 foldFloat(NodeKind kind, Type *typeP, Node *aP, Node *bP, SrcLoc loc)
 {
@@ -5544,13 +6031,133 @@ TaStatus status;
     return makeBinary(kind, typeP, aP, bP, loc);
 }
 
-// An arithmetic or bitwise operator over operands already of a common
-// type, folded when both are constants.
+// Returns nonzero when nP is volatile, by the node's type, an identifier's
+// object, or what a dereference reads.
+static int
+idiomVolatile(const Node *nP)
+{
+    if( nP->typeP && (nP->typeP->quals & Q_VOLATILE) )
+    {
+        return 1;
+    }
+    return ( (nP->kind == N_IDENT) && nP->symP && nP->symP->typeP && (nP->symP->typeP->quals & Q_VOLATILE) );
+}
+
+// Returns nonzero when aP and bP are one expression read twice to the same
+// value.
+// Notes:
+// - They must have the same kinds, types, constants, objects and members,
+//   be made only of identifiers, constants, conversions, members,
+//   address-of, dereferences and + or -, and hold nothing volatile.
+// - A call, an assignment or an increment is refused, so reading the
+//   operand once, as the rotate does, changes nothing.
+static int
+idiomSame(const Node *aP, const Node *bP)
+{
+    if( !aP || !bP )
+    {
+        return ( aP == bP );
+    }
+    if( (aP->kind != bP->kind) || (aP->op != bP->op) || ((aP->typeP == NULL) != (bP->typeP == NULL)) || idiomVolatile(aP) || idiomVolatile(bP) )
+    {
+        return 0;
+    }
+    if( aP->typeP && !typeCompatible(typeUnqualified(aP->typeP), typeUnqualified(bP->typeP)) )
+    {
+        return 0;
+    }
+    switch( (int)aP->kind )
+    {
+    case N_CONST:
+        return ( (aP->bits == bP->bits) && !aP->nameP && !bP->nameP );
+    case N_IDENT:
+        return ( aP->symP == bP->symP );
+    case N_MEMBER:
+        return ( (aP->memberP == bP->memberP) && idiomSame(aP->aP, bP->aP) );
+    case N_CONV:
+    case N_CAST:
+    case N_ADDR:
+    case N_DEREF:
+        return idiomSame(aP->aP, bP->aP);
+    case N_ADD:
+    case N_SUB:
+        return ( idiomSame(aP->aP, bP->aP) && idiomSame(aP->bP, bP->bP) );
+    default:
+        return 0;
+    }
+}
+
+// Returns the count of a shift whose count is a constant, or -1.
+static long long
+idiomCount(const Node *nP)
+{
+    if( !nP->bP || (nP->bP->kind != N_CONST) || nP->bP->nameP )
+    {
+        return -1;
+    }
+    return taToValue(typeTaKind(nP->bP->typeP), nP->bP->bits);
+}
+
+// Returns the rotate that (x << n) op (x >> (W - n)) equals, op |, ^ or +,
+// either order, on an unsigned, a __word or an unsigned long of width W,
+// the counts constants from 1 to W - 1, above -O0, else NULL.
+// Notes:
+// - An int's shifts are sal and sar, so its idiom is no rotate.
+static Node *
+rotateIdiom(NodeKind kind, Type *typeP, Node *aP, Node *bP, SrcLoc loc)
+{
+Node *leftP;
+Node *rightP;
+Type *uP;
+long long n;
+long long m;
+int width;
+
+    if( !gCheckRotateIdiom || (gGenOpt == OPT_O0) || ((kind != N_BOR) && (kind != N_BXOR) && (kind != N_ADD)) )
+    {
+        return NULL;
+    }
+    uP = typeUnqualified(typeP);
+    if( (uP->kind != TY_UINT) && (uP->kind != TY_WORD) && (uP->kind != TY_ULONG) )
+    {
+        return NULL;
+    }
+    width = ( (uP->kind == TY_ULONG)?36:18 );
+    if( (aP->kind == N_SHL) && (bP->kind == N_SHR) )
+    {
+        leftP = aP;
+        rightP = bP;
+    }
+    else if( (aP->kind == N_SHR) && (bP->kind == N_SHL) )
+    {
+        leftP = bP;
+        rightP = aP;
+    }
+    else
+    {
+        return NULL;
+    }
+    if( (typeUnqualified(leftP->typeP)->kind != uP->kind) || (typeUnqualified(rightP->typeP)->kind != uP->kind) )
+    {
+        return NULL;
+    }
+    n = idiomCount(leftP);
+    m = idiomCount(rightP);
+    if( (n < 1) || (m < 1) || ((n + m) != width) || !idiomSame(leftP->aP, rightP->aP) )
+    {
+        return NULL;
+    }
+    return rotateNode(N_ROTL, leftP->aP, treeConst(loc, typeBasic(TY_INT), (TaBits)n), uP, loc);
+}
+
+// Returns an arithmetic or bitwise operator over operands already of a
+// common type, folded when both are constants.
 static Node *
 foldArith(NodeKind kind, Type *typeP, Node *aP, Node *bP, SrcLoc loc)
 {
 TaBits bits;
 TaStatus status;
+Node *rotP;
 
     if( typeIsFloating(typeP) )
     {
@@ -5576,16 +6183,22 @@ TaStatus status;
         if( (kind != N_BAND) && (kind != N_BOR) && (kind != N_BXOR) )
         {
             // The arithmetic operators never give -0, as the generated code
-            // has them; the bitwise ones keep it.
+            // has them.
+            // The bitwise ones keep it.
             bits = taNormalize(typeTaKind(typeP), bits);
         }
         return treeConst(loc, typeP, bits);
     }
+    rotP = rotateIdiom(kind, typeP, aP, bP, loc);
+    if( rotP )
+    {
+        return rotP;
+    }
     return makeBinary(kind, typeP, aP, bP, loc);
 }
 
-// A shift, each operand promoted separately, the result of the left one's
-// type.
+// Returns a shift, each operand promoted separately, the result of the left
+// one's type.
 static Node *
 makeShift(NodeKind kind, Node *aP, Node *bP, SrcLoc loc)
 {
@@ -5614,8 +6227,8 @@ long long count;
     return makeBinary(kind, typeP, aP, bP, loc);
 }
 
-// A relational or equality comparison over operands of a common type,
-// folded when both are constants.
+// Returns a relational or equality comparison over operands of a common
+// type, folded when both are constants.
 // The result is int.
 static Node *
 makeCompare(NodeKind kind, Type *typeP, Node *aP, Node *bP, SrcLoc loc)
@@ -5663,8 +6276,8 @@ int result;
     return makeBinary(kind, typeBasic(TY_INT), aP, bP, loc);
 }
 
-// == and != between compatible pointers, a pointer and a null constant, or
-// an object pointer and void *.
+// Returns == or != between compatible pointers, a pointer and a null
+// constant, or an object pointer and void *.
 // Both end as the same pointer type.
 static Node *
 comparePointers(NodeKind kind, Node *aP, Node *bP, SrcLoc loc)
@@ -5703,7 +6316,7 @@ Type *tbP;
     return errNode(loc);
 }
 
-// && and ||, folded when both operands are constants.
+// Returns && or ||, folded when both operands are constants.
 static Node *
 makeLogical(NodeKind kind, Node *aP, Node *bP, SrcLoc loc)
 {
@@ -5728,7 +6341,7 @@ int result;
     return makeBinary(kind, typeBasic(TY_INT), aP, bP, loc);
 }
 
-// A binary operator other than assignment and comma.
+// Returns a binary operator other than assignment and comma.
 Node *
 exprBinary(NodeKind kind, Node *aP, Node *bP, SrcLoc loc)
 {
@@ -5799,7 +6412,7 @@ Type *typeP;
             {
                 return errNode(loc);
             }
-            // The difference counts elements; ptrdiff_t is int.
+            // The difference counts elements, and ptrdiff_t is int.
             return makeBinary(N_SUB, typeBasic(TY_INT), aP, bP, loc);
         }
         return badOperands(kind, aP, bP, loc);
@@ -5860,7 +6473,7 @@ Type *typeP;
     }
 }
 
-// The conditional operator.
+// Returns the conditional operator.
 Node *
 exprCond(Node *condP, Node *aP, Node *bP, SrcLoc loc)
 {
@@ -5937,7 +6550,7 @@ Type *typeP;
     return nP;
 }
 
-// Simple assignment.
+// Returns a simple assignment.
 Node *
 exprAssign(Node *lhsP, Node *rhsP, SrcLoc loc)
 {
@@ -5964,10 +6577,12 @@ Node *rP;
     return nP;
 }
 
-// Compound assignment, lhs op= rhs.
-// The right operand is converted to the type the operation is done in (the
-// usual arithmetic conversions of the two, or the promoted int of a shift
-// count or pointer step); the result goes back to the left operand's type.
+// Returns a compound assignment, lhs op= rhs.
+// Notes:
+// - The right operand is converted to the type the operation is done in,
+//   the usual arithmetic conversions of the two, or the promoted int of a
+//   shift count or pointer step.
+// - The result goes back to the left operand's type.
 Node *
 exprOpAssign(NodeKind kind, Node *lhsP, Node *rhsP, SrcLoc loc)
 {
@@ -6047,7 +6662,7 @@ Type *opTypeP;
     return nP;
 }
 
-// The comma operator.
+// Returns the comma operator.
 Node *
 exprComma(Node *aP, Node *bP, SrcLoc loc)
 {
@@ -6065,10 +6680,11 @@ Node *nP;
     return nP;
 }
 
-// Store in *valueP the value of an integer constant expression.
+// Stores in *valueP the value of an integer constant expression.
 // Returns 1 for a constant, 0 for anything else.
-// An error node, already reported, counts as the constant 1 so no second
-// message follows.
+// Notes:
+// - An error node, already reported, counts as the constant 1 so no second
+//   message follows.
 int
 exprIntConstant(Node *exprP, long long *valueP)
 {

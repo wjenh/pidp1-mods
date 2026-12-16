@@ -1,7 +1,7 @@
 // targetarith.h - constant arithmetic in the PDP-1's representations.
 // Every constant c1 folds is held as the bit pattern the target would hold,
-// never as a host integer, because the PDP-1 is ones' complement, so an
-// unsigned type's all-ones pattern is a value where a signed one's is -0.
+// never as a host integer, because the PDP-1 is ones' complement.
+// An unsigned type's all-ones pattern is a value where a signed type's is -0.
 
 #ifndef TARGETARITH_H
 #define TARGETARITH_H
@@ -9,26 +9,27 @@
 // The integer representations of the target.
 typedef enum TaKind
 {
-    TA_S18,     // int, short, enum: 18-bit ones' complement
-    TA_U17,     // a pointer: a byte address, 17 bits
-    TA_U18,     // unsigned int, unsigned short: one word, 18 value bits
-    TA_S9,      // signed char: 9-bit ones' complement
-    TA_U9,      // char, unsigned char: 9 bits
-    TA_S36,     // long: 36-bit ones' complement
-    TA_U36,     // unsigned long: two words, 36 value bits
-    TA_W18,     // __word: 18 raw bits, no arithmetic meaning
-    TA_F35,     // double, long double: three words, 35 significant bits
-    TA_F27      // float: two words, 27 significant bits; folded as a double
+    TA_S18,     // int, short and enum, 18-bit ones' complement
+    TA_U17,     // a pointer, a byte address of 17 bits
+    TA_U18,     // unsigned int and unsigned short, one word of 18 value bits
+    TA_S9,      // signed char, 9-bit ones' complement
+    TA_U9,      // char and unsigned char, 9 bits
+    TA_S36,     // long, 36-bit ones' complement
+    TA_U36,     // unsigned long, two words of 36 value bits
+    TA_W18,     // __word, 18 raw bits with no arithmetic meaning
+    TA_F35,     // double and long double, three words of 35 significant bits
+    TA_F27      // float, two words of 27 significant bits, folded as a double
 } TaKind;
 
-// Operators; the comment gives what each models on the machine.
+// Operators.
+// Each comment gives what the operator models on the machine.
 typedef enum TaOp
 {
-    TA_ADD,     // add: never leaves -0
-    TA_SUB,     // sub: leaves -0 only for (-0) - (+0)
+    TA_ADD,     // add, which never leaves -0
+    TA_SUB,     // sub, which leaves -0 only for (-0) - (+0)
     TA_MUL,
-    TA_DIV,     // quotient truncated toward zero (provisional)
-    TA_MOD,     // remainder takes the dividend's sign (provisional)
+    TA_DIV,     // quotient truncated toward zero, provisionally
+    TA_MOD,     // remainder taking the dividend's sign, provisionally
     TA_AND,
     TA_OR,
     TA_XOR,
@@ -42,8 +43,8 @@ typedef enum TaOp
 typedef enum TaStatus
 {
     TA_OK,
-    TA_OVERFLOW,    // signed result out of range; the pattern is the wrapped one
-    TA_DIVZERO,     // division by zero; the pattern is 0 and must not be used
+    TA_OVERFLOW,    // signed result out of range, the pattern wrapped
+    TA_DIVZERO,     // division by zero, the pattern 0 and not to be used
     TA_UNDERFLOW    // a floating literal below the range, read as 0
 } TaStatus;
 

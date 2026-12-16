@@ -1,9 +1,10 @@
 // check.h - c1's semantic checks.
 // The grammar's actions call these to build the checked tree.
-// Declarations are entered into the scopes as they are read (the lexer
-// needs typedef names at once), and every expression comes back typed, with
-// C's implicit conversions made explicit as N_CONV nodes and its constant
-// parts folded in the target's arithmetic.
+// Declarations are entered into the scopes as they are read, since the lexer
+// needs typedef names immediately.
+// Every expression comes back typed, with C's implicit conversions made
+// explicit as N_CONV nodes and its constant parts folded in the target's
+// arithmetic.
 
 #ifndef CHECK_H
 #define CHECK_H
@@ -76,29 +77,37 @@ typedef struct Declarator
     Derive *firstP;
 } Declarator;
 
-// A deliberate fault (-fcontrol-no-implicit-warnings), to prove a test of
-// these warnings can fail.
+// A deliberate fault, set by -fcontrol-no-implicit-warnings, that proves a
+// test of these warnings can fail.
 // It drops the "defaults to 'int'" and "control reaches end" warnings.
 extern int gCheckNoImplicitWarnings;
 
-// A deliberate fault (-fcontrol-no-local-warnings), to prove a test of
-// these warnings can fail.
+// A deliberate fault, set by -fcontrol-no-local-warnings, that proves a test
+// of these warnings can fail.
 // It drops the "function returns address of local variable" and "may be
 // used uninitialized" warnings.
 extern int gCheckNoLocalWarnings;
 
-// A deliberate fault (-fcontrol-rotate-reversed), to prove a test of the
-// rotates can fail.
+// A deliberate fault, set by -fcontrol-rotate-reversed, that proves a test of
+// the rotates can fail.
 // Each rotate recognized becomes the other way's.
 extern int gCheckRotateReversed;
 
+// -fno-rotate-idiom clears it.
+// Then (x << n) | (x >> (W - n)) on an unsigned, a __word or an unsigned
+// long stays two shifts, not the rotate it equals.
+extern int gCheckRotateIdiom;
+
 // The number of parameters of the program's main as defined, 0 or 2, or
 // -1 until a definition is checked.
-// A main with two gets its command line; any other list is refused at the
-// definition.
+// A main with two gets its command line.
+// Any other list is refused at the definition.
 extern int gCheckMainParams;
 
 void checkReset(void);
+void checkProgramFile(int programFile);
+void checkComplementScan(const char *textP, size_t len);
+int checkComplementPragma(SrcLoc loc, const char *textP);
 Node *checkUnitEnd(Node *itemsP);
 Node *checkTakePending(Node *itemsP);
 
@@ -179,6 +188,7 @@ Node *stmtReturn(Node *exprP, SrcLoc loc);
 Node *exprIdent(const char *nameP, SrcLoc loc);
 Node *exprString(StrLit *strP, SrcLoc loc);
 Node *exprFiodec(StrLit *strP, SrcLoc loc);
+Node *exprType340(Node *argP, SrcLoc loc);
 Node *exprFloat(const char *textP, SrcLoc loc);
 Node *exprIndex(Node *arrayP, Node *indexP, SrcLoc loc);
 Node *exprCall(Node *fnP, Node *argsP, SrcLoc loc);
@@ -200,8 +210,8 @@ Node *exprOpAssign(NodeKind kind, Node *lhsP, Node *rhsP, SrcLoc loc);
 Node *exprComma(Node *aP, Node *bP, SrcLoc loc);
 int exprIntConstant(Node *exprP, long long *valueP);
 
-// Nonzero when control can leave the statement at its end,
-// noReturnCallP saying which expression statements are calls that never
+// Nonzero when control can leave the statement at its end.
+// noReturnCallP says which expression statements are calls that never
 // return.
 int checkStmtCompletes(Node *nP, int (*noReturnCallP)(Node *eP));
 

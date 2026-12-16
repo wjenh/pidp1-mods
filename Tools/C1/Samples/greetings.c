@@ -1,12 +1,18 @@
-/* hello.c - a first c1 program, a greeting and a short table of numbers
-   on the console, which is the typewriter while sense switch 6 is on, else
-   DCS2 line 0 (telnet to port 2030; the program waits for the call).
+/* greetings.c - a first c1 program, a greeting and a short table of
+   numbers on the console.
+   The console is the typewriter while sense switch 6 is on, else DCS2
+   line 0.
+   For DCS2, telnet to port 2030.
+   The program waits for the call.
    The last line shows the PDP-1's ones' complement, where -1 is all ones
    but the lowest bit.
+
+   16-Dec-2026 claude - comments cleaned for the release.
 */
 
 #include <stdio.h>
 
+// Prints the greeting, a table of cubes in decimal, octal and hex, and -1.
 int main(void)
 {
     int n;

@@ -2,16 +2,16 @@
 // It holds the opcode table, the operand records and their recognizer, the
 // blocks and the flow graph, and -dump-ir.
 //
-// gen.c's operand helpers record what each word they build names (a frame
-// word, a static object, a pool constant) as they build its text; emit.c
-// decodes every instruction appended, its opcode by the table and its
+// gen.c's operand helpers record what each word they build names, such as a
+// frame word, a static object or a pool constant, as they build its text.
+// emit.c decodes every instruction appended, its opcode by the table and its
 // operand by those records.
 // A text no helper recorded is classified by the recognizer, which knows
 // the fixed forms c1 writes (F3a2, c_x, [0177], law i 07, 9s, F3r-F3z).
 // What it does not know is opaque, and every analysis treats an
 // instruction with an opaque operand as reading and writing every word, so
 // a missed record costs a missed rule, never wrong code.
-// The census counts them (-dump-ir).
+// The census of -dump-ir counts them.
 
 #include <stdlib.h>
 #include <string.h>
@@ -34,7 +34,8 @@ Node *gIrNodeP = NULL;
 // The cycle times are the PDP-1 handbook's (F15D), 10 microseconds for an
 // instruction that refers to memory once more than its fetch, 5 for a jump,
 // law, the operate group, a skip or a shift, 5 more for each level of
-// indirection; mul about 20 and div about 35.
+// indirection.
+// mul takes about 20 and div about 35.
 // An IOT, a data word and an overlay call have no time here.
 #define A LOC_AC
 #define I LOC_IO
@@ -63,7 +64,8 @@ static const OpInfo gOps[] =
     { "law",      1,   5,  0,         A,         0,                    ROLE_IMM },
     // The transfers.
     // jsp leaves the return in AC, jda stores AC at its routine's first
-    // word; a call's effects are for the analyses to give.
+    // word.
+    // The analyses give a call's effects.
     { "jmp",      1,   5,  0,         0,         OPF_JUMP,             ROLE_TARGET },
     { "jmp i",    1,  10,  M,         0,         OPF_JUMP|OPF_INDIRECT, ROLE_MEM },
     { "jsp",      1,   5,  0,         A,         OPF_CALL,             ROLE_TARGET },
@@ -78,11 +80,11 @@ static const OpInfo gOps[] =
     { "clc",      1,   5,  0,         A,         0,                    ROLE_NONE },
     { "nop",      1,   5,  0,         0,         0,                    ROLE_NONE },
     { "hlt",      1,   5,  0,         0,         OPF_JUMP,             ROLE_NONE },
-    // The PDP-1D's lai (AC from IO) and lia (IO from AC).
+    // The PDP-1D's lai, AC from IO, and lia, IO from AC.
     { "lai",      1,   5,  I,         A,         0,                    ROLE_NONE },
     { "lia",      1,   5,  A,         I,         0,                    ROLE_NONE },
-    // The skips, as written and as the peephole inverts them; szo clears
-    // the flag it tests.
+    // The skips, as written and as the peephole inverts them.
+    // szo clears the flag it tests.
     { "sza",      1,   5,  A,         0,         OPF_SKIP,             ROLE_NONE },
     { "sza i",    1,   5,  A,         0,         OPF_SKIP,             ROLE_NONE },
     { "spa",      1,   5,  A,         0,         OPF_SKIP,             ROLE_NONE },
@@ -90,7 +92,8 @@ static const OpInfo gOps[] =
     { "sma",      1,   5,  A,         0,         OPF_SKIP,             ROLE_NONE },
     { "sma i",    1,   5,  A,         0,         OPF_SKIP,             ROLE_NONE },
     // The combined skip of a comparison skips on AC 0 or below, -0 by its
-    // sign; with i, on AC above 0.
+    // sign.
+    // With i it skips on AC above 0.
     { "sza sma",  1,   5,  A,         0,         OPF_SKIP,             ROLE_NONE },
     { "sza sma i", 1,  5,  A,         0,         OPF_SKIP,             ROLE_NONE },
     { "szo",      1,   5,  V,         V,         OPF_SKIP,             ROLE_NONE },
@@ -102,7 +105,8 @@ static const OpInfo gOps[] =
     // The one-word flag clear (gen.c's CLEAR_OV).
     // No AC fails both spa and sma, so with i it never skips, and szo
     // clears the flag.
-    // It is not a skip; the passes give it szo's clear by its first word.
+    // It is not a skip.
+    // The passes give it szo's clear by its first word.
     { "szo i spa sma", 1, 5, 0,         V,         0,                    ROLE_NONE },
     // The shifts and rotates.
     { "ral",      1,   5,  A,         A,         0,                    ROLE_SHIFT },
@@ -134,7 +138,7 @@ static const OpInfo gOps[] =
 #undef V
 #undef M
 
-// The table's row for a mnemonic, or NULL.
+// Returns the table's row for a mnemonic, or NULL when it has none.
 const OpInfo *
 irOpInfo(const char *opP)
 {
@@ -162,20 +166,22 @@ typedef struct NameInfo
     int index;
 } NameInfo;
 
-// Nonzero for a char an am1 name may start with, or hold.
+// Returns nonzero for a char an am1 name may start with.
 static int
 nameStart(int c)
 {
     return ( ((c >= 'A') && (c <= 'Z')) || ((c >= 'a') && (c <= 'z')) || (c == '_') );
 }
 
+// Returns nonzero for a char an am1 name may hold.
 static int
 nameChar(int c)
 {
     return ( nameStart(c) || ((c >= '0') && (c <= '9')) );
 }
 
-// The digits at *pPP, read in decimal, advancing past them; -1 for none.
+// Returns the digits at *pPP, read in decimal, and advances past them.
+// Returns -1 when there are none.
 static int
 decimalAt(const char **pPP)
 {
@@ -195,7 +201,8 @@ int value;
     return value;
 }
 
-// Nonzero when textP is prefixP followed by decimal digits and nothing.
+// Returns nonzero when textP is prefixP followed by decimal digits and
+// nothing else.
 static int
 prefixDigits(const char *textP, const char *prefixP)
 {
@@ -211,8 +218,8 @@ const char *pP;
     return ( (decimalAt(&pP) >= 0) && (*pP == '\0') );
 }
 
-// Classify one of the names c1 writes (layout.c's, gen.c's, the
-// run-time's); NAME_NONE for one it does not know.
+// Classifies one of the names that layout.c, gen.c and the run-time write.
+// A name it does not know is NAME_NONE.
 static void
 classifyName(const char *nameP, NameInfo *infoP)
 {
@@ -225,7 +232,7 @@ int index;
     infoP->fn = -1;
     infoP->part = 0;
     infoP->index = 0;
-    if( prefixDigits(nameP, "Fio") )
+    if( prefixDigits(nameP, "Fio") || prefixDigits(nameP, "T3") )
     {
         infoP->nameClass = NAME_FIODEC;
         return;
@@ -356,8 +363,9 @@ typedef struct Linear
 
 static int parseSum(const char **pPP, Linear *lP);
 
-// A number (octal, am1's default), a name, a parenthesized sum, or a
-// negated factor.
+// Parses a factor, which is an octal number, a name, a parenthesized sum,
+// or a negated factor.
+// Returns 1 on success, 0 when the text is not one.
 static int
 parseFactor(const char **pPP, Linear *lP)
 {
@@ -416,7 +424,8 @@ char *endP;
     return 0;
 }
 
-// Factors joined by * and /, each product or quotient by a number.
+// Parses factors joined by * and /, each product or quotient by a number.
+// Returns 1 on success, 0 when the text is not one.
 static int
 parseProduct(const char **pPP, Linear *lP)
 {
@@ -468,7 +477,8 @@ char op;
     return 1;
 }
 
-// Products joined by + and -, in one name at most.
+// Parses products joined by + and -, in one name at most.
+// Returns 1 on success, 0 when the text is not one.
 static int
 parseSum(const char **pPP, Linear *lP)
 {
@@ -510,7 +520,8 @@ char op;
     return 1;
 }
 
-// Parse the whole of textP as a linear address expression.
+// Parses the whole of textP as a linear address expression.
+// Returns 1 on success, 0 when textP is not one.
 static int
 parseLinear(const char *textP, Linear *lP)
 {
@@ -529,7 +540,7 @@ const char *pP;
     return 1;
 }
 
-// 18 bits of a value, a negative one as its magnitude's complement.
+// Returns 18 bits of a value, a negative one as its magnitude's complement.
 static unsigned long
 wordBits(long value)
 {
@@ -545,8 +556,9 @@ wordBits(long value)
 #define IR_BUCKETS 1024
 
 // The helpers' records by text, and every operand decoded by role and
-// text, both for one function; the tables in use are the function's being
-// generated, or the one genAll's passes are on.
+// text, both for one function.
+// The tables in use are the function's being generated, or the one
+// genAll's passes are on.
 struct IrTables
 {
     Operand *notesPP[IR_BUCKETS];
@@ -558,6 +570,7 @@ static IrTables *gTablesP = &gFirstTables;
 static Operand **gNotesPP = gFirstTables.notesPP;
 static Operand **gInternPP = gFirstTables.internPP;
 
+// Returns the bucket of a text and role in the intern tables.
 static unsigned
 hashText(const char *textP, int role)
 {
@@ -572,6 +585,8 @@ unsigned h;
     return ( h % IR_BUCKETS );
 }
 
+// Returns the record of a text and role in tablePP, or NULL when it has
+// none.
 static Operand *
 findIn(Operand **tablePP, const char *textP, int role)
 {
@@ -587,6 +602,7 @@ Operand *oP;
     return NULL;
 }
 
+// Adds a record to tablePP.
 static void
 addTo(Operand **tablePP, Operand *oP)
 {
@@ -597,6 +613,7 @@ unsigned h;
     tablePP[h] = oP;
 }
 
+// Returns a new record for an operand, with no function.
 static Operand *
 newOperand(const char *textP, OpRole role, OperandKind kind)
 {
@@ -610,21 +627,21 @@ Operand *oP;
     return oP;
 }
 
-// Start a new function's records, empty.
+// Starts a new function's records, empty.
 void
 irBeginFunction(void)
 {
     irUseTables(treeAlloc(sizeof(IrTables)));
 }
 
-// The current function's records, to keep on it.
+// Returns the current function's records, to keep on it.
 IrTables *
 irTables(void)
 {
     return gTablesP;
 }
 
-// Decode with tP's records again.
+// Makes tP's records the ones decoding uses again.
 void
 irUseTables(IrTables *tP)
 {
@@ -633,7 +650,7 @@ irUseTables(IrTables *tP)
     gInternPP = tP->internPP;
 }
 
-// The C object's properties on a word's record.
+// Puts the C object's properties on a word's record.
 static void
 noteObject(Operand *oP, Symbol *symP)
 {
@@ -649,7 +666,7 @@ noteObject(Operand *oP, Symbol *symP)
     }
 }
 
-// Fill a word's kind and name from the name it is built on.
+// Fills a word's kind and name from the name it is built on.
 static void
 wordFromName(Operand *oP, const char *nameP, size_t len)
 {
@@ -684,7 +701,7 @@ char *baseP;
     }
 }
 
-// Record that textP is a word of a frame, a static object or the run-time,
+// Records that textP is a word of a frame, a static object or the run-time,
 // named by a name alone, symP its C object or NULL.
 void
 irNoteWord(const char *textP, Symbol *symP)
@@ -697,8 +714,8 @@ Operand *oP;
     }
     if( (oP = findIn(gNotesPP, textP, ROLE_MEM)) )
     {
-        // A word first recorded without its object (a callee's parameter
-        // stored by a call) learns it where a variable names it.
+        // A word first recorded without its object, such as a callee's
+        // parameter stored by a call, learns it where a variable names it.
         if( !oP->symP && symP && !oP->indirect && (oP->offset == 0) )
         {
             noteObject(oP, symP);
@@ -712,7 +729,7 @@ Operand *oP;
     addTo(gNotesPP, oP);
 }
 
-// Record that textP is a pool literal holding bits.
+// Records that textP is a pool literal holding bits.
 void
 irNoteConst(const char *textP, unsigned long bits)
 {
@@ -728,9 +745,10 @@ Operand *oP;
     addTo(gNotesPP, oP);
 }
 
-// Put in *opPP and argP the form that loads bits into AC with no memory
-// reference, cla, law n, or law i n (n's complement, so -0 is law i 0).
-// Returns 0 when none does, the pattern needing a pool word.
+// Puts in *opPP and argP the form that loads bits into AC with no memory
+// reference, cla, law n, or law i n, whose n is the complement, so -0 is
+// law i 0.
+// Returns 1 for a form, 0 when none does and the pattern needs a pool word.
 int
 irLoadForm(unsigned long bits, const char **opPP, char *argP, size_t size)
 {
@@ -760,7 +778,7 @@ unsigned long n;
     return 1;
 }
 
-// Record that textP is the word `words` past the recorded word baseP.
+// Records that textP is the word `words` past the recorded word baseP.
 void
 irNoteOffset(const char *textP, const char *baseP, int words)
 {
@@ -782,7 +800,7 @@ Operand *oP;
     addTo(gNotesPP, oP);
 }
 
-// Record that textP, "i W", reads or writes through the recorded word
+// Records that textP, "i W", reads or writes through the recorded word
 // wordP.
 void
 irNoteIndirect(const char *textP, const char *wordP)
@@ -803,7 +821,7 @@ Operand *oP;
 
 // The recognizer.
 
-// The C object a recorded word gives a name used in an address.
+// Gives a name used in an address the C object of its recorded word.
 static void
 addressObject(Operand *oP)
 {
@@ -817,7 +835,8 @@ Operand *nP;
     }
 }
 
-// An address constant, coef * name + konst, as an OPND_ADDR or a number.
+// Fills in an address constant, coef * name + konst, as an OPND_ADDR or a
+// number.
 static void
 addressOf(Operand *oP, const Linear *lP)
 {
@@ -853,7 +872,7 @@ char *baseP;
     addressObject(oP);
 }
 
-// Recognize a memory operand, a pool literal or a word, at times through
+// Recognizes a memory operand, a pool literal or a word, at times through
 // "i ".
 static void
 recognizeMem(Operand *oP, const char *textP)
@@ -913,7 +932,7 @@ size_t len;
     }
 }
 
-// Recognize a transfer's target, a label of the function, a function's
+// Recognizes a transfer's target, a label of the function, a function's
 // entry, or a run-time routine.
 static void
 recognizeTarget(Operand *oP, const char *textP)
@@ -942,7 +961,8 @@ NameInfo info;
     oP->index = info.index;
 }
 
-// Nonzero when textP is an octal number alone; its value in *valueP.
+// Returns nonzero when textP is an octal number alone, with its value in
+// *valueP.
 static int
 octalNumber(const char *textP, long *valueP)
 {
@@ -956,7 +976,7 @@ char *endP;
     return ( *endP == '\0' );
 }
 
-// Recognize a word of data after a call, a number, an address, or a count
+// Recognizes a word of data after a call, a number, an address, or a count
 // of words, "A-B" or "A-(B)".
 static void
 recognizeData(Operand *oP, const char *textP)
@@ -1000,7 +1020,7 @@ long value;
     }
 }
 
-// What an operand is, by the recognizer.
+// Fills in what an operand is, by the recognizer.
 static void
 recognize(Operand *oP, const char *textP)
 {
@@ -1077,8 +1097,8 @@ const char *commaP;
 
 // Decoding.
 
-// The record for an operand of role, from the helpers' records, else the
-// recognizer, else opaque; interned.
+// Returns the interned record for an operand of role, from the helpers'
+// records, else the recognizer, else opaque.
 static const Operand *
 operandFor(const char *textP, OpRole role)
 {
@@ -1105,7 +1125,7 @@ Operand *oP;
     return oP;
 }
 
-// Decode an instruction just appended or changed into its row of the table
+// Decodes an instruction just appended or changed into its row of the table
 // and its operand's record.
 // A label, a comment and an __asm line have neither.
 void
@@ -1126,7 +1146,8 @@ irDecode(Insn *iP)
     iP->operandP = operandFor(iP->argP, iP->infoP->role);
 }
 
-// A record like oP for its operand renamed to textP, its name to baseP.
+// Returns a record like oP for its operand renamed to textP, its name to
+// baseP.
 // It is the break level's rename, which changes no kind.
 const Operand *
 irRenamed(const Operand *oP, const char *textP, const char *baseP)
@@ -1145,12 +1166,13 @@ Operand *nP;
 
 // One unit of the flow is an instruction with the data words after it when
 // it is a call, or an __asm statement's lines, each with the labels before
-// it; or labels at the list's end with nothing after them.
+// it.
+// A unit can also be labels at the list's end with nothing after them.
 typedef struct Unit
 {
     Insn *firstP;               // its first entry, its first label if any
     Insn *insnP;                // its instruction, an __asm statement's
-                                // first line; NULL for labels alone
+                                // first line, or NULL for labels alone
     Insn *lastP;                // its last entry
     int isAsm;
     int labeled;
@@ -1166,7 +1188,8 @@ typedef struct LabelAt
     int unit;
 } LabelAt;
 
-// Grow a malloc'ed array of count items of size to hold one more.
+// Grows a malloc'ed array of count items of size to hold one more.
+// Returns the array, which may have moved.
 static void *
 growArray(void *arrayP, size_t *capP, size_t count, size_t size)
 {
@@ -1183,32 +1206,32 @@ growArray(void *arrayP, size_t *capP, size_t count, size_t size)
     return arrayP;
 }
 
-// Nonzero when the unit may skip the next instruction, as a skip, an
-// instruction gen.c wrote as one (jsp __ldiv) or an __asm statement may.
+// Returns nonzero when the unit may skip the next instruction, as a skip,
+// an instruction gen.c wrote as one (jsp __ldiv) or an __asm statement may.
 static int
 unitSkips(const Unit *uP)
 {
     return ( uP->insnP && (uP->isAsm || uP->insnP->isSkip || (uP->insnP->infoP->flags & OPF_SKIP)) );
 }
 
-// Nonzero when nothing after the unit runs unless it is a label, as after
-// a jump, a return, a tail call or a halt.
+// Returns nonzero when nothing after the unit runs unless it is a label, as
+// after a jump, a return, a tail call or a halt.
 static int
 unitJumps(const Unit *uP)
 {
     return ( uP->insnP && !uP->isAsm && (uP->insnP->infoP->flags & OPF_JUMP) );
 }
 
-// Nonzero when the unit is one machine word, so a skip before it lands on
-// the unit after it.
+// Returns nonzero when the unit is one machine word, so a skip before it
+// lands on the unit after it.
 static int
 unitOneWord(const Unit *uP)
 {
     return ( uP->insnP && !uP->isAsm && (uP->lastP == uP->insnP) && (uP->insnP->infoP->words == 1) );
 }
 
-// Nonzero when the unit is a call whose target's name is nameP, directly
-// or through a pool word ("jsp i [c___setjmp:0]").
+// Returns nonzero when the unit is a call whose target's name is nameP,
+// directly or through a pool word ("jsp i [c___setjmp:0]").
 static int
 unitCallsName(const Unit *uP, const char *nameP)
 {
@@ -1231,9 +1254,10 @@ size_t len;
     return 0;
 }
 
-// Nonzero when the unit is a direct call of a function that never returns
-// (callgraph.c), "jsp NAME", "jda NAME" or "jsp i [NAME:0]" through a pool
-// word; nothing after it is reached from it.
+// Returns nonzero when the unit is a direct call of a function that never
+// returns by callgraph.c's finding, "jsp NAME", "jda NAME" or
+// "jsp i [NAME:0]" through a pool word.
+// Nothing after such a call is reached from it.
 static int
 unitNoReturn(const Unit *uP)
 {
@@ -1261,21 +1285,21 @@ size_t len;
     return ( (len > 0) && progNoReturnLabel(label) );
 }
 
-// Nonzero when the unit calls <setjmp.h>'s __setjmp.
+// Returns nonzero when the unit calls <setjmp.h>'s __setjmp.
 static int
 unitIsSetjmp(const Unit *uP)
 {
     return unitCallsName(uP, "c___setjmp");
 }
 
-// Nonzero when a longjmp may be made during the unit, a call, which may
-// reach one or raise SIGFPE (jsp __fdiv, the floating and long routines)
-// whose handler may.
+// Returns nonzero when a longjmp may be made during the unit, a call, which
+// may reach one or raise SIGFPE, whose handler may.
+// jsp __fdiv and the other floating and long routines raise SIGFPE.
 static int
 unitMayLongjmp(const Unit *uP)
 {
 // Not a call of setjmp itself, nor of the routines that call nothing
-// and raise nothing (the bytes', the stack's and the block copy's),
+// and raise nothing, the bytes', the stack's and the block copy's,
 // each by its name or its break-level copy's.
 static const char *const quietPP[] = { "__ldb", "__stb", "__push", "__pop", "__popx", "__schk", "__stag", "__mcpy", "__mclr", NULL };
 char name[16];
@@ -1296,7 +1320,7 @@ int k;
     return 1;
 }
 
-// The unit a label is on, or -1.
+// Returns the unit a label is on, or -1 when it is on none.
 static int
 labelUnit(const LabelAt *labelsP, size_t count, const char *labelP)
 {
@@ -1312,7 +1336,7 @@ size_t i;
     return -1;
 }
 
-// Add sP to the successors being gathered in succPP, once.
+// Adds sP to the successors being gathered in succPP, once.
 static void
 addSucc(Block **succPP, int *countP, Block *sP)
 {
@@ -1328,13 +1352,15 @@ int i;
     succPP[(*countP)++] = sP;
 }
 
+// Compares two blocks by id, for qsort.
 static int
 byBlockId(const void *aP, const void *bP)
 {
     return ( (*(Block *const *)aP)->id - (*(Block *const *)bP)->id );
 }
 
-// Add to bP's successors each of the rets blocks a setjmp returns to, once.
+// Adds to bP's successors each of the rets blocks a setjmp returns to,
+// once.
 static void
 addSetjmpSuccs(Block *bP, Block **retsPP, int rets)
 {
@@ -1354,7 +1380,8 @@ int i;
     bP->succPP = succPP;
 }
 
-// The successor through unit k of units, or the exit past the list's end.
+// Adds the successor through unit k of units, or the exit past the list's
+// end.
 static void
 addUnitSucc(Block *bP, Block **succPP, int *countP, const Unit *unitsP, size_t units, size_t k)
 {
@@ -1368,7 +1395,7 @@ addUnitSucc(Block *bP, Block **succPP, int *countP, const Unit *unitsP, size_t u
     }
 }
 
-// The successors of block bP, whose last unit is k.
+// Sets the successors of block bP, whose last unit is k.
 static void
 blockSuccs(const char *nameP, Block *bP, Unit *unitsP, size_t units, size_t k, const LabelAt *labelsP, size_t labels)
 {
@@ -1393,8 +1420,9 @@ int i;
     }
     else if( unitNoReturn(&unitsP[k]) )
     {
-        // A call that never returns goes nowhere, as a halt; a longjmp
-        // from its callee still goes to each setjmp's return, added below.
+        // A call that never returns goes nowhere, as a halt.
+        // A longjmp from its callee still goes to each setjmp's return,
+        // added below.
     }
     else if( unitJumps(&unitsP[k]) )
     {
@@ -1444,8 +1472,9 @@ int i;
         addUnitSucc(bP, succPP, &count, unitsP, units, k + 1);
         if( (k + 1 < units) && !unitOneWord(&unitsP[k + 1]) )
         {
-            // A skip lands inside what follows it. gen.c never writes one;
-            // an __asm statement's skip, if it has one, is the author's.
+            // A skip lands inside what follows it.
+            // gen.c never writes one.
+            // An __asm statement's skip, if it has one, is the author's.
             if( !unitsP[k].isAsm )
             {
                 diagFatal("internal error: in '%s', '%s' skips an instruction of more than one word", nameP, iP->opP);
@@ -1467,10 +1496,10 @@ int i;
     free(succPP);
 }
 
-// Split a function's list into units, each an instruction and its call's
+// Splits a function's list into units, each an instruction and its call's
 // data words or an __asm statement's lines, with the labels before it.
-// Returns the units; *unitCountP their count, *labelsPP the labels and the
-// unit each is on, *labelCountP their count.
+// Returns the units, with their count in *unitCountP, the labels and the
+// unit each is on in *labelsPP, and their count in *labelCountP.
 static Unit *
 flowUnits(const char *nameP, Insn *firstP, size_t *unitCountP, LabelAt **labelsPP, size_t *labelCountP)
 {
@@ -1581,8 +1610,9 @@ Unit *uP;
     return unitsP;
 }
 
-// Build the flow graph of a function's list, as gen.c wrote it or as a pass
-// has changed it, its deleted entries left out.
+// Builds the flow graph of a function's list, as gen.c wrote it or as a
+// pass has changed it, its deleted entries left out.
+// Returns the graph.
 Flow *
 irBuildFlow(const char *nameP, int fn, Insn *firstP)
 {
@@ -1607,9 +1637,9 @@ int u;
     unitsP = flowUnits(nameP, firstP, &units, &labelsP, &labels);
     count = 0;
     // A block starts at a label, at the function's start, and after a jump,
-    // a skip, a return, a tail call or an __asm statement; after a skip the
-    // instruction after the next starts one too, the skip's second
-    // successor.
+    // a skip, a return, a tail call or an __asm statement.
+    // After a skip the instruction after the next also starts one, the
+    // skip's second successor.
     // A call does not end a block, since it returns past its data words,
     // but a direct call of a function that never returns ends its block,
     // with no successor.
@@ -1634,9 +1664,10 @@ int u;
     // In a function that calls setjmp a longjmp returns again to where the
     // setjmp returned, from any call the function makes and any operation
     // of the function that can raise SIGFPE, each of which is a call.
-    // So the unit after each setjmp starts a block, so does the unit after
-    // each call during which a longjmp may be made, and that call's block
-    // goes to every setjmp's return besides, its effects applied first.
+    // The unit after each setjmp therefore starts a block, as does the unit
+    // after each call during which a longjmp may be made.
+    // That call's block also goes to every setjmp's return, its effects
+    // applied first.
     // Whatever is read after a setjmp is then live across each such call,
     // and a fact holds there only when it holds on every way in.
     rets = 0;
@@ -1684,15 +1715,15 @@ int u;
     }
     if( count > 0 )
     {
-        // The function is entered at its start (a pointer entry's code,
-        // when it has one) and at its label.
+        // The function is entered at its start, which is a pointer entry's
+        // code when it has one, and at its label.
         flowP->blocksPP[0]->isEntry = 1;
         if( (u = labelUnit(labelsP, labels, nameP)) >= 0 )
         {
             unitsP[u].blockP->isEntry = 1;
         }
-        // A cut list's other ways in mark the unit holding each entry; an
-        // entry deleted or a comment between units marks the next unit.
+        // A cut list's other ways in mark the unit holding each entry.
+        // An entry deleted or a comment between units marks the next unit.
         for( k = 0, iP = firstP; (gIrEntries > 0) && iP && (k < units); iP = iP->nextP )
         {
             for( i = 0; i < gIrEntries; i++ )
@@ -1725,8 +1756,9 @@ int u;
         }
         // A longjmp can come only during a call made after a setjmp has
         // returned, so only a call whose block the setjmps' returns reach
-        // by the ordinary edges gets them; a call before every setjmp,
-        // which no loop brings round again, gets none.
+        // by the ordinary edges gets them.
+        // A call before every setjmp, which no loop brings round again,
+        // gets none.
         // The blocks the returns reach, the returns' included.
         reachedP = calloc((size_t)count, 1);
         workPP = malloc((size_t)count * sizeof(Block *));
@@ -1804,7 +1836,7 @@ int u;
 
 // -dump-ir.
 
-// The dump's name for an operand kind.
+// Returns the dump's name for an operand kind.
 const char *
 irKindName(OperandKind kind)
 {
@@ -1818,7 +1850,7 @@ static const char *const namesPP[] =
 }
 
 // One function's dump, kept until the program is written.
-// A function generated again (several banks) replaces its first dump.
+// A function generated again, for several banks, replaces its first dump.
 typedef struct IrDump
 {
     const char *nameP;
@@ -1829,7 +1861,7 @@ typedef struct IrDump
 static IrDump *gDumpsP = NULL;
 static IrDump *gDumpsTailP = NULL;
 
-// Write an operand's description, its kind and what the kind knows.
+// Writes an operand's description, its kind and what the kind knows.
 static void
 dumpOperand(FILE *outP, const Operand *oP)
 {
@@ -1889,9 +1921,10 @@ dumpOperand(FILE *outP, const Operand *oP)
     fprintf(outP, "]");
 }
 
-// Write a block's line, "block NAME.N", entry, asm, its predecessors after
-// "<-", its successors after "->" ("exit" when it may leave the function,
-// "none" for no successor at all).
+// Writes a block's line, "block NAME.N", entry, asm, its predecessors after
+// "<-", and its successors after "->".
+// The successors include "exit" when the block may leave the function, and
+// are "none" when it has no successor at all.
 static void
 dumpBlock(FILE *outP, const char *nameP, const Block *bP)
 {
@@ -1930,9 +1963,9 @@ int i;
     fprintf(outP, "\n");
 }
 
-// Record the dump of a function's code as gen.c wrote it, before the
-// peephole pass, with its blocks (and their live and reaching sets when dfP
-// has them), each instruction, its operand's record and its tree node.
+// Records the dump of a function's code as gen.c wrote it, before the
+// peephole pass, with its blocks, each instruction, its operand's record
+// and its tree node, and the blocks' live and reaching sets when dfP has them.
 void
 irDumpFunction(const Flow *flowP, const DfFunc *dfP)
 {
@@ -2025,7 +2058,7 @@ int b;
     gDumpsTailP = dP;
 }
 
-// Write every function's dump, in the order first generated.
+// Writes every function's dump, in the order first generated.
 void
 irDumpWrite(FILE *outP)
 {

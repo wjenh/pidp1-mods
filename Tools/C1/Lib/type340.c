@@ -1,14 +1,16 @@
 // type340.c - t340_text, a string as Type 340 character words, three
-// 6-bit codes a word, the first in the top bits, as am1's type340
-// directive packs them (am1's asciiToType340 and type340Shift).
+// 6-bit codes a word, the first in the top bits.
+// The words are packed as am1's type340 directive packs them, by am1's
+// asciiToType340 and type340Shift.
 //
 // 07-Dec-2026 claude - function definitions and locals laid out to the standard.
+// 16-Dec-2026 claude - comments cleaned for the release.
 
 #include <pdp1/type340.h>
 
 #define T3_UPPER 035        // shift to set 1
 #define T3_LOWER 036        // shift to set 2
-#define T3_END 037          // end: back to parameter mode
+#define T3_END 037          // end, back to parameter mode
 #define T3_CR 034           // carriage return, with a line feed
 #define T3_BS 072           // backspace, in set 2
 
@@ -19,13 +21,15 @@ static int gT3Top;          // the first code's top bit, 040
 static int gT3Codes;        // how many, 0 to 2
 static int gT3Words;        // the words written
 
-// Add one code, writing the word when it holds three.
+// Adds one code, writing the word when it holds three.
 static void
 t3Put(int code)
 {
-    // The word's top bit is the first code's 040, which << would push into
-    // the sign (sal keeps it), so it is kept apart and set by ~0377777, the
-    // word with only that bit; c1's | keeps an int's bits as they are.
+    // The word's top bit is the first code's 040, which << cannot shift
+    // into the sign, since sal keeps the sign.
+    // The bit is kept apart and set by ~0377777, the word with only that
+    // bit.
+    // c1's | keeps an int's bits as they are.
     if( gT3Codes == 0 )
     {
         gT3Top = code & 040;
@@ -46,7 +50,7 @@ t3Put(int code)
     }
 }
 
-// The code of c, -1 when it has none.
+// Returns the code of c, or -1 when it has none.
 // *shiftP is 1 for set 1, -1 for set 2 and 0 for either.
 static int
 t3Code(int c, int *shiftP)
@@ -105,7 +109,7 @@ t3Code(int c, int *shiftP)
     return -1;
 }
 
-// Write s at list as character words, from a shift to its end code.
+// Writes s at list as character words, from a shift to its end code.
 // Returns the number of words written.
 int
 t340_text(int *list, const char *s)

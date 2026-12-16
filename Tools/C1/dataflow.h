@@ -30,7 +30,7 @@ typedef enum DfMeet
 // It names its direction, its meet, the size of its sets, the boundary set
 // and its transfer through a block.
 // The boundary set is where the graph is entered, at an entry block going
-// forward, after a block that may leave the function going backward.
+// forward, after a block that can leave the function going backward.
 typedef struct DfProblem
 {
     int forward;
@@ -80,17 +80,17 @@ typedef struct DfLoc
     const char *baseP;          // the name the word is built on
     long offset;                // and the words past it
     int fn;                     // a frame word's function
-    char part;                  // and its part (r p a t z q b s)
+    char part;                  // and its part, one of r p a t z q b s
     int escaped;                // its address is taken, so a pointer or a
-                                // call may reach it
+                                // call can reach it
     int fescaped;               // the same for the frame liveness, where a
                                 // floating routine's data word, whose use
                                 // is modeled, is no escape
-    int isVolatile;             // a device may change it
+    int isVolatile;             // a device can change it
     int shared;                 // a break handler writes it
-    int noFact;                 // no value fact may name it (volatile,
-                                // shared, named by a KEEP instruction, at a
-                                // number, or other)
+    int noFact;                 // no value fact can name it.
+                                // It is volatile, shared, named by a KEEP
+                                // instruction, at a number, or other.
     int keepNamed;              // a KEEP instruction names it
     int bounded;                // a scalar C object's word whose type
                                 // bounds it for the range facts, boundLo to
@@ -101,11 +101,20 @@ typedef struct DfLoc
     int boundClash;             // two operands gave it different bounds
     int unread;                 // another function's parameter word that
                                 // no code reads
+    int mayVolatile;            // an operand naming it is of an object
+                                // holding volatile anywhere in its type,
+                                // or names no C object and is no temporary
+                                // of the function
+    int rangeNoFact;            // no range fact can name it.
+                                // It is noFact, except that a word named
+                                // by a KEEP instruction alone that can be
+                                // no volatile object's is clear.
 } DfLoc;
 
 // One instruction, or one __asm statement, and what it does to the
-// locations: what it may read, what it surely writes, and what it may
-// write (the sure writes among them).
+// locations.
+// It holds what the site can read, what it surely writes, and what it can
+// write, the sure writes among them.
 typedef struct DfSite
 {
     Insn *insnP;
@@ -114,11 +123,11 @@ typedef struct DfSite
     DfWord *readsP;
     DfWord *mustP;
     DfWord *mayP;
-    int firstDef;               // its first definition (reaching), one for
+    int firstDef;               // its first reaching definition, one for
                                 // each location in mayP, in location order
     int memLoc;                 // the word its operand names, directly or
-                                // through "i W"; -1 none
-    DfWord *freadsP;            // for the frame liveness (dfFrameLiveness),
+                                // through "i W", or -1
+    DfWord *freadsP;            // for the frame liveness, dfFrameLiveness,
     DfWord *fmustP;             // the frame words it reads and surely writes
 } DfSite;
 
@@ -128,7 +137,7 @@ struct DfFacts;
 // Each class has the locations its runs read, and each site the classes a
 // run of which ends there.
 // A class is available where a run of it has ended on every path, with no
-// site since that may write a location it reads.
+// site since that can write a location it reads.
 typedef struct DfAvail
 {
     int count;                  // the classes
@@ -156,8 +165,8 @@ typedef struct DfLoop
     int *exitToP;               // to one outside it
     int pre;                    // its preheader, the head's one way in from
                                 // outside, a block whose only successor is
-                                // the head; -1 none
-    int parent;                 // the innermost loop holding it; -1 none
+                                // the head, or -1
+    int parent;                 // the innermost loop holding it, or -1
     int depth;                  // 1 for an outermost loop
     const struct GenLoop *stmtP;  // the loop statement that wrote it, NULL
                                 // for a goto loop
@@ -169,21 +178,21 @@ typedef struct DfLoops
     int count;
     DfLoop *loopsP;
     int *innermostP;            // by block id, the innermost loop holding
-                                // it, -1 none
+                                // it, or -1
 } DfLoops;
 
 // A function's analyses.
 typedef struct DfFunc
 {
     const Flow *flowP;
-    int fn;                     // its number, F<fn>; -1 none
+    int fn;                     // its number, F<fn>, or -1
     int locCount;
     DfLoc *locsP;
     int words;                  // the words of a location set
     int siteCount;
     DfSite *sitesP;
-    int *blockSiteP;            // by block id, its first site; [count] the
-                                // sites' count
+    int *blockSiteP;            // by block id, its first site.
+                                // [count] holds the sites' count.
     DfWord *exitLiveP;          // live where the function is left
     int defCount;               // definitions, one entry definition for
                                 // each location, numbered as the location,
@@ -191,23 +200,23 @@ typedef struct DfFunc
     int *defLocP;               // a definition's location
     int *defSiteP;              // and its site, -1 the entry's
     DfResult *liveP;
-    DfResult *fliveP;           // the frame liveness, when taken
-                                // (dfFrameLiveness)
+    DfResult *fliveP;           // the frame liveness, when taken by
+                                // dfFrameLiveness
     DfWord *frameP;             // and the frame words it is over
     DfResult *reachP;
     int *locHeadsP;             // the locations by hash, for dfLocOf
     int *locNextP;
     struct DfFacts *factsP;     // the value facts, when taken
-    DfAvail *availP;            // the available expressions, when taken;
-                                // dfFree frees it
-    DfResult *domP;             // the dominators, when taken (dfDominators)
-    DfLoops *loopsP;            // the natural loops, when taken (dfLoops)
-    struct DfRanges *rangesP;   // the range facts, when taken (dfRanges);
-                                // NULL also when they could not be solved
+    DfAvail *availP;            // the available expressions, when taken.
+                                // dfFree frees them.
+    DfResult *domP;             // the dominators, when taken by dfDominators
+    DfLoops *loopsP;            // the natural loops, when taken by dfLoops
+    struct DfRanges *rangesP;   // the range facts, when taken by dfRanges.
+                                // NULL also when they could not be solved.
 } DfFunc;
 
 // The range facts give a value's interval, lo to hi within -0377777 to
-// 0377777, whether its bits may be -0, and whether they are known not to
+// 0377777, whether its bits can be -0, and whether they are known not to
 // be +0.
 // A -0 is 0 by value, so a -0 sits in an interval holding 0.
 // An interval holding 0 cannot say a value is not +0, which an unsigned's
@@ -227,10 +236,18 @@ typedef struct DfRange
 typedef enum DfRel
 {
     DFR_NONE,
-    DFR_COPY,                   // AC's value is word a's (its bits too, but
-                                // a -0 made +0)
-    DFR_DIFF                    // AC is a - b, a and b each a word, or a
+    DFR_COPY,                   // AC's value is word a's.
+                                // Its bits match also, except that a -0 is
+                                // made +0.
+    DFR_DIFF,                   // AC is a - b, a and b each a word, or a
                                 // constant when the word is -1
+    DFR_CLAMP,                  // AC is word a's value clamped, as an
+                                // unsigned compare with a constant makes
+                                // it.
+                                // It is the value where that is above 0,
+                                // 0377777 where it is below, either at 0.
+    DFR_CDIFF                   // AC is a - b as DFR_DIFF's, the word of
+                                // relClamp clamped as DFR_CLAMP's
 } DfRel;
 
 // The state of the range facts at one point.
@@ -239,19 +256,31 @@ typedef struct DfRangeState
     int reached;                // zero when no path from the entry reaches it
     DfRange *rP;                // by location
     DfRel rel;
-    int relA;                   // DFR_COPY's word; DFR_DIFF's a, -1 a
+    int relA;                   // DFR_COPY's word, or DFR_DIFF's a, -1 a
                                 // constant
     int relB;                   // DFR_DIFF's b, -1 a constant
     long relAc;                 // the constants
     long relBc;
-    int relSign;                // for DFR_DIFF, 0 when AC's sign is the true
-                                // difference's, 1 the opposite (the
-                                // subtract overflowed, cma not yet run), 2
-                                // not known (it may have overflowed and
-                                // szo has not yet said)
-    int mulStage;               // after mul 1, after its scl 9s 2
-    DfRange prod;               // the product mul made, by value
-    int prodNonNeg;             // it cannot be negative
+    int relSign;                // for DFR_DIFF, AC's sign against the true
+                                // difference's:
+                                // 0 the same.
+                                // 1 the opposite, the subtract overflowed
+                                // and cma has not yet run.
+                                // 2 not known, it can have overflowed and
+                                // szo has not yet said.
+    int relClamp;               // DFR_CDIFF's clamped word, a or b
+    int relExact;               // for DFR_COPY, AC holds the word's bits,
+                                // as a lac, dac, idx or isp of it leaves
+                                // them, not only its value.
+                                // Neither is then -0 unless both are.
+    int mulStage;               // after mul 1, after its scl 9s 2.
+                                // For a div, 0 or more while its dividend
+                                // is set up in AC:IO, after scr 9s 3,
+                                // ready 4, and after a div that cannot
+                                // fail 5.
+    DfRange prod;               // the product mul made, by value, or at
+                                // stages 3 and 4 the dividend
+    int prodNonNeg;             // the product cannot be negative
     int fromProduct;            // AC holds a product's word, kept by the
                                 // two scl
 } DfRangeState;
@@ -271,9 +300,9 @@ extern int gDfPtrStoreWritesNothing;
 extern int gDfCallKeepsFacts;
 extern int gDfAvailNoKill;
 // Controls of the frame liveness.
-// With the first a call reads no callee's parameter word; with the second a
-// floating routine's data word is not modeled, so the words it loads and
-// stores are read and written by no site.
+// With the first a call reads no callee's parameter word.
+// With the second a floating routine's data word is not modeled, so the
+// words it loads and stores are read and written by no site.
 extern int gDfFliveCallReadsNone;
 extern int gDfFliveFloatNone;
 // Set by opt.c's add swap while it takes the frame liveness.
@@ -287,13 +316,19 @@ extern int gDfFliveStackThrough;
 // Set by frames.c while it finds a member of a cycle's saved run.
 // For lP, a word of frame fn, it gives 1 when the word is in that frame's
 // run, which a push of F<fn>r to F<fn>z reads and a pop of it surely
-// writes, 0 when it is not, and -1 when the run is not known, the whole
+// writes, 0 when it is not, and -1 when the run is not known, the entire
 // frame then taken.
 // NULL means every frame is whole.
 extern int (*gDfRunWordP)(int fn, const DfLoc *lP);
 // A control making every block dominated by the entry and itself alone, so
 // no back edge and no loop is found.
 extern int gDfDomEntryOnly;
+// AC dead at the exit of a function returning void, above -O0, cleared by
+// -fno-void-exit.
+// Its control -fcontrol-void-exit-main takes main also, so a void main's
+// status is lost.
+extern int gDfVoidExit;
+extern int gDfVoidExitMain;
 // Controls of the range facts.
 // They make a call forget nothing, take every product to fit a word, and
 // take a product of operands of opposite signs as never negative.
@@ -301,32 +336,50 @@ extern int gDfRangeOverCall;
 extern int gDfRangeTrustMul;
 extern int gDfRangeMulSign;
 // A word a loop never writes taken at the loop's head from its ways in,
-// not widened (-fno-range-keep turns it off); the control takes the same
-// way a word an inner loop writes but its exits do not read.
+// not widened.
+// -fno-range-keep turns it off.
+// The control takes the same way a word an inner loop writes but its exits
+// do not read.
 extern int gDfRangeKeep;
 extern int gDfRangeKeepWritten;
 // A control widening a moving bound straight to the word's limit, not to
 // half of it first, so a counter tested after its step loses its range.
 extern int gDfRangeWidenMax;
+// The range facts of a division by div, its quotient and remainder, and
+// the way into __fdiv no value takes.
+// -fno-range-div clears it.
+extern int gDfRangeDiv;
+// A KEEP instruction modeled as any other, so a volatile read ends the
+// facts about the volatile objects' words alone.
+// -fno-range-volatile clears it.
+extern int gDfRangeVolatile;
+// A bound learned from an unsigned compare with a constant, cleared by
+// -fno-range-ucompare.
+extern int gDfRangeUcompare;
 
-// A loop's region cut from its function as a list of its own, for the
-// induction pass's trials (loops.c), whose rounds tidy the region alone.
+// A loop's region cut from its function as a separate list, for the
+// induction pass's trials in loops.c, whose rounds tidy the region alone.
 // Its exits go on into the rest of the function, not to the caller, and
-// its entry comes from that rest, so while gDfRegionP is set:
-// - left, every word is live but the function's own words, which are live
-//   when named in liveNamesPP, and the registers, live when their bit
-//   (1 << DFL_AC, DFL_IO, DFL_OV) is in regsLive;
-// - entered, no value fact is known, and each word named in rangeNamesPP
-//   holds its range of rangesP, each register of regRangedBits its range
-//   of regRanges, every other word its type's bounds;
-// - a word named in wordNamesPP escapes, for the frame liveness too, or is
-//   named by a KEEP instruction, as wordFlagsP's DF_REGION_ bits say, since
-//   the whole function's code, much of it not in the region, decides these.
+// its entry comes from that rest.
+// While gDfRegionP is set:
+// - Where the region is left, every word is live but the function's words
+//   and the registers.
+//   A function word is live when named in liveNamesPP.
+//   A register is live when its bit, 1 << DFL_AC, DFL_IO or DFL_OV, is in
+//   regsLive.
+// - Where the region is entered, no value fact is known.
+//   Each word named in rangeNamesPP holds its range of rangesP, each
+//   register of regRangedBits its range of regRanges, and every other word
+//   its type's bounds.
+// - A word named in wordNamesPP escapes, for the frame liveness also, or is
+//   named by a KEEP instruction, as wordFlagsP's DF_REGION_ bits say.
+//   The entire function's code, much of it not in the region, decides these.
 // The name lists are sorted by strcmp.
-// The liveness at the exits is the one the rounds take over the whole
-// function, IO live where it returns; the common subexpressions, which take
-// IO dead there in a function whose result is in AC alone, take it dead at
-// the region's exits when cseIoDead.
+// The liveness at the exits is the one the rounds take over the entire
+// function, IO live where it returns.
+// The common subexpressions take IO dead there in a function whose result
+// is in AC alone.
+// They take IO dead at the region's exits when cseIoDead is set.
 typedef struct DfRegion
 {
     const char **liveNamesPP;

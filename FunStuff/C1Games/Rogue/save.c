@@ -46,13 +46,14 @@
 #include "rogue.h"
 
 // PDP-1 port: every number is written and read alone, a word as two
-// chars, where the original moved whole objects as chars.
-// A signed word viewed as chars may come back -0, so every signed word
+// chars, where the original moves whole objects as chars.
+// A signed word viewed as chars can come back -0, so every signed word
 // read through a pointer anywhere in the game would cost an add [0]
-// where it is tested; get_i and rw_l make what they read +0 once, here.
+// where it is tested.
+// get_i and rw_l make what they read +0 once, here.
 // To keep the code small, rw_s moves a run of shorts declared one after
-// another in a struct (or its arrays), which c1 lays out one word each,
-// in order, with nothing between.
+// another in a struct or in its arrays.
+// c1 lays these out one word each, in order, with nothing between.
 // A new member inside a run must be added to the run's count, or the
 // run split.
 // The pointers in rogue and in each object are not written.
@@ -83,12 +84,23 @@ static void rw_rooms(FILE *, bool);
 static void write_pack(const object *, FILE *);
 static void write_string(char *, FILE *);
 
-static bool write_failed = 0;
+// PDP-1 port: no initializer, so a restart with no reload zeroes it.
+static bool write_failed;
 static char save_name[80];
 
 // PDP-1 port: the file rw_game moves, and which way, for the helpers.
 static FILE *sv_fp;
 static bool sv_rw;      // 1 writing, 0 reading
+
+// PDP-1 port: the save is gathered here and written by fwrite when full
+// and at the end.
+// A call of fwrite for each word costs half the save's time.
+// put_w stores a word whole while the count of chars is even.
+#define SV_WORDS 256
+#define SV_CHARS (SV_WORDS * 2)
+static unsigned sv_buf[SV_WORDS];
+static int sv_n;        // the chars held
+static void sv_flush(void);
 
 // PDP-1 port: the shorts and bools that stand alone, in the file's order.
 static short *const sv_shorts[] = {
@@ -99,8 +111,9 @@ static bool *const sv_bools[] = {
     &detect_monster, &being_held, &see_invisible, &wizard, &score_only
 };
 
-char *save_file = NULL;
-bool noautosave = false;
+// PDP-1 port: no initializers, so a restart with no reload zeroes them.
+char *save_file;
+bool noautosave;
 
 void save_game(void) {
 	char fname[PATH_MAX];
@@ -148,7 +161,9 @@ bool save_into_file(const char *sfile) {
 	md_ignore_signals();
 	write_failed = false;
 
+    sv_n = 0;
     rw_game(fp, 1);     // PDP-1 port: one list for the save and the restore
+    sv_flush();
 	fclose(fp);
 
 	if (write_failed)
@@ -163,9 +178,9 @@ static void del_save_file(void) {
 }
 
 #ifdef __PDP1__
-// PDP-1 port: a lost telnet caller, rgetchar's ERR, where Unix sends
-// SIGHUP.
-// The game is saved where the next start restores it, and kept at the
+// PDP-1 port: saves the game for a lost telnet caller, then exits.
+// onhangup calls it at SIGHUP, and rgetchar when a read gives ERR.
+// The game is saved where the next start restores it, and is kept at the
 // exit, as save_game keeps it.
 void hangup_save(void) {
     save_is_interactive = 0;
@@ -180,7 +195,11 @@ void restore(const char *fname) {
 	if (fp == NULL)
 		clean_up("cannot open file");
 
-	nick_name = calloc(MAX_OPT_LEN, sizeof(char));
+    // PDP-1 port: the name is read into the block init_str made, of
+    // MAX_OPT_LEN + 2 chars, as read_string's limit of MAX_OPT_LEN + 1
+    // and edit_opts need.
+    // The original replaces that block here by a calloc of MAX_OPT_LEN,
+    // one char short.
     rw_game(fp, 0);
 
 	char buf[4];
@@ -205,9 +224,9 @@ void restore(const char *fname) {
 	fclose(fp);
 }
 
-// PDP-1 port: the game's state, written (rw 1) or read (rw 0), the
-// numbers standing alone first.
-// rogue.pack's own fields, only the list's head, are not written.
+// PDP-1 port: writes the game's state when rw is 1, reads it when rw is 0.
+// The numbers that stand alone come first.
+// rogue.pack's fields, only the list's head, are not written.
 static void rw_game(FILE *fp, bool rw) {
     short i;
 
@@ -250,7 +269,7 @@ static void rw_game(FILE *fp, bool rw) {
     rw_rooms(fp, rw);
 }
 
-// PDP-1 port: an object's fields, its next_object aside.
+// PDP-1 port: writes or reads an object's fields, all but next_object.
 static void rw_object(object *o) {
     rw_ul(&o->m_flags);
     if (sv_rw)
@@ -265,8 +284,8 @@ static void rw_object(object *o) {
     rw_u(&o->in_use_flags);
 }
 
-// PDP-1 port: each object after a 1, the list's end a 0, where the
-// original ended it with an object whose ichar was 0.
+// PDP-1 port: writes each object after a 1, and a 0 at the list's end.
+// The original ends the list with an object whose ichar is 0.
 static void write_pack(const object *pack, FILE *fp) {
 	while ((pack = pack->next_object) != NULL) {
         put_w(1);
@@ -303,7 +322,7 @@ static void rw_dungeon(FILE *fp, bool rw) {
 		if (rw) {
 			r_write(fp, (char *) dungeon[i], (DCOLS * sizeof(dungeon[0][0])));
 #ifdef __PDP1__
-            md_get_row(i, 0, buf, DCOLS);   // PDP-1 port: a row a call
+            md_get_row(i, 0, buf, DCOLS);   // PDP-1 port: a row per call
 #else
 			for (short j = 0; j < DCOLS; j++)
 				buf[j] = (short)mvinch(i, j);
@@ -313,7 +332,7 @@ static void rw_dungeon(FILE *fp, bool rw) {
 			r_read(fp, (char *) dungeon[i], (DCOLS * sizeof(dungeon[0][0])));
 			r_read(fp, buf, DCOLS);
 #ifdef __PDP1__
-            md_put_row(i, 0, buf, DCOLS);   // PDP-1 port: a row a call
+            md_put_row(i, 0, buf, DCOLS);   // PDP-1 port: a row per call
 #else
 			for (short j = 0; j < DCOLS; j++)
 				mvaddch(i, j, buf[j]);
@@ -360,9 +379,11 @@ static void r_read(FILE *fp, char *buf, int n) {
 		clean_up("read() failed, don't know why");
 }
 
-static void r_write(FILE *fp, const char *buf, int n) {
+// PDP-1 port: writes n chars to the save's file, as the original's
+// r_write does.
+static void r_put(const char *buf, int n) {
 	if (!write_failed) {
-		if (fwrite(buf, sizeof(char), n, fp) != (unsigned)n) {
+		if (fwrite(buf, sizeof(char), n, sv_fp) != (unsigned)n) {
 			message("write() failed, don't know why", 0);
 			sound_bell();
 			write_failed = true;
@@ -370,18 +391,51 @@ static void r_write(FILE *fp, const char *buf, int n) {
 	}
 }
 
-// PDP-1 port: a word as two chars, the high half first, by r_write and
-// r_read (fread and fwrite, which the game links already, where getc
-// would bring a read window of its own); the file is opened b, which
-// keeps each char's 9 bits.
-static void put_w(unsigned w) {
-    char b[2];
-
-    b[0] = (w >> 9);
-    b[1] = (w & 0777);
-    r_write(sv_fp, b, 2);
+// PDP-1 port: writes the chars gathered in sv_buf.
+static void sv_flush(void) {
+    if (sv_n > 0)
+        r_put((char *)sv_buf, sv_n);
+    sv_n = 0;
 }
 
+// PDP-1 port: adds n chars to sv_buf, writing sv_buf first when they do
+// not fit.
+// A run longer than the buffer is written directly.
+static void r_write(FILE *fp, const char *buf, int n) {
+    if ((sv_n + n) > SV_CHARS)
+        sv_flush();
+    if (n > SV_CHARS) {
+        r_put(buf, n);
+        return;
+    }
+    memcpy(((char *)sv_buf + sv_n), buf, n);
+    sv_n += n;
+}
+
+// PDP-1 port: adds a word to sv_buf as two chars, the high half first.
+// Notes:
+// - r_read reads it back by fread, which the game links already.
+//   getc would bring a separate read window.
+// - The file is opened b, which keeps each char's 9 bits.
+// - A word lands whole at an even count, else as its two chars, after a
+//   string of odd length.
+static void put_w(unsigned w) {
+    char *cP;
+
+    if ((sv_n + 2) > SV_CHARS)
+        sv_flush();
+    if ((sv_n & 1) == 0) {
+        sv_buf[(sv_n >> 1)] = w;
+    } else {
+        cP = ((char *)sv_buf + sv_n);
+        cP[0] = (w >> 9);
+        cP[1] = (w & 0777);
+    }
+    sv_n += 2;
+}
+
+// PDP-1 port: returns the next word, read as two chars, the high half
+// first.
 static unsigned get_w(void) {
     char b[2];
 
@@ -389,13 +443,14 @@ static unsigned get_w(void) {
     return (((unsigned)b[0] << 9) | (unsigned)b[1]);
 }
 
-// PDP-1 port: a word read as an int, made +0 if it was -0 (the + 0, an
-// add, which never leaves -0).
+// PDP-1 port: returns the next word as an int, made +0 if it is -0.
+// The + 0 is an add, which never leaves -0.
 static int get_i(void) {
     return ((int)get_w() + 0);
 }
 
-// PDP-1 port: n shorts from p on, consecutive, each a word.
+// PDP-1 port: writes or reads the n consecutive shorts from p on, each a
+// word.
 static void rw_s(short *p, short n) {
     for (; n > 0; n--, p++) {
         if (sv_rw)
@@ -405,6 +460,7 @@ static void rw_s(short *p, short n) {
     }
 }
 
+// PDP-1 port: writes or reads one unsigned short.
 static void rw_u(unsigned short *p) {
     if (sv_rw)
         put_w(*p);
@@ -412,6 +468,7 @@ static void rw_u(unsigned short *p) {
         *p = get_w();
 }
 
+// PDP-1 port: writes or reads the n consecutive bools from p on.
 static void rw_b(bool *p, short n) {
     for (; n > 0; n--, p++) {
         if (sv_rw)
@@ -421,18 +478,20 @@ static void rw_b(bool *p, short n) {
     }
 }
 
-// PDP-1 port: a long as two words, the high first.
+// PDP-1 port: writes a long as two words, the high word first.
 static void put_ul(unsigned long v) {
     put_w((unsigned)(v >> 18));
     put_w((unsigned)v);
 }
 
+// PDP-1 port: returns the long that put_ul writes.
 static unsigned long get_ul(void) {
     unsigned long hi = get_w();
 
     return ((hi << 18) | get_w());
 }
 
+// PDP-1 port: writes or reads one unsigned long.
 static void rw_ul(unsigned long *p) {
     if (sv_rw)
         put_ul(*p);
@@ -440,7 +499,8 @@ static void rw_ul(unsigned long *p) {
         *p = get_ul();
 }
 
-// PDP-1 port: a long, made +0 as get_i makes an int.
+// PDP-1 port: writes or reads a long, made +0 on a read as get_i makes
+// an int.
 static void rw_l(long *p) {
     if (sv_rw)
         put_ul((unsigned long)*p);

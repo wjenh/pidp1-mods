@@ -214,8 +214,19 @@ static void flop_weapon(object *weapon, short row, short col) {
 	}
 }
 
+// PDP-1 port: rand_around's order, shuffled in place.
+// Each shuffle starts from the order the last one left.
+static const char rand_pos_init[9] = {8, 7, 1, 3, 4, 5, 2, 6, 0};
+static char rand_pos[9];
+
+// PDP-1 port: puts rand_pos back as a load sets it.
+// A restart with no reload then places things as a fresh load does.
+void throw_start(void) {
+    for (short i = 0; i < 9; i++)
+        rand_pos[i] = rand_pos_init[i];
+}
+
 void rand_around(short i, short *r, short *c) {
-	static char pos[] = "\010\007\001\003\004\005\002\006\0";
 	static short row, col;
 	if (i == 0) {
 		row = *r;
@@ -225,12 +236,12 @@ void rand_around(short i, short *r, short *c) {
 		for (short j = 0; j < 5; j++) {
 			short x = get_rand(0, 8);
 			short y = (x + o) % 9;
-			short t = pos[x];
-			pos[x] = pos[y];
-			pos[y] = t;
+            short t = rand_pos[x];     // PDP-1 port: at file scope
+            rand_pos[x] = rand_pos[y];
+            rand_pos[y] = t;
 		}
 	}
-	switch ((short)pos[i]) {
+    switch ((short)rand_pos[i]) {     // PDP-1 port
 	case 0: *r = row + 1;  *c = col + 1;  break;
 	case 1: *r = row + 1;  *c = col - 1;  break;
 	case 2: *r = row - 1;  *c = col + 1;  break;

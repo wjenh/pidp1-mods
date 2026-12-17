@@ -377,7 +377,7 @@ void edit_opts(void) {
 	char save[NOPTS + 1][DCOLS];
 	for (short i = 0; i < NOPTS + (locked_down ? -1 : 1); i++) {
 #ifdef __PDP1__
-        md_get_row(i, 0, save[i], DCOLS);   // PDP-1 port: a row a call
+        md_get_row(i, 0, save[i], DCOLS);   // PDP-1 port: a row per call
 #else
 		for (short j = 0; j < DCOLS; j++)
 			save[i][j] = (short)mvinch(i, j);
@@ -469,7 +469,7 @@ CH:
 
 	for (i = 0; i < NOPTS + (locked_down ? -1 : 1); i++) {
 #ifdef __PDP1__
-        md_put_row(i, 0, save[i], DCOLS);   // PDP-1 port: a row a call
+        md_put_row(i, 0, save[i], DCOLS);   // PDP-1 port: a row per call
 #else
 		move(i, 0);
 		for (j = 0; j < DCOLS; j++)

@@ -45,8 +45,9 @@ static short damage_for_strength(void);
 static int get_w_damage(const object *);
 static int to_hit(const object *);
 
-static object *fight_monster = NULL;
-char hit_message[HIT_MESSAGE_SIZE] = "";
+// PDP-1 port: no initializers, so a restart with no reload zeroes them.
+static object *fight_monster;
+char hit_message[HIT_MESSAGE_SIZE];
 
 static void disappear(object *);
 static void drain_life(void);
@@ -59,7 +60,8 @@ static void steal_item(object *);
 static void sting(object *);
 static bool try_to_cough(short, short, object *);
 
-short less_hp = 0;
+// PDP-1 port: no initializer, so a restart with no reload zeroes it.
+short less_hp;
 bool being_held;
 
 void mon_hit(object *monster) {

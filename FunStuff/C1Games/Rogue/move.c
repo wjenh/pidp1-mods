@@ -41,8 +41,9 @@
 
 #include "rogue.h"
 
-short m_moves = 0;
-bool revshift = false;
+// PDP-1 port: no initializers, so a restart with no reload zeroes them.
+short m_moves;
+bool revshift;
 const char you_can_move_again[] = "you can move again";
 
 static bool can_turn(short, short);
@@ -106,8 +107,9 @@ short one_move_rogue(int dirch, short pickup) {
 	mvaddch(rogue.row, rogue.col, get_dungeon_char(rogue.row, rogue.col));
 	mvaddch(row, col, rogue.fchar);
 #ifdef __PDP1__
-    // PDP-1 port: the cursor on the player before the refresh, not one past
-    // it until play_level's refresh 30 ms later, visible at DCS2's rate.
+    // PDP-1 port: puts the cursor on the player before the refresh.
+    // Otherwise it sits one past the player until play_level's refresh
+    // 30 ms later, which is visible at DCS2's rate.
     move(row, col);
 #endif
 	refresh();
@@ -360,8 +362,9 @@ bool reg_move(void) {
 		if (!noautosave)
 			save_into_file(save_file);
 #endif
-        // PDP-1 port: no autosave here. The save takes about 4.75 s on
-        // the PDP-1, a stall in the middle of play every 120 moves.
+        // PDP-1 port: no autosave here.
+        // The save takes about 4.75 s on the PDP-1, a stall in the middle
+        // of play every 120 moves.
         // The game is saved at each new level instead (main.c).
 	}
 	if (halluc) {
@@ -422,7 +425,11 @@ static short gr_dir(void) {
 }
 
 static void heal(void) {
-	static short heal_exp = -1, n, c = 0;
+    // PDP-1 port: no initializers, so a restart with no reload zeroes
+    // them.
+    // A heal_exp of 0 is never rogue.exp, which is 1 or more, so the first
+    // call sets n, as the original's -1 does.
+    static short heal_exp, n, c;
 	static bool alt;
 
 	if (rogue.hp_current == rogue.hp_max) {

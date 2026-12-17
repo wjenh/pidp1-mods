@@ -46,7 +46,8 @@ static void tele_away(object *);
 static void wdrain_life(object *);
 static void zap_monster(object *, unsigned short);
 
-bool wizard = 0;
+// PDP-1 port: no initializer, so a restart with no reload zeroes it.
+bool wizard;
 
 void zapp(void) {
 	message("zap direction? ", 0);

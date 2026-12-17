@@ -47,11 +47,13 @@ clock_t tm;
 #endif
 
     printf("Number of disks? ");
-    gets(line);
+    //gets(line);
+    fgets(line, sizeof(line), stdin);
     disks = atoi(line);
 
     printf("Show moves? (y or anything else for n) ");
-    gets(line);
+    //gets(line);
+    fgets(line, sizeof(line), stdin);
 
 #ifdef TIMING
     tm = clock();
@@ -61,7 +63,7 @@ clock_t tm;
 #ifdef TIMING
     msecs = (unsigned long)(clock() - tm);
     printf("Done with %d moves in %lu milliseconds, %f mses/move.\nBye!\n",
-        gMoves, msecs, (float)msecs/(float)gMoves);
+        gMoves, msecs, (double)msecs/(double)gMoves);
 #else
     printf("Done with %d moves.\nBye!\n", gMoves);
 #endif

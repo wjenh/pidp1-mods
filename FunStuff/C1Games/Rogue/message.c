@@ -43,13 +43,23 @@
 #include <limits.h>
 #include "rogue.h"
 
-static char msgs[NMESSAGES][DCOLS] = {"", "", "", "", ""};
-static short msg_col = 0, imsg = -1;
-static bool rmsg = 0;
+// PDP-1 port: no initializers where the first value is 0 or "", so a
+// restart with no reload zeroes them.
+// message_start sets imsg and msg_cleared.
+static char msgs[NMESSAGES][DCOLS];
+static short msg_col, imsg;
+static bool rmsg;
 
-bool msg_cleared = 1;
-char hunger_str[HUNGER_STR_LEN] = "";
+bool msg_cleared;
+char hunger_str[HUNGER_STR_LEN];
 const char *more = "-more-";
+
+// PDP-1 port: sets the message state's first values that are not 0, at
+// every start.
+void message_start(void) {
+    imsg = -1;
+    msg_cleared = 1;
+}
 
 static void pad(const char *, short);
 static void save_screen(void);
@@ -164,8 +174,10 @@ int rgetchar(void) {
 	for(;;) {
 		int ch = getch();
 #ifdef __PDP1__
-        // PDP-1 port: a lost telnet caller reads as ERR, where Unix sends
-        // SIGHUP; the game is saved where the next start restores it.
+        // PDP-1 port: a lost telnet caller raises SIGHUP, whose handler in
+        // machdep.c saves the game.
+        // While SIGHUP is ignored, the lost caller reads as ERR instead,
+        // and the game is saved where the next start restores it.
         if (ch == ERR)
             hangup_save();
 #endif
@@ -272,8 +284,10 @@ static void save_screen(void) {
 	for (short i = 0; i < DROWS; i++) {
 		char buf[DCOLS + 2];
 #ifdef __PDP1__
-        // PDP-1 port: the row by one call, cut after its last char;
-        // the scan below cuts a row whose only char is in column 0.
+        // PDP-1 port: one call reads the row, which is cut after its last
+        // char.
+        // The original's scan below also cuts a row whose only char is in
+        // column 0, leaving it empty.
         md_get_row(i, 0, buf, DCOLS);
         short n = DCOLS;
         while ((n > 0) && (buf[n - 1] == ' ')) {

@@ -51,27 +51,53 @@
 #include "rogue.h"
 
 #ifdef __PDP1__
-// The save and score files are host files, through IOT 40, one host
-// buffer.
+// The save and score files are host files, reached through IOT 40 with
+// one host buffer.
 #pragma device(ufs(1))
-// make_maze recurses once a maze cell, at most about 110 deep in a cell
-// of 7 by 27, pushing 10 words a call.
-// Its 1,600 words are in bank 13, so the code and data banks keep their
-// free words for the heap.
+// make_maze recurses once for each maze cell, pushing 10 words a call.
+// A maze room is at most 7 by 24, and a maze's depth is at most its count
+// of cells, about 114.
+// 43 million mazes dug on the host went at most 100 deep.
+// The signals argument puts the signal handlers' saved words, about 730,
+// on the same stack.
+// make_maze reaches no point where a signal is raised, so no handler runs
+// while it recurses.
+// Where a handler can run, under the cycle through message and the
+// monsters' moves, the frames on the stack are 1 to 13 words each.
+// The stack's 1,140 words are in bank 13, so the code and data banks keep
+// their free words for the heap.
 // The heap takes every free word, about 6,400.
 // An object or monster is 31 words with its header, and a level's
 // objects, monsters and the pack come to about 85.
-#pragma stack(1600, 13)
+#pragma stack(1140, 13, signals)
 #pragma heap(all)
+// The monster flags are signed long constants, and m_flags is an unsigned
+// long.
+// m_flags &= ~FLAG must clear only FLAG's bits, as it does on a two's
+// complement machine, everywhere in the program.
+#pragma complement(bits)
 #endif
 
-// PDP-1 port: SIGQUIT and SIGHUP never come, so only SIGINT is heeded;
-// each handler costs its reach's words, saved around its call.
+#ifdef __PDP1__
+// PDP-1 port: saves the game when a lost telnet caller raises SIGHUP.
+// The game goes where the next start restores it, not into error_file as
+// error_save does.
+static void onhangup(int sig) {
+    hangup_save();
+}
+#endif
+
+// PDP-1 port: SIGQUIT comes only from raise, so only SIGINT and SIGHUP
+// are heeded.
+// Each handler costs the words of its reach, saved around its call.
 void md_heed_signals(void) {
 	signal(SIGINT, onintr);
 #if !defined(WINDOWS) && !defined(__PDP1__)
 	signal(SIGQUIT, byebye);
 	signal(SIGHUP, error_save);
+#endif
+#ifdef __PDP1__
+    signal(SIGHUP, onhangup);
 #endif
 }
 
@@ -81,13 +107,18 @@ void md_ignore_signals(void) {
 	signal(SIGQUIT, SIG_IGN);
 	signal(SIGHUP, SIG_IGN);
 #endif
+#ifdef __PDP1__
+    signal(SIGHUP, SIG_IGN);
+#endif
 }
 
 #ifdef __PDP1__
-// PDP-1 port: no environment, so a default name, which the o menu
-// changes and the save file keeps, and the files in the emulator's
-// directory.
-// Each name is the caller's to free.
+// PDP-1 port: there is no environment.
+// The player has a default name, which the o menu changes and the save
+// file keeps, and the files are in the emulator's directory.
+
+// Returns a malloc'd copy of s, the caller's to free.
+// Ends the game by clean_up when memory runs out.
 static char *md_copy(const char *s) {
     char *p = malloc(strlen(s) + 1);
     if (p == NULL)
@@ -96,34 +127,40 @@ static char *md_copy(const char *s) {
     return p;
 }
 
+// Returns the default player name.
 char * md_user(void) {
     return "Rogue";
 }
 
-// No home: a save file name's ~ stays as it is.
+// Returns NULL, as there is no home directory.
+// A save file name's ~ stays as it is.
 char * md_homedir(void) {
     return NULL;
 }
 
+// Returns the score file's name, the caller's to free.
 char * md_scorefile(void) {
     return md_copy("rogue.scr");
 }
 
+// Returns the save file's name, the caller's to free.
 char * md_savefile(void) {
     return md_copy("rogue.sav");
 }
 
-// One player, so no lock.
+// Does nothing, as one player needs no lock.
 void md_lock(bool l) {
 }
 
-// A screen row's cells, as one mvinchnstr or mvaddchnstr gives or takes
-// them, where a mvinch or addch a cell took the help's
-// screen 1,920 calls each way.
+// A screen row's cells, read or written by one mvinchnstr or mvaddchnstr
+// call.
+// A mvinch or addch for each cell takes 1,920 calls each way for the help
+// screen.
 static chtype md_row[DCOLS + 1];
 
-// The n cells from (y, x) into buf as chars, their attributes dropped as
-// rogue's mvinch drops them; no NUL after them.
+// Copies the n cells from (y, x) into buf as chars, with no NUL after
+// them.
+// Their attributes are dropped, as rogue's mvinch drops them.
 void md_get_row(short y, short x, char *buf, short n) {
     mvinchnstr(y, x, md_row, n);
     for (short i = 0; i < n; i++) {
@@ -131,7 +168,8 @@ void md_get_row(short y, short x, char *buf, short n) {
     }
 }
 
-// The n chars of buf stored plain from (y, x); the cursor stays.
+// Stores the n chars of buf from (y, x), with no attributes.
+// The cursor does not move.
 void md_put_row(short y, short x, const char *buf, short n) {
     for (short i = 0; i < n; i++) {
         md_row[i] = (unsigned char)buf[i];
@@ -244,8 +282,9 @@ int get_rand(int x, int y) {
 #else
 	lr = random();
 #endif
-    // PDP-1 port: masked as it is made an int, so c1 sees r is never -0
-    // (lr's flag covers every store to it).
+    // PDP-1 port: lr is masked as it is made an int, so c1 sees that r is
+    // never -0.
+    // c1's -0 flag for lr covers every store to lr.
 	int r = (int)(lr & 0x3fffL);
 	r = (r % ((y - x) + 1)) + x;
 	return r;

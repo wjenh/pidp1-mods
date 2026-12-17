@@ -42,8 +42,9 @@
 #include "rogue.h"
 
 trap traps[MAX_TRAPS];
-bool trap_door = 0;
-short bear_trap = 0;
+// PDP-1 port: no initializers, so a restart with no reload zeroes them.
+bool trap_door;
+short bear_trap;
 
 static const char *const trap_strings[TRAPS * 2] = {
 	"trap door",         "you fell down a trap",

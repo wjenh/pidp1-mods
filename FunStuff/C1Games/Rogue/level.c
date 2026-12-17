@@ -59,11 +59,13 @@ static void recursive_deadend(short, const short *, short, short);
 static bool same_col(short, short);
 static bool same_row(short, short);
 
-short cur_level = 0;
-short max_level = 1;
+// PDP-1 port: no initializers, so a restart with no reload zeroes them.
+// start_state sets max_level to 1 and party_room to NO_ROOM.
+short cur_level;
+short max_level;
 short cur_room;
-const char *new_level_message = NULL;
-short party_room = NO_ROOM;
+const char *new_level_message;
+short party_room;
 
 static short r_de;
 
@@ -91,7 +93,21 @@ const long level_points[MAX_EXP_LEVEL] = {
 	99900000L
 };
 
-static short random_rooms[MAXROOMS] = {3, 7, 5, 2, 0, 6, 1, 4, 8};
+// PDP-1 port: random_rooms and fill_it's offsets are shuffled in place.
+// Each shuffle starts from the order the last one left.
+static const short random_rooms_init[MAXROOMS] = {3, 7, 5, 2, 0, 6, 1, 4, 8};
+static short random_rooms[MAXROOMS];
+static const short fill_offsets_init[4] = {-1, 1, 3, -3};
+static short fill_offsets[4];
+
+// PDP-1 port: puts random_rooms and fill_offsets back as a load sets them.
+// A restart with no reload then deals the levels a fresh load deals.
+void level_start(void) {
+    for (short i = 0; i < MAXROOMS; i++)
+        random_rooms[i] = random_rooms_init[i];
+    for (short i = 0; i < 4; i++)
+        fill_offsets[i] = fill_offsets_init[i];
+}
 
 void make_level(void) {
 	if (cur_level < LAST_DUNGEON)
@@ -410,20 +426,19 @@ static void fill_out_level(void) {
 }
 
 static void fill_it(int rn, bool do_rec_de) {
-	static short offsets[4] = {-1, 1, 3, -3};
 	short srow, scol;
 	for (short i = 0; i < 10; i++) {
 		srow = get_rand(0, 3);
 		scol = get_rand(0, 3);
-		short t = offsets[srow];
-		offsets[srow] = offsets[scol];
-		offsets[scol] = t;
+        short t = fill_offsets[srow];     // PDP-1 port: at file scope
+        fill_offsets[srow] = fill_offsets[scol];
+        fill_offsets[scol] = t;
 	}
 
 	bool did_this = 0;
 	short rooms_found = 0;
 	for (short i = 0; i < 4; i++) {
-		short target_room = rn + offsets[i];
+        short target_room = rn + fill_offsets[i];     // PDP-1 port
 
 		if ((target_room < 0 || target_room >= MAXROOMS) ||
 			(!(same_row(rn,target_room) || same_col(rn,target_room))) ||
@@ -458,7 +473,7 @@ static void fill_it(int rn, bool do_rec_de) {
 				continue;
 		}
 		if (rooms_found < 2 && do_rec_de)
-			recursive_deadend(rn, offsets, srow, scol);
+            recursive_deadend(rn, fill_offsets, srow, scol);  // PDP-1 port
 		break;
 	}
 }

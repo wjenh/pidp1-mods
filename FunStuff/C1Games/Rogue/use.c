@@ -42,15 +42,16 @@
 #include <unistd.h>
 #include "rogue.h"
 
-short halluc = 0;
-short blind = 0;
-short confused = 0;
-short levitate = 0;
-short haste_self = 0;
-bool see_invisible = 0;
-short extra_hp = 0;
-bool detect_monster = 0;
-bool con_mon = 0;
+// PDP-1 port: no initializers, so a restart with no reload zeroes them.
+short halluc;
+short blind;
+short confused;
+short levitate;
+short haste_self;
+bool see_invisible;
+short extra_hp;
+bool detect_monster;
+bool con_mon;
 
 static const char strange_feeling[] =
 	"you have a strange feeling for a moment, then it passes";

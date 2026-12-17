@@ -41,7 +41,8 @@
 
 #include "rogue.h"
 
-bool interrupted = 0;
+// PDP-1 port: no initializer, so a restart with no reload zeroes it.
+bool interrupted;
 
 static const char unknown_command[] = "unknown command";
 

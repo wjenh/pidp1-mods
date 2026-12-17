@@ -158,12 +158,14 @@ void quit(bool from_intrpt) {
 	killed_by(NULL, QUIT);
 }
 
-// PDP-1 port: the table static, cleared by memset and an entry moved by
-// memmove, where the original's local table and struct copies took 2,873
-// words of code; its shift stays inside the table; gold a long, as
-// rogue.gold is; the file opened b; a reason of REASON_LEN.
-// PDP-1 port: rank and gold unsigned, as neither is ever negative, so the
-// table read whole as chars can leave no -0 in a signed word.
+// PDP-1 port: the score table is static, cleared by memset, and an entry
+// is moved by memmove.
+// The original's local table and struct copies take 2,873 words of code.
+// The table's shift stays inside the table.
+// gold is a long, as rogue.gold is, the file is opened b, and a reason
+// holds REASON_LEN chars.
+// rank and gold are unsigned, as neither is ever negative, so the table
+// read whole as chars can leave no -0 in a signed word.
 // A signed one would cost every signed word the game reads through a
 // pointer an add [0] where it is tested.
 #define REASON_LEN 80
@@ -206,7 +208,8 @@ void put_scores(const object *monster, short other) {
         }
 
         if (rank >= 1) {
-            // Down one place from rank, the last entry dropped.
+            // Moves the entries from rank down one place, dropping the
+            // last.
             memmove(&scores[rank], &scores[rank - 1], (NUM_SCORES - rank) * sizeof(scores[0]));
             for (short i = rank; i < NUM_SCORES; i++) {
                 if (scores[i].rank != 0)
@@ -273,8 +276,9 @@ void put_scores(const object *monster, short other) {
     clean_up("");
 }
 
-// PDP-1 port: every bound REASON_LEN, the buffer's size, where the
-// original gave 128, and strncpy's pad of 128 overran it.
+// PDP-1 port: writes the reason the game ended into buf.
+// Every bound is REASON_LEN, the buffer's size.
+// The original's bound of 128 let strncpy's pad overrun the buffer.
 static void score_reason(char buf[REASON_LEN], const object *monster, short other) {
     if (other) {
         switch (other) {

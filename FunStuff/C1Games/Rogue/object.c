@@ -43,12 +43,16 @@
 
 object level_objects;
 unsigned short dungeon[DROWS][DCOLS];
-short foods = 0;
-char *fruit = NULL;
+// PDP-1 port: no initializers, so a restart zeroes them.
+short foods;
+char *fruit;
 
-static object *free_list = NULL;
+static object *free_list;
 
-fighter rogue = {
+// PDP-1 port: rogue's first values, which rogue_start copies into it at
+// every start.
+fighter rogue;
+static const fighter rogue_init = {
 	INIT_AW,         // armor, weapon
 	INIT_RINGS,      // rings
 	INIT_HP,INIT_HP, // HP current,max
@@ -142,6 +146,32 @@ struct id id_rings[RINGS] = {
 	{290, "                                 ", "of maintain armor ", 0},
 	{270, "                                 ", "of searching ", 0},
 };
+
+// PDP-1 port: sets rogue as a load sets it.
+void rogue_start(void) {
+    rogue = rogue_init;
+}
+
+// PDP-1 port: marks the n kinds in table unidentified.
+static void unidentify(struct id *table, short n) {
+    for (short i = 0; i < n; i++)
+        table[i].id_status = UNIDENTIFIED;
+}
+
+// PDP-1 port: marks every kind unidentified, as a load sets the tables.
+// Notes:
+// - The titles a game writes are made again for a new game, by
+//   mix_colors, make_scroll_titles and get_wand_and_ring_materials, or
+//   read from the save.
+// - The weapons' and armors' titles are never written.
+void id_start(void) {
+    unidentify(id_potions, POTIONS);
+    unidentify(id_scrolls, SCROLS);
+    unidentify(id_weapons, WEAPONS);
+    unidentify(id_armors, ARMORS);
+    unidentify(id_wands, WANDS);
+    unidentify(id_rings, RINGS);
+}
 
 static void gr_armor(object *);
 static void gr_potion(object *);
@@ -376,7 +406,7 @@ static void gr_armor(object *obj) {
 	obj->which_kind = get_rand(0, (ARMORS - 1));
 	obj->is_protected = 0;
 
-	obj->class = (short)obj->which_kind + 2;   // PDP-1 port: a signed sum, never -0
+	obj->class = (short)obj->which_kind + 2;   // PDP-1 port: a signed sum is never -0
 	if (obj->which_kind == PLATE || obj->which_kind == SPLINT)
 		obj->class--;
 
@@ -420,14 +450,22 @@ short get_armor_class(const object *obj) {
 object * alloc_object(void) {
 	object *obj;
 
+    // PDP-1 port: calloc zeroes a new object.
+    // malloc leaves the heap's words in it, its first word the link to the
+    // next free block, which rw_object saves as m_flags.
+    // That is an address that moves with the program's layout.
+    // m_flags is also set to 0 for an object taken from free_list, so an
+    // item never keeps a monster's flags.
+    // Only a monster's flags are set afterward.
 	if (free_list) {
 		obj = free_list;
 		free_list = free_list->next_object;
-	} else if (!(obj = (object *)malloc(sizeof(object)))) {
+	} else if (!(obj = (object *)calloc(1, sizeof(object)))) {
 		message("cannot allocate object, saving game", 0);
 		save_into_file(error_file);
 		clean_up("alloc_object:  save failed");
 	}
+    obj->m_flags = 0;
 	obj->quantity = 1;
 	obj->ichar = 'L';
 	obj->picked_up = obj->is_cursed = 0;

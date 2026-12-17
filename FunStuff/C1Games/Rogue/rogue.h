@@ -44,17 +44,18 @@
 #include <stdlib.h>
 #include <string.h>
 
-// The PDP-1 port (c1).
+// The PDP-1 port, compiled by c1.
 // What rogue takes from Unix and c1 does not have is here and in
 // machdep.c.
 // Each other change is marked "PDP-1 port".
 #ifdef __PDP1__
 // get_input_line takes up to PATH_MAX chars with its blank and NUL, so 32
-// fits the buffers call_it and edit_opts give it, which Linux's 4096
-// overran.
+// fits the buffers call_it and edit_opts give it.
+// Linux's 4096 overruns them.
 #define PATH_MAX 32
 // winch returns the char with its attributes, which a short keeps on the
-// PDP-1 (18 bits); rogue's (short)mvinch wants the char alone.
+// PDP-1, whose short is 18 bits.
+// rogue's (short)mvinch wants the char alone.
 #undef mvinch
 #define mvinch(y, x) ((wmove(stdscr, (y), (x)) == ERR) ? (chtype)ERR : (winch(stdscr) & A_CHARTEXT))
 // rand's 17 bits cover the 14 get_rand takes.
@@ -213,8 +214,9 @@
 #define HIT_MESSAGE_SIZE 80
 #define HUNGER_STR_LEN    8
 #ifdef __PDP1__
-// PDP-1 port: 36, the least that holds the 35-space scroll placeholders;
-// a called name is 30 chars at most (call_it's buffer).
+// PDP-1 port: 36 is the least that holds the 35-space scroll
+// placeholders.
+// A called name is at most 30 chars, the size of call_it's buffer.
 // 64 would cost the heap about 1,190 words more.
 #define MAX_ID_TITLE_LEN 36
 #else
@@ -253,9 +255,9 @@ struct obj {                     // comment is monster meaning
 	unsigned long m_flags;       // monster flags
 	//const char *damage;          // damage it does
 #ifdef __PDP1__
-    // PDP-1 port: 12 holds the longest, 8 chars ("3d10/4d5"), and hit.c's
-    // 11; 20 would cost 4 words more in every object and monster on the
-    // heap.
+    // PDP-1 port: 12 holds the longest damage string, 8 chars ("3d10/4d5"),
+    // and hit.c's 11.
+    // 20 would cost 4 words more in every object and monster on the heap.
     char damage[12];
 #else
 	char damage[20];          // damage it does
@@ -558,6 +560,7 @@ int rgetchar(void);
 void print_stats(int);
 void sound_bell(void);
 bool is_digit(short);
+void message_start(void);  // PDP-1 port
 int r_index(const char *, int, bool);
 
 /* monster.c */
@@ -605,6 +608,10 @@ void put_stairs(void);
 short get_armor_class(const object *);
 object *alloc_object(void);
 void free_object(object *);
+void rogue_start(void);     // PDP-1 port
+void id_start(void);        // PDP-1 port
+void level_start(void);     // PDP-1 port
+void throw_start(void);     // PDP-1 port
 void show_objects(void);
 void put_amulet(void);
 void c_object_for_wizard(void);

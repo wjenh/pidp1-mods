@@ -4,7 +4,7 @@ This is 4.3BSD-Tahoe Rogue compiled by c1 using its curses package.
 It plays via DCS2 telnet on port 2030 with a VT100-style 80 by 24 terminal.
 Be sure your telnet client supports VT100+ terminal protocol.
 
-Rogue340 is the same game with output drawn on the Type 340 display instead, keysrokes still come from
+Rogue340 is the same game with output drawn on the Type 340 display instead, keystrokes still come from
 the telnet port.
 
 What's here:
@@ -16,7 +16,7 @@ What's here:
   rogue.rim      the program
   rogue.ovl      its drum overlays (53 of them!), which go with rogue.rim
   rogue.am1      c1's output for the same build, not needed except for general interest.
-                 am1 rouge.am1 gives the same rogue.rim and rogue.ovl files.
+                 am1 rogue.am1 gives the same rogue.rim and rogue.ovl files.
   rogue340.rim   the Type 340 program
   rogue340.ovl   its 53 overlays
   rogue340.am1   and its am1 source
@@ -44,7 +44,7 @@ The game starts at once.
 There is no command line, so no -s (scores) and no -S (seed).
 Your name is Rogue.
 
-Togue340 runs the same way, with rogue340.rim and rogue340.ovl and the
+Rogue340 runs the same way, with rogue340.rim and rogue340.ovl and the
 Type 340 display window open.
 Bold is drawn brighter, reverse as an underline, and the cursor as a dimmer underline.
 @ is drawn as a blob, the 342 having no @.
@@ -92,8 +92,10 @@ The game's files are host files in the emulator's working directory.
 What the port changes:
 
 - The calls the PDP-1 lacks are handled under __PDP1__ (machdep.c, rogue.h).
-- Signals. SIGQUIT and SIGHUP are not caught; a lost connection is seen by
-  curses instead and saves the game, as SIGHUP does on Unix.
+- Signals. SIGQUIT is not caught.
+  A lost connection raises SIGHUP, which saves the game as on Unix.
+  The game goes into the save file that the next start restores, not into
+  rogue.esave.
 - For more heap space, the damage strings are shorter, 12 chars.
   The object name tables hold 36 chars per title.
   A called name is 30 chars, even for the Unix version.

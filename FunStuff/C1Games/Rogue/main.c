@@ -93,26 +93,54 @@ static void env_get_value(char **, char *, bool);
 static void init_str(char **, const char *);
 static void player_init(void);
 
-static bool init_curses = 0;
+// PDP-1 port: a restart at the start address with no reload keeps every
+// initialized static's last value.
+// A static the game writes has no initializer when its first value is 0,
+// so it is zeroed at every start.
+// start_state sets the others.
+static bool init_curses;
 
-char *nick_name = NULL;
-int low_health_warn = 0;
-bool cant_int = 0;
-bool did_int = 0;
+char *nick_name;
+int low_health_warn;
+bool cant_int;
+bool did_int;
 bool score_only;
-unsigned long game_seed = 0;
-bool save_is_interactive = 1;
-bool ask_quit = 1;
-bool no_skull = 0;
-bool passgo = 0;
-bool locked_down = 0;
+unsigned long game_seed;
+bool save_is_interactive;   // PDP-1 port: 1, set by start_state
+bool ask_quit;              // PDP-1 port: 1, set by start_state
+bool no_skull;
+bool passgo;
+bool locked_down;
 const char *error_file = "rogue.esave";
 const char *byebye_string = "Okay, bye bye!";
 
+// PDP-1 port: sets the statics the game writes whose first value is not 0
+// as a load sets them, so a restart with no reload starts as a fresh load
+// does.
+// Notes:
+// - The rest a game writes have no initializer, and the start-up code
+//   zeroes them at every start.
+// - party_monsters puts back mon_tab's first_level, which it changes.
+// - level_start and throw_start put back the orders shuffled in place,
+//   random_rooms and fill_offsets in level.c and rand_pos in throw.c.
+static void start_state(void) {
+    save_is_interactive = 1;
+    ask_quit = 1;
+    max_level = 1;
+    party_room = NO_ROOM;
+    rogue_start();
+    id_start();
+    message_start();
+    level_start();
+    throw_start();
+}
+
 bool init(int argc, char *argv[]) {
+    start_state();      // PDP-1 port
 #ifdef __PDP1__
-    // PDP-1 port: no command line (no -s, -S or save file named), and the
-    // save file exists when it opens.
+    // PDP-1 port: there is no command line, so no -s, -S or save file
+    // name.
+    // The save file exists when it opens.
     do_opts();
     FILE *sfp = fopen(save_file, "rb");
     int exist = (sfp != NULL) ? 0 : -1;

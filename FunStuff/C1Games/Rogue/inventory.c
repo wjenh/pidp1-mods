@@ -161,7 +161,7 @@ void inventory(const object *pack, unsigned short mask, short dont_wait) {
 	for (short row = 0; ((row < i) && (row < DROWS)); row++) {
 		if (row > 0) {
 #ifdef __PDP1__
-            // PDP-1 port: the row by one call.
+            // PDP-1 port: one call reads the row.
             j = DCOLS;
             md_get_row(row, col, inv_descs[row-1], (DCOLS - col));
 #else
@@ -204,7 +204,7 @@ void show_help(void) {
 	char save[(((COMS / 2) + (COMS % 2)) + 1)][DCOLS];
 	for (short i = 0; i < rows; i++) {
 #ifdef __PDP1__
-        md_get_row(i, 0, save[i], DCOLS);   // PDP-1 port: a row a call
+        md_get_row(i, 0, save[i], DCOLS);   // PDP-1 port: a row per call
 #else
 		for (short j = 0; j < DCOLS; j++)
 			save[i][j] = (short)mvinch(i, j);
@@ -237,7 +237,7 @@ next_page:
 
 	for (short i = 0; i < rows; i++) {
 #ifdef __PDP1__
-        md_put_row(i, 0, save[i], DCOLS);   // PDP-1 port: a row a call
+        md_put_row(i, 0, save[i], DCOLS);   // PDP-1 port: a row per call
 #else
 		move(i, 0);
 		for (short j = 0; j < DCOLS; j++)
@@ -246,7 +246,18 @@ next_page:
 	}
 }
 
+// PDP-1 port: the potions' colors, id_potions' first titles.
+// mix_colors puts them back before it mixes them, because a restart with
+// no reload keeps the last game's titles, a name given by call_it among
+// them.
+static const char *const potion_colors[POTIONS] = {
+    "blue ", "red ", "green ", "grey ", "brown ", "clear ", "pink ",
+    "white ", "purple ", "black ", "yellow ", "plaid ", "burgundy ", "beige "
+};
+
 void mix_colors(void) {
+    for (short i = 0; i < POTIONS; i++)
+        strcpy(id_potions[i].title, potion_colors[i]);
 	char *t[MAX_ID_TITLE_LEN];
 	for (short i = 0; i <= 32; i++) {
 		short j = get_rand(0, (POTIONS - 1));
@@ -271,8 +282,16 @@ void make_scroll_titles(void) {
 	}
 }
 
+// PDP-1 port: returns one static buffer, written again by each call.
+// A calloc for each call, which nothing frees, empties rogue340's heap.
+// Notes:
+// - Every caller passes the text to message, which copies it, and none
+//   holds two descriptions at once.
+// - The first char is cleared because get_desc appends to what it is
+//   given on some paths, and writes nothing for a NULL object.
 const char * get_desc_str(const object *obj) {
-	char *buf = calloc(128, sizeof(char));
+	static char buf[128];
+	buf[0] = 0;
 	get_desc(obj, buf);
 	return buf;
 }

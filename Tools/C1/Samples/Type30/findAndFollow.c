@@ -4,9 +4,11 @@
 #include <stdbool.h>
 #include <pdp1/type30.h>
 #include <type30/type30pen.h>
+#include <type30/type30utils.h>
 
 #define DELTA 8         // pixel spacing for the capture grid
 #define TEXTSIZE 1      // for tracking
+#define BRIGHTNESS 3
 #define MSGX -500       // these specify where the reset message is displayed
 #define MSGY -450
 

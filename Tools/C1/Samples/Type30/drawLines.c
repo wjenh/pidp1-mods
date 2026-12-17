@@ -4,7 +4,7 @@
 #include <stdbool.h>
 #include <pdp1/type30.h>
 #include <pdp1/lightpen.h>
-#include <type30/type30utila.h>
+#include <type30/type30utils.h>
 
 #define TEXTSIZE 2
 #define BRIGHTNESS 3

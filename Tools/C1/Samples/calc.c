@@ -6,9 +6,6 @@
    line 0.
    For DCS2, telnet to port 2030.
    The program waits for the connection.
-
-   16-Dec-2026 claude - comments cleaned for the release, the prompt's
-   operator list corrected, and the unused fact() removed.
 */
 
 #include <stdio.h>

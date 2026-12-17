@@ -22,6 +22,6 @@
 void findPen(int *xP, int *yP);
 void trackingParameters(int aperture, int spacing);
 int trackPen(int *xP, int *yP);
-int targetCross(int x, int y, brightness);
+int targetCross(int x, int y, int brightness);
 
 #endif

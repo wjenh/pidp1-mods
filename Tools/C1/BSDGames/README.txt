@@ -10,19 +10,12 @@ Each one plays on a DCS2 console, a telnet client's VT100-style terminal.
 - tetris, the falling-blocks game which keeps its high scores in the host file .tetris.scores.
 - monop, Monopoly for up to nine players, which saves and restores a game in a host file.
 
-Rogue, in the Rogue subdirectory, is BSD rogue ported to the PDP-1.
-It is built with c1's curses package rather than the bsd package, and its sources have the
-port's changes.
-rogue340 is the same game drawn on the Type 340 display, its keys still come from the telnet client.
-Rogue/README describes both.
-
 Building them
 
 Type:
 make
 
-Make builds worm.rim, worms.rim and rain.rim here, tetris.rim and monop.rim in their
-subdirectories, and rogue.rim and rogue340.rim with their .ovl overlay files in Rogue.
+Make builds worm.rim, worms.rim and rain.rim here, tetris.rim and monop.rim in their subdirectories.
 Make clean removes every tape and am1 file that was created.
 
 The Makefiles take c1 from the PATH, and the bsd package's headers from

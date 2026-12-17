@@ -1,5 +1,4 @@
-# The BSD games, built by c1 through its bsd package with their sources
-# unchanged, and rogue, built using c1's curses package.
+# The BSD games, built by c1 through its bsd package with their sources unchanged.
 # Each game's pragmas are in a separate file named first on c1's command line.
 # Every game plays on a DCS2 console, a telnet clients's VT100-style terminal.
 # Make builds worm, worms and rain here, and tetris, monop and rogue in
@@ -15,7 +14,6 @@ BSDFLAGS = -console dcs -I $(BSDINC) -lbsd
 all: worm.rim worms.rim rain.rim
 	cd tetris; $(MAKE) CC='$(CC)' CFLAGS='$(CFLAGS)' BSDINC='$(BSDINC)'
 	cd monop; $(MAKE) CC='$(CC)' CFLAGS='$(CFLAGS)' BSDINC='$(BSDINC)'
-	cd Rogue; $(MAKE) CC='$(CC)' CFLAGS='$(CFLAGS)' rogue.rim rogue340.rim
 
 worm.rim: wormpragmas.c worm.c
 	$(CC) $(CFLAGS) $(BSDFLAGS) -o worm wormpragmas.c worm.c

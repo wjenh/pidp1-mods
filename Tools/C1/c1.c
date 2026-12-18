@@ -1,4 +1,4 @@
-// main.c - c1, a C cross compiler for the PDP-1, its command line and
+// c1.c - c1, a C cross compiler for the PDP-1, its command line and
 // build driver.
 //
 // Usage: c1 [-o prog] [-I dir] [-D name[=value]] [-U name] [-include file] [-S]

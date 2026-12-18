@@ -9,6 +9,7 @@ all: $(BINS)
 	cd Fortune; make
 	cd Hangman; make
 	cd SuperStarTrek; make
+	cd Rogue; make
 
 # Pattern rule to compile each .c file into an executable
 %.rim: %.c
@@ -19,3 +20,4 @@ clean:
 	cd Fortune; make clean
 	cd Hangman; make clean
 	cd SuperStarTrek; make clean
+	cd Rogue; make clean

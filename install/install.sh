@@ -178,7 +178,7 @@ while true; do
 		make -C $INSTALLDIR/IOTs clean			# dynamic IOTs, be sure no leftovers
 		make -C $INSTALLDIR/IOTs all			# dynamic IOTs, all of them
 		
-		# this makes the virtual pdp-1 panel, used if no PiDP-1 hardware is attached:
+		# This makes the virtual pdp-1 panel, used if no PiDP-1 hardware is attached:
 		make -C $INSTALLDIR/src/vpanel_pdp1 	# panel driver
 
          # The am1 assembler, also installs fastload
@@ -218,7 +218,7 @@ while true; do
 		test -f $INSTALLDIR/bin/disassemble_tape && rm $INSTALLDIR/bin/disassemble_tape
 		test -f $INSTALLDIR/bin/disassemble_mem && rm $INSTALLDIR/bin/disassemble_mem
 		test -f /usr/local/bin/disassemble_tape && rm /usr/local/bin/disassemble_tape
-		make -C $INSTALLDIR/Tools install
+		make -C $INSTALLDIR/Tools/Disassembler install
             
 		echo Setting required access privileges to pidp1 simulator
         # make sure pidp1 panel driver has the right privileges

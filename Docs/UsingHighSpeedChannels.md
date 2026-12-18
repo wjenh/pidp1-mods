@@ -2,10 +2,10 @@
 
 This document describes using the Type 19 High Speed Channel emulation.
 
-This is version 2.5
+This is version 2.6
 
-Edit date 03-Oct-2026\
-a steal before an instruction's last cycle restarts the instruction, as on the original
+Edit date 18-Dec-2026\
+Correct typos, add new channel assignments.
 
 ## What is it?
 
@@ -71,7 +71,7 @@ There are six functions available:
 - HSCsteal
 
 The original hardware dedicated a channel to a particular device, it was hard-wired.
-This version is more flexible, mostly because there isn't any actual harware to wire to.
+This version is more flexible, mostly because there isn't any actual hardware to wire to.
 
 A channel is 'dedicated' by calling *HSCallocateChannel*. The channel is then dedicated to the caller until
 it is freed or until the pidp1 emulator is restarted.
@@ -117,7 +117,7 @@ and so as far as programs and IOTs are concerned, will appear to work the same w
 
 So, why have it?
 If you are using threads, Linux scheduling can introduce some pretty big delays because of scheduling.
-A transfer you might expect to complete in 30 microsecods coudl take milliseconds.
+A transfer you might expect to complete in 30 microseconds could take milliseconds.
 In threaded mode the device never waits for the emulator thread, nor the emulator for the device.
 
 Truesteal mode is for a device whose native word rate is slower than the
@@ -146,7 +146,7 @@ or explicitly wait with HSCwait().
 
 ## A note on memory and addressing
 
-The hardware version had, and it is implemnted here also, access to all the memory on a system without having to
+The hardware version had, and it is implemented here also, access to all the memory on a system without having to
 worry about extended mode.
 So, be aware that the bank setting, below, is actually used and is important.
 
@@ -208,8 +208,15 @@ HSCChannelP HSCallocateChannel(int channelNumber)
 The returned channel pointer is how the channel is referenced.
 Don't lose it, it's the only way to access and free a channel.
 
-The number of channels is configurable in the source code, the default is 5.
-Channel 1 is used by the Type 23 drum, channel 3 by the Type 340 display.
+The number of channels is configurable in the source code, the default is 5.\
+While this doesn't seem to match the hardware description, it was actually possible because
+there were control bits that could be sent to the external hardware.
+Those could be used to select between multiple devices connected to the channel.\
+Since that would be a field modification not known here, it's simplified by allowing more channel numbers.
+
+Channel 1 is used by the Type 23 drum, channel 3 by the Type 340 display.\
+If the extra 4-channel DAC is in use, it takes channel 2.\
+If the Stanford IBM bridge is in use, it takes channel 4.
 
 If the channel can't be assigned, a null pointer is returned.
 
@@ -300,7 +307,7 @@ It is good practice to pay attention to the return status.
 
 ## Final notes
 
-The the buffers must be at least as large as the transfer count or expect crashes.
+The buffers must be at least as large as the transfer count or expect crashes.
 An **important** thing to remember is that the buffers must stay around for the duration of the transfer,
 which for normal and truesteal mode means until *HSCwait*/*HSCgetStatus* reports done, since those modes
 copy words to/from the buffers gradually, one per stolen cycle, as the transfer proceeds.

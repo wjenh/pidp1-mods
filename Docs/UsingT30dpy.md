@@ -2,10 +2,9 @@
 
 This document describes the t30dpy and t30dpy3 simulated Type 30 display.
 
-This is version 1.13
-
-Updated 5-Nov-2026\
-minor version number reconciliation
+This is version 1.14\
+Updated 18-Dec-2026\
+Minor typo corrections.
 
 ## T30dpy, t30dpy3, and Wayland/labwrc
 
@@ -50,16 +49,16 @@ and there are none of the silly Wayland/labwc issues.
 
 ## Usage
 
-**t30dpy** [*-f*] [*-g gamma*] [*-w bias*] [*-l*] [*-m*] [*-n*] [*-s size*] [*-p port*] [*-t*] [*-v*] [hostame]
+**t30dpy** [*-f*] [*-g gamma*] [*-w bias*] [*-l*] [*-m*] [*-n*] [*-s size*] [*-p port*] [*-t*] [*-v*] [hostname]
 
 **t30dpy3** [*-f*] [*-g gamma*] [*-w bias*] [*-l*] [*-m*] [*-n*] [*-s size*] [*-p port*]
-[*-r renderer*] [*-t*] [hostame]
+[*-r renderer*] [*-t*] [hostname]
 
 ```
 f - do aging on the GPU even if the configuration file says not to, see The GPU fade below
 g gamma - set the gamma value, a floating point value usually in the range 0.4 to 1.0
 w bias - set the white bias,
-    added to the r and g channels of the blue phospor to increase whiteness
+    added to the r and g channels of the blue phoshpor to increase whiteness
 l - use linear scaling instead of auto, see Window size, dragging, and pixel scaling
 m - use Mike C mode, see below
 n - start borderless
@@ -86,7 +85,7 @@ The *escape* key exits, as does the window close icon on the window title bar.
 T30dpy is a replacement for the p7sim and p7simES display simulators for the pidp-1.
 It is a completely new implementation with no common code.
 
-It allows a screen size to be specied at startup, from 256x256 up to whatever your machine and SDL can manage.
+It allows a screen size to be specified at startup, from 256x256 up to whatever your machine and SDL can manage.
 It also supports borderless and full-screen operation and supports the pseudo-lightpen via the mouse.
 
 It will work with any pidp-1 version, or with anything that uses the same display protocol.\
@@ -97,7 +96,7 @@ There is also a Windows 11 version, see below.
 ## Why have it?
 
 The original p7sim has multiple issues. Most obviously, it is a massive cpu hog.
-Aside from that, there are some smulation issues around the phosphors and it is unble to handle the data
+Aside from that, there are some simulation issues around the phosphors and it is unable to handle the data
 rate the Type 340 vector display system can generate.
 
 A tweaked version improved performance signficantly, and is what is provided in the pidp1-mods repository.
@@ -115,11 +114,12 @@ For some reason, p7sim gets aging time updates from the pidp-1.
 This is strange, aging was a characteristic of the display, not of the computer.
 T30dpy ignores the aging commands and handles all aging itself, more true to the original.
 
-As for the p7sim phospor simulation, it needed a bit of adjustment
+As for the p7sim phosphor simulation, it needed a bit of adjustment
 
 From the **RCA Phosphors TPM-1508A** technical book from October 1961, the P7 phosphor used in the Type 30
 was a dual phosphor consisting of a blue-purple high intensity phosphor with a 25-75 microsecond decay time to 10%
-of the initial intensity amd a color of 435 nanometers,
+of the initial intensity and a color of 435 nanometers,
+
 and a secondary yellow-green longer persistence phosphor with a 400 millisecond decay time
 to 10% of intensity and a color of 555 nanometers.
 
@@ -162,7 +162,7 @@ a special beam-forming aperture in the electron gun.
 The CRT used was a 16ADP7A, a 16" diameter tube, but the Type 30 only used a 9-3/8" area of 1024 x 1024 pixels.
 This gives 0.009" between pixels. DEC specified the spot size as 0.015" to half power (brightness), with the visual
 detection limit of 0.030". The intensity falloff is basically a Gaussian curve and drops very rapidly from
-center. This amountw to effectively less than 3 pixels.
+center. This amounts to effectively less than 3 pixels.
 
 The 16ADP7A's electron gun aperture also significantly reduced spread at high intensities.
 The absolute worst case spot size, an intensity that would burn the screen very quickly and at the edge where
@@ -181,7 +181,7 @@ visibly different from a simpler solution.
 
 T30dpy simulates the slight beam spread by using a 3x3 matrix. No Gaussian adjustment is done, but the number
 of dots in the matrix is varied slightly based on the intensity level.
-THe pattern of the dots is designed to look as much like a circle as is practical.
+The pattern of the dots is designed to look as much like a circle as is practical.
 
 The true intensity over the spot size was calculated using the known parameters and applying a Gaussian distribution
 as the real beam had.
@@ -200,7 +200,7 @@ Here is the calculated Gaussian intensity profile for a 3, 5, and 7 pixel dot.
 
 Say what?
 
-We all owe Mike Cheponis a debt of gratitiude.
+We all owe Mike Cheponis a debt of gratitude.
 He is responsible for making the last running PDP-1, now at the Computer History Museum in California, a reality.
 Talking with him, he described the issues with the original P7sim Type 30 emulation (and the hardware front panel
 driver).
@@ -225,7 +225,7 @@ Both use a streaming texture for composing the dots which is then passed to the 
 The SDL3 version also uses double-buffered textures for reduced chances of 'tearing' on some displays.
 
 The decay time of a displayed point is based on the time since the point was last updated by the host, its age.
-256 intensity steps are used occurring at 33 millsecond intervals, a frame rate of 30 frames per second.
+256 intensity steps are used occurring at 33 millisecond intervals, a frame rate of 30 frames per second.
 Thus, the total aging span is up to 8.5 seconds.
 
 **The first step is graded by age.**
@@ -247,7 +247,7 @@ Still, the decay is apparent and the time is proper for the phosphor.
 On startup, the rgba values needed by SDL at each step in the aging for both phosphors
 following the proper power law decay is computed.
 Additionally, a gamma correction is made to adjust for the human eye's nonlinear response to intensity.
-Most modern displays also adjust gamma, so t30dpy's gamma can be ajusted or effectively turned off.
+Most modern displays also adjust gamma, so t30dpy's gamma can be adjusted or effectively turned off.
 
 For each possible aging time, which ranges from 0-255, and for each possible pdp-1 intensity, which ranges
 from 0-7, the rgba value for that combination is calculated and adjusted by the power law decay.
@@ -270,7 +270,7 @@ Increasing the bias makes increases the whiteness of the point.
 The decay parameters are set so that the secondary phosphor drops to 10% of its initial intensity in
 400 milliseconds.
 
-The results are all computed at startup and kept in a 2 diminsional array,
+The results are all computed at startup and kept in a 2 dimensional array,
 *rgbaValues[pdp-1 intensity][aging step in eighths]*.
 The main display loop can then get the proper rgba value for a point with no floating point calculations needed.
 
@@ -334,7 +334,7 @@ Shorter tails fit it less well, from 11% at 1.1 seconds to 35% at 0.8.
 
 **When it falls back.** At startup a check is done to see if  the renderer dims and draws exactly as the
 fade needs, frame by frame.
-If the renderer can't, the reaon why is printed, followed by
+If the renderer can't, the reason why is printed, followed by
 *The GPU fade is not available with the ... renderer, using the CPU fade.*, and instead runs the CPU fade.
 SDL's software renderer is one that can't.
 Over VNC or anywhere else without a real GPU, SDL may instead run its OpenGL renderer in software

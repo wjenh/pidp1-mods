@@ -2,9 +2,9 @@
 
 This document describes the Type 340 display and how to use it.
 
-This is version 1.23\
-Edit date 14-Nov-2026\
-Describe the initial state for the scale factor and intensity.
+This is version 1.24\
+Edit date 18-Dec-2026\
+Fix various typos.
 
 ## What is it?
 
@@ -13,13 +13,13 @@ of DEC's 18-bit computers, definitely PDP1's, 4's, 6's, 7's and 10's.
 It was also used on other computers from other companies.
 
 While it seems to have used the same CRT and deflection circuitry as the Type 30, it added vector drawing, sprites,
-character drawing both vertially and horizontally, as well as point plotting and lightpen support.
+character drawing both vertiaclly and horizontally, as well as point plotting and lightpen support.
 
 It could also drive up to 16 additional Type 343 'slave' monitors.
 These seem to have been the regular Type 30 display without any circuitry other than the analog deflection
 and lightpen circuitry.
 
-It could run inependently requring minimal interaction by a program.
+It could run independently requiring minimal interaction by a program.
 It accomplished this by having what was essentially its own simple computer which fetched its instructions
 directly from main memory via a high-speed channel.
 
@@ -28,7 +28,7 @@ With the Type 347 Subroutine Interface, it had multi-level graphic subroutine su
 It also added the Type 370 High Speed Lightpen which was necessary given the speed at which dots
 can be drawn, over 30 times faster than the Type 30.
 The original lightpen for the Type 30 display required 10's of microseconds to respond, which is why
-the 'hit' wasn't detected until the dpy delay of up to 45 microsecnds had elapsed, totally unacceptable
+the 'hit' wasn't detected until the dpy delay of up to 45 microseconds had elapsed, totally unacceptable
 for the Type 340.
 
 Character drawing required the additon of the Type 342 Character Generator.
@@ -52,14 +52,14 @@ They are:
 - Slave, enable one or more of attached Type 343 monitors and each's lightpen enable control
 - Character, draw a string of characters, shifted and unshifted
 - Vector, draw a vector in a direction and length relative to the current position
-- Vector contine, draw a vector in a direction from the current location to the edge of the screen
-- Increment, draw a pattern by moving one dot spacing up, down, right, left, or diagionally and repeat
+- Vector continue, draw a vector in a direction from the current location to the edge of the screen
+- Increment, draw a pattern by moving one dot spacing up, down, right, left, or diagonally and repeat
 - Subroutine, perform a jump, a call, or set up for multi-depth calls
 
 In operation, a single IOT tells the 340 where its program is located in memory, which can be in any bank.
 It then executes instructions until it hits a stop condition or sees a lightpen hit if lightpens are enabled.
 
-It is important to stress that a display program runs without any interaction with the PDP-1 program umtil it
+It is important to stress that a display program runs without any interaction with the PDP-1 program until it
 needs to, which can be never, it is autonomous.
 
 ## Execution flow
@@ -67,7 +67,7 @@ needs to, which can be never, it is autonomous.
 At any time, the 340 is in one of three states, *halted*, *running*, or *paused*.
 It is initially in the halted state.
 The original hardware did not initialize the scale or intensity, they had random values.
-This enulatioon initializes scale and intensity to 0, which sufficiently matches the original behavior.
+This enulation initializes scale and intensity to 0, which sufficiently matches the original behavior.
 
 When a *dla*, *display load address counter* IOT is issued it enters running state and remains in that state
 until it executes a *halt* instruction, an edge violation occurs, or a lightpen hit is seen.
@@ -96,7 +96,7 @@ subcommand.
 That command completes, then parameter mode is entered automatically.
 
 It can be tricky to keep track of all of this, so careful attention must be paid.
-For example, if no halt is encouterd, the 340 will happily keep going through main memory executing random
+For example, if no halt is encoutered, the 340 will happily keep going through main memory executing random
 instructions.
 This can lead to some interesting displays.
 
@@ -179,7 +179,7 @@ This can be confusing.
 Scaling can be speciifed as 0, 1, 2, or 3 and changes pixel spacing by a factor of 1, 2, 4, or 8.
 It affects only *relative* motion.
 
-An abolute mvve goes to the coordinates specified.\
+An abolute move goes to the coordinates specified.\
 For drawing vectors, characters, or increments the spacing between each plotted point is increased by the scaling
 factor.
 

@@ -2,8 +2,8 @@
 
 This document describes the funcionality and how to create your own IOTs.
 
-Updated 28-Nov-2026\
-add iotContine()
+Updated 18-Dec-2026\
+Fix a typo.
 
 ## What is a dynamic IOT?
 
@@ -233,7 +233,7 @@ It can be disabled via the leave system break mode IOT, `lsm`, 72xx54.
 
 ## Aliases
 
-If the IOT being inplemented should be processed by another IOT, just implement the `iotAlias()`
+If the IOT being implemented should be processed by another IOT, just implement the `iotAlias()`
 function, which should return the IOT number of the handler to actually process it. Remember to keep your octal
 vs decimal numbers correct.
 

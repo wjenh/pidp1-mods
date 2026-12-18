@@ -2,9 +2,8 @@
 
 This document describes the lightpen simulation implemented in the emulator.
 
-Updated 15-Oct-2026\
-Add description of the new pen cursor
-
+Updated 18-Dec-2026\
+Minor typo corrections.
 
 ## Implementation
 
@@ -21,7 +20,7 @@ will work. The command has the format:
 ```
 0xFFcppppp
 
-The high byte is always FF to signl a lightpen command.
+The high byte is always FF to signal a lightpen command.
 The 4 bit c value is either 1 to indicate the lightpen was raised or 0 to indicate it is on the screen.
 The 5 bytes of p are the packed x and y coordinates.
 ```
@@ -91,7 +90,7 @@ This command does **not** support completion, don't do a wait!
 
 ## Motion prediction
 
-One problem with simulating the orginal lightpen is that it was a *coincidence detector*. It produced an immediate
+One problem with simulating the original lightpen is that it was a *coincidence detector*. It produced an immediate
 signal when it saw a dot displayed on the screen, making it easy to tie the hit to the exact display instruction
 that caused it.
 But, with modern raster displays that are very decoupled in time from the display instruction, the job becomes
@@ -124,7 +123,7 @@ also with the same tracking limitations.
 ## The mouse-pen
 
 The lightpen is simulated by the mouse.\
-As long as the left buttion is pressed the lightpen is on the screen, pen-down.
+As long as the left button is pressed the lightpen is on the screen, pen-down.
 Any pixel being drawn that is within the aperture around the pen's tip will be a hit.\
 When the mouse button is released, the lightpen is off the screen and no hits occur.
 

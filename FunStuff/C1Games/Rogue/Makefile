@@ -9,7 +9,7 @@
 # called from the other overlays by nested overlay calls.
 
 CC = c1
-CFLAGS =
+CFLAGS = -O
 
 SRC = nested.c hit.c inventory.c level.c machdep.c main.c message.c monster.c \
       move.c object.c pack.c play.c ring.c room.c save.c score.c throw.c \

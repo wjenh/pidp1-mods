@@ -22,6 +22,7 @@
  *
  * 23-Nov-2026 Claude written.
  * 23-Nov-2026 wje cleanup.
+ * 18-Dec-2026 wje change HSC channel to 2, matches the Stanford specs
  */
 
 #include <errno.h>
@@ -48,7 +49,7 @@
 
 // High speed channel 1 is the drum, 2 the DACs, 3 the Type 340, the 131D uses 4.
 // A lower number has the higher priority.
-#define HSC_CHAN 4
+#define HSC_CHAN 2
 
 #define DEV_ADAPTER 010
 #define DEV_CHANNEL 046

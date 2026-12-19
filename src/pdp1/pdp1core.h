@@ -13,7 +13,7 @@ extern bool lailiaEnabled;
 extern bool core1DEnabled;
 extern bool all1DEnabled;
 
-// Whether a high speed channel break canf take the next memory cycle.
+// Whether a high speed channel break can take the next memory cycle.
 bool hscBreakAllowed(void);
 // Take one.
 void hscBreak(PDP1 *pdp);

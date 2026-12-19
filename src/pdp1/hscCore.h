@@ -11,7 +11,7 @@
 // next cycle addresses. Returns true if a channel took the CPU's memory cycle.
 bool processHSCchannels(bool mayTake, int cpuBank);
 
-// The PDP-1D's memory crosspoint support, enabled via the configuration file..
+// The PDP-1D's memory crosspoint support, enabled via the configuration file.
 void HSCsetCrosspoint(bool on);
 bool HSCcrosspoint(void);
 #endif

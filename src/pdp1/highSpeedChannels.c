@@ -10,7 +10,7 @@
  * and the CPU loses that cycle, but see the crosspoint switch details following.
  *
  * A busy channel that requests no cycle on this pass lets a lower one execute,
- * the same way as the Type 19 contriller arbitrated each memory cycle.
+ * the same way as the Type 19 controller arbitrated each memory cycle.
  * The CPU decides whether a request can be taken at all and restarts an instruction
  * that a steal interrupts.
  *
@@ -762,7 +762,7 @@ int made;
     if( (uint64_t)ctlP->ticksDone < due )
     {
         // With crosspoint, ticks past this pass's own fell inside a multiply or divide or
-        // while the CPU was stopped, the CPU dis no memory accesses.
+        // while the CPU was stopped, the CPU does no memory accesses.
         // Channel transfers steal no cycles from the CPU, so they continue now.
         if( crosspointOn && ((due - (uint64_t)ctlP->ticksDone) > 1) )
         {

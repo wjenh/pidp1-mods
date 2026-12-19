@@ -5,8 +5,8 @@ The DEC document *H-23_parallelDrum_jul64.pdf* is a useful companion, although i
 have some significant errors in the IOT section.
 This documentation is correct.
 
-Updated 23-Nov-2026\
-The busy flag during a transfer clarified
+Updated 18-Dec-2026\
+Memory crosspoint interaction added
 
 ## What is the Type 23 Parallel Drum?
 
@@ -168,13 +168,20 @@ Its break clears busy when the drum reaches the indicated address as the transfe
 see *dba* above.
 
 While a transfer runs, each word steals a memory cycle from the program every 8.5us, and an instruction that
-needs two or more cycles, such as *lac*, *dio*, *and* or *idx*, is restarted each time, as on the real PDP-1.
+needs two or more cycles, such as *lac*, *dio*, *and* or *idx*, is restarted each time, just as on the real PDP-1.
 Such an instruction cannot finish until the transfer has ended and the program stalls until the transfer completes.
 Only one-cycle instructions run during a transfer, IOTs such as *cks* and *dra*, operate and skip
 instructions, shifts, and a direct *jmp*.
 
-A loop waiting on busy still ends right after the last word, but it runs only occasionally.
+A loop waiting on busy still ends after the last word, but it runs only occasionally.
 Counting its loops does not time the transfer.
+
+With *crosspoint=on* in pidp1.config the drum works as on a PDP-1D with its memory crosspoint feature.
+A transfer to or from a bank outside the CPU's current memory group does not steal a cycle from it.
+A transfer to or from the CPU's group steals one cycle for each drum word, but no instruction is restarted,
+it instead is just suspended.\
+The groups are banks 0-3, 4-7, 10-13 and 14-17 octal.\
+Docs/UsingHighSpeedChannels.md describes the crosspoint.
 
 The drum's position from *dra* repeats every 4096 words, a full-track transfer ends where it started.
 

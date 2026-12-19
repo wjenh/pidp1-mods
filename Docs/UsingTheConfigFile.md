@@ -2,9 +2,9 @@
 
 This document describes /opt/pidp1-mods/pidp1.config and how to use it.
 
-This is version 1.8; it will be updated as needed.\
-Edit date 4-Dec-2026\
-Add Stanford MMU notes
+This is version 1.9; it will be updated as needed.\
+Edit date 19-Dec-2026\
+Add PDP-1D memory crosspoint control
 
 ## What is the configuration file?
 
@@ -92,7 +92,8 @@ The exceptions:
 |---|---|---|
 | lailia | pdp1 | The PDP-1D lai and lia instructions, and lsw/swp |
 | core1D | pdp1 | The core PDP-1D extensions |
-| all1D | pdp1 | All the PDP-1D extensions, including restrict mode (erm, lrm) |
+| crosspoint | pdp1 | The PDP-1D memory crosspoint switch mode |
+| all1D | pdp1 | All the PDP-1D extensions, including restrict mode (erm, lrm) and crosspoint |
 | muldiv | pdp1 | Hardware multiply and divide |
 | sbs16 | pdp1 | The 16-channel sequence break system |
 | newmemfile | pdp1 | Save memory images in the newer, readable format |

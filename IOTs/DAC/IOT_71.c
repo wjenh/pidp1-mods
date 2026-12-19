@@ -71,9 +71,12 @@ typedef SDL_AudioDeviceID AudioHandle;
 
 #define CONVERTERS 4
 // The drum has high speed channel 1.
+// The IBM disk bridge has channel 2.
 // The converters have priority over the Type 340's channel 3,
 // since a late sample is easily heard and a late vector barely seen.
-#define HSC_CHAN 2
+// Assigning channel 5 gives it the same priority as channel 2.
+// The disk will generally not be accessed during DMA use.
+#define HSC_CHAN 5
 
 // The window timer.
 // A break granted in cycle 0 or a defer cycle restarts the current instruction.

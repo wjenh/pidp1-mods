@@ -22,7 +22,7 @@ A program talks to two things.
   signals, and reset it.
 - **The 131D data channel, IOTs 46 and 36**, has an address, a word count, and a location counter.
   Every character the 7631 sends or receives, orders and status as well as data, moves
-  between core and the 7631 through this channel via high-speed channel 4.
+  between core and the 7631 through this channel via high-speed channel 2.
 
 The IOTS are `IOT_10` with `IOT_36` and `IOT_46` as its aliases.
 

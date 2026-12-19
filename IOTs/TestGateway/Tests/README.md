@@ -203,6 +203,13 @@ of `simtime`. It checks:
   its count and steals exactly its count. The first version of the rework wrote one word past
   the block for 749 of those sizes.
 - HSC-47 to 49: a thread blocked in `HSCwait()` is woken by completion, and by `HSCreset()`.
+- HSC-55 to 63: the memory crosspoint (`HSCsetCrosspoint()`). Channels in two groups and on two
+  ports each move a word every pass. Only a word in the CPU's group costs it a cycle. One group,
+  or one port, takes turns. A refused hold-off does not delay a channel. THREADED owed cycles are
+  kept per group, and `HSCsteal()`'s are charged to the CPU's group. With the setting off a
+  second group still costs the CPU.
+- HSC-64 to 66: with the crosspoint on, TRUESTEAL words due inside a long instruction move
+  without a steal, and the transfer still moves exactly its count.
 
 **Building and running:**
 ```
@@ -211,7 +218,7 @@ make harness
 ```
 
 Prints one `pass`/`FAIL` line per check and a final failure count; exits nonzero if
-anything failed. Some checks print once per word or per pass, so a clean run prints 65
+anything failed. Some checks print once per word or per pass, so a clean run prints 82
 lines. Building with `-DHSC_NO_STEAL` leaves out the `HSCsteal()` checks, for running the
 rest against an older `highSpeedChannels.c`; of the checks written for the 23-Sep-2026 rework,
 HSC-26, 27, 31, 32, 34-38, 43, 46, 49 and 51 fail against the code before it; the others pass

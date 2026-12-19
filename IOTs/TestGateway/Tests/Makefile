@@ -46,7 +46,7 @@ T05: T05.rim
 
 harness: hscharness
 
-hscharness: hscharness.c $(PDP1DIR)/highSpeedChannels.c $(PDP1DIR)/highSpeedChannels.h $(PDP1DIR)/pdp1.h $(PDP1DIR)/ad1intf.h ../../../src/common/common.h ../../../src/common/logger.h
+hscharness: hscharness.c $(PDP1DIR)/highSpeedChannels.c $(PDP1DIR)/highSpeedChannels.h $(PDP1DIR)/hscCore.h $(PDP1DIR)/pdp1.h $(PDP1DIR)/ad1intf.h ../../../src/common/common.h ../../../src/common/logger.h
 	$(CC) $(CFLAGS) $(PDP1INC) -o $@ hscharness.c $(PDP1DIR)/highSpeedChannels.c -lpthread -lrt
 
 clean:

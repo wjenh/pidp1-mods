@@ -65,6 +65,7 @@
  * Claude 08-Nov-2026 the panel's lamp tallies wrap instead of saturating, and the panels read them as
  *    differences instead of resetting them (panel1.c).
  * wje 29-Nov-2026 add dynamicIotProcessorContinue()
+ * wje 18-Dec-2026 add crosspoint configuration
 */
 
 #include <errno.h>
@@ -358,10 +359,16 @@ bool ran;               // the pass ran the machine, a stolen cycle included
                 }
 
                 // A dma transfer can be in STEAL mode, in which case it effectively halts the processor
-                // and transfers all of its requested words at 5us/word. We fake this by just not cycling.
-                if( processHSCchannels(hscBreakAllowed()) )   // need to steal a cycle
+                // and transfers all of its requested words at 5us/word.
+                // We fake this by just not cycling.
+                // With crosspoint enabled, only a word in the group of the CPU's next cycle causes
+                // a steal cycle, and if one is needed, the CPU just waits for its cycle, nothing is restarted.
+                if( processHSCchannels(hscBreakAllowed(), cpuNextBank(pdp)) )   // need to steal a cycle
                 {
-                    hscBreak(pdp);                  // mid-instruction, restarts the instruction
+                    if( !HSCcrosspoint() )
+                    {
+                        hscBreak(pdp);              // mid-instruction, restarts the instruction
+                    }
                     updatelights(pdp, panel);
                     updatelights_pwm(panel, 1);     // tally one stolen cycle for new panel driver
                     if( timingEnabled )
@@ -808,6 +815,10 @@ ConfigurationSettingP configSettingP;
     {
         timingEnabled = configSettingP->onOff;
     }
+
+    // The PDP-1D's memory crosspoint, off unless the config file turns it on or all1D is on.
+    configSettingP = findConfigurationSetting(configurationP, "crosspoint");
+    HSCsetCrosspoint( ((configSettingP != NULL) && configSettingP->onOff) || all1DEnabled );
 
     // Type 340 has its own aperture control
     if( (configSettingP = findConfigurationSetting(configurationP, "aperture")) )

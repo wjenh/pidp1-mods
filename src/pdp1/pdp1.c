@@ -679,6 +679,55 @@ hscBreak(PDP1 *pdp)
     hscGrant = HSCGRANT_BOUNDARY;
 }
 
+// The bank the CPU's next cycle will address, changing nothing.
+// The channel scan runs before the cycle, and crosspoint if enabled charges the CPU only
+// for a word in its own group.
+// This forms the address the same way the cycle's TP0 will,
+// MA and EMA as the last TP10 left them with what TP0 adds.
+// A cycle entered past TP0 (cychack) adds nothing and break cycle 1 sets
+// only the channel's address bits, not the bank.
+int
+cpuNextBank(PDP1 *pdp)
+{
+Word ma;
+Word ema;
+
+    ma = MA;
+    ema = pdp->ema;
+
+    if(pdp->bc)
+    {
+        if((pdp->bc == 2) || (pdp->bc == 3))
+        {
+            ma |= PC;
+            ema |= pdp->epc;
+        }
+    }
+    else if(pdp->cychack == 0)
+    {
+        if(!pdp->cyc)
+        {
+            ma |= PC;
+            ema |= pdp->epc;
+        }
+        else if(!pdp->df1 && IR_CALJDA && !(MB & B5))
+        {
+            ma |= 0100;
+            if(!pdp->exd)
+            {
+                ema |= pdp->epc;
+            }
+        }
+        else
+        {
+            ma |= MB & ADDRMASK;
+            ema |= (pdp->emc) ? (MB & EXTMASK) : pdp->epc;
+        }
+    }
+
+    return((int)(((ema | ma) % MAXMEM) >> 12));
+}
+
 // TP9A
 // TP10
 

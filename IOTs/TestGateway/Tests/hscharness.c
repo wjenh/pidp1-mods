@@ -36,6 +36,7 @@
  * 23-Sep-2026 claude -- THREADED status is now finished by HSCwait(), and checks HSC-25 on for
  *    the channel rework.
  * 03-Oct-2026 Claude -- the scan takes whether the CPU may give up the pass; checks HSC-52 to 54.
+ * 18-Dec-2026 Claude -- the scan takes the CPU's bank, for the crosspoint; checks HSC-55 to 66.
  */
 
 #include <stdio.h>
@@ -47,10 +48,8 @@
 #include "pdp1.h"
 #include "highSpeedChannels.h"
 
-// Not declared in highSpeedChannels.h -- it's called only from main.c in the real emulator,
-// which presumably gets its own prototype some other way (or relies on old-style implicit
-// declaration). Declared explicitly here since this harness builds with -Wall -Wextra.
-bool processHSCchannels(bool mayTake);
+// The scan and the crosspoint setting, which only main.c calls in the emulator.
+#include "hscCore.h"
 
 // highSpeedChannels.c's own extern -- normally defined and set up by main.c.
 PDP1P pdp1P;
@@ -94,7 +93,19 @@ pass(void)
 {
 bool steal;
 
-    steal = processHSCchannels(true);
+    steal = processHSCchannels(true, 0);
+    thePdp1.simtime += 5000;
+    return(steal);
+}
+
+// One main-loop pass with the CPU's next cycle in cpuBank, for the crosspoint checks.
+// Returns true if a channel took the CPU's cycle.
+static bool
+passAt(int cpuBank)
+{
+bool steal;
+
+    steal = processHSCchannels(true, cpuBank);
     thePdp1.simtime += 5000;
     return(steal);
 }
@@ -252,7 +263,7 @@ int steal;
     // per simulated 5us tick, for as many ticks as channel 1 alone needs.
     for( i = 0; i < chan1Count; ++i )
     {
-        steal = processHSCchannels(true);
+        steal = processHSCchannels(true, 0);
         check("HSC-5 steal returned true while chan1 draining", steal == 1);
     }
 
@@ -277,14 +288,14 @@ int steal;
     // the same way, one word per call.
     for( i = 0; i < chan5Count; ++i )
     {
-        steal = processHSCchannels(true);
+        steal = processHSCchannels(true, 0);
         check("HSC-9 steal returned true while chan5 draining", steal == 1);
     }
 
     check("HSC-10 chan5 status DONE after its own word count", HSCgetStatus(chan5P) == HSC_DONE);
 
     // One more tick with nothing busy should report no steal at all.
-    steal = processHSCchannels(true);
+    steal = processHSCchannels(true, 0);
     check("HSC-11 no steal once both channels are done", steal == 0);
 
     // And the actual data: verify every word landed correctly, for both channels.
@@ -357,7 +368,7 @@ int i, steal, threadedCount;
     // very first call, not just the last), so this loop is the actual regression check.
     for( i = 0; i < threadedCount; ++i )
     {
-        steal = processHSCchannels(true);
+        steal = processHSCchannels(true, 0);
         check("HSC-18 steal returned true while THREADED chan2 draining", steal == 1);
     }
 
@@ -382,7 +393,7 @@ int i, steal, threadedCount;
     req.toBufferP = (uint32_t[]){ 0444444 };
     check("HSC-22 post-drain HSCexecute on same channel does not hang", HSCexecute(chanP, &req) == HSC_BUSY);
 
-    steal = processHSCchannels(true);
+    steal = processHSCchannels(true, 0);
     check("HSC-23 post-drain steal completes normally", steal == 1);
     check("HSC-24 free chan2 (second time)", HSCfreeChannel(chanP));
 
@@ -753,7 +764,7 @@ bool tookHeld;
     tookHeld = false;
     for( i = 0; i < 6; ++i )
     {
-        if( processHSCchannels(false) )
+        if( processHSCchannels(false, 0) )
         {
             tookHeld = true;
         }
@@ -787,7 +798,7 @@ bool tookHeld;
     tookHeld = false;
     for( i = 0; i < 4; ++i )
     {
-        if( processHSCchannels(false) )
+        if( processHSCchannels(false, 0) )
         {
             tookHeld = true;
         }
@@ -804,6 +815,218 @@ bool tookHeld;
     check("HSC-54 owed cycles wait for passes that may be taken, then are all paid",
         !tookHeld && (steals == 2));
     HSCfreeChannel(threadP);
+}
+
+// Start a normal-mode transfer of count words into bank at address 0200, after clearing them.
+static void
+startNormal(HSCChannelP chanP, int bank, int count, uint32_t *wordsP)
+{
+HSCRequest req;
+
+    fillCore((bank * 4096) + 0200, count, 0);
+    memset(&req, 0, sizeof(req));
+    req.mode = HSC_MODE_TOMEM;
+    req.count = count;
+    req.memBank = bank;
+    req.memAddr = 0200;
+    req.toBufferP = wordsP;
+    HSCexecute(chanP, &req);
+}
+
+// Run passes with the CPU in cpuBank until both channels are done, at most 20.
+// Returns the passes taken; *stealsP gets how many of them took the CPU's cycle.
+static int
+passesUntilBothDone(HSCChannelP aP, HSCChannelP bP, int cpuBank, int *stealsP)
+{
+int passes;
+
+    passes = 0;
+    *stealsP = 0;
+    while( ((HSCgetStatus(aP) == HSC_BUSY) || (HSCgetStatus(bP) == HSC_BUSY)) && (passes < 20) )
+    {
+        if( passAt(cpuBank) )
+        {
+            ++(*stealsP);
+        }
+        ++passes;
+    }
+
+    drainAndWait(aP);
+    drainAndWait(bP);
+    return(passes);
+}
+
+// The crosspoint (the PDP-1D-45 supplement, p vi): core in four groups of four banks, channel n
+// on port (n-1) % 3. Off, it is one memory: two transfers in different groups take turns and
+// every word takes the CPU's cycle. On, each group and each port moves one word a pass, and
+// only a word in the CPU's group costs the CPU its cycle, whatever mayTake says.
+static void
+testCrosspoint(void)
+{
+HSCChannelP ch1P, ch2P, ch4P;
+HSCRequest req;
+Word buf[2];
+int i, passes, steals;
+bool tookHeld;
+static uint32_t wordsA[3] = { 0101010, 0202020, 0303030 };
+static uint32_t wordsB[3] = { 0404040, 0505050, 0606060 };
+
+    ch1P = HSCallocateChannel(1);
+    ch2P = HSCallocateChannel(2);
+    ch4P = HSCallocateChannel(4);
+
+    // Off: banks 4 and 0, the CPU in bank 8, one memory all the same.
+    HSCsetCrosspoint(false);
+    startNormal(ch1P, 4, 3, wordsA);
+    startNormal(ch2P, 0, 3, wordsB);
+    passes = passesUntilBothDone(ch1P, ch2P, 8, &steals);
+    check("HSC-55 crosspoint off: transfers in different groups take turns, each word a steal",
+        (passes == 6) && (steals == 6));
+
+    HSCsetCrosspoint(true);
+
+    // Groups 1 and 0 on ports 0 and 1, the CPU in group 2.
+    startNormal(ch1P, 4, 3, wordsA);
+    startNormal(ch2P, 0, 3, wordsB);
+    passes = passesUntilBothDone(ch1P, ch2P, 8, &steals);
+    check("HSC-56 crosspoint on: two groups, two ports, the CPU in a third: all at full speed, no steal",
+        (passes == 3) && (steals == 0) && (countChanged(4 * 4096 + 0200, 3, 0) == 3) &&
+        (countChanged(0200, 3, 0) == 3));
+
+    // The same, with the CPU in channel 2's group 0.
+    startNormal(ch1P, 4, 3, wordsA);
+    startNormal(ch2P, 0, 3, wordsB);
+    passes = passesUntilBothDone(ch1P, ch2P, 2, &steals);
+    check("HSC-57 crosspoint on: only the words in the CPU's group cost it a cycle",
+        (passes == 3) && (steals == 3));
+
+    // Banks 4 and 5 are both group 1: one control, so the words take turns.
+    startNormal(ch1P, 4, 3, wordsA);
+    startNormal(ch2P, 5, 3, wordsB);
+    passes = passesUntilBothDone(ch1P, ch2P, 8, &steals);
+    check("HSC-58 crosspoint on: two words in one group take turns", (passes == 6) && (steals == 0));
+
+    // Channels 1 and 4 share port 0, in groups 1 and 2: one port, so the words take turns.
+    startNormal(ch1P, 4, 3, wordsA);
+    startNormal(ch4P, 8, 3, wordsB);
+    passes = passesUntilBothDone(ch1P, ch4P, 0, &steals);
+    check("HSC-59 crosspoint on: channels 1 and 4 share a port and take turns",
+        (passes == 6) && (steals == 0));
+
+    // The CPU only waits for its control: a pass the old break could not take still moves the word.
+    startNormal(ch2P, 0, 2, wordsB);
+    tookHeld = false;
+    for( i = 0; i < 2; ++i )
+    {
+        if( processHSCchannels(false, 0) )
+        {
+            tookHeld = true;
+        }
+        thePdp1.simtime += 5000;
+    }
+    check("HSC-60 crosspoint on: no hold-off, a word in the CPU's group moves and the CPU waits",
+        tookHeld && (HSCgetStatus(ch2P) == HSC_DONE) && (countChanged(0200, 2, 0) == 2));
+    drainAndWait(ch2P);
+
+    // THREADED's owed cycles keep their group: owed in group 1 cost a CPU in group 0 nothing,
+    // and are paid all the same.
+    memset(&req, 0, sizeof(req));
+    req.mode = HSC_MODE_FROMMEM | HSC_MODE_THREADED;
+    req.count = 2;
+    req.memBank = 4;
+    req.memAddr = 0300;
+    req.fromBufferP = buf;
+    HSCexecute(ch2P, &req);
+    HSCwait(ch2P);
+    steals = 0;
+    for( i = 0; i < 2; ++i )
+    {
+        if( passAt(0) )
+        {
+            ++steals;
+        }
+    }
+    for( i = 0; i < 2; ++i )
+    {
+        if( passAt(4) )
+        {
+            ++steals;
+        }
+    }
+    check("HSC-61 crosspoint on: cycles owed in another group are paid without a steal", steals == 0);
+
+    req.memBank = 1;                    // group 0, the CPU's
+    HSCexecute(ch2P, &req);
+    HSCwait(ch2P);
+    steals = 0;
+    for( i = 0; i < 3; ++i )
+    {
+        if( passAt(2) )
+        {
+            ++steals;
+        }
+    }
+    check("HSC-62 crosspoint on: cycles owed in the CPU's group are steals", steals == 2);
+
+#ifndef HSC_NO_STEAL
+    HSCsteal(ch2P, 2);
+    steals = 0;
+    for( i = 0; i < 3; ++i )
+    {
+        if( passAt(12) )
+        {
+            ++steals;
+        }
+    }
+    check("HSC-63 crosspoint on: HSCsteal's cycles are charged to the CPU's group", steals == 2);
+#endif
+
+    HSCsetCrosspoint(false);
+    HSCfreeChannel(ch1P);
+    HSCfreeChannel(ch2P);
+    HSCfreeChannel(ch4P);
+}
+
+// With the crosspoint, a multiply or divide leaves memory to the channels: the words due in
+// its extra ticks move without a steal. As HSC-34, 4 words at 10us are 8 ticks and a 45us pass
+// makes them all due. The first pass and the long one's own tick are 2 of the 8; the 6 ticks
+// inside the long pass make 3 words, which move free, and the fourth is the one steal.
+static void
+testCrosspointLongInstruction(void)
+{
+HSCChannelP chanP;
+HSCRequest req;
+int i, steals;
+
+    HSCsetCrosspoint(true);
+    fillCore(3600, 4, 0);
+    chanP = HSCallocateChannel(1);
+    memset(&req, 0, sizeof(req));
+    req.mode = HSC_MODE_TOMEM | HSC_MODE_TRUESTEAL;
+    req.count = 4;
+    req.memAddr = 3600;
+    req.wordTime = 100;
+    req.toBufferP = (uint32_t[]){ 0111111, 0222222, 0333333, 0444444 };
+    HSCexecute(chanP, &req);
+
+    passAt(0);                          // tick 1: no word due yet
+    thePdp1.simtime += 40000;           // that pass was a 45us instruction
+
+    steals = 0;
+    for( i = 0; i < 4; ++i )
+    {
+        if( passAt(0) )
+        {
+            ++steals;
+        }
+    }
+
+    check("HSC-64 crosspoint on: words due inside a long instruction move without a steal", steals == 1);
+    check("HSC-65 and every word reaches core", countChanged(3600, 4, 0) == 4);
+    check("HSC-66 and the transfer is then done", HSCgetStatus(chanP) == HSC_DONE);
+    drainAndWait(chanP);
+    HSCfreeChannel(chanP);
+    HSCsetCrosspoint(false);
 }
 
 // A thread blocked in HSCwait() on a normal transfer is woken by completion, and by HSCreset().
@@ -864,6 +1087,8 @@ main(void)
     testLampOnEmulatorThreadOnly();
     testTrueStealExactCount();
     testMayTakeFalse();
+    testCrosspoint();
+    testCrosspointLongInstruction();
     testWaiterWakeups();
 
     printf("\n%d check%s failed\n", failCount, (failCount == 1) ? "" : "s");

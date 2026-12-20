@@ -357,7 +357,7 @@ int lineNo;
 // Reads each bank's highest address and the overlays' words from am1 -S's
 // report in outP.
 // am1 writes "Bank N, 0HHHH (D decimal)", or "Bank N, none", and for each
-// overlay a line "overlay NAME, ..., W words, ...", W in octal.
+// overlay a line "overlay NAME, ..., W words, ...", W in decimal.
 // Returns nonzero when it cannot be read.
 static int
 readDrum(const char *outP, SizeCounts *cP)
@@ -390,11 +390,11 @@ int bank;
             continue;
         }
         pP = wordsP;
-        while( (pP > line) && (pP[-1] >= '0') && (pP[-1] <= '7') )
+        while( (pP > line) && (pP[-1] >= '0') && (pP[-1] <= '9') )
         {
             pP--;
         }
-        cP->overlays += strtol(pP, NULL, 8);
+        cP->overlays += strtol(pP, NULL, 10);
     }
     fclose(fP);
     return 0;

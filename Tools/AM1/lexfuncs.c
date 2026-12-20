@@ -272,7 +272,7 @@ int ctr;
     break;
 
     default:        // not an escape we know, so keep the character
-        vwarn(WARN_T340, "\\%c is not a type340 escape, using the %c", ch, ch);
+        vwarn(WARN_T340, "\\%c is not a type340 escape, using %c", ch, ch);
         ch = TYPE340PLAIN;
         break;
     }

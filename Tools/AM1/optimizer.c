@@ -995,7 +995,9 @@ int i;
         }
         else if( !bisectListP[i].matched )
         {
-            fprintf(stderr, "am1: warning: -O=off=%s, line %d: bank %d %04o%s%s names no rewrite that would fire; is the list stale?\n",
+            fprintf(stderr,
+                "am1: warning: -O=off=%s, line %d: bank %d %04o%s%s gives no rewrite that would fire,"
+                "is the list stale?\n",
                 bisectListP[i].fileP, bisectListP[i].lineNo, bisectListP[i].bank, bisectListP[i].addr,
                 (bisectListP[i].ovNameP)?"@":"", (bisectListP[i].ovNameP)?bisectListP[i].ovNameP:"");
         }
@@ -1097,9 +1099,10 @@ int number;
     if( transformLevel >= 2 )
     {
         fprintf(stderr, "am1: warning: -O2 guesses where code is shared with a device, a sequence-break\n");
-        fprintf(stderr, "am1: warning: handler or a timing requirement, and the guess can be wrong.  Test\n");
-        fprintf(stderr, "am1: warning: the program.  %s.opt names the guess behind every rewrite, and\n", basenameP);
-        fprintf(stderr, "am1: warning: %%%%nooptimize/%%%%endnooptimize keeps -O2 out of code it must not touch.\n");
+        fprintf(stderr, "am1: warning: handle, or a timing requirement, and the guess can be wrong.\n");
+        fprintf(stderr, "am1: warning: Test the program.\n");
+        fprintf(stderr, "am1: %s.opt gives the guess behind every rewrite and warning.\n", basenameP);
+        fprintf(stderr, "am1: %%%%nooptimize/%%%%endnooptimize keeps -O2 out of code it must not touch.\n");
 
         // The switch deletes and moves code no region allows, and every later
         // address with it.  H6 sees an address changed in the block that loads
@@ -1107,10 +1110,10 @@ int number;
         // two cases it does not see.
         if( undeclared )
         {
-            fprintf(stderr, "am1: warning: %s deletes and moves code outside every region, on the guess.\n",
+            fprintf(stderr, "am1: warning: %s deletes and moves code outside every allowed region by guessing.\n",
                 optUndeclaredSpelling());
-            fprintf(stderr, "am1: warning: It does not see arithmetic on an address outside the block that loads it,\n");
-            fprintf(stderr, "am1: warning: nor an entry past the first label of the run an address indexes.\n");
+            fprintf(stderr, "am1: warning: It does not see arithmetic on an address outside the block that loads it\n");
+            fprintf(stderr, "am1: warning: an entry past the first label of the run an address indexes.\n");
         }
     }
 

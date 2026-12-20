@@ -12,7 +12,6 @@
 #include "am1.h"
 #include "symtab.h"
 
-
 // We maintain a stack of local symtab ptrs for nested local scopes
 int localDepth = 0;
 int maxLocalDepth = 0;                  // the deepest nesting we've seen
@@ -32,7 +31,7 @@ static int pendingLabelPC;
 // A label's line.
 // The lexer sets labelTokenLine at the label's comma, the
 // ADDR rule copies it to pendingLabelLine because it records the line in its
-// final action after a comma inside labelTrailer may have moved it on.
+// final action after a comma inside labelTrailer might have moved it on.
 int labelTokenLine;
 static int pendingLabelLine;
 // A var name's line,set by the lexer as it scans the name, for the same reason
@@ -62,10 +61,8 @@ int optRegionTokenLine;                 // set by the lexer: the line the direct
 char *optRegionTokenFileP;              // it just scanned is on, and its file
 static int optRegionOpenLine;           // the open region's 'optimize' line, 0 when none
 static char *optRegionOpenFileP;        // and the file it is in, NILP when none
-// nooptimize spans: the hands-off mark wins wherever one overlaps a region.
 static int handsOffOpenLine;            // the open span's 'nooptimize' line, 0 when none
 static char *handsOffOpenFileP;         // and the file it is in, NILP when none
-// speed regions: "spend words here", a different claim from "P5 holds here".
 static int speedOpenLine;               // the open speed region's line, 0 when none
 static char *speedOpenFileP;            // and the file it is in, NILP when none
 
@@ -77,7 +74,7 @@ WindowP windowsP;
 OverlayContextP overlaysP;
 OverlayContextP curOverlayP;            // the open overlay, NILP in the root
 int curOverlay;                         // and its number, 0 in the root
-uint32_t drumReserved;                  // bit n set: overlays may not use track n
+uint32_t drumReserved;                  // bit n set: overlays cannot use track n
 static uint32_t drumStatementTracks;    // the tracks of the %%drumreserve being parsed
 static int windowCount;
 static int overlayCount;
@@ -335,7 +332,7 @@ extern PNodeP newnode(int lineNo, int pc, int val, PNodeP leftP, PNodeP rightP);
 // Declared after OVLOAD for the same reason.
 %token OVRESIDENT
 
-// The ":*" of a wildcard bank reference, "name:*", the lexer's one token for it.
+// The ":*" of a wildcard bank reference, "name:*", the lexer's token for it.
 // Declared after OVRESIDENT for the same reason.
 %token WILDTAG
 
@@ -466,7 +463,7 @@ body   : stmt_list
                         $1->leftP = NILP;
 
                         // Before any literal is evaluated, so that a name no
-                        // overlay may see is reported as that, not as undefined.
+                        // overlay might see is reported as that, not as undefined.
                         checkOverlayReferences($$);
                         resolveOvCalls();
 
@@ -710,8 +707,9 @@ one_stmt        : expr
                     if( rootNameInOverlay($1) )
                     {
                         verrorl(pendingLabelLine, ($1->flags & SYMF_RESOLVED)?
-                            "label %s in overlay %s has the name of a global of bank %d's root, defined at line %d":
-                            "label %s in overlay %s has a name the root of bank %d refers to; the root reaches an overlay only through %%%%ovcall or %%%%ovload",
+                            "label %s in overlay %s has the name of a global in bank %d's root, defined at line %d":
+                            "label %s in overlay %s has a name the root of bank %d refers to; "
+                            "the root reaches an overlay only through %%%%ovcall or %%%%ovload",
                             $1->name, curOverlayP->nameP, curBank, $1->lineno);
                     }
 
@@ -760,7 +758,7 @@ one_stmt        : expr
                     if( ($1->value2 < localDepth) && !($1->flags & SYMF_PRIVATE) )
                     {
                         verror(
-                    "local label %s is defined in outer scope %d, this is scope %d, can't be declared here",
+                    "local label %s is defined in outer scope %d, this is scope %d, it can't be declared here",
                             $1->name, $1->value2, localDepth);
                     }
                     else if( $1->flags & SYMF_RESOLVED )
@@ -1300,7 +1298,7 @@ simple_expr     : simple_expr SEPARATOR simple_expr { $$ = binop(lineno, curBank
 
                     if( inAssert && ($2 != curBank) )
                     {
-                        // Another bank's name may not be there yet, and finding it
+                        // Another bank's name might not be there yet, and finding it
                         // makes it; as for a bare name below.
                         $$ = assertName($1->name, $2);
                     }
@@ -1619,7 +1617,7 @@ localSymDef     : symbol
                     if( $1->value2 > localDepth )
                     {
                         verror(
-                            "local %s is already defined in this scope %d, can't be declared here",
+                            "local %s is already defined in this scope %d, it can't be declared here",
                             $1->name, $1->value2, localDepth);
                     }
 
@@ -1662,7 +1660,7 @@ symbol          : NAME
                  * The lexer returns NAME for a routine not yet defined and
                  * ADDR or LCLADDR for one that is.
                  * All three yield only the spelling, which optregion.c
-                 * resolves against the call graph, so a marking may be before
+                 * resolves against the call graph, so a marking might be before
                  * or after its routine.
                  */
 inline_name     : NAME
@@ -1760,7 +1758,7 @@ varname         : NAME
                 {
                     if( rootNameInOverlay($1) )
                     {
-                        verrorl(nameTokenLine, "var %s in overlay %s has the name of a global of bank %d's root",
+                        verrorl(nameTokenLine, "var %s in overlay %s has the same name as a global in bank %d's root",
                             $1->name, curOverlayP->nameP, curBank);
                     }
 
@@ -1774,7 +1772,7 @@ varname         : NAME
                     $$->value.symP = $1;
                     $1->lineno = nameTokenLine;
                     $1->fileP = internFileName(filenameP);
-                    $1->flags = SYM_GLOB | SYMF_VAR | ($1->flags & SYMF_EXPORTED);   // 'export' may come first
+                    $1->flags = SYM_GLOB | SYMF_VAR | ($1->flags & SYMF_EXPORTED);   // 'export' might come first
                 }
 %%
 
@@ -1799,7 +1797,7 @@ SymNodeP symP;
             if( rootNameInOverlay(nodesP->value.symP) )
             {
                 verror(
-                "export in overlay %s names %s, a global of bank %d's root; an overlay exports only its own symbols",
+                "export in overlay %s names %s, a global of bank %d's root, an overlay exports only its own symbols",
                     curOverlayP->nameP, nodesP->value.symP->name, curBank);
             }
 
@@ -2202,7 +2200,7 @@ SymNodeP candP;
         else if( nFound > 1 )
         {
             verrorlf(line, filenameP,
-                "start symbol %s is defined in banks %s and not in bank %d; give its bank, %s:N",
+                "start symbol %s is defined in banks %s and not in bank %d, give its actual bank, %s:N",
                 symP->name, banks, curBank, symP->name);
         }
     }
@@ -2344,7 +2342,7 @@ setRefSource(PNodeP nodeP)
 }
 
 // Record where a / or % was written, for evalExpr's error if its divisor is 0,
-// which may come after the parse.  The operator is on its operands' line, and
+// which might come after the parse.  The operator is on its operands' line, and
 // an expression never spans a line, so the last / or % scanned is on it too.
 static void
 setOpSource(PNodeP nodeP)
@@ -2353,7 +2351,7 @@ setOpSource(PNodeP nodeP)
     nodeP->srcFileP = (char *)internFileName(filenameP);
 }
 
-// A table's count, which may not be negative: a block padded to a fixed size
+// A table's count, which cannot be negative: a block padded to a fixed size
 // whose contents are too long gives one, and added to the pc it read as a bank
 // overflow.  0 is allowed, for a block that fits exactly.
 static int
@@ -2469,7 +2467,7 @@ PNodeP nodeP;
     if( strcmp(optRegionOpenFileP, optRegionTokenFileP) )
     {
         verror("%%%%endoptimize at line %d is in file %s and the region it closes"
-            "was opened at line %d in file %s; a region may not cross a file boundary",
+            "was opened at line %d in file %s, a region cannot cross a file boundary",
             optRegionTokenLine, optRegionTokenFileP, optRegionOpenLine, optRegionOpenFileP);
     }
 
@@ -2527,28 +2525,28 @@ checkRegionAtOverlay(const char *directiveP, const char *nameP, int line)
 {
     if( optRegionOpenLine )
     {
-        verrorl(line, "%s %s is inside the optimize region opened at line %d in file %s;"
-            " a region may not cross an overlay's boundary",
+        verrorl(line, "%s %s is inside the optimize region opened at line %d in file %s,"
+            " a region cannnot cross an overlay's boundary",
             directiveP, nameP, optRegionOpenLine, optRegionOpenFileP);
     }
 
     if( handsOffOpenLine )
     {
-        verrorl(line, "%s %s is inside the nooptimize span opened at line %d in file %s;"
-        " a span may not cross an overlay's boundary",
+        verrorl(line, "%s %s is inside the nooptimize span opened at line %d in file %s,"
+        " a span cannot cross an overlay's boundary",
             directiveP, nameP, handsOffOpenLine, handsOffOpenFileP);
     }
 
     if( speedOpenLine )
     {
-        verrorl(line, "%s %s is inside the speed region opened at line %d in file %s;"
-        " a region may not cross an overlay's boundary",
+        verrorl(line, "%s %s is inside the speed region opened at line %d in file %s,"
+        " a region cannot cross an overlay's boundary",
             directiveP, nameP, speedOpenLine, speedOpenFileP);
     }
 }
 
 // The speed/endspeed region and 'inline NAME', the only places a
-// length-changing rewrite may happen, -O2's guess never authorizes one.
+// length-changing rewrite can happen, -O2's guess never authorizes one.
 // A speed region is its own span, not a modifier on an optimize region.
 // An 'inline' names one routine to inline at every call subject to the inline cap and budget.
 // The nodes are OPTIMIZE and ENDOPTIMIZE carrying PN_SPEED or // PN_INLINE.
@@ -2563,7 +2561,7 @@ PNodeP nodeP;
 
     if( speedOpenLine )
     {
-        verror("%%%%speed at line %d is inside the speed region opened at line %d in file %s;"
+        verror("%%%%speed at line %d is inside the speed region opened at line %d in file %s,"
             " speed regions do not nest",
             optRegionTokenLine, speedOpenLine, speedOpenFileP);
     }
@@ -2606,7 +2604,7 @@ PNodeP nodeP;
     if( strcmp(speedOpenFileP, optRegionTokenFileP) )
     {
         verror("%%%%endspeed at line %d is in file %s and the speed region it closes was opened "
-            " at line %d in file %s; a speed region cannot cross a file boundary",
+            " at line %d in file %s, a speed region cannot cross a file boundary",
             optRegionTokenLine, optRegionTokenFileP, speedOpenLine, speedOpenFileP);
     }
 
@@ -2650,9 +2648,9 @@ PNodeP nodeP;
 }
 
 // The '%%ceiling EXPR' directive.
-// The first word of the current bank that a length-changing rewrite may not grow into,
+// The first word of the current bank that a length-changing rewrite cannot grow into,
 // for memory the program fills at run time.
-// EXPR is evaluated here, so it may use only what is already defined.
+// EXPR is evaluated here, so it can use only what is already defined.
 // A forward reference cannot be told from a mistake and the value
 // must not depend on the layout it limits.
 // Whether the assembled program already reaches it is the optimizer's check, under -O only.
@@ -2719,7 +2717,7 @@ int value;
 
     if( value == 0 )
     {
-        verror("%%%%ceiling at line %d is 0 in bank %d names the first word no rewrite may reach."
+        verror("%%%%ceiling at line %d is 0 in bank %d names the first word no rewrite can use."
             " 0 would forbid the whole bank",
             optRegionTokenLine, curBank);
     }
@@ -2752,7 +2750,7 @@ int value;
 // The nodes are OPTIMIZE and ENDOPTIMIZE carrying PN_HANDSOFF.
 // Open a span at the 'nooptimize' the lexer has just scanned.
 // Refuses a second one while a span is open.
-// A span may open inside a region.
+// A span can open inside a region.
 // Returns the new node; does not return if the span nests.
 PNodeP
 openHandsOff(void)
@@ -2761,7 +2759,7 @@ PNodeP nodeP;
 
     if( handsOffOpenLine )
     {
-        verror("%%%%nooptimize at line %d is inside the span opened at line %d in file %s; spans do not nest",
+        verror("%%%%nooptimize at line %d is inside the span opened at line %d in file %s, spans do not nest",
             optRegionTokenLine, handsOffOpenLine, handsOffOpenFileP);
     }
 
@@ -2804,7 +2802,7 @@ PNodeP nodeP;
 
     if( strcmp(handsOffOpenFileP, optRegionTokenFileP) )
     {
-        verror("%%%%endnooptimize at line %d is in file %s and the span it closes was opened at line %d in file %s"
+        verror("%%%%endnooptimize at line %d is in file %s and the span it closes was opened at line %d in file %s."
         " A span cannot cross a file boundary",
             optRegionTokenLine, optRegionTokenFileP, handsOffOpenLine, handsOffOpenFileP);
     }
@@ -2918,7 +2916,7 @@ refuseInOverlay(const char *whatP)
 }
 
 // Whether a symbol the lexer returned is a root global seen from inside an overlay.
-// An overlay may use such a name but never define it.
+// An overlay can use such a name but never define it.
 bool
 rootNameInOverlay(SymNodeP symP)
 {
@@ -2959,7 +2957,7 @@ OverlayContextP ovP;
     return(ovP);
 }
 
-// Add tracks first to last to those overlays may not use; a single track is a
+// Add tracks first to last to those overlays cannot use; a single track is a
 // range of one.
 // The numbers arrive in the current radix.
 void
@@ -3009,7 +3007,7 @@ int value;
 }
 
 // Declare a window: a range of the current bank that overlays run in and no
-// root word may use.  A two-pass window when modeP says so.
+// root word can use.  A two-pass window when modeP says so.
 // Its addresses must be known here since each overlay of it is assembled from its first address.
 // Returns the WINDOWDECL node, the window in value.ptr.
 PNodeP
@@ -3071,7 +3069,8 @@ PNodeP nodeP;
 
     if( (curBank == 0) && (last > 07750) )
     {
-        verrorl(line, "window %s ends at %04o in bank 0, above 07750; 07751 up is the read-in loader's",
+        vwarnl(WARN_OVERLAY, line,
+            "window %s ends at %04o in bank 0, above 07750 and will overwrite the read-in loader's",
             nameP, last);
     }
 
@@ -3134,7 +3133,7 @@ PNodeP nodeP;
 
     if( localContextP )
     {
-        verrorl(line, "%%%%overlay %s is inside a local scope; an overlay may not begin or end inside one",
+        verrorl(line, "%%%%overlay %s is inside a local scope; an overlay cannot begin or end inside one",
             nameP);
     }
 
@@ -3218,7 +3217,7 @@ PNodeP nodeP;
 // Close the open overlay: place at its end the constants and variables it has
 // not placed itself, constants first as at the end of a bank, check that it
 // fits its window, and return to the bank its %%overlay was given in.
-// An/ overlay may not end in another file than it began in, nor inside a local scope.
+// An/ overlay cannot end in another file than it began in, nor inside a local scope.
 // Returns the ENDOVERLAY node, the overlay in value.ptr; the node is the
 // overlay's last.
 PNodeP
@@ -3241,7 +3240,7 @@ PNodeP nodeP;
     if( strcmp(ovP->fileP, optRegionTokenFileP) )
     {
         verrorl(line, "%%%%endoverlay is in file %s and overlay %s, which it closes,"
-            " was opened at line %d in file %s; an overlay may not cross a file boundary",
+            " was opened at line %d in file %s; an overlay cannot cross a file boundary",
             optRegionTokenFileP, ovP->nameP, ovP->lineNo, ovP->fileP);
     }
 
@@ -3412,7 +3411,7 @@ SymNodeP rootSymP;
             {
                 verrorl(rootSymP->lineno,
                     "%s is defined in the root of bank %d, and in overlay %s at line %d;"
-                    "an overlay may not reuse a root global's name",
+                    "an overlay cannot reuse a root global's name",
                     symP->name, rootBankP->bank, ovP->nameP, symP->lineno);
             }
         }
@@ -3772,7 +3771,7 @@ PNodeListP wildP;
 // It is eem, then lac i [ovTable:* + ov.window:*], the window's resident word, then
 // sas [ov.number:*], each name am1's own: ov.window is the window's word's place in the
 // table, ov.number the overlay's number.
-// Both are known only once the overlay is declared, which may be after this, so they are
+// Both are known only once the overlay is declared, which can be after this, so they are
 // written as wildcards, which ovResWildcard() resolves at the end of the parse; a pool key
 // made from a name is one relayout can make again.
 // The eem is always there, the table's bank isn't known here and the word count is fixed now.
@@ -3979,7 +3978,7 @@ SymNodeP symP;
     return(NILP);
 }
 
-// Refuse a reference in the statement stmtP to a symbol it may not see:
+// Refuse a reference in the statement stmtP to a symbol it might not see:
 // from an overlay, another overlay's; from the root, any overlay's.
 // The lexer never links such a name,so it arrives here as a symbol of the statement's own
 // context that nothing resolved.
@@ -3997,7 +3996,7 @@ OverlayContextP ovP;
     if( stmtP->overlay )
     {
         verrorl(stmtP->lineNo,
-            "overlay %s names %s, a symbol of overlay %s; an overlay may name only its own symbols"
+            "overlay %s names %s, a symbol of overlay %s; an overlay can name only its own symbols"
             " and its bank's root globals",
             overlayNumbered(stmtP->overlay)->nameP, symP->name, ovP->nameP);
     }
@@ -4047,7 +4046,7 @@ checkExprReferences(PNodeP stmtP, PNodeP exprP)
 }
 
 // After the parse, check every reference in the statement list from nodeP.
-// A statement in an overlay may name its own symbols and its bank's root
+// A statement in an overlay can name its own symbols and its bank's root
 // globals, and one in the root no overlay's symbol at all.
 // Run before any literal is evaluated, which would report such a name as undefined first.
 void

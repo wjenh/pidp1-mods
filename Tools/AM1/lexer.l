@@ -69,8 +69,7 @@ extern void vwarn(int errtype, char *msgP, ...);
 
 // The keywords the start-of-line rules below recognize. Anywhere else one
 // reaches the name rule, which reports it rather than take it as a name.
-static const char *lineKeywords[] = { "start", "stop", "constants", "variables", "import", "export",
-                                      "assert" };
+static const char *lineKeywords[] = { "start", "stop", "constants", "variables", "import", "export", "assert" };
 static int directiveToken(int token);
 static int originToken(void);
 static void checkAssertToken(int token);
@@ -1392,7 +1391,7 @@ int line;
         // on the tape.
         if( inAssert )
         {
-            verrorl(line, "a constant cannot be used in an assert, its word would be added to the program");
+            verrorl(line, "a constant cannot be used in an assert");
         }
         break;
 

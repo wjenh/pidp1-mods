@@ -2145,7 +2145,8 @@ int callerBank = 0;
         }
 
         pointerClass(winP, wordP, &pointerP);
-        fprintf(stderr, "am1: warning: extend window: %s line %d: bank %d %04o indirects through the bare address "
+        fprintf(stderr,
+            "am1: warning: extend window: %s line %d: bank %d %04o indirects through the bare address "
             "at bank %d %04o with the window possibly open, which reaches bank 0\n",
             wordFile(wordP), wordP->lineNo, wordP->bank, wordP->addr, pointerP->bank, pointerP->addr);
     }
@@ -2162,21 +2163,25 @@ int callerBank = 0;
         if( pointerClass(winP, wordP, &pointerP) == PC_RETURN )
         {
             returnMisread(winP, pointerP, wordP->bank, &callerBank);
-            fprintf(stderr, "am1: warning: extend window: %s line %d: bank %d %04o indirects through the return word "
+            fprintf(stderr,
+                "am1: warning: extend window: %s line %d: bank %d %04o indirects through the return word "
                 "at bank %d %04o with the window possibly closed, which misreads the address a call from bank %d "
-                "saves there\n", wordFile(wordP), wordP->lineNo, wordP->bank, wordP->addr, pointerP->bank,
-                pointerP->addr, callerBank);
+                "saves there\n",
+                wordFile(wordP), wordP->lineNo, wordP->bank, wordP->addr, pointerP->bank, pointerP->addr, callerBank);
         }
         else if( pointerP->value & 010000 )
         {
-            fprintf(stderr, "am1: warning: extend window: %s line %d: bank %d %04o indirects through the 16-bit "
+            fprintf(stderr,
+                "am1: warning: extend window: %s line %d: bank %d %04o indirects through the 16-bit "
                 "address at bank %d %04o with the window possibly closed, which chains through bank %d instead of "
-                "reaching bank %d\n", wordFile(wordP), wordP->lineNo, wordP->bank, wordP->addr, pointerP->bank,
+                "reaching bank %d\n",
+                wordFile(wordP), wordP->lineNo, wordP->bank, wordP->addr, pointerP->bank,
                 pointerP->addr, wordP->bank, (pointerP->value >> 12) & 017);
         }
         else
         {
-            fprintf(stderr, "am1: warning: extend window: %s line %d: bank %d %04o indirects through the 16-bit "
+            fprintf(stderr,
+                "am1: warning: extend window: %s line %d: bank %d %04o indirects through the 16-bit "
                 "address at bank %d %04o with the window possibly closed, which reads bank %d instead of bank %d\n",
                 wordFile(wordP), wordP->lineNo, wordP->bank, wordP->addr, pointerP->bank, pointerP->addr,
                 wordP->bank, (pointerP->value >> 12) & 017);

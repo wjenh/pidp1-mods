@@ -230,7 +230,7 @@ OverlayContextP ovP;
 
     if( !ovP )
     {
-        verror("internal error: a word of overlay number %d, which does not exist", nodeP->overlay);
+        verror("internal error: a putWord of overlay number %d, which does not exist", nodeP->overlay);
     }
 
     index = addr - ovP->windowP->first;
@@ -497,8 +497,8 @@ OverlayContextP *orderPP;
         if( !fits )
         {
             verrorlf(failedP->lineNo, failedP->fileP,
-                "overlay %s has nowhere on the drum: window %s's %d overlays share one drum address, each on a"
-                " track of its own, and at no drum address do they find room, its span of %o words among them,"
+                "overlay %s has no room on the drum, window %s's %d overlays share one drum address, each on a"
+                " track of its own, and at no drum address does its span of %o words fit,"
                 " on tracks %%%%drumreserve leaves free",
                 failedP->nameP, winP->nameP, windowOverlays(winP), failedP->span);
         }
@@ -547,7 +547,7 @@ OverlayContextP *orderPP;
         if( drum < 0 )
         {
             verrorlf(ovP->lineNo, ovP->fileP,
-                "overlay %s has nowhere on the drum: no track %%%%drumreserve leaves free has its span of %o"
+                "overlay %s has no room on the drum: no track %%%%drumreserve leaves free has its span of %o"
                 " words free",
                 ovP->nameP, ovP->span);
         }
@@ -757,7 +757,7 @@ OverlayContextP ovP;
 
     for( ovP = overlaysP; ovP; ovP = ovP->nextP )
     {
-        fprintf(outfP, "%soverlay %s, number %d: track %o, drum %04o-%04o, window %s in bank %d, %o words, %s%s\n",
+        fprintf(outfP, "%soverlay %s, number %d: track %o, drum %04o-%04o, window %s in bank %d, %d words, %s%s\n",
             prefixP, ovP->nameP, ovP->number, ovP->track, ovP->drum, ovP->drum + ovP->span - 1,
             ovP->windowP->nameP, ovP->windowP->bank, ovP->length,
             (!ovP->persistent)?"read-only":((ovP->windowP->twopass)?"persistent, two-pass":"persistent"),

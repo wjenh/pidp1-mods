@@ -1385,7 +1385,7 @@ int last;
     fprintf(fP, "\nBank ceilings: %d '%%%%ceiling' directive%s\n", tableP->ceilingCount,
         (tableP->ceilingCount == 1)?"":"s");
     fprintf(fP, "  A '%%%%ceiling EXPR' is the first word of its bank that a length-changing\n");
-    fprintf(fP, "  rewrite -- an inline copy, an unrolled loop -- may not grow into: memory the\n");
+    fprintf(fP, "  rewrite, an inline copy or an unrolled loop cannot not grow into: memory the\n");
     fprintf(fP, "  program fills only at run time, which no assembled word shows.  It can only\n");
     fprintf(fP, "  lower the default (07751 in bank 0, the end of the bank elsewhere), and a bank\n");
     fprintf(fP, "  keeps the lowest it declares.\n\n");

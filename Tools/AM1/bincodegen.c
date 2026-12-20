@@ -389,7 +389,8 @@ WindowP winP;
                 lineno = lineNo;
             }
 
-            verror("A root word at 0%04o in bank %d would be in window %s, 0%04o-0%04o, which only its overlays may use.",
+            verror("A root word at 0%04o in bank %d would be in window %s, 0%04o-0%04o, "
+                "which only its overlays can use.",
                 addr, cur_bank, winP->nameP, winP->first, winP->last);
         }
     }

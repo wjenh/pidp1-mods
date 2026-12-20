@@ -24,7 +24,7 @@ checkPCBound(char *msgP, int addr, int lineNo)
         // Report against the line the caller recorded, not the global lineno.
         // If bison read the terminator as lookahead before the rule reduced,
         // the global has already moved on to the next line.
-        verrorl(lineNo, "%s would go past the memory bank size of 4096 words", msgP);
+        verrorl(lineNo, "%s would exceed the memory bank size of 4096 words", msgP);
     }
 }
 

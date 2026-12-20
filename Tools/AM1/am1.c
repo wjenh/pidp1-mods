@@ -180,6 +180,7 @@
  * 25-Nov-2026 claude/wje - \n, \\ and an upper-case character are no longer misplaced or dropped
  * 14-Dec-2026 wje - add lch, dch, idc support
  * 15-Dec-2026 wje - allow overlays to call overlays
+ * 19-Dec-2026 wje - rework many messages
 */
 #include <unistd.h>
 #include <stdlib.h>
@@ -1734,7 +1735,7 @@ WarningP warnP;
 
     if( warnP->id == 0 )
     {
-        fprintf(stderr,"Internal error bad warning id %d, ignored\n", id);
+        fprintf(stderr,"Internal error, bad warning id %d given, ignored\n", id);
         return(false);
     }
 

@@ -1348,7 +1348,8 @@ OverlayContextP ovP;
     {
         if( optBankCeilingDeclared(tableP, i) && (rlTop[i] >= optBankCeilingDeclared(tableP, i)) )
         {
-            fprintf(stderr, "am1: optimizer: relayout: internal error: the rewrites leave bank %d's highest word at %04o, at or above its %%%%ceiling %04o\n",
+            fprintf(stderr, "am1: optimizer: relayout: internal error: "
+                "the rewrites leave bank %d's highest word at %04o, at or above its %%%%ceiling %04o\n",
                 i, rlTop[i], optBankCeilingDeclared(tableP, i));
             exit(1);
         }
@@ -1359,7 +1360,8 @@ OverlayContextP ovP;
     // that left it past its window was backed out, so this is a defect guard.
     if( rlWindowFull )
     {
-        fprintf(stderr, "am1: optimizer: relayout: internal error: the rewrites leave overlay %s past its window %s's last address %04o\n",
+        fprintf(stderr, "am1: optimizer: relayout: internal error: "
+            "the rewrites leave overlay %s past its window %s's last address %04o\n",
             (tableP->viewOvP)?tableP->viewOvP->nameP:"?", (tableP->viewOvP)?tableP->viewOvP->windowP->nameP:"?",
             (tableP->viewOvP)?tableP->viewOvP->windowP->last:0);
         exit(1);
@@ -1449,14 +1451,16 @@ OverlayContextP ovP;
     // promised is lost, so it is warned of as a refused deletion is.
     if( reclaimReason != RLR_ACCEPTED )
     {
-        fprintf(stderr, "am1: warning: relayout: the %d pool word%s the declared rewrites freed could not be reclaimed (%s), so %s kept\n",
+        fprintf(stderr, "am1: warning: relayout: the %d pool word%s the declared rewrites freed "
+            "could not be reclaimed (%s), %s kept\n",
             tableP->poolFreeable, (tableP->poolFreeable == 1)?"":"s", reasonName(reclaimReason),
             (tableP->poolFreeable == 1)?"it is":"they are");
     }
 
     if( refused )
     {
-        fprintf(stderr, "am1: warning: relayout: %d of the %d edits in %s were refused; -O=relayout names the reasons\n",
+        fprintf(stderr,
+            "am1: warning: relayout: %d of the %d edits in %s were refused; -O=relayout gives the reasons.\n",
             refused, fileEdits, editsPathP);
     }
 
@@ -1466,52 +1470,64 @@ OverlayContextP ovP;
 
         if( (editP->kind == RLE_UNROLL) && (editP->reason != RLR_ACCEPTED) )
         {
-            fprintf(stderr, "am1: warning: unroll: relayout refused the loop at bank %d %04o (%s), so it stays; %s:%d\n",
+            fprintf(stderr,
+                "am1: warning: unroll: relayout refused the loop at bank %d %04o (%s), so it stays; %s:%d\n",
                 editP->bank, editP->from, reasonName(editP->reason), (editP->fileP)?editP->fileP:"-", editP->lineNo);
         }
         else if( (editP->kind == RLE_UNROLL) && editP->unrollP->deleteRefused )
         {
-            fprintf(stderr, "am1: warning: unroll: the loop at bank %d %04o was unrolled and %d of its setup words kept; %s:%d\n",
+            fprintf(stderr,
+                "am1: warning: unroll: the loop at bank %d %04o was unrolled and %d of its setup words kept; %s:%d\n",
                 editP->bank, editP->from, editP->unrollP->deleteRefused, (editP->fileP)?editP->fileP:"-",
                 editP->lineNo);
         }
         else if( (editP->kind == RLE_INLINE) && (editP->reason != RLR_ACCEPTED) )
         {
-            fprintf(stderr, "am1: warning: inline: relayout refused the copy at bank %d %04o (%s), so the call stays; %s:%d\n",
+            fprintf(stderr,
+                "am1: warning: inline: relayout refused the copy at bank %d %04o (%s), so the call stays; %s:%d\n",
                 editP->bank, editP->addr, reasonName(editP->reason), (editP->fileP)?editP->fileP:"-", editP->lineNo);
         }
         else if( (editP->kind == RLE_INLINE) && editP->inlineP->deleteRefused )
         {
-            fprintf(stderr, "am1: warning: inline: the callee at bank %d %04o was copied and not wholly deleted (%d of its deletes refused); %s:%d\n",
+            fprintf(stderr,
+                "am1: warning: inline: the callee at bank %d %04o was copied and not wholly deleted, "
+                "%d of its deletes were refused; %s:%d\n",
                 editP->bank, editP->inlineP->shape.entryP->addr, editP->inlineP->deleteRefused,
                 (editP->fileP)?editP->fileP:"-", editP->lineNo);
         }
         else if( editP->placeP && (editP->kind == RLE_MOVE) && (editP->reason != RLR_ACCEPTED) )
         {
-            fprintf(stderr, "am1: warning: place: relayout refused the move after bank %d %04o (%s), so the jmp stays; %s:%d\n",
+            fprintf(stderr,
+                "am1: warning: place: relayout refused the move after bank %d %04o (%s), so the jmp stays; %s:%d\n",
                 editP->bank, editP->addr, reasonName(editP->reason), (editP->fileP)?editP->fileP:"-", editP->lineNo);
         }
         else if( editP->placeP && (editP->kind == RLE_DELETE) && (editP->reason != RLR_ACCEPTED) &&
             (editP->reason != RLR_SKIPPED) )
         {
-            fprintf(stderr, "am1: warning: place: the run was moved and relayout refused the jmp's delete at bank %d %04o (%s); %s:%d\n",
+            fprintf(stderr,
+                "am1: warning: place: the run was moved and relayout refused the jmp's delete "
+                "at bank %d %04o (%s); %s:%d\n",
                 editP->bank, editP->from, reasonName(editP->reason), (editP->fileP)?editP->fileP:"-", editP->lineNo);
         }
         else if( editP->xformP && (editP->reason != RLR_ACCEPTED) )
         {
-            fprintf(stderr, "am1: warning: space: relayout refused %s's delete at bank %d %04o (%s), so its words stay as written; %s:%d\n",
+            fprintf(stderr,
+                "am1: warning: space: relayout refused %s's delete at bank %d %04o (%s), "
+                "its words stay as written; %s:%d\n",
                 optRuleName(editP->xformP->findingP->rule), editP->bank, editP->from, reasonName(editP->reason),
                 (editP->fileP)?editP->fileP:"-", editP->lineNo);
         }
         else if( editP->windelP && (editP->reason == RLR_SKIPPED) )
         {
-            fprintf(stderr, "am1: warning: window: the %s at bank %d %04o stays, because a lem it depends on stays; %s:%d\n",
+            fprintf(stderr,
+                "am1: warning: window: the %s at bank %d %04o stays because a lem it depends on stays; %s:%d\n",
                 optWinDelKindName(editP->windelP->kind), editP->bank, editP->from,
                 (editP->fileP)?editP->fileP:"-", editP->lineNo);
         }
         else if( editP->windelP && (editP->reason != RLR_ACCEPTED) )
         {
-            fprintf(stderr, "am1: warning: window: relayout refused the %s's delete at bank %d %04o (%s), so it stays; %s:%d\n",
+            fprintf(stderr,
+                "am1: warning: window: relayout refused the %s's delete at bank %d %04o (%s), so it stays; %s:%d\n",
                 optWinDelKindName(editP->windelP->kind), editP->bank, editP->from, reasonName(editP->reason),
                 (editP->fileP)?editP->fileP:"-", editP->lineNo);
         }

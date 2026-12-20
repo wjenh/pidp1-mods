@@ -20,7 +20,7 @@ What's here:
 What make writes:
 
   rogue.rim      the program
-  rogue.ovl      its drum overlays (74 of them!), which go with rogue.rim
+  rogue.ovl      its drum overlays (73 or so of them!), which go with rogue.rim
   rogue.am1      c1's output for the same build, not needed except for general interest.
                  am1 rogue.am1 gives the same rogue.rim and rogue.ovl files.
   rogue340.rim   the Type 340 program
@@ -35,7 +35,7 @@ With c1 on the PATH:
   make
   make rogue340.rim
 
-A build gives 31 warnings and one note, these are not of conern and are suppressed with -w.
+A build gives multiple warnings and one note, these are not of concern and are suppressed with -w.
 
 Running
 
@@ -102,7 +102,7 @@ What the port changes:
 - For more heap space, the damage strings are shorter, 12 chars.
   The object name tables hold 36 chars per title.
   A called name is 30 chars, even for the Unix version.
-- c1 compiles it with 74 drum overlays to leave the recursion stack and
+- c1 compiles it with drum overlays to leave the recursion stack and
   the heap enough room.
 - Defects in the original are fixed.
   Two file name buffers were overrun by a long name,

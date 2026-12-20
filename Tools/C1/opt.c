@@ -363,7 +363,7 @@ static const char *const namesPP[OPT_RULE_COUNT] =
     "propagate-skip-never", "propagate-skip-always",
     "propagate-unreached", "dead-code-deleted",
     "add-swapped", "zero-dzm", "const-pair-folded",
-    "cma-cancelled", "propagate-copy-deleted",
+    "cma-canceled", "propagate-copy-deleted",
     "cse-reused", "cse-stored",
     "range-mul-normalize-deleted", "range-normalize-deleted",
     "range-mul-shifted", "range-compare-fixed",
@@ -2252,7 +2252,7 @@ int s;
             {
                 iP->deleted = 1;
                 jP->deleted = 1;
-                gFnCounts[OPT_CMA_CANCELLED]++;
+                gFnCounts[OPT_CMA_CANCELED]++;
             }
             else if( gGenRoundOnce && roundPair(codeP, iP, jP) )
             {

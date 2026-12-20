@@ -27,6 +27,7 @@
 //
 // 07-Dec-2026 claude - function definitions and locals laid out to the standard.
 // 16-Dec-2026 claude - comments cleaned for the release.
+// 18-Dec-2026 claude - fgetc's locals and fflush's ?: laid out to the standard.
 
 #include <errno.h>
 #include <fcntl.h>
@@ -220,10 +221,11 @@ int
 fgetc(FILE *streamP)
 {
 char c;
+#ifdef __C1_UNGETC
+int held;
+#endif
 
 #ifdef __C1_UNGETC
-    int held;
-
     held = __c1_ungot[streamP->__fd];
     if( held )
     {
@@ -616,7 +618,7 @@ clearerr(FILE *streamP)
 int
 fflush(FILE *streamP)
 {
-    return ( (__c1_fdflush((streamP ? streamP->__fd : -1)) < 0) ? EOF : 0 );
+    return ( (__c1_fdflush((streamP?streamP->__fd:-1)) < 0)?EOF:0 );
 }
 #else
 // Does nothing, since no stream is buffered.

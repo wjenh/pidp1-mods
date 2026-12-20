@@ -1,8 +1,8 @@
-# The BSD games, built by c1 through its bsd package with their sources unchanged.
+# The BSD games, compiled by c1 using its bsd package with their sources unchanged.
 # Each game's pragmas are in a separate file named first on c1's command line.
-# Every game plays on a DCS2 console, a telnet clients's VT100-style terminal.
-# Make builds worm, worms and rain here, and tetris, monop and rogue in
-# their subdirectories, rogue as both rogue and rogue340.
+# Every game plays on a DCS2 console, a telnet client's VT100-style terminal.
+# Make builds worm, worms and rain here, and tetris, monop and battlestar
+# in their subdirectories.
 # BSDINC names the bsd package's headers, which must be found before c1's.
 # The default is correct for a normal pidp1-mods install.
 
@@ -14,6 +14,7 @@ BSDFLAGS = -console dcs -I $(BSDINC) -lbsd
 all: worm.rim worms.rim rain.rim
 	cd tetris; $(MAKE) CC='$(CC)' CFLAGS='$(CFLAGS)' BSDINC='$(BSDINC)'
 	cd monop; $(MAKE) CC='$(CC)' CFLAGS='$(CFLAGS)' BSDINC='$(BSDINC)'
+	cd battlestar; $(MAKE) CC='$(CC)' CFLAGS='$(CFLAGS)' BSDINC='$(BSDINC)'
 
 worm.rim: wormpragmas.c worm.c
 	$(CC) $(CFLAGS) $(BSDFLAGS) -o worm wormpragmas.c worm.c
@@ -28,4 +29,4 @@ clean:
 	-rm -f *.am1 *.rim *.ovl >/dev/null 2>&1
 	cd tetris; $(MAKE) clean
 	cd monop; $(MAKE) clean
-	cd Rogue; $(MAKE) clean
+	cd battlestar; $(MAKE) clean

@@ -11,7 +11,7 @@
 #include <DCS/dcs2defs.ah>
 
 getch, 0
-     local loop, err, rtn
+     local loop, take, err, rtn
      dac rtn
      // We need to check for eem on.
      // If not, addresses must be masked to 12 bits.
@@ -26,14 +26,18 @@ loop,
      cli
      iot rcs
      lai
+     // A waiting character is taken before the error and closed bits,
+     // since DCS2 can keep one after the caller hangs up.
+     and [dsfrdy
+     sza
+     jmp take
+     lai
      // a full transmit buffer (dsfful) says nothing about reading
      and [dsfser dsfcls
      sza
      jmp err
-     lai
-     and [dsfrdy
-     sza i
      jmp loop
+take,
      iot rch rchclr
      lai
      sad [flxnch

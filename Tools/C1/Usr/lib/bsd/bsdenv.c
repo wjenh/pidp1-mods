@@ -2,10 +2,13 @@
 // BSD compatibility package.
 // The PDP-1 has no environment and one user, so the values are fixed, the
 // user's as <pwd.h>'s.
-// getenv() here replaces c1's, which returns NULL for every name, as a
+// A name the program's #pragma env gives takes the pragma's value first,
+// so a BSD program's pragma file can set TERM or USER.
+// getenv() here replaces c1's, which has the pragma's values alone, as a
 // package's definition does.
 //
 // 16-Dec-2026 claude - comments cleaned for the release.
+// 19-Dec-2026 claude - comments cleaned for the release.
 
 #include <stdlib.h>
 #include <string.h>
@@ -31,13 +34,29 @@ static const struct
     { NULL, NULL }
 };
 
-// Returns the environment's fixed value for nameP, or NULL for a name it
-// does not have.
+#ifdef __C1_ENV
+// The names and values the program's #pragma env lines give, each name followed
+// by its value, as c1 defines __C1_ENV for c1's getenv, which this one
+// replaces.
+static const char *const gEnvPairs[] = { __C1_ENV, NULL };
+#endif
+
+// Returns the value a #pragma env gives for nameP, else the environment's
+// fixed value, or NULL for a name neither has.
 char *
 getenv(const char *nameP)
 {
 int i;
 
+#ifdef __C1_ENV
+    for( i = 0; gEnvPairs[i]; i += 2 )
+    {
+        if( strcmp(gEnvPairs[i], nameP) == 0 )
+        {
+            return (char *)gEnvPairs[i + 1];
+        }
+    }
+#endif
     for( i = 0; gEnv[i].nameP; i++ )
     {
         if( strcmp(gEnv[i].nameP, nameP) == 0 )

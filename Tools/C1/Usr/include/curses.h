@@ -4,7 +4,7 @@
 
    A program that defines CURSES_340 before including this, preferably via the command line
    -DCURSES_340, so every source file will have the proper define, renders on the Type 340
-   instead curses340.
+   instead, using curses340.
    Keystrokes still from the DCS2 telnet connection.
    The screen is then the 342's own characters at scale 1, 80 by 24 in a
    960 by 432 area centered on the screen.
@@ -70,6 +70,7 @@
 
    07-Dec-2026 wje - edited for release.
    16-Dec-2026 claude - comments cleaned for the release.
+   18-Dec-2026 claude - the missing word in CURSES_340's sentence.
 */
 
 #ifndef _CURSES_H

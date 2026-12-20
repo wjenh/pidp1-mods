@@ -16,6 +16,7 @@
 
 int gErrorCount = 0;
 int gWarningCount = 0;
+int gDiagQuiet = 0;
 
 // Writes one diagnostic of the given kind.
 static void
@@ -51,17 +52,24 @@ va_list args;
     }
 }
 
-// Reports a warning at loc.
+// Reports a warning at loc, unless -w set gDiagQuiet.
 // The run does not fail on it.
+// Notes:
+// - A quiet warning is still counted, so nothing keyed to the count
+//   changes under -w.
 void
 diagWarning(SrcLoc loc, const char *fmtP, ...)
 {
 va_list args;
 
+    gWarningCount++;
+    if( gDiagQuiet )
+    {
+        return;
+    }
     va_start(args, fmtP);
     diagEmit(loc, "warning", fmtP, args);
     va_end(args);
-    gWarningCount++;
 }
 
 // Reports an error with no source location, such as one in the command line

@@ -129,6 +129,8 @@ static const RuntimeFunc gRuntimeFuncs[] =
     { "__c1_drio", 5, "devio.am1", RT_DRUMIO },
     { "__c1_ovcount", 0, "devio.am1", RT_DRUMIO },
     { "__c1_ovtrack", 1, "devio.am1", RT_DRUMIO },
+    // #pragma drumtext's fetch, which reads the drum through __c1_drio.
+    { "__c1_dtfetch", 1, "devio.am1", (RT_DRUMIO | RT_DRUMTEXT) },
     { "__c1_mtio", 5, "devio.am1", RT_MTIO },
     { "__c1_mtmount", 2, "devio.am1", RT_MTIO },
     { "__c1_fscall", 2, "devio.am1", RT_FSIO },
@@ -153,12 +155,12 @@ static const RuntimeFunc gRuntimeFuncs[] =
     { "__c1_tyocode", 1, "console.am1", RT_FIOCODE },
     // The decimal conversions strtod and printf call, fconv.am1, pasted
     // with float.am1, so their section is an FL_ one, not an RT_ one.
-    { "__c1_fcvbeg", 0, "fconv.am1", FL_CONV },
-    { "__c1_fcvdig", 2, "fconv.am1", FL_CONV },
-    { "__c1_fcvend", 2, "fconv.am1", FL_CONV },
-    { "__c1_fcvexp", 1, "fconv.am1", FL_CONV },
-    { "__c1_fcvrnd", 2, "fconv.am1", FL_CONV },
-    { "__c1_fcvchk", 0, "fconv.am1", FL_CONV },
+    { "__c1_fcvbeg", 0, "fconv.am1", (FL_CONV | FL_CVRD) },
+    { "__c1_fcvdig", 2, "fconv.am1", (FL_CONV | FL_CVRD) },
+    { "__c1_fcvend", 2, "fconv.am1", (FL_CONV | FL_CVRD) },
+    { "__c1_fcvexp", 1, "fconv.am1", (FL_CONV | FL_CVWR) },
+    { "__c1_fcvrnd", 2, "fconv.am1", (FL_CONV | FL_CVWR) },
+    { "__c1_fcvchk", 0, "fconv.am1", (FL_CONV | FL_CVWR) },
     { NULL, 0, NULL, 0 }
 };
 
@@ -240,6 +242,49 @@ static void heapLink(void);
 static int gArgsNamed = 0;
 static char *gArgsPromptP = NULL;
 static SrcLoc gArgsLoc;
+
+// The pairs #pragma env("NAME", "value") gives, in the order read.
+// Each holds its decoded strings and, for messages, its name's literal as
+// written.
+typedef struct EnvPair
+{
+    unsigned short *nameP;
+    int nameLen;
+    unsigned short *valueP;
+    int valueLen;
+    char *writtenP;
+    SrcLoc loc;
+    struct EnvPair *nextP;
+} EnvPair;
+
+static EnvPair *gEnvP = NULL;
+static EnvPair *gEnvTailP = NULL;
+
+// Set once the program's files are read.
+// A package's #pragma env would come after the library's define is made,
+// so it is refused.
+static int gEnvClosed = 0;
+
+// The names #pragma atstart gives, in the order given, each with the
+// pragma's place.
+// fileIndex is the file holding the pragma.
+// It is 0 while that file is checked, until progAddPackageUnit adds the
+// file.
+// linkAtStart puts the functions it finds in gProgram.atStartPP, and the
+// AtStart naming each at the same index of gAtStartNamesPP.
+typedef struct AtStart
+{
+    const char *nameP;
+    SrcLoc loc;
+    int fileIndex;
+    struct AtStart *nextP;
+} AtStart;
+
+static AtStart *gAtStartP = NULL;
+static AtStart *gAtStartTailP = NULL;
+static AtStart **gAtStartNamesPP = NULL;
+
+static void linkAtStart(void);
 
 // Tarjan's search for the components, with the functions visited and not
 // yet given a component, and the count of visits and of components.
@@ -323,7 +368,17 @@ void
 progAddPackageUnit(Node *unitP, int fileIndex, const char *packageP)
 {
 Unit *uP;
+AtStart *aP;
 
+    // The #pragma atstart names read while this file was checked belong to
+    // this file.
+    for( aP = gAtStartP; aP; aP = aP->nextP )
+    {
+        if( aP->fileIndex == 0 )
+        {
+            aP->fileIndex = fileIndex;
+        }
+    }
     uP = treeAlloc(sizeof(Unit));
     uP->itemsP = unitP;
     uP->fileIndex = fileIndex;
@@ -4094,6 +4149,11 @@ SrcLoc noLoc;
         reach(gProgram.dkfsP);
         hiddenEdges(fnP, gProgram.dkfsP);
     }
+    // The start-up code calls the functions #pragma atstart names before
+    // main, so they stay in the root.
+    // They run at main's level, so they are linked before the handler, as
+    // main is.
+    linkAtStart();
     // The handler last, once everything main reaches is known, so a
     // function both reach is known to need its break-level copy.
     if( gHandlerNameP )
@@ -4466,9 +4526,481 @@ progArgsPragma(const char **promptPP, SrcLoc *locP)
     return gArgsNamed;
 }
 
+// Reads #pragma env("NAME", "value") from pP, its text after "env", and
+// keeps the pair for progEnvInit, reporting errors at loc.
+// Notes:
+// - Each string is one literal, decoded as C reads it.
+//   A second literal next to it is not joined.
+// - A name given already, in this file or an earlier one, is refused at
+//   this pragma, even with the same value.
+// - A name holding a NUL is refused, since getenv could never find it.
+static void
+envPragma(SrcLoc loc, const char *pP)
+{
+static const char needText[] = "#pragma env needs (\"NAME\", \"value\")";
+const char *nameStartP;
+unsigned short *nameP;
+unsigned short *valueP;
+char *writtenP;
+EnvPair *eP;
+size_t room;
+size_t len;
+int nameLen;
+int valueLen;
+int i;
+
+    pP = skipSpace(pP);
+    if( *pP != '(' )
+    {
+        diagError(loc, needText);
+        return;
+    }
+    pP = skipSpace(pP + 1);
+    if( *pP != '"' )
+    {
+        diagError(loc, needText);
+        return;
+    }
+    // No literal decodes to more chars than the line has left.
+    room = (strlen(pP) + 1);
+    nameStartP = pP;
+    nameP = treeAlloc(room * sizeof(unsigned short));
+    nameLen = lexPragmaLiteral(pP, nameP, &pP);
+    if( nameLen < 0 )
+    {
+        diagError(loc, needText);
+        return;
+    }
+    len = (size_t)(pP - nameStartP);
+    writtenP = treeAlloc(len + 1);
+    memcpy(writtenP, nameStartP, len);
+    writtenP[len] = '\0';
+    pP = skipSpace(pP);
+    if( *pP != ',' )
+    {
+        diagError(loc, needText);
+        return;
+    }
+    pP = skipSpace(pP + 1);
+    if( *pP != '"' )
+    {
+        diagError(loc, needText);
+        return;
+    }
+    valueP = treeAlloc(room * sizeof(unsigned short));
+    valueLen = lexPragmaLiteral(pP, valueP, &pP);
+    if( valueLen < 0 )
+    {
+        diagError(loc, needText);
+        return;
+    }
+    pP = skipSpace(pP);
+    if( *pP != ')' )
+    {
+        diagError(loc, needText);
+        return;
+    }
+    pP = skipSpace(pP + 1);
+    if( (*pP != '\n') && (*pP != '\0') )
+    {
+        diagError(loc, needText);
+        return;
+    }
+    if( gEnvClosed )
+    {
+        diagError(loc, "#pragma env(%s): only the program's own files give getenv's values, not a package's", writtenP);
+        return;
+    }
+    if( nameLen == 0 )
+    {
+        diagError(loc, "#pragma env(%s): the name is empty", writtenP);
+        return;
+    }
+    for( i = 0; i < nameLen; i++ )
+    {
+        if( nameP[i] == '=' )
+        {
+            diagError(loc, "#pragma env(%s): the name holds '=', which ends a name in the environment", writtenP);
+            return;
+        }
+        if( nameP[i] == 0 )
+        {
+            diagError(loc, "#pragma env(%s): the name holds a NUL, so getenv could never find it", writtenP);
+            return;
+        }
+    }
+    for( eP = gEnvP; eP; eP = eP->nextP )
+    {
+        if( (eP->nameLen != nameLen) || (memcmp(eP->nameP, nameP, ((size_t)nameLen * sizeof(unsigned short))) != 0) )
+        {
+            continue;
+        }
+        if( eP->loc.fileP && loc.fileP && (strcmp(eP->loc.fileP, loc.fileP) == 0) )
+        {
+            diagError(loc, "#pragma env(%s): the name is given already, at line %d", writtenP, eP->loc.line);
+        }
+        else
+        {
+            diagError(loc, "#pragma env(%s): the name is given already, at line %d of %s", writtenP, eP->loc.line,
+                      eP->loc.fileP);
+        }
+        return;
+    }
+    eP = treeAlloc(sizeof(EnvPair));
+    eP->nameP = nameP;
+    eP->nameLen = nameLen;
+    eP->valueP = valueP;
+    eP->valueLen = valueLen;
+    eP->writtenP = writtenP;
+    eP->loc = loc;
+    eP->nextP = NULL;
+    if( gEnvTailP )
+    {
+        gEnvTailP->nextP = eP;
+    }
+    else
+    {
+        gEnvP = eP;
+    }
+    gEnvTailP = eP;
+}
+
+// Writes the len chars at charsP to tP as a C string literal.
+// Returns the address just past what it wrote.
+// Notes:
+// - A char other than a printing one, a quote or a backslash is written as
+//   a three-digit octal escape, which no digit after it can extend.
+static char *
+envLiteral(char *tP, const unsigned short *charsP, int len)
+{
+int i;
+
+    *tP = '"';
+    tP++;
+    for( i = 0; i < len; i++ )
+    {
+        if( (charsP[i] >= ' ') && (charsP[i] <= '~') && (charsP[i] != '"') && (charsP[i] != '\\') )
+        {
+            *tP = (char)charsP[i];
+            tP++;
+        }
+        else
+        {
+            tP += sprintf(tP, "\\%03o", (unsigned)(charsP[i] & 0777));
+        }
+    }
+    *tP = '"';
+    tP++;
+    return tP;
+}
+
+// Closes #pragma env to the files read after the program's files.
+// A package's pragma would come after the library's define is made.
+void
+progEnvClose(void)
+{
+    gEnvClosed = 1;
+}
+
+// Returns the initializer for c1.c's define of __C1_ENV, the library's
+// table of #pragma env's pairs, each name then its value as a C string
+// literal, separated by commas, or NULL when the program gives none.
+// Notes:
+// - The literals hold the chars the pragmas' literals decoded to, so the
+//   library's compile warns of no escape a second time.
+char *
+progEnvInit(void)
+{
+EnvPair *eP;
+size_t size;
+char *textP;
+char *tP;
+
+    if( !gEnvP )
+    {
+        return NULL;
+    }
+    // A char takes four chars at most, as an escape, and each literal adds
+    // two quotes and a comma.
+    size = 1;
+    for( eP = gEnvP; eP; eP = eP->nextP )
+    {
+        size += ((4 * (size_t)(eP->nameLen + eP->valueLen)) + 6);
+    }
+    textP = treeAlloc(size);
+    tP = textP;
+    for( eP = gEnvP; eP; eP = eP->nextP )
+    {
+        if( eP != gEnvP )
+        {
+            *tP = ',';
+            tP++;
+        }
+        tP = envLiteral(tP, eP->nameP, eP->nameLen);
+        *tP = ',';
+        tP++;
+        tP = envLiteral(tP, eP->valueP, eP->valueLen);
+    }
+    *tP = '\0';
+    return textP;
+}
+
+// Warns at the first #pragma env when the linked program does not reach
+// getenv, so the values the pragmas give are never read.
+void
+progEnvCheck(void)
+{
+FuncInfo *fnP;
+
+    if( !gEnvP )
+    {
+        return;
+    }
+    fnP = findFunc("c_getenv");
+    if( fnP && fnP->reachable )
+    {
+        return;
+    }
+    diagWarning(gEnvP->loc, "#pragma env, but the program does not reach getenv: its values are not read");
+}
+
+// Reads #pragma atstart(f[, g ...]) from pP, its text after "atstart", and
+// keeps each name in order for linkAtStart, reporting errors at loc.
+// Notes:
+// - A malformed pragma keeps none of its names.
+static void
+atStartPragma(SrcLoc loc, const char *pP)
+{
+static const char needText[] = "#pragma atstart needs (function[, function ...])";
+const char *startP;
+AtStart *firstP;
+AtStart *lastP;
+AtStart *aP;
+char *nameP;
+size_t len;
+
+    pP = skipSpace(pP);
+    if( *pP != '(' )
+    {
+        diagError(loc, needText);
+        return;
+    }
+    // The names go on a separate list, joined to the program's list only
+    // once the entire pragma is read.
+    firstP = NULL;
+    lastP = NULL;
+    do
+    {
+        pP = skipSpace(pP + 1);
+        startP = pP;
+        while( nameChar(*pP) )
+        {
+            pP++;
+        }
+        if( (pP == startP) || ((*startP >= '0') && (*startP <= '9')) )
+        {
+            diagError(loc, needText);
+            return;
+        }
+        len = (size_t)(pP - startP);
+        nameP = treeAlloc(len + 1);
+        memcpy(nameP, startP, len);
+        nameP[len] = '\0';
+        aP = treeAlloc(sizeof(AtStart));
+        aP->nameP = nameP;
+        aP->loc = loc;
+        aP->fileIndex = 0;
+        aP->nextP = NULL;
+        if( lastP )
+        {
+            lastP->nextP = aP;
+        }
+        else
+        {
+            firstP = aP;
+        }
+        lastP = aP;
+        pP = skipSpace(pP);
+    } while( *pP == ',' );
+    if( *pP != ')' )
+    {
+        diagError(loc, needText);
+        return;
+    }
+    pP = skipSpace(pP + 1);
+    if( (*pP != '\n') && (*pP != '\0') )
+    {
+        diagError(loc, needText);
+        return;
+    }
+    if( gAtStartTailP )
+    {
+        gAtStartTailP->nextP = firstP;
+    }
+    else
+    {
+        gAtStartP = firstP;
+    }
+    gAtStartTailP = lastP;
+}
+
+// Returns nonzero when fileIndex is one of c1's library files, zero for a
+// file of the program or of a package.
+static int
+isOwnLibraryFile(int fileIndex)
+{
+Unit *uP;
+
+    for( uP = gUnitsP; uP; uP = uP->nextP )
+    {
+        if( uP->fileIndex == fileIndex )
+        {
+            return ( uP->isLibrary && !uP->packageP );
+        }
+    }
+    return 0;
+}
+
+// Returns the function aP names, or NULL when there is none.
+// The pragma file's static function comes first, else the external one
+// defined in the program's files or a package's.
+static FuncInfo *
+atStartFunc(const AtStart *aP)
+{
+FuncInfo *fnP;
+char *labelP;
+size_t size;
+
+    size = (strlen(aP->nameP) + 32);
+    labelP = treeAlloc(size);
+    snprintf(labelP, size, "cs%d_%s", aP->fileIndex, aP->nameP);
+    fnP = findFunc(labelP);
+    if( fnP && fnP->defP )
+    {
+        return fnP;
+    }
+    snprintf(labelP, size, "c_%s", aP->nameP);
+    fnP = findFunc(labelP);
+    if( fnP && fnP->defP && !isOwnLibraryFile(fnP->fileIndex) )
+    {
+        return fnP;
+    }
+    return NULL;
+}
+
+// Finds the functions #pragma atstart names, in order, and makes each a
+// resident root for the start-up code to call before main.
+// Refuses an unknown name, main, a function with parameters and a repeat.
+static void
+linkAtStart(void)
+{
+AtStart *aP;
+FuncInfo *fnP;
+Type *typeP;
+int count;
+int i;
+
+    count = 0;
+    for( aP = gAtStartP; aP; aP = aP->nextP )
+    {
+        count++;
+    }
+    gProgram.atStartPP = treeAlloc((size_t)count * sizeof(FuncInfo *));
+    gAtStartNamesPP = treeAlloc((size_t)count * sizeof(AtStart *));
+    gProgram.atStartCount = 0;
+    for( aP = gAtStartP; aP; aP = aP->nextP )
+    {
+        fnP = atStartFunc(aP);
+        if( !fnP )
+        {
+            diagError(aP->loc, "#pragma atstart(%s): no function '%s' is defined", aP->nameP, aP->nameP);
+            continue;
+        }
+        if( fnP == gProgram.mainP )
+        {
+            diagError(aP->loc, "#pragma atstart(main): the start-up code calls main itself, after the functions the pragma names");
+            continue;
+        }
+        typeP = fnP->defP->typeP;
+        if( (fnP->paramCount != 0) || typeP->isVariadic )
+        {
+            diagError(aP->loc, "#pragma atstart(%s): '%s' takes parameters, and the start-up code calls it with none",
+                      aP->nameP, aP->nameP);
+            continue;
+        }
+        for( i = 0; i < gProgram.atStartCount; i++ )
+        {
+            if( gProgram.atStartPP[i] == fnP )
+            {
+                break;
+            }
+        }
+        if( i < gProgram.atStartCount )
+        {
+            if( gAtStartNamesPP[i]->loc.fileP && aP->loc.fileP && (strcmp(gAtStartNamesPP[i]->loc.fileP, aP->loc.fileP) == 0) )
+            {
+                diagError(aP->loc, "#pragma atstart(%s): '%s' is named already, at line %d", aP->nameP, aP->nameP,
+                          gAtStartNamesPP[i]->loc.line);
+            }
+            else
+            {
+                diagError(aP->loc, "#pragma atstart(%s): '%s' is named already, at line %d of %s", aP->nameP, aP->nameP,
+                          gAtStartNamesPP[i]->loc.line, gAtStartNamesPP[i]->loc.fileP);
+            }
+            continue;
+        }
+        gAtStartNamesPP[gProgram.atStartCount] = aP;
+        gProgram.atStartPP[gProgram.atStartCount++] = fnP;
+        fnP->keepResident = 1;
+        reach(fnP);
+    }
+}
+
+// Refuses each #pragma atstart function that is in an overlay or named by
+// #pragma nested, since the start-up code calls it in the root.
+// Runs after ovlCheck has given the functions their overlays.
+void
+progAtStartCheck(void)
+{
+FuncInfo *fnP;
+int i;
+
+    for( i = 0; i < gProgram.atStartCount; i++ )
+    {
+        fnP = gProgram.atStartPP[i];
+        if( fnP->nestedEntry )
+        {
+            diagError(gAtStartNamesPP[i]->loc, "#pragma atstart(%s): '%s' is named by #pragma nested, but the start-up code calls it in the root",
+                      gAtStartNamesPP[i]->nameP, fnP->nameP);
+        }
+        else if( fnP->ovlP )
+        {
+            diagError(gAtStartNamesPP[i]->loc, "#pragma atstart(%s): '%s' is in overlay '%s', but the start-up code calls it in the root",
+                      gAtStartNamesPP[i]->nameP, fnP->nameP, fnP->ovlP->nameP);
+        }
+    }
+}
+
+// Returns nonzero when fnP is a function #pragma atstart names, which the
+// start-up code calls.
+int
+progIsAtStart(const FuncInfo *fnP)
+{
+int i;
+
+    for( i = 0; i < gProgram.atStartCount; i++ )
+    {
+        if( gProgram.atStartPP[i] == fnP )
+        {
+            return 1;
+        }
+    }
+    return 0;
+}
+
 // Reads textP, a #pragma line's text after "pragma", errors reported at
 // loc, and returns nonzero when it is #pragma interrupt(f), stack(...),
-// heap(...) or args, else 0.
+// heap(...), args, atstart(...) or env(...), else 0.
 // Notes:
 // - linkHandler finds the handler when the program is linked.
 int
@@ -4485,6 +5017,16 @@ const char *startP;
     if( (strncmp(pP, "args", 4) == 0) && !nameChar(pP[4]) )
     {
         argsPragma(loc, (pP + 4));
+        return 1;
+    }
+    if( (strncmp(pP, "atstart", 7) == 0) && !nameChar(pP[7]) )
+    {
+        atStartPragma(loc, (pP + 7));
+        return 1;
+    }
+    if( (strncmp(pP, "env", 3) == 0) && !nameChar(pP[3]) )
+    {
+        envPragma(loc, (pP + 3));
         return 1;
     }
     if( (strncmp(pP, "stack", 5) == 0) && !nameChar(pP[5]) )

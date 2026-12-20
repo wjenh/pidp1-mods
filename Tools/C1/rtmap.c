@@ -1221,7 +1221,6 @@ readWords(RtMap *mP, const char *mapP)
 char line[LINE_MAX_TEXT];
 char pathText[LINE_MAX_TEXT];
 char addrText[64];
-char dashText[8];
 const char **filesPP;
 int *ownerP;
 unsigned char *bank0P;
@@ -1272,7 +1271,7 @@ int i;
             continue;
         }
         if( (line[0] != 'W') || (line[1] != ' ')
-            || (sscanf(line + 2, "%63s %7s %d %d", addrText, dashText, &file, &lineNo) != 4) )
+            || (sscanf(line + 2, "%63s %*s %d %d", addrText, &file, &lineNo) != 3) )
         {
             continue;
         }

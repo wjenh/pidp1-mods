@@ -31,6 +31,7 @@
 //
 // 07-Dec-2026 wje - edited for release
 // 15-Dec-2026 wje - add the character size definitions from the am1 include
+// 18-Dec-2026 claude - a delta of -0 to T340_DX and T340_DY explained.
 
 #ifndef _C1_PDP1_TYPE340_H
 #define _C1_PDP1_TYPE340_H
@@ -78,6 +79,8 @@
 
 // Vector and vcontinue modes, magnitudes 0 to 127 and a direction each.
 // T340_DX and T340_DY take a signed delta, -127 to 127.
+// A delta of -0 is taken as positive with its bits kept, a vector of 127, so
+// a delta that a negation or a right shift may leave -0 must be made +0 first.
 #define T340_DELTAY(d) (((d) & 0177) << 8)
 #define T340_DELTAX(d) ((d) & 0177)
 #define T340_UP 0

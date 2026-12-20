@@ -178,6 +178,7 @@ Insn *emitInsertAfter(Insn *afterP, const char *opP, const char *argP);
 Insn *emitEnd(void);
 int emitPeephole(Insn *firstP);
 int emitJumpRules(Insn *firstP);
+const char *emitInvertedSkip(const Insn *iP);
 void emitWriteCode(FILE *outP, Insn *firstP);
 int emitTime(const Insn *iP);
 

@@ -81,6 +81,8 @@
 // A break handler that uses floating values gets a separate copy
 // (C1_BRKCOPY).
 // 16-Dec-2026 claude - comments cleaned for the release.
+// 18-Dec-2026 claude - __fltof's header says which values c1 gives it.
+// 19-Dec-2026 claude - comments cleaned for the release.
 
 // The operation entries' names, defined once though the break level
 // pastes a second copy of this file.
@@ -98,6 +100,125 @@
 #if defined(C1_FMADD) || defined(C1_FMSUB) || defined(C1_FMRSB) || defined(C1_FMCMP) || defined(C1_FMMUL) || defined(C1_FMQUO) || defined(C1_FMRQU)
 #define C1_FMB
 #endif
+// Under C1_FGSECT, c1 defines the name of each load, store, __fneg and
+// __fzro the code names.
+// The name of each shared core is derived from the entries that reach it,
+// as C1_FMB is.
+// Without C1_FGSECT every one is defined.
+// Under C1_FG2, c1 defines in the same way the names of __fone and of the
+// entries within the float format's and the conversions' sections.
+// Without C1_FG2, each is defined with its section.
+#ifndef C1_FG2
+#ifdef C1_F27
+#define C1_FFLD
+#define C1_FFLDI
+#define C1_FFLB
+#define C1_FFLBI
+#define C1_FFST
+#define C1_FFSTI
+#define C1_FRND
+#endif
+#ifdef C1_FFROMI
+#define C1_FITOF
+#define C1_FLTOF
+#endif
+#ifdef C1_FTOI
+#define C1_FFTOI
+#define C1_FFTOL
+#endif
+#define C1_FONE
+#endif
+#if defined(C1_FFLD) || defined(C1_FFLDI)
+#define C1_FCUFA
+#endif
+#if defined(C1_FFLB) || defined(C1_FFLBI)
+#define C1_FCUFB
+#endif
+#if defined(C1_FFST) || defined(C1_FFSTI)
+#define C1_FCPFA
+#endif
+#if defined(C1_FFST) || defined(C1_FFSTI) || defined(C1_FRND)
+#define C1_FCRN0
+#endif
+#if defined(C1_FLTOF) || defined(C1_FFROMUL)
+#define C1_FCLT0
+#endif
+#ifdef C1_FFTOI
+#define C1_FCTOI
+#endif
+#if defined(C1_FFTOL) || defined(C1_FTOUL)
+#define C1_FCTOL
+#endif
+#if defined(C1_FOSUB) || defined(C1_FMSUB) || !defined(C1_FG2)
+#define C1_FCSUB
+#endif
+#ifdef C1_FGSECT
+#if defined(C1_FOADD) || defined(C1_FMADD) || defined(C1_FOSUB) || defined(C1_FMSUB) || defined(C1_FORSB) || defined(C1_FMRSB)
+#define C1_FCADD
+#endif
+#if defined(C1_FOCMP) || defined(C1_FMCMP)
+#define C1_FCCMP
+#endif
+#if defined(C1_FCADD) || defined(C1_FORQU) || defined(C1_FMRQU)
+#define C1_FCSWP
+#endif
+#if defined(C1_FORSB) || defined(C1_FMRSB) || defined(C1_FNEG)
+#define C1_FCNEG
+#endif
+#if defined(C1_FCADD) || defined(C1_FDIV)
+#define C1_FCXSR
+#endif
+#if defined(C1_FCADD) || defined(C1_FMUL)
+#define C1_FCXD1
+#endif
+#if defined(C1_FCADD) || defined(C1_FMUL) || defined(C1_FDIV)
+#define C1_FCXFN
+#endif
+#if defined(C1_FCXSR) || defined(C1_FCTOI) || defined(C1_FCTOL) || defined(C1_FTOU)
+#define C1_FCMKR
+#endif
+#if defined(C1_FLD) || defined(C1_FLB) || defined(C1_FST) || defined(C1_FFLD) || defined(C1_FFLB) || defined(C1_FFST)
+#define C1_FCADR
+#endif
+#if defined(C1_FLDI) || defined(C1_FLBI) || defined(C1_FSTI) || defined(C1_FFLDI) || defined(C1_FFLBI) || defined(C1_FFSTI)
+#define C1_FCADI
+#endif
+#if defined(C1_FLD) || defined(C1_FLDI)
+#define C1_FCUDA
+#endif
+#if defined(C1_FLB) || defined(C1_FLBI) || defined(C1_FMB)
+#define C1_FCUDB
+#endif
+#if defined(C1_FST) || defined(C1_FSTI)
+#define C1_FCPDA
+#endif
+#if defined(C1_FZRO) || defined(C1_FCUFA) || defined(C1_FCRN0) || defined(C1_FCXFN) || defined(C1_FCLT0) || defined(C1_FITOF)
+#define C1_FCZA
+#endif
+#else
+#define C1_FLD
+#define C1_FLDI
+#define C1_FLB
+#define C1_FLBI
+#define C1_FST
+#define C1_FSTI
+#define C1_FNEG
+#define C1_FZRO
+#define C1_FCADD
+#define C1_FCCMP
+#define C1_FCSWP
+#define C1_FCNEG
+#define C1_FCXSR
+#define C1_FCXD1
+#define C1_FCXFN
+#define C1_FCMKR
+#define C1_FCADR
+#define C1_FCADI
+#define C1_FCUDA
+#define C1_FCUDB
+#define C1_FCPDA
+#define C1_FCZA
+#endif
 #endif
 
 // The entries.
@@ -105,79 +226,100 @@
 // __fld A, __fldi P -- load FA with the double at A, or at the address in
 // P.
 // AC and IO are not preserved.
+#ifdef C1_FLD
 __fld,
     dac __frt
     jsp __fadr
     jsp __fuda
     jmp __fret
+#endif
 
+#ifdef C1_FLDI
 __fldi,
     dac __frt
     jsp __fadi
     jsp __fuda
     jmp __fret
+#endif
 
 // __flb A, __flbi P -- load FB with the double at A, or at the address in
 // P.
 // AC and IO are not preserved.
+#ifdef C1_FLB
 __flb,
     dac __frt
     jsp __fadr
     jsp __fudb
     jmp __fret
+#endif
 
+#ifdef C1_FLBI
 __flbi,
     dac __frt
     jsp __fadi
     jsp __fudb
     jmp __fret
+#endif
 
 // __fst A, __fsti P -- store FA as the double at A, or at the address in
 // P.
 // AC and IO are not preserved.
+#ifdef C1_FST
 __fst,
     dac __frt
     jsp __fadr
     jsp __fpda
     jmp __fret
+#endif
 
+#ifdef C1_FSTI
 __fsti,
     dac __frt
     jsp __fadi
     jsp __fpda
     jmp __fret
+#endif
 
 #ifdef C1_F27
 // __ffld A, __ffldi P, __fflb A, __fflbi P -- load FA, or FB, with the
 // float at A, or at the address in P.
 // AC and IO are not preserved.
+#ifdef C1_FFLD
 __ffld,
     dac __frt
     jsp __fadr
     jsp __fufa
     jmp __fret
+#endif
 
+#ifdef C1_FFLDI
 __ffldi,
     dac __frt
     jsp __fadi
     jsp __fufa
     jmp __fret
+#endif
 
+#ifdef C1_FFLB
 __fflb,
     dac __frt
     jsp __fadr
     jsp __fufb
     jmp __fret
+#endif
 
+#ifdef C1_FFLBI
 __fflbi,
     dac __frt
     jsp __fadi
     jsp __fufb
     jmp __fret
+#endif
 
 // __ffst A, __ffsti P -- round FA to float, then store it as a float at A,
 // or at the address in P.
 // AC and IO are not preserved.
+#ifdef C1_FFST
 __ffst,
     dac __frt
 #ifdef C1_FPJ
@@ -187,7 +329,9 @@ __ffst,
     jsp __frn0
     jsp __fpfa
     jmp __fret
+#endif
 
+#ifdef C1_FFSTI
 __ffsti,
     dac __frt
 #ifdef C1_FPJ
@@ -197,9 +341,11 @@ __ffsti,
     jsp __frn0
     jsp __fpfa
     jmp __fret
+#endif
 
 // __frnd -- rounds FA to float.
 // AC is not preserved, IO is preserved.
+#ifdef C1_FRND
 __frnd,
     dac __frt
 #ifdef C1_FPJ
@@ -208,13 +354,16 @@ __frnd,
     jsp __frn0
     jmp __fret
 #endif
+#endif
 
 // __fzro -- sets FA to 0.
 // AC is not preserved, IO is preserved.
+#ifdef C1_FZRO
 __fzro,
     dac __frt
     jsp __fzA
     jmp __fret
+#endif
 
 // __fadd, __fsub -- set FA to FA + FB, or to FA - FB.
 // FB is not preserved.
@@ -291,10 +440,12 @@ __frsbm,
 
 // __fneg -- negates FA.
 // AC is not preserved, IO is preserved.
+#ifdef C1_FNEG
 __fneg,
     dac __frt
     jsp __fng0
     jmp __fret
+#endif
 
 // __fcmp -- compares FA with FB, and preserves both.
 // Exit:  AC = -1, 0 or 1 as FA is less than, equal to or greater than FB.
@@ -443,15 +594,18 @@ __fret1,
 // __frt, and moves __frt past it.
 // AC is not preserved, IO is preserved.
 // Called via jsp, as are all the routines below.
+#ifdef C1_FCADR
 __fadr, dap __fadrx
     lac i __frt
     dac __fp
     idx __frt
 __fadrx, jmp .
+#endif
 
 // __fadi -- sets __fp to the address in the word that the word after the
 // jsp names, and moves __frt past it.
 // AC is not preserved, IO is preserved.
+#ifdef C1_FCADI
 __fadi, dap __fadix
     lac i __frt
     dac __fp
@@ -459,10 +613,12 @@ __fadi, dap __fadix
     dac __fp
     idx __frt
 __fadix, jmp .
+#endif
 
 // __fuda -- loads FA with the double at the full address in __fp, and
 // moves __fp on.
 // AC and IO are not preserved.
+#ifdef C1_FCUDA
 __fuda, dap __fudax
     lac i __fp              // e
     dac __faE
@@ -488,10 +644,12 @@ __fuda, dap __fudax
     law 1
     dac __fa2
 __fudax, jmp .
+#endif
 
 // __fudb -- loads FB with the double at the full address in __fp, as
 // __fuda loads FA.
 // AC and IO are not preserved.
+#ifdef C1_FCUDB
 __fudb, dap __fudbx
     lac i __fp
     dac __fbE
@@ -514,6 +672,7 @@ __fudb, dap __fudbx
     law 1
     dac __fb2
 __fudbx, jmp .
+#endif
 
 #ifdef C1_FMB
 // __fmb -- loads FB with the double at the full address in the word after
@@ -530,6 +689,7 @@ __fmb, dap __fudbx
 
 // __fpda -- stores FA as the double at the full address in __fp.
 // AC and IO are not preserved.
+#ifdef C1_FCPDA
 __fpda, dap __fpdax
     lac __fa2
     sza i                   // skip unless zero
@@ -559,6 +719,7 @@ __fpdaz,
     idx __fp
     dzm i __fp
 __fpdax, jmp .
+#endif
 
 #ifdef C1_F27
 // __fufa -- loads FA with the float at the full address in __fp.
@@ -569,6 +730,7 @@ __fpdax, jmp .
 // A first word of 0 with a second that is not, which no store writes,
 // reads as 0.
 // AC and IO are not preserved.
+#ifdef C1_FCUFA
 __fufa, dap __fufax
     lac i __fp
     sza i                   // skip unless zero
@@ -596,10 +758,12 @@ __fufa, dap __fufax
 __fufaz,
     jsp __fzA
 __fufax, jmp .
+#endif
 
 // __fufb -- loads FB with the float at the full address in __fp, as
 // __fufa loads FA.
 // AC and IO are not preserved.
+#ifdef C1_FCUFB
 __fufb, dap __fufbx
     lac i __fp
     sza i                   // skip unless zero
@@ -631,11 +795,13 @@ __fufbz,
     dzm __fb1
     dzm __fb0
 __fufbx, jmp .
+#endif
 
 // __fpfa -- stores FA as the float at the full address in __fp.
 // FA must hold a float, with its low 8 bits 0 and its exponent in float's
 // range.
 // AC and IO are not preserved.
+#ifdef C1_FCPFA
 __fpfa, dap __fpfax
     lac __fa2
     sza i                   // skip unless zero
@@ -662,12 +828,14 @@ __fpfaz,
     idx __fp
     dzm i __fp
 __fpfax, jmp .
+#endif
 
 // __frn0 -- rounds FA to float's 27 bits, half away from zero, as M + 2^7
 // with its low 8 bits cleared.
 // Above float's range FA becomes the largest float with FA's sign, and
 // below it 0.
 // AC is not preserved, IO is preserved.
+#ifdef C1_FCRN0
 __frn0, dap __frn0x
     lac __fa2
     sza i                   // skip unless zero
@@ -717,11 +885,13 @@ __frnbg,
 #endif
 __frn0x, jmp .
 #endif
+#endif
 
 // The arithmetic, FOCAL's method.
 
 // __fzA -- sets FA to 0.
 // AC is not preserved, IO is preserved.
+#ifdef C1_FCZA
 __fzA, dap __fzAx
     dzm __faS
     dzm __faE
@@ -729,9 +899,11 @@ __fzA, dap __fzAx
     dzm __fa1
     dzm __fa0
 __fzAx, jmp .
+#endif
 
 // __fswp -- exchanges FA and FB.
 // AC and IO are not preserved.
+#ifdef C1_FCSWP
 __fswp, dap __fswpx
     lac __faS
     lio __fbS
@@ -754,10 +926,12 @@ __fswp, dap __fswpx
     dac __fb0
     dio __fa0
 __fswpx, jmp .
+#endif
 
 // __fng0 -- negates FA.
 // Zero stays +0.
 // AC is not preserved, IO is preserved.
+#ifdef C1_FCNEG
 __fng0, dap __fng0x
     lac __fa2
     sza i                   // skip unless zero
@@ -766,6 +940,7 @@ __fng0, dap __fng0x
     xor [1]
     dac __faS
 __fng0x, jmp .
+#endif
 
 // __flad -- adds __fadA + __fadB + __fadI as a 17-bit limb.
 // Exit:  AC = the limb, __fadI = the carry out, 0 or 1.
@@ -776,6 +951,7 @@ __fng0x, jmp .
 // A limb subtract is this add, a - b - borrow + 2^17 = a + (b xor 0377777)
 // + carry.
 // The carry starts at 1, and a carry out means no borrow.
+#ifdef C1_FCXSR
 __flad, dap __fladx
     lac __fadA
     add __fadB              // at most 0777776, a valid pattern
@@ -795,6 +971,7 @@ __flad1,
 __flad2,
     dio __fadI
 __fladx, jmp .
+#endif
 
 #if defined(C1_FMUL) || defined(C1_FDIV)
 // __flac -- adds IO to __fps, and counts each carry past 17 bits in
@@ -818,6 +995,7 @@ __flacx, jmp .
 // of 0 to 18 in __fmkC.
 // Executed __fmkA then __fmkB, they shift AC:IO right by that count.
 // AC is not preserved, IO is preserved.
+#ifdef C1_FCMKR
 __fmkr, dap __fmkrx
     lac [scr]
     dac __fmkO
@@ -842,11 +1020,13 @@ __fmkr2,
     ior __fmkO
     dac __fmkA
 __fmkrx, jmp .
+#endif
 
 // __fxsr -- shifts x4..x0 right by __fxR, 0 to 16.
 // Any bit shifted out of x0 is jammed into x0's low bit, which only has to
 // be nonzero below every bit rounding reads.
 // AC and IO are not preserved.
+#ifdef C1_FCXSR
 __fxsr, dap __fxsrx
     lac __fxR
     sza i                   // skip unless zero
@@ -907,6 +1087,7 @@ __fxsr, dap __fxsrx
     ior [1]
     dac __fx0
 __fxsrx, jmp .
+#endif
 
 // __fxd1 -- shifts x4..x2 one place down, and raises the exponent by one.
 // x4 is 2 or 3 on entry and 1 after.
@@ -916,6 +1097,7 @@ __fxsrx, jmp .
 // rounding reads x1's top bit alone.
 // x0 is unchanged.
 // AC and IO are not preserved.
+#ifdef C1_FCXD1
 __fxd1, dap __fxd1x
     lac __fx3
     lio __fx2
@@ -939,6 +1121,7 @@ __fxd1, dap __fxd1x
     dac __fx4
     idx __fxE
 __fxd1x, jmp .
+#endif
 
 // __fxfn -- sets FA to the working number, rounded on x1's top bit, half
 // away from zero, then checked against the range.
@@ -946,6 +1129,7 @@ __fxd1x, jmp .
 // below it zero.
 // x4 must be 1.
 // AC is not preserved, IO is preserved.
+#ifdef C1_FCXFN
 __fxfn, dap __fxfnx
     lac __fx1
     and [0200000]
@@ -996,7 +1180,9 @@ __fxfnb,
     jsp __fbig
 #endif
 __fxfnx, jmp .
+#endif
 
+#ifdef C1_FCXFN
 #if !defined(C1_FPCHECK) || defined(C1_FDIV)
 // __fbig -- sets FA's magnitude to the largest double's, and keeps its
 // sign.
@@ -1010,6 +1196,7 @@ __fbig, dap __fbigx
     dac __fa1
     dac __fa0
 __fbigx, jmp .
+#endif
 #endif
 
 #if defined(C1_FENV) || defined(C1_SIGNAL)
@@ -1064,11 +1251,14 @@ __fexx, jmp .
 // rounded once, half away from zero.
 // FB is not preserved.
 // AC and IO are not preserved.
+#ifdef C1_FCADD
+#ifdef C1_FCSUB
 __fsb0, dap __fad0x
     lac __fbS
     xor [1]
     dac __fbS               // a zero FB's sign is never read
     jmp __fadg
+#endif
 __fad0, dap __fad0x
 __fadg,
     lac __fb2
@@ -1272,6 +1462,7 @@ __fads,
 __fadf,
     jsp __fxfn
 __fad0x, jmp .
+#endif
 
 #ifdef C1_FMUL
 // __fmu0 -- sets FA to FA times FB, rounded once, half away from zero.
@@ -1636,6 +1827,7 @@ __fdstx, jmp .
 // __fcm0 -- compares FA with FB, and preserves both.
 // Exit:  AC = -1, 0 or 1 as FA is less than, equal to or greater than FB.
 // AC is the result, IO is preserved.
+#ifdef C1_FCCMP
 __fcm0, dap __fcm0x
     lac __fa2
     sza i                   // skip unless zero
@@ -1690,6 +1882,7 @@ __fcmd,
 __fcmn,
     law i 1
 __fcm0x, jmp .
+#endif
 
 // Conversions with the integer types.
 
@@ -1698,19 +1891,25 @@ __fcm0x, jmp .
 // -0 gives 0.
 // An unsigned int or a char, whose top bit is 0, converts as an int does.
 // AC and IO are not preserved.
+#ifdef C1_FITOF
 __fitof,
     dac __frt
     jsp __flti
     jmp __fret
+#endif
 
 // __fltof -- sets FA to the long in __fi and __fi1 (high, low), exactly.
 // -0 gives 0.
-// An unsigned long, whose top bit is 0, converts as a long does.
+// c1 calls it for a long, and for an unsigned int as a long whose high word
+// is 0.
+// An unsigned long goes to __fltou.
 // AC and IO are not preserved.
+#ifdef C1_FLTOF
 __fltof,
     dac __frt
     jsp __flt0
     jmp __fret
+#endif
 
 // __flt0 -- sets FA to the long in __fi and __fi1, exactly.
 // __fi and __fi1 are not preserved.
@@ -1719,6 +1918,7 @@ __fltof,
 // a time.
 // e is 35 less the places.
 // AC and IO are not preserved.
+#ifdef C1_FCLT0
 __flt0, dap __flt0x
     dzm __faS
     lac __fi
@@ -1741,6 +1941,7 @@ __flt1,
     lio __fi1
     lac __fi
     jmp __flt2
+#endif
 
 // __flti -- sets FA to the int in __fi, exactly.
 // __fi is not preserved.
@@ -1748,6 +1949,7 @@ __flt1,
 // long's after 18 places, so e starts at 17.
 // AC and IO are not preserved.
 // Returns through __flt0's exit.
+#ifdef C1_FITOF
 __flti, dap __flt0x
     dzm __faS
     lac __fi
@@ -1766,6 +1968,7 @@ __flti1,
     dac __faE
     lac __fi
     cli
+#endif
 __flt2,
     dac __fw0
     and [0377000]
@@ -1839,6 +2042,7 @@ __fltu1,
 // FA is preserved.
 // Exit:  AC = the int.
 // AC is the result, IO is not preserved.
+#ifdef C1_FCTOI
 __fftoi,
     dac __frt
 #ifdef C1_FPJ
@@ -1892,6 +2096,7 @@ __ftib,
 __fti3,
     lac [0377777]
     jmp __fret
+#endif
 #endif
 #endif
 
@@ -1970,6 +2175,7 @@ __ftu3,
 // FA is preserved.
 // Exit:  AC = the high word, IO = the low word.
 // AC and IO are the result, neither is preserved.
+#ifdef C1_FCTOL
 __fftol,
     dac __frt
 #ifdef C1_FPJ
@@ -2050,6 +2256,7 @@ __ftl4,
     lac [0377777]
     lio [0777777]
     jmp __fret
+#endif
 #endif
 
 #ifdef C1_FTOUL
@@ -2205,6 +2412,7 @@ __fb0, 0
 // and five 17-bit limbs, x4 the top.
 // Once normalized, M is in x4..x2 and the bits below it in x1 and x0.
 // __fxR is a shift count for __fxsr.
+#ifdef C1_FCXFN
 __fxS, 0
 __fxE, 0
 __fx4, 0
@@ -2213,6 +2421,7 @@ __fx2, 0
 __fx1, 0
 __fx0, 0
 __fxR, 0
+#endif
 
 __fi, 0                     // an int to convert, or a long's high word
 __fi1, 0                    // a long's low word
@@ -2225,17 +2434,25 @@ __fsgc, 0                   // the condition being raised
 __fp, 0                     // the full address of an operand in memory
 __fw0, 0
 __fw1, 0
+#ifdef C1_FCXSR
 __fadA, 0
 __fadB, 0
 __fadI, 0
+#endif
+#ifdef C1_FCMKR
 __fmkO, 0
 __fmkC, 0
 __fmkA, 0
 __fmkB, 0
 __fmkt, 0
+#endif
+#ifdef C1_FCXSR
 __fxsrp, 0
 __fxsrj, 0
+#endif
+#ifdef C1_FCADD
 __fadq, 0
+#endif
 #if defined(C1_FMUL) || defined(C1_FDIV)
 __fps, 0
 __fpc, 0
@@ -2264,12 +2481,15 @@ __fdsh, 0
 #endif
 
 // 1.0, for ++ and --.
+#ifdef C1_FONE
 __fone, 1
     0200000
     0
+#endif
 
 // 2^r - 1 for r = 0..17.
 // For r up to 9 it is also a shift instruction's count.
+#ifdef C1_FCMKR
 __flm, 0
     1
     3
@@ -2288,3 +2508,4 @@ __flm, 0
     077777
     0177777
     0377777
+#endif

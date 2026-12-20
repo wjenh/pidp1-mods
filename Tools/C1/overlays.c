@@ -3,7 +3,8 @@
 // in its overlay, and checks the overlay manager's rules on the call graph.
 // What the manager would halt on, ovErrNest, is refused at compile time
 // instead.
-// It also makes the automatic overlays when a program declares none.
+// It also makes the automatic overlays when a program declares none, and
+// reads #pragma drumtext, whose places check.c resolves and banks.c writes.
 //
 // An overlay's code runs in its window.
 // The manager, Am1Includes/DRUM/overlay.ac, reads it from the drum when the
@@ -56,6 +57,10 @@ static Resident *gResidentsP = NULL;
 
 // The #pragma nested(fn) lines, kept in the same form.
 static Resident *gNestedP = NULL;
+
+// The places #pragma drumtext names, in order.
+static DtPlace *gDtPlacesP = NULL;
+static DtPlace *gDtTailP = NULL;
 
 static void resolveResidents(void);
 static void resolveNested(void);
@@ -441,6 +446,167 @@ char *newP;
     gReserveP = newP;
 }
 
+// Returns nonzero when a place of the list from firstP up to newP, not
+// itself, has newP's name.
+static int
+dtNamedBefore(DtPlace *firstP, DtPlace *newP)
+{
+DtPlace *pP;
+
+    for( pP = firstP; pP != newP; pP = pP->nextP )
+    {
+        if( (pP->tagP == newP->tagP) && (pP->nameP == newP->nameP) )
+        {
+            return 1;
+        }
+    }
+    return 0;
+}
+
+// Returns the place a pragma already names as tagP.nameP, or nameP alone
+// when tagP is NULL, else NULL.
+static DtPlace *
+dtFind(const char *tagP, const char *nameP)
+{
+DtPlace *pP;
+
+    for( pP = gDtPlacesP; pP; pP = pP->nextP )
+    {
+        if( (pP->tagP == tagP) && (pP->nameP == nameP) )
+        {
+            return pP;
+        }
+    }
+    return NULL;
+}
+
+// Reads #pragma drumtext's places, whose string literals are kept on the
+// drum, each tag.member for a struct's char * member or the name of a
+// static char * object or array, and its min(N), for check.c to resolve.
+// Notes:
+// - The places go on the list only when the entire pragma reads, so a
+//   misspelled place is only reported.
+static void
+drumTextPragma(SrcLoc loc, const char *pP)
+{
+DtPragma *dP;
+DtPlace *firstP;
+DtPlace *lastP;
+DtPlace *newP;
+const char *tagP;
+const char *nameP;
+long min;
+int sawMin;
+
+    if( !expect(&pP, '(') )
+    {
+        diagError(loc, "#pragma drumtext needs a list of places in parentheses: tag.member, an object's name, min(N)");
+        return;
+    }
+    dP = treeAlloc(sizeof(DtPragma));
+    dP->loc = loc;
+    firstP = NULL;
+    lastP = NULL;
+    sawMin = 0;
+    for( ;; )
+    {
+        nameP = readName(&pP);
+        if( !nameP )
+        {
+            diagError(loc, "#pragma drumtext needs a list of places in parentheses: tag.member, an object's name, min(N)");
+            return;
+        }
+        if( (strcmp(nameP, "min") == 0) && (*skipBlanks(pP) == '(') )
+        {
+            expect(&pP, '(');
+            if( !readNumber(&pP, &min) || (min <= 0) || !expect(&pP, ')') )
+            {
+                diagError(loc, "#pragma drumtext's min needs a positive integer constant, min(N)");
+                return;
+            }
+            if( sawMin )
+            {
+                diagError(loc, "#pragma drumtext gives min twice");
+                return;
+            }
+            sawMin = 1;
+            dP->min = min;
+        }
+        else
+        {
+            tagP = NULL;
+            if( *skipBlanks(pP) == '.' )
+            {
+                expect(&pP, '.');
+                tagP = nameP;
+                nameP = readName(&pP);
+                if( !nameP )
+                {
+                    diagError(loc, "#pragma drumtext needs a member's name after '%s.'", tagP);
+                    return;
+                }
+            }
+            newP = treeAlloc(sizeof(DtPlace));
+            newP->tagP = tagP;
+            newP->nameP = nameP;
+            newP->pragmaP = dP;
+            if( lastP )
+            {
+                lastP->nextP = newP;
+            }
+            else
+            {
+                firstP = newP;
+            }
+            lastP = newP;
+        }
+        if( expect(&pP, ')') )
+        {
+            break;
+        }
+        if( !expect(&pP, ',') )
+        {
+            diagError(loc, "#pragma drumtext needs a list of places in parentheses: tag.member, an object's name, min(N)");
+            return;
+        }
+    }
+    if( !atEnd(pP) )
+    {
+        diagError(loc, "unexpected text after #pragma drumtext");
+        return;
+    }
+    if( !firstP )
+    {
+        diagError(loc, "#pragma drumtext names no place");
+        return;
+    }
+    // A place named twice would have two pragmas' min.
+    for( newP = firstP; newP; newP = newP->nextP )
+    {
+        if( dtFind(newP->tagP, newP->nameP) || ((newP != firstP) && dtNamedBefore(firstP, newP)) )
+        {
+            if( newP->tagP )
+            {
+                diagError(loc, "'%s.%s' is named by two #pragma drumtext places", newP->tagP, newP->nameP);
+            }
+            else
+            {
+                diagError(loc, "'%s' is named by two #pragma drumtext places", newP->nameP);
+            }
+            return;
+        }
+    }
+    if( gDtTailP )
+    {
+        gDtTailP->nextP = firstP;
+    }
+    else
+    {
+        gDtPlacesP = firstP;
+    }
+    gDtTailP = lastP;
+}
+
 // Reads #pragma resident(fn), keeping fn and its callees in the root under
 // automatic overlays, or, with nested set, #pragma nested(fn), a nested entry.
 // ovlCheck resolves them, once every function is known.
@@ -509,6 +675,11 @@ const char *pP;
         reservePragma(loc, pP + 11);
         return 1;
     }
+    if( isWord(pP, "drumtext") )
+    {
+        drumTextPragma(loc, pP + 8);
+        return 1;
+    }
     return 0;
 }
 
@@ -558,6 +729,13 @@ const char *
 ovlDrumReserve(void)
 {
     return gReserveP;
+}
+
+// Returns the places #pragma drumtext names, NULL for none.
+DtPlace *
+ovlDrumTextPlaces(void)
+{
+    return gDtPlacesP;
 }
 
 // Returns the operands of am1's %%ovcall for a call from callerP to calleeP,
@@ -1628,6 +1806,8 @@ int c;
 // manager's OV_NEST, counted from main, a call through a pointer reaching
 // every address-taken function, and 1 or 0 when the overlays never nest.
 // Notes:
+// - The functions #pragma atstart names run before main, never with it, so
+//   the deepest of their chains and main's chain is the depth.
 // - The atexit functions run inside exit, which can be called that deep.
 int
 ovlNestDepth(void)
@@ -1638,7 +1818,9 @@ FuncInfo *fnP;
 int *depthP;
 int count;
 int depth;
+int d;
 int c;
+int i;
 
     if( !gOverlaysP || !gProgram.mainP )
     {
@@ -1664,6 +1846,14 @@ int c;
         }
     }
     depth = chainDepth(gProgram.mainP, depthP, firstPP, nextPP);
+    for( i = 0; i < gProgram.atStartCount; i++ )
+    {
+        d = chainDepth(gProgram.atStartPP[i], depthP, firstPP, nextPP);
+        if( d > depth )
+        {
+            depth = d;
+        }
+    }
     if( gProgram.atexitP )
     {
         depth += chainDepth(gProgram.atexitP, depthP, firstPP, nextPP);

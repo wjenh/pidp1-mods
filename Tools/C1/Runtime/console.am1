@@ -36,7 +36,13 @@
 // line editor's or none, a ^C is also looked for after each newline
 // putchar writes and after each block write's run.
 // SIGINT is raised there (__iwtst, __conint).
+// Each part a program may not reach is assembled only under its define,
+// which c1 writes when the program reaches the part.
+// C1_CONGETC holds the read, C1_CONPUNCH, C1_CONTTY and C1_CONWHICH the
+// calls of those names, C1_CONWRC console_write, and C1_CONRUN the
+// library's runs (__c1_conrun).
 // 16-Dec-2026 claude - comments cleaned for the release.
+// 19-Dec-2026 claude - comments cleaned for the release.
 
 // int putchar(int c) -- writes c on the console.
 // Entry: c in __putchar_p1.
@@ -152,6 +158,7 @@ __pcint,
     jmp __conint                // SIGINT, then c returned
 #endif
 
+#ifdef C1_CONGETC
 // int __c1_getc(void) -- waits for the next character typed on the
 // console and returns it unedited.
 // The library's getchar collects and edits a line from these.
@@ -255,6 +262,7 @@ __gctsw,
     sza i                       // skip if it fired
     jmp __gctty
     jmp i __gcrtn               // AC 003, the library's ^C
+#endif
 #endif
 
 #if defined(C1_GETC) || defined(C1_INTRW)
@@ -440,19 +448,25 @@ __iwp, 0
 // AC is not preserved, and is console_which's result.
 // IO is preserved.
 // Called by the C convention.
+#ifdef C1_CONPUNCH
 c_console_punch,
     dac __cnrtn
     dzm __cons
     jmp i __cnrtn
+#endif
+#ifdef C1_CONTTY
 c_console_tty,
     dac __cnrtn
     law 1
     dac __cons
     jmp i __cnrtn
+#endif
+#ifdef C1_CONWHICH
 c_console_which,
     dac __cnrtn
     lac __cons
     jmp i __cnrtn
+#endif
 
 #ifdef C1_CONWRITE
 // int console_write(const char *s, int n) -- sends s[0] to s[n-1] on the
@@ -480,6 +494,7 @@ c_console_which,
 // The typewriter's and the punch's go a character at a time through
 // putchar's code, which types the case shifts.
 // Those devices' time is the cost there, not the call.
+#ifdef C1_CONWRC
 c_console_write,
     dac __cwrtn
     dzm __cwnul
@@ -487,6 +502,8 @@ c_console_write,
     dac __cws
     lac __console_write_p2
     jmp __cwgo
+#endif
+#ifdef C1_CONRUN
 c___c1_conrun,
     dac __cwrtn
     law 1
@@ -494,6 +511,7 @@ c___c1_conrun,
     lac ____c1_conrun_p1
     dac __cws
     lac ____c1_conrun_p2
+#endif
 __cwgo,
     dac __cwtot
     sma                         // skip if n is negative
@@ -580,10 +598,14 @@ __cwres, 0
 #endif
 
 __cwrtn, 0
+#ifdef C1_CONWRC
 __console_write_p1, 0
 __console_write_p2, 0
+#endif
+#ifdef C1_CONRUN
 ____c1_conrun_p1, 0
 ____c1_conrun_p2, 0
+#endif
 __cws, 0
 __cwtot, 0
 __cwn, 0
@@ -643,13 +665,17 @@ __pcptr, 0
 __pcwd, 0
 __pccode, 0
 __pccase, 0
+#ifdef C1_CONGETC
 __gcrtn, 0
 __gcch, 0
+#endif
 #if defined(C1_GETC) || defined(C1_INTRW)
 __g3rtn, 0
 __gcarm, 0
 #endif
+#if defined(C1_CONPUNCH) || defined(C1_CONTTY) || defined(C1_CONWHICH)
 __cnrtn, 0
+#endif
 __cons, 0
 
 // ASCII to FIODEC, two 9-bit entries a word, character 2n in the high half.
@@ -722,6 +748,7 @@ __fiotab,
     0256377                     // | }
     0203377                     // ~ 0177
 
+#ifdef C1_CONGETC
 // FIODEC to ASCII, __fiotab inverted.
 // Entry k is code k in lower case for k below 0100, and code k-0100 in
 // upper case above.
@@ -795,3 +822,4 @@ __tyitab,
     0000052                     // upper 072 073: * at 073
     0000010                     // upper 074 075: backspace at 075
     0000012                     // upper 076 077: newline at 077
+#endif

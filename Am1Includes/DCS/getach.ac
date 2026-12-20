@@ -11,7 +11,7 @@
 #include <DCS/dcs2defs.ah>
 
 getach,  0
-local rtn, loop, done, err
+local rtn, loop, take, done, err
      dac rtn
      // Check to see if eem is on.
      // If not, the return address needs to be masked to 12 bits.
@@ -26,13 +26,17 @@ loop,
      cli
      rcs
      lai
+     // A waiting character is taken before the error and closed bits,
+     // since DCS2 can keep one after the caller hangs up.
+     and [dsfrdy
+     sza
+     jmp take
+     lai
      and [dsfser dsfcls
      sza
      jmp err
-     lai
-     and [dsfrdy
-     sza i
      jmp loop
+take,
      rch rchclr
      spi
      jmp err

@@ -42,6 +42,12 @@
 // The break level's copy of them, when a handler also reaches them, is
 // another such unit, placed after main's.
 //
+// The drum text, the string literals #pragma drumtext keeps on the drum, is
+// packed here into text overlays.
+// __c1_dtfetch reads each into a half of one window, __dtw, at the top of
+// the root region of the lowest bank from 1 up with room.
+// The text overlays follow the code's in the overlay table's bank.
+//
 // The uninitialized data is zeroed, and under -restartable the initialized
 // data restored, from tables of runs in bank 0, __zruns and __rruns, which
 // the start-up code walks under C1_RUNS (crt0.am1).
@@ -53,6 +59,7 @@
 #include "factor.h"
 #include "frames.h"
 #include "gen.h"
+#include "sizes.h"
 #include "types.h"
 
 #define BANK_WORDS 010000
@@ -74,6 +81,13 @@
 // The difference is a word or so from string tails known (genAgainForBanks).
 // In 1,059 measured builds it was never smaller, and up to 9 words larger.
 #define REGEN_MARGIN 64
+// The PDP-1D's memory crosspoint serves each group of four banks to one
+// requester a cycle, so a drum transfer into a window outside banks 0 to 3
+// never holds up the overlay manager waiting for it in bank 0.
+// An automatic window goes in this bank or above when one has room.
+#define WINDOW_HIGH_FIRST 4
+// The fewest words a bank must have left for a window (autoWindows).
+#define WINDOW_LEAST 3
 
 int gBankCount = MAX_BANKS;
 int gBankSpread = 0;
@@ -202,6 +216,9 @@ static int gNoRoom = 0;
 static int gOtherFail = 0;
 static int gAutoPhase = 0;
 static int gAutoRedo = 0;
+// Nonzero when the automatic windows are chosen in every bank by room alone,
+// because a choice above bank 3 had no room for them (autoWindows).
+static int gWindowsLow = 0;
 // The spanning data is placed before the code, as the retry of a program
 // that does not fit with it after (place).
 static int gSpanFirst = 0;
@@ -245,6 +262,31 @@ static int gZeroHeld = 0;
 // bank 0.
 static char *gChosenP = NULL;
 
+// The overlay table's words, as reserveTable reserves them, 0 without it.
+static int gTableWords = 0;
+
+// The drum text, packed by bankDrumTextPack.
+// gDtTextsPP holds its distinct literals, and gDtOrderP their order, longest
+// first.
+// Literal i is in text overlay gDtOvlP[i], from 0, at word gDtOffP[i] after
+// the overlay's header, in a window of 2 * gDtB words.
+// gDtUsedP[j] is the words text overlay j holds.
+// A mark is 0400000 + (overlay << gDtShift) + word.
+// gDtBank is the window's bank in the placement, -1 for none, and gDtFirst
+// its first word.
+int gBankDtStamp = 0;
+static StrLit **gDtTextsPP = NULL;
+static int *gDtOrderP = NULL;
+static int *gDtOvlP = NULL;
+static int *gDtOffP = NULL;
+static int *gDtUsedP = NULL;
+static int gDtCount = 0;
+static int gDtOverlays = 0;
+static int gDtB = 0;
+static int gDtShift = 0;
+static int gDtBank = -1;
+static int gDtFirst = 0;
+
 // A reference between two functions, by their order indexes, in each one's
 // list, with the instruction's weight, counted once each way.
 typedef struct FillEdge
@@ -283,12 +325,13 @@ Pragma *pP;
 
 // Returns nonzero when the program must be placed over banks whatever its
 // size, under -spread, a #pragma bank naming a bank, an overlay, the file
-// system's library, too big for bank 0, or a #pragma stack bank above 0.
+// system's library, too big for bank 0, a #pragma stack bank above 0, or
+// drum text, whose window is above bank 0 when there are banks.
 int
 bankForced(void)
 {
     return ( gBankSpread || gAnyPin || ovlDeclared() || (gProgram.needDevio & RT_FSIO)
-             || (gProgram.recursive && (gProgram.stackBank >= 1)) );
+             || (gProgram.recursive && (gProgram.stackBank >= 1)) || ((gDtCount > 0) && (gBankCount > 1)) );
 }
 
 // Returns the bank a definition at loc is pinned to by the last #pragma
@@ -810,6 +853,85 @@ NameEntry *eP;
     return ovlStubCallee(fnP, eP->objP);
 }
 
+// Returns nonzero when writeFunc writes an instruction of fnP's as an
+// overlay call of several words, am1's %%ovcall or a call into an automatic
+// overlay, not a call through a nested entry's stub, which is one jsp.
+static int
+isLongCall(FuncInfo *fnP, Insn *iP)
+{
+    return ( !stubCallee(fnP, iP) && (isOvlCall(iP) || (autoCallee(fnP, iP) != NULL)) );
+}
+
+// Returns the instruction a skip at iP passes over, after any labels and
+// comments, or NULL at the end of the code.
+static Insn *
+skippedInsn(Insn *iP)
+{
+    for( iP = iP->nextP; iP; iP = iP->nextP )
+    {
+        if( !iP->deleted && !iP->commentP && iP->opP )
+        {
+            return iP;
+        }
+    }
+    return NULL;
+}
+
+// Returns nonzero when writeFunc writes skip iP of fnP's inverted, with a jmp
+// over the overlay call of several words that follows it.
+// prevSkips is set when the word before iP can skip it.
+// Notes:
+// - The jump rules make such a skip only from one they inverted, so it has
+//   an inverse.
+//   A skip without one stays as it is, and the call is refused.
+// - A skip that a skip can pass over also stays as it is.
+//   The first skip would otherwise pass into the jmp.
+// - measure, and -interp's map of the code, count the jmp by the same test.
+int
+bankSkipRewritten(FuncInfo *fnP, Insn *iP, int prevSkips)
+{
+Insn *nP;
+
+    if( gGenNoSkipRewrite || !iP->isSkip || prevSkips || !emitInvertedSkip(iP) )
+    {
+        return 0;
+    }
+    nP = skippedInsn(iP);
+    return ( nP && isLongCall(fnP, nP) );
+}
+
+// Returns a new label of fnP's code.
+static const char *
+newCodeLabel(FuncInfo *fnP)
+{
+char *nameP;
+
+    fnP->labelCount++;
+    nameP = treeAlloc(32);
+    snprintf(nameP, 32, "F%dL%d", fnP->number, fnP->labelCount);
+    return nameP;
+}
+
+// Writes one instruction, rewritten for bank b.
+static void
+writeInsn(FILE *outP, const char *opP, const char *argP, int b)
+{
+    rewriteInsn(&opP, &argP, b);
+    if( argP && (opP[0] == '\0') )
+    {
+        // A word of data, from emitWord.
+        fprintf(outP, "    %s\n", argP);
+    }
+    else if( argP )
+    {
+        fprintf(outP, "    %s %s\n", opP, argP);
+    }
+    else
+    {
+        fprintf(outP, "    %s\n", opP);
+    }
+}
+
 // Adds each constant an __asm word writes, "[...]", to the pool set, at
 // most one pool word each, fewer when am1 shares them.
 static void
@@ -846,6 +968,7 @@ TextSet pool;
 HomeCheck home;
 TextLine *lP;
 Insn *iP;
+int prevSkips;
 int words;
 size_t len;
 
@@ -855,10 +978,17 @@ size_t len;
     home.fnP = fnP;
     words = 0;
     *bytesP = 0;
+    // prevSkips follows writeFunc's, so a skip it rewrites is counted.
+    prevSkips = 0;
     for( iP = fnP->codeP; iP; iP = iP->nextP )
     {
-        if( iP->deleted || !iP->opP || (iP->raw == 2) )
+        if( iP->deleted || !iP->opP )
         {
+            continue;
+        }
+        if( iP->raw == 2 )
+        {
+            prevSkips = 0;
             continue;
         }
         words++;
@@ -866,6 +996,7 @@ size_t len;
         {
             // Each [...] in an __asm word is at most one pool word.
             measureRawPool(iP->opP, &pool);
+            prevSkips = 0;
             continue;
         }
         if( isOvlCall(iP) || autoCallee(fnP, iP) )
@@ -880,8 +1011,15 @@ size_t len;
                 words++;
             }
             setAdd(&pool, "[ovEnter]");
+            prevSkips = 0;
             continue;
         }
+        if( bankSkipRewritten(fnP, iP, prevSkips) )
+        {
+            // writeFunc writes a jmp over the overlay call after it.
+            words++;
+        }
+        prevSkips = iP->isSkip;
         if( (strcmp(iP->opP, "jda") == 0) && iP->argP && isPerBank(iP->argP, strlen(iP->argP)) )
         {
             *bytesP = 1;
@@ -1082,9 +1220,10 @@ int next;
     }
 }
 
-// Returns nonzero when bank b has a window.
+// Returns nonzero when bank b has a window of a code or data overlay, the
+// drum text's not counted.
 static int
-hasWindow(int b)
+hasCodeWindow(int b)
 {
 Window *wP;
 
@@ -1096,6 +1235,13 @@ Window *wP;
         }
     }
     return 0;
+}
+
+// Returns nonzero when bank b has a window, the drum text's included.
+static int
+hasWindow(int b)
+{
+    return ( (b == gDtBank) || hasCodeWindow(b) );
 }
 
 // Returns the words an overlay's window holds.
@@ -1349,6 +1495,7 @@ int b;
 
     words = 1;
     b = -1;
+    gTableWords = 0;
     for( oP = ovlOverlays(); oP; oP = oP->nextP )
     {
         oP->words = 2;
@@ -1371,6 +1518,7 @@ int b;
     }
     gBanks[b].table = 1;
     gBanks[b].used += words;
+    gTableWords = words;
 }
 
 // Checks that each overlay used fits in its window, header included, and
@@ -1518,6 +1666,340 @@ int b;
     }
     genSetSigTableBank(gSgtBank);
     return ( (gSgtBank != 0) || (gZeroRoom < 0) );
+}
+
+// Returns the words a drum text's literal takes, its chars and the zero
+// after them, two to a word.
+static int
+dtWords(StrLit *strP)
+{
+    return ( (strP->len + 2) / 2 );
+}
+
+// Packs the count distinct literals at textsPP, which #pragma drumtext
+// keeps on the drum, into text overlays, longest first, each into the first
+// overlay with room, and sets marksP[i] to literal i's mark.
+// Returns nonzero, reported at locsP[i] for the literal that fails, when the
+// marks cannot number the overlays.
+// Notes:
+// - The window holds two buffers of B words, B the longest literal's words,
+//   at least 2.
+//   An overlay is the window's words, its two header words included, so
+//   any literal read from its start fits a buffer.
+// - A mark's word field holds every word of an overlay's 2B - 2 after its
+//   header, and its overlay field the rest of 17 bits.
+int
+bankDrumTextPack(StrLit **textsPP, int count, TaBits *marksP, SrcLoc *locsP)
+{
+int words;
+int most;
+int i;
+int j;
+int k;
+
+    gDtTextsPP = textsPP;
+    gDtCount = count;
+    gDtOrderP = treeAlloc((size_t)(count + 1) * sizeof(int));
+    gDtOvlP = treeAlloc((size_t)(count + 1) * sizeof(int));
+    gDtOffP = treeAlloc((size_t)(count + 1) * sizeof(int));
+    gDtUsedP = treeAlloc((size_t)(count + 1) * sizeof(int));
+    gDtB = 2;
+    for( i = 0; i < count; i++ )
+    {
+        if( dtWords(textsPP[i]) > gDtB )
+        {
+            gDtB = dtWords(textsPP[i]);
+        }
+    }
+    for( gDtShift = 0; (1 << gDtShift) <= ((2 * gDtB) - 1); gDtShift++ )
+    {
+    }
+
+    // Longest first, in source order on a tie.
+    for( i = 0; i < count; i++ )
+    {
+        words = dtWords(textsPP[i]);
+        for( k = i; (k > 0) && (dtWords(textsPP[gDtOrderP[k - 1]]) < words); k-- )
+        {
+            gDtOrderP[k] = gDtOrderP[k - 1];
+        }
+        gDtOrderP[k] = i;
+    }
+
+    // Each into the first overlay with room for it.
+    gDtOverlays = 0;
+    most = 1 << (17 - gDtShift);
+    for( k = 0; k < count; k++ )
+    {
+        i = gDtOrderP[k];
+        words = dtWords(textsPP[i]);
+        for( j = 0; (j < gDtOverlays) && ((gDtUsedP[j] + words) > ((2 * gDtB) - 2)); j++ )
+        {
+        }
+        if( j == gDtOverlays )
+        {
+            if( gDtOverlays == most )
+            {
+                diagError(locsP[i], "#pragma drumtext's strings need more than the %d text overlays of %d words their marks can number",
+                          most, (2 * gDtB));
+                gDtCount = 0;
+                return 1;
+            }
+            gDtUsedP[gDtOverlays++] = 0;
+        }
+        gDtOvlP[i] = j;
+        gDtOffP[i] = gDtUsedP[j];
+        gDtUsedP[j] += words;
+        marksP[i] = (TaBits)(0400000 | (j << gDtShift) | gDtOffP[i]);
+    }
+    return 0;
+}
+
+// Returns nonzero when the program keeps literals on the drum.
+int
+bankDrumText(void)
+{
+    return ( gDtCount > 0 );
+}
+
+// Sets *bankP, *firstP and *lastP to the drum text's window, its bank and
+// its first and last words there, for -size.
+// Returns 0 when the program has none.
+int
+bankDrumTextWindow(int *bankP, int *firstP, int *lastP)
+{
+    if( gDtBank < 0 )
+    {
+        return 0;
+    }
+    *bankP = gDtBank;
+    *firstP = gDtFirst;
+    *lastP = gDtFirst + (2 * gDtB) - 1;
+    return 1;
+}
+
+static void writeDrumText(FILE *outP);
+
+// Places the drum text's window in bank 0, for a program gen.c keeps there
+// under -banks 1.
+// The window is the 2B words below the read-in loader, up to 07750.
+// Notes:
+// - The window holds no word of the tape, but am1 refuses a window that
+//   reaches the loader's words, 07751 up, though a loaded program can
+//   use them.
+//   The tape's words, and the recursion stack and the heap in bank 0,
+//   end below the window (bankZeroEnd).
+// - The text overlays and the table follow bank 0's words
+//   (bankWriteDrumTextZero).
+void
+bankDrumTextZero(void)
+{
+    gDtBank = -1;
+    if( gDtCount > 0 )
+    {
+        gDtBank = 0;
+        gDtFirst = 07751 - (2 * gDtB);
+    }
+}
+
+// Returns the word after the last that bank 0's recursion stack and heap
+// can take, the read-in loader's first word, or the drum text window's first
+// word when that is lower.
+int
+bankZeroEnd(void)
+{
+    return ( ((gDtBank == 0) && (gDtFirst < 07751))?gDtFirst:07751 );
+}
+
+// Writes the drum text's window, its overlays and the overlay table after
+// bank 0's words, for a program gen.c keeps in bank 0.
+void
+bankWriteDrumTextZero(FILE *outP)
+{
+    if( gDtBank != 0 )
+    {
+        return;
+    }
+    fprintf(outP, "\n// the drum text's window, below the read-in loader, holding no word of the tape\n");
+    fprintf(outP, "%%%%window __dtw, 0%o, 0%o\n", gDtFirst, (gDtFirst + (2 * gDtB) - 1));
+    writeDrumText(outP);
+    fprintf(outP, "\n// the overlay table, which the fetch reads\n");
+    sizeMark(outP, SIZE_DATA);
+    fprintf(outP, "%%%%ovtable\n");
+    sizeMark(outP, SIZE_TEXT);
+}
+
+// Writes the drum text's defines for __c1_dtfetch (devio.am1).
+// windows and count are the %%window lines and the overlays written to the
+// table before the drum text's.
+static void
+writeDtDefines(FILE *outP, int windows, int count)
+{
+    // C1_DTFIRST is the first text overlay's entry's offset in the table,
+    // after the code's overlays, and C1_DTNUM its number in its header,
+    // which -fcontrol-dtstamp makes the check expect wrong.
+    // C1_DTWIN is the window's 16-bit address, C1_DTB the words of each of
+    // its buffers, and C1_DTMASK a mark's word field.
+    // A mark's overlay field is the mark shifted right by C1_DTSH1 and
+    // then C1_DTSH2, when there is one, each 9 places at most.
+    fprintf(outP, "#define C1_DTFIRST 0%o\n#define C1_DTNUM 0%o\n#define C1_DTWIN 0%o\n#define C1_DTB 0%o\n#define C1_DTMASK 0%o\n",
+            (1 + windows + (4 * count)), (count + 1 + gBankDtStamp), ((gDtBank << 12) + gDtFirst), gDtB,
+            ((1 << gDtShift) - 1));
+    fprintf(outP, "#define C1_DTSH1 %ds\n", (gDtShift > 9)?9:gDtShift);
+    if( gDtShift > 9 )
+    {
+        fprintf(outP, "#define C1_DTSH2 %ds\n", (gDtShift - 9));
+    }
+}
+
+// Writes the overlay table's and the drum text's defines for a program
+// gen.c keeps in bank 0, whose table holds the text's window and overlays
+// alone.
+void
+bankWriteZeroTableDefines(FILE *outP)
+{
+    if( gDtBank != 0 )
+    {
+        return;
+    }
+    fprintf(outP, "#define C1_OVTABLE ovTable\n#define C1_OVFIRST 02\n#define C1_OVCOUNT 0%o\n", gDtOverlays);
+    writeDtDefines(outP, 1, 0);
+}
+
+// Gives the drum text's window its 2B words at the top of the root region
+// of the lowest bank, from 1 up, with room, and the overlay table the text
+// overlays' entries and a word for the window.
+// Returns 1, or 0 when no bank has room.
+// Notes:
+// - The table goes in the highest of the code's window banks and the
+//   text's, after every overlay, as am1 requires.
+//   Where the code's overlays put it below the text's bank, it moves there.
+// - With no table for the code's overlays, the text brings the stamp and a
+//   word for each declared window.
+// - autoWindows places the table of automatic overlays later, and adds the
+//   text's words then.
+static int
+reserveDrumText(void)
+{
+Window *wP;
+int words;
+int need;
+int tb;
+int b;
+
+    gDtBank = -1;
+    if( gDtCount == 0 )
+    {
+        return 1;
+    }
+    need = 2 * gDtB;
+    words = 1 + (4 * gDtOverlays);
+    tb = -1;
+    if( !gAutoPhase )
+    {
+        for( b = 1; b < gBankCount; b++ )
+        {
+            if( gBanks[b].table )
+            {
+                tb = b;
+            }
+        }
+        if( tb < 0 )
+        {
+            words++;
+            for( wP = ovlWindows(); wP; wP = wP->nextP )
+            {
+                words++;
+            }
+        }
+    }
+    for( b = 1; b < gBankCount; b++ )
+    {
+        if( gAutoPhase || (b < tb) )
+        {
+            if( (roomIn(b) >= need) && (gAutoPhase || (roomIn(tb) >= words)) )
+            {
+                break;
+            }
+        }
+        else if( b == tb )
+        {
+            if( roomIn(b) >= (need + words) )
+            {
+                break;
+            }
+        }
+        else if( roomIn(b) >= (need + words + ((tb >= 0)?gTableWords:0)) )
+        {
+            break;
+        }
+    }
+    if( b >= gBankCount )
+    {
+        return 0;
+    }
+    if( !gAutoPhase && (b > tb) )
+    {
+        if( tb >= 0 )
+        {
+            gBanks[tb].table = 0;
+            gBanks[tb].used -= gTableWords;
+            words += gTableWords;
+        }
+        gBanks[b].table = 1;
+        gBanks[b].used += words;
+    }
+    else if( !gAutoPhase )
+    {
+        gBanks[tb].used += words;
+    }
+    gBanks[b].limit -= need;
+    gDtFirst = gBanks[b].origin + gBanks[b].limit;
+    gDtBank = b;
+    return 1;
+}
+
+// Writes the drum text's overlays between %%overlay and %%endoverlay, each
+// holding its literals packed two chars to a word, the high half first.
+static void
+writeDrumText(FILE *outP)
+{
+StrLit *strP;
+unsigned int hi;
+unsigned int lo;
+int i;
+int j;
+int k;
+int c;
+int n;
+
+    for( j = 0; j < gDtOverlays; j++ )
+    {
+        fprintf(outP, "\n// ---- drum text overlay %d, in window __dtw\n%%%%overlay __dt%d, __dtw\n", (j + 1), (j + 1));
+        for( k = 0; k < gDtCount; k++ )
+        {
+            i = gDtOrderP[k];
+            if( gDtOvlP[i] != j )
+            {
+                continue;
+            }
+            strP = gDtTextsPP[i];
+            fprintf(outP, "// 0%o: \"", (0400000 | (j << gDtShift) | gDtOffP[i]));
+            for( n = 0; (n < strP->len) && (n < 40); n++ )
+            {
+                c = strP->charsP[n];
+                fputc(((c >= 040) && (c < 0177))?c:'.', outP);
+            }
+            fprintf(outP, "%s\"\n", (strP->len > 40)?"...":"");
+            for( n = 0; n < (2 * dtWords(strP)); n += 2 )
+            {
+                hi = (n < strP->len)?(strP->charsP[n] & 0777):0;
+                lo = ((n + 1) < strP->len)?(strP->charsP[n + 1] & 0777):0;
+                fprintf(outP, "    0%06o\n", ((hi << 9) | lo));
+            }
+        }
+        fprintf(outP, "%%%%endoverlay\n");
+    }
 }
 
 // Returns the words the am1 unit adds to the bank fnP is placed in, all
@@ -1747,7 +2229,9 @@ bankEmpty(int b)
 // after it, extend mode making their addresses consecutive.
 // Notes:
 // - *lastP is the last bank they reach.
-//   A bank with a window has none.
+//   A bank with a code or data overlay's window has none.
+//   The drum text's window takes the top of its bank's root region, which
+//   the bank's limit already leaves out, so the words below it are free.
 // - c1's count of a bank's words is at least what am1 places, so am1 can
 //   find more.
 static int
@@ -1757,7 +2241,7 @@ int words;
 int k;
 
     *lastP = b;
-    if( hasWindow(b) )
+    if( hasCodeWindow(b) )
     {
         return 0;
     }
@@ -1799,7 +2283,8 @@ HeapRun *rP;
 
 // Adds bank 0's run of the heap after bank 0's other words, whose room only
 // am1 knows, words long when sized is set, else every word to the read-in
-// loader, or to the recursion stack when it is in bank 0.
+// loader, or to the recursion stack or the drum text's window when either is
+// in bank 0 (bankZeroEnd).
 static void
 heapAddZero(int sized, int words)
 {
@@ -1811,7 +2296,7 @@ HeapRun *rP;
     rP->first = 0;
     rP->lastBank = 0;
     rP->words = sized?words:0;
-    rP->end = sized?-1:((gStackIn == 0)?(07751 - stackNeed()):07751);
+    rP->end = sized?-1:((gStackIn == 0)?(bankZeroEnd() - stackNeed()):bankZeroEnd());
 }
 
 // Returns the heap's words, #pragma heap's or the default.
@@ -1992,7 +2477,7 @@ int k;
 
 // Writes what follows bank 0's constants, the heap's run there, the
 // recursion stack when it is there, and the check against the read-in
-// loader.
+// loader and the drum text's window.
 void
 bankWriteZeroTail(FILE *outP)
 {
@@ -2007,27 +2492,31 @@ HeapRun *rP;
         fprintf(outP, "// the heap's run in bank 0\n__hz,\n");
         if( rP->end < 0 )
         {
-            fprintf(outP, "    assert . + 0%o <= 07751, \"bank 0 has no room for the heap's 0%o words (#pragma heap)\"\n",
-                    rP->words, rP->words);
+            fprintf(outP, "    assert . + 0%o <= 0%o, \"bank 0 has no room for the heap's 0%o words (#pragma heap)\"\n",
+                    rP->words, bankZeroEnd(), rP->words);
             fprintf(outP, "__hz+0%o/\n", rP->words);
         }
         else if( gStackIn == 0 )
         {
-            fprintf(outP, "    assert . + 0%o <= 07751, \"bank 0 has no room for the recursion stack's 0%o words (#pragma stack)\"\n",
-                    stackNeed(), stackNeed());
-            fprintf(outP, "0%o/\n", (07751 - stackNeed()));
+            fprintf(outP, "    assert . + 0%o <= 0%o, \"bank 0 has no room for the recursion stack's 0%o words (#pragma stack)\"\n",
+                    stackNeed(), bankZeroEnd(), stackNeed());
+            fprintf(outP, "0%o/\n", (bankZeroEnd() - stackNeed()));
         }
     }
     if( gStackIn == 0 )
     {
         stackSignalsCheck();
         // The recursion stack in bank 0 takes the words after bank 0's
-        // other words, to the read-in loader.
+        // other words, to the read-in loader or the drum text's window.
         fprintf(outP, "__stack,\n");
-        fprintf(outP, "    assert . + 0%o <= 07751, \"bank 0 has no room for the recursion stack's 0%o words (#pragma stack)\"\n",
-                stackNeed(), stackNeed());
+        fprintf(outP, "    assert . + 0%o <= 0%o, \"bank 0 has no room for the recursion stack's 0%o words (#pragma stack)\"\n",
+                stackNeed(), bankZeroEnd(), stackNeed());
     }
     fprintf(outP, "    assert . <= 07751, \"bank 0 runs into the read-in loader at 07751\"\n");
+    if( bankZeroEnd() < 07751 )
+    {
+        fprintf(outP, "    assert . <= 0%o, \"bank 0 runs into the drum text's window at 0%o\"\n", bankZeroEnd(), bankZeroEnd());
+    }
 }
 
 // Writes the label of the heap's run that starts after bank b's other
@@ -2153,6 +2642,38 @@ int k;
     }
     diagWarning(gProgram.heapLoc, "#pragma heap(all) leaves the heap %d words, fewer than the %d a program gets with no pragma: the program's code and data take the rest of %d bank%s%s",
                 total, HEAP_WORDS, gBankCount, (gBankCount == 1)?"":"s", whyP);
+}
+
+// Returns the words of every run of the heap, for -size.
+// Notes:
+// - highestP[b] is bank b's highest address as am1 -S gave it, -1 for a
+//   bank it did not list, whose run then starts at the bank's first word.
+//   A run that starts at a label starts the word after that address, as
+//   bankHeapCheck counts it.
+int
+bankHeapWords(const int *highestP)
+{
+HeapRun *rP;
+int start;
+int total;
+int k;
+
+    total = 0;
+    for( k = 0; k < gHeapRunCount; k++ )
+    {
+        rP = &gHeapRuns[k];
+        if( rP->end < 0 )
+        {
+            total += rP->words;
+            continue;
+        }
+        start = ( rP->label?((rP->bank << 12) + highestP[rP->bank] + 1):rP->first );
+        if( rP->end > start )
+        {
+            total += (rP->end - start);
+        }
+    }
+    return total;
 }
 
 // Bank 0's free room.
@@ -2890,6 +3411,7 @@ int k;
     gFcvBreakBank = 0;
     genSetFcvBreakBank(0);
     gUnitBank = -1;
+    gDtBank = -1;
     // The save table's words come from the code this placement places.
     // A generation without inlining, by bankPlace, keeps functions a handler
     // reaches that inlining dropped, each a run more.
@@ -3306,6 +3828,18 @@ int k;
         failed = 1;
         gNoRoom = 1;
     }
+    // The drum text's window is reserved before the stack and the automatic
+    // windows, which take the top of a root region after it.
+    if( !failed && !reserveDrumText() )
+    {
+        if( !gQuietRoom )
+        {
+            fprintf(stderr, "c1: the drum text's window (%d words, for #pragma drumtext) has no room in %d banks (-banks)\n",
+                    (2 * gDtB), gBankCount);
+        }
+        failed = 1;
+        gNoRoom = 1;
+    }
     if( !failed && (gSgtBank != 0) && (gZeroRoom < 0) )
     {
         failed = placeStackBesideTable();
@@ -3393,9 +3927,33 @@ int most;
     return most;
 }
 
+// Returns the bank from first to below end, other than skip and with no
+// spanning data, with the most room, the lowest on a tie, or -1 for none.
+// With least set, a bank needs at least WINDOW_LEAST words of room.
+static int
+windowBank(int first, int end, int skip, int least)
+{
+int best;
+int b;
+
+    best = -1;
+    for( b = first; b < end; b++ )
+    {
+        if( (b == skip) || gBanks[b].spanP || (least && (roomIn(b) < WINDOW_LEAST)) )
+        {
+            continue;
+        }
+        if( (best < 0) || (roomIn(b) > roomIn(best)) )
+        {
+            best = b;
+        }
+    }
+    return best;
+}
+
 // Chooses the windows of a partition's overlays once its root is placed, a
 // partition being the root and its overlays.
-// Returns nonzero on an error, reported, or a split.
+// Returns nonzero on an error, reported, or a split or a choice made again.
 static int
 autoWindows(void)
 {
@@ -3406,28 +3964,37 @@ int bank[2];
 int count;
 int words;
 int mixed;
+int high;
 int i;
 int b;
 int k;
 
     // The first window goes in the bank with the most room left, a second
-    // in the bank with the next most when a loop can load two overlays.
+    // in the bank with the next most when a loop can load two overlays,
+    // each looked for in banks 4 and up first, so the drum's transfers keep
+    // out of bank 0's crosspoint group, even where a bank below has more.
     // Each overlay's functions' frames, and its copies' frames, go in its
     // window bank's root, the overlay table after them in the higher window
     // bank, and each window takes the rest of its bank.
     // An overlay too big for its window is split, its root function kept
     // resident and gAutoRedo set.
+    // When a bank above 3 turns out to have no room for its window's root
+    // or for an overlay that cannot be split, the choice is made again in
+    // every bank by room alone.
     count = ovlNeedTwoWindows()?2:1;
     bank[0] = -1;
     bank[1] = -1;
+    high = 0;
     for( i = 0; i < count; i++ )
     {
-        for( b = 1; b < gBankCount; b++ )
+        if( !gWindowsLow )
         {
-            if( (b != bank[0]) && !gBanks[b].spanP && ((bank[i] < 0) || (roomIn(b) > roomIn(bank[i]))) )
-            {
-                bank[i] = b;
-            }
+            bank[i] = windowBank(WINDOW_HIGH_FIRST, gBankCount, bank[0], 1);
+            high |= (bank[i] >= 0);
+        }
+        if( bank[i] < 0 )
+        {
+            bank[i] = windowBank(1, gBankCount, bank[0], 0);
         }
     }
     if( (count == 2) && (bank[1] < 0) )
@@ -3504,15 +4071,34 @@ int k;
     {
         words += 4;
     }
+    // The drum text's window and overlays add to the table, which goes in
+    // the drum text's bank when that bank is higher.
+    if( gDtBank >= 0 )
+    {
+        words += 1 + (4 * gDtOverlays);
+        b = (gDtBank > b)?gDtBank:b;
+    }
     gBanks[b].table = 1;
     gBanks[b].used += words;
+    if( (b == gDtBank) && (b != bank[0]) && (b != bank[1]) && (gBanks[b].used > gBanks[b].limit) )
+    {
+        fprintf(stderr, "c1: the program does not fit in %d banks (-banks): bank %d has no room for the overlay table\n",
+                gBankCount, b);
+        return 1;
+    }
 
     // Each window takes the rest of its bank, after its root.
     for( i = 0; i < count; i++ )
     {
         b = bank[i];
-        if( gBanks[b].used > (gBanks[b].origin + gBanks[b].limit - 3) )
+        if( gBanks[b].used > (gBanks[b].origin + gBanks[b].limit - WINDOW_LEAST) )
         {
+            if( high )
+            {
+                gWindowsLow = 1;
+                gAutoRedo = 1;
+                return 1;
+            }
             fprintf(stderr, "c1: the program does not fit in %d banks (-banks): bank %d has no room left for an overlay window\n",
                     gBankCount, b);
             return 1;
@@ -3535,6 +4121,12 @@ int k;
         words = (fnP->words - layoutFrameWords(fnP)) + fnP->poolBound + 2;
         if( words > largestWindow() )
         {
+            if( high )
+            {
+                gWindowsLow = 1;
+                gAutoRedo = 1;
+                return 1;
+            }
             fprintf(stderr, "c1: function '%s' needs %d words in an overlay, its two header words included, and the largest window holds %d\n",
                     fnP->nameP, words, largestWindow());
             gOtherFail = 1;
@@ -3559,7 +4151,11 @@ int failed;
 int round;
 int overlays;
 int windows;
+int *keepP;
+int low;
+int k;
 
+    gWindowsLow = 0;
     // A function #pragma bank pins stays in the root.
     for( fnP = gProgram.funcsP; fnP; fnP = fnP->nextP )
     {
@@ -3567,6 +4163,20 @@ int windows;
         {
             fnP->keepResident = 1;
         }
+    }
+    // keepP records which functions are kept resident before any split.
+    // A choice of windows made again in every bank starts from it, as the
+    // first round did.
+    k = 0;
+    for( fnP = gProgram.funcsP; fnP; fnP = fnP->nextP )
+    {
+        k++;
+    }
+    keepP = treeAlloc((size_t)(k + 1) * sizeof(int));
+    k = 0;
+    for( fnP = gProgram.funcsP; fnP; fnP = fnP->nextP )
+    {
+        keepP[k++] = fnP->keepResident;
     }
     // Partition and place, and again while an overlay is split, each time
     // keeping one more function resident.
@@ -3576,9 +4186,21 @@ int windows;
         {
             break;
         }
+        low = gWindowsLow;
         gAutoPhase = 1;
         failed = place();
         gAutoPhase = 0;
+        if( gAutoRedo && gWindowsLow && !low )
+        {
+            // The placement starts over once at most, with the round count
+            // reset.
+            round = -1;
+            k = 0;
+            for( fnP = gProgram.funcsP; fnP; fnP = fnP->nextP )
+            {
+                fnP->keepResident = keepP[k++];
+            }
+        }
         if( gAutoRedo )
         {
             continue;
@@ -3631,10 +4253,12 @@ FuncInfo *calleeP;
 Insn *iP;
 AsmUse *uP;
 char *stubP;
+const char *afterP;
 int prevSkips;
 
     fprintf(outP, "\n// %s%s\n", fnP->nameP, fnP->copied?", a copy in this overlay":"");
     prevSkips = 0;
+    afterP = NULL;
     for( iP = fnP->codeP; iP; iP = iP->nextP )
     {
         if( iP->deleted )
@@ -3694,7 +4318,13 @@ int prevSkips;
         {
             // The call is several words, so a skip before it would skip only
             // its eem.
-            if( prevSkips )
+            // A skip before it was already written inverted, with a jmp over
+            // it, unless bankSkipRewritten found it has no inverse or follows
+            // a skip itself.
+            // The jump rules make neither.
+            // -fcontrol-no-skip-rewrite writes the skip as it stands, for a
+            // control build that is never run.
+            if( prevSkips && !gGenNoSkipRewrite )
             {
                 fprintf(stderr, "c1: internal error: a skip before the overlay call %s in '%s'\n", iP->argP, fnP->nameP);
                 gNameErrors++;
@@ -3712,26 +4342,28 @@ int prevSkips;
             {
                 fprintf(outP, "    %s %s\n", iP->opP, iP->argP);
             }
+            if( afterP )
+            {
+                fprintf(outP, "%s,\n", afterP);
+                afterP = NULL;
+            }
+            prevSkips = 0;
+            continue;
+        }
+        if( bankSkipRewritten(fnP, iP, prevSkips) )
+        {
+            // The jump rules made this skip from an inverted skip and a jmp
+            // over a call of one jsp.
+            // The overlay call is several words, so the skip goes out as the
+            // inverted skip and the jmp again.
+            afterP = newCodeLabel(fnP);
+            writeInsn(outP, emitInvertedSkip(iP), iP->argP, fnP->bank);
+            fprintf(outP, "    jmp %s\n", afterP);
             prevSkips = 0;
             continue;
         }
         prevSkips = iP->isSkip;
-        opP = iP->opP;
-        argP = iP->argP;
-        rewriteInsn(&opP, &argP, fnP->bank);
-        if( argP && (opP[0] == '\0') )
-        {
-            // A word of data, from emitWord.
-            fprintf(outP, "    %s\n", argP);
-        }
-        else if( argP )
-        {
-            fprintf(outP, "    %s %s\n", opP, argP);
-        }
-        else
-        {
-            fprintf(outP, "    %s\n", opP);
-        }
+        writeInsn(outP, iP->opP, iP->argP, fnP->bank);
     }
     if( !fnP->ovlP && !fnP->copied && !framesInArea(fnP) )
     {
@@ -3863,10 +4495,15 @@ Window *wP;
             fprintf(outP, "%%%%window %s, 0%o, 0%o%s\n", wP->nameP, wP->first, wP->last, wP->twopass?", twopass":"");
         }
     }
+    if( b == gDtBank )
+    {
+        fprintf(outP, "%%%%window __dtw, 0%o, 0%o\n", gDtFirst, (gDtFirst + (2 * gDtB) - 1));
+    }
 }
 
 // Writes bank b's contents, the piece of a spanning object that starts it,
 // its copy of bytes.am1, its functions, its data and its strings.
+// -size counts the initialized data and its copies in data, the rest in bss.
 // Returns nonzero when a run-time file cannot be read.
 static int
 writeBank(FILE *outP, int b, const char *runtimeDirP)
@@ -3878,7 +4515,9 @@ int k;
     failed = 0;
     if( gBanks[b].spanP )
     {
+        sizeMark(outP, gBanks[b].spanP->dataP->initP?SIZE_DATA:SIZE_BSS);
         writeStream(outP, gBanks[b].spanP, gBanks[b].spanFrom, gBanks[b].spanWords, b);
+        sizeMark(outP, SIZE_TEXT);
     }
     if( gBanks[b].fsLib )
     {
@@ -3938,6 +4577,7 @@ int k;
     // Initialized data, its -restartable copies, then the rest, each run's
     // ends labeled for the start-up code's tables.
     any = 0;
+    sizeMark(outP, SIZE_DATA);
     for( k = 0; k < gObjCount; k++ )
     {
         if( inRun(k, b, 1) )
@@ -3966,6 +4606,7 @@ int k;
         }
     }
     any = 0;
+    sizeMark(outP, SIZE_BSS);
     for( k = 0; k < gObjCount; k++ )
     {
         if( inRun(k, b, 0) )
@@ -3982,6 +4623,7 @@ int k;
     {
         fprintf(outP, "__ebs,\n");
     }
+    sizeMark(outP, SIZE_TEXT);
     for( k = 0; k < gStrCount; k++ )
     {
         if( gStrsP[k].bank == b )
@@ -4223,6 +4865,57 @@ int k;
     }
 }
 
+// Returns the words of the drum text's literals, headers left out.
+static int
+dtTotalWords(void)
+{
+int words;
+int j;
+
+    words = 0;
+    for( j = 0; j < gDtOverlays; j++ )
+    {
+        words += gDtUsedP[j];
+    }
+    return words;
+}
+
+// Reports each #pragma drumtext place on stdout, for -map.
+// Each line gives the literals stored at the place that stay on the drum
+// and those min(N) keeps in core, counted at each store, and their words.
+static void
+writeDrumTextMap(void)
+{
+DtPlace *pP;
+
+    if( gDtBank < 0 )
+    {
+        return;
+    }
+    printf("drum text, by #pragma drumtext's places:\n");
+    for( pP = ovlDrumTextPlaces(); pP; pP = pP->nextP )
+    {
+        printf("  %s%s%s: %d on the drum, %d words; %d in core, %d words\n", pP->tagP?pP->tagP:"", pP->tagP?".":"",
+               pP->nameP, pP->drumCount, pP->drumWords, pP->coreCount, pP->coreWords);
+    }
+}
+
+// Reports the drum text of a program gen.c keeps in bank 0 on stdout, for
+// -map, giving its window, its overlays and its places.
+void
+bankDrumTextZeroMap(void)
+{
+    if( gDtBank != 0 )
+    {
+        return;
+    }
+    printf("  the drum text's window: 0%o to 0%o, %d words, holding no word of the tape\n", gDtFirst,
+           (gDtFirst + (2 * gDtB) - 1), (2 * gDtB));
+    printf("  the drum text's overlays: %d, %d strings in %d words\n", gDtOverlays, gDtCount, dtTotalWords());
+    printf("  the overlay table\n");
+    writeDrumTextMap();
+}
+
 // Reports each bank's contents on stdout, for -map.
 // bank0Words is the words am1 placed in bank 0, or below 0 when not
 // measured, and then bank 0 gets no count.
@@ -4310,6 +5003,15 @@ int n;
         {
             printf("\n");
         }
+        if( b == gDtBank )
+        {
+            printf("  the drum text's window: 0%o to 0%o, %d words\n", ((b << 12) + gDtFirst),
+                   ((b << 12) + gDtFirst + (2 * gDtB) - 1), (2 * gDtB));
+        }
+        if( gBanks[b].table && (gDtBank >= 0) )
+        {
+            printf("  the drum text's overlays: %d, %d strings in %d words\n", gDtOverlays, gDtCount, dtTotalWords());
+        }
         if( gBanks[b].table )
         {
             printf("  the overlay table\n");
@@ -4353,6 +5055,7 @@ int n;
     }
     bankHeapMap(stdout);
     writeOverlayMap();
+    writeDrumTextMap();
 }
 
 // Writes where the overlays' entries are in am1's table, for the drum
@@ -4387,13 +5090,21 @@ int b;
             count++;
         }
     }
+    if( gDtBank >= 0 )
+    {
+        windows++;
+    }
     for( b = 1; b < gBankCount; b++ )
     {
         if( gBanks[b].table )
         {
             fprintf(outP, "#define C1_OVTABLE ovTable:%o\n#define C1_OVFIRST 0%o\n#define C1_OVCOUNT 0%o\n", b,
-                    (1 + windows), count);
+                    (1 + windows), (count + ((gDtBank >= 0)?gDtOverlays:0)));
         }
+    }
+    if( gDtBank >= 0 )
+    {
+        writeDtDefines(outP, windows, count);
     }
 }
 
@@ -4683,6 +5394,9 @@ int b;
         {
             fprintf(outP, "#define OV_NEST 0%o\n", depth);
         }
+    }
+    if( ovlUsed() || bankDrumText() )
+    {
         writeTableDefines(outP);
     }
     if( ovlDrumReserve() )
@@ -4702,6 +5416,7 @@ int b;
     {
         failed |= genPasteRuntime(outP, runtimeDirP, "block.am1");
     }
+    genWriteAtStart(outP);
     genWritePtrEntries(outP);
     failed |= writeBank(outP, 0, runtimeDirP);
     writeRuns(outP);
@@ -4743,8 +5458,16 @@ int b;
         writeOverlays(outP, b);
         if( gBanks[b].table )
         {
-            fprintf(outP, "\n// the overlay table, which the manager reads\n%%%%ovtable\n");
+            writeDrumText(outP);
+            // -size counts the table in data.
+            fprintf(outP, "\n// the overlay table, which the manager reads\n");
+            sizeMark(outP, SIZE_DATA);
+            fprintf(outP, "%%%%ovtable\n");
+            sizeMark(outP, SIZE_TEXT);
         }
+        // Only the drum text's bank can hold a run of the heap here
+        // (heapRoom).
+        writeHeapLabel(outP, b);
         fprintf(outP, "    assert . <= 0%o, \"bank %d's root runs into a window\"\n", (gBanks[b].origin + gBanks[b].limit), b);
     }
     fprintf(outP, "\nbank 0\nstart __start\n");

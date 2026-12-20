@@ -35,6 +35,7 @@
 // 06-Dec-2026 claude - comments cleaned for the release.
 // 07-Dec-2026 claude - function definitions and locals laid out to the standard.
 // 16-Dec-2026 claude - comments cleaned for the release.
+// 18-Dec-2026 claude - the console's getchar laid out to the standard.
 
 #include <stdio.h>
 #include <stdlib.h>
@@ -707,13 +708,14 @@ int tenths;
 // Returns the next character of the console's input, collecting a line
 // first when the last is used up, or EOF at the end of input.
 // It is getchar, except in a program that names freopen.
+int
 #ifdef __C1_FREOPEN
-int __c1_congetc(void)
+__c1_congetc(void)
 #else
-int getchar(void)
+getchar(void)
 #endif
 {
-    int c;
+int c;
 
 #if defined(__C1_UNGETC) && !defined(__C1_FREOPEN)
     // stdin is always descriptor 0 here.

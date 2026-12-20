@@ -10,6 +10,8 @@
 //   C1_PTRIO   the reader
 //   C1_DCSIO   the DCS2 channels by number
 //   C1_DRUMIO  the raw drum and the overlays' tracks
+//   C1_DRUMTEXT the fetch of #pragma drumtext's text from the drum, with
+//              C1_DRUMIO
 //   C1_MTIO    the raw microtape
 //   C1_FSIO    the calls into the file system's library, which is outside
 //              bank 0, and under C1_FSDISK the disk's layer for it
@@ -17,10 +19,13 @@
 //              channel
 // Needs bank 0 and extend mode on, and uses the PDP-1D's lai.
 // 16-Dec-2026 claude - comments cleaned for the release.
+// 18-Dec-2026 claude - FS_DEVDISK taken from fs.ah alone.
+// 19-Dec-2026 claude - comments cleaned for the release.
 
 #include <DCS/dcs2defs.ah>
 
 #ifdef C1_TTYIO
+#ifdef C1_TTYPUT
 // int __c1_ttyput(int c) -- writes c on the typewriter, whatever the
 // console.
 // It calls console.am1's putchar with the console made the typewriter for
@@ -48,7 +53,9 @@ ____c1_ttyput_p1,
     dac __cons
     lac ____c1_ttyput_p1
     jmp i __dvrtn
+#endif
 
+#ifdef C1_TTYGET
 // int __c1_ttyget(void) -- waits for the next key typed on the typewriter
 // and returns it unedited, whatever the console.
 // It calls console.am1's __c1_getc.
@@ -67,6 +74,7 @@ c___c1_ttyget,
     dac __cons
     lac __dvch
     jmp i __dvrtn
+#endif
 
 // int __c1_ttyrdy(void) -- returns 1 when a key has been struck and not
 // yet read, else 0.
@@ -90,11 +98,17 @@ c___c1_ttyopen,
     cla
     jmp i __dvrtn
 
+#ifdef C1_TTYPUT
 #ifndef C1_JDA_TTYPUT
 ____c1_ttyput_p1, 0
 #endif
+#endif
+#if defined(C1_TTYPUT) || defined(C1_TTYGET)
 __dvcons, 0
+#endif
+#ifdef C1_TTYGET
 __dvch, 0
+#endif
 #endif
 
 #ifdef C1_PTPIO
@@ -549,6 +563,161 @@ __drv, 0
 __drv2, 0
 #endif
 
+#ifdef C1_DRUMTEXT
+// The drum text's reads, tried as the overlay manager's OV_TRIES.
+#define C1_DTTRIES 4
+
+// char *__c1_dtfetch(char *v) -- returns v, loaded from a place #pragma
+// drumtext names, as a pointer to its text in core.
+// A null pointer or a pointer into core comes back as it is.
+// A mark, 0400000 + (overlay << w) + word, has its text read by __c1_drio
+// from its text overlay on the drum, at the word after the overlay's two
+// header words, into the next of the window's two buffers, and the
+// buffer's byte address comes back.
+// The read is the lesser of a buffer, C1_DTB words, and the overlay's
+// rest, and a buffer holds the longest text.
+// A fetched pointer is good until the second fetch after it.
+// The first fetch reads the first text overlay's header and checks it
+// against the table's stamp and the overlay's number, so a drum holding
+// another build's text is caught.
+// A fetch whose read fails C1_DTTRIES times, and every fetch after a
+// failed check, returns the byte address of an empty string.
+// The defines are banks.c's (writeTableDefines).
+// AC is the result, IO is not preserved.
+c___c1_dtfetch,
+#ifdef C1_JDA_DTFETCH
+____c1_dtfetch_p1,
+    0
+#endif
+    dac __dtrtn
+    lac ____c1_dtfetch_p1
+    sma                         // skip for a mark
+    jmp i __dtrtn
+    lac __dtchk
+    spa                         // skip unless the check failed
+    jmp __dtnone
+    sza                         // skip until the drum's text is checked
+    jmp __dtgo
+
+    // The first text overlay's header, against the stamp and its number.
+    lac [C1_OVTABLE+C1_DTFIRST]
+    dac __dtp
+    jsp __dtpos
+    law 2
+    dac ____c1_drio_p4
+    law __dthdr
+    dac ____c1_drio_p5
+    jsp __dtread
+    lac __dthdr
+    sas i [C1_OVTABLE]          // the stamp, the table's first word
+    jmp __dtbad
+    lac __dthdr+1
+    sas [C1_DTNUM]
+    jmp __dtbad
+    idx __dtchk
+
+__dtgo,
+    lac ____c1_dtfetch_p1
+    and [C1_DTMASK]
+    dac __dtoff                 // the text's word after the header
+    lac ____c1_dtfetch_p1
+    and [0377777]
+    sar C1_DTSH1
+#ifdef C1_DTSH2
+    sar C1_DTSH2
+#endif
+    sal 2s                      // four words a table entry
+    add [C1_OVTABLE+C1_DTFIRST]
+    dac __dtp
+    jsp __dtpos
+    lac ____c1_drio_p3
+    add __dtoff
+    add [2]                     // after the header
+    dac ____c1_drio_p3
+    idx __dtp
+    lac i __dtp                 // dwc, the overlay's length with its header
+    and [07777]
+    sub __dtoff
+    sub [2+C1_DTB]
+    sma                         // skip when the rest is less than a buffer
+    cla
+    add [C1_DTB]
+    dac ____c1_drio_p4
+    lac __dtsel
+    xor [C1_DTB]                // the other buffer
+    dac __dtsel
+    add [C1_DTWIN]
+    dac ____c1_drio_p5
+    jsp __dtread
+    lac ____c1_drio_p5
+    ral 1s                      // the byte address
+    jmp i __dtrtn
+
+// After a failed check, this fetch and every later one get the empty string.
+__dtbad,
+    law i 1
+    dac __dtchk
+__dtnone,
+    law __dtnul
+    ral 1s                      // the byte address
+    jmp i __dtrtn
+
+// __dtpos -- sets __c1_drio's track and drum address from the dia word of
+// the table entry at __dtp.
+// AC is not preserved, IO is preserved.
+// Called via jsp.
+__dtpos,
+    dac __dtpr
+    lac i __dtp                 // the read bit, the track, the address
+    dac __dtdia
+    and [07777]
+    dac ____c1_drio_p3
+    lac __dtdia
+    and [0370000]
+    sar 6s
+    sar 6s
+    dac ____c1_drio_p2
+    jmp i __dtpr
+
+// __dtread -- reads by __c1_drio, C1_DTTRIES transfers at most, and returns
+// the empty string from the fetch when each fails.
+// AC and IO are not preserved.
+// Called via jsp.
+__dtread,
+    dac __dtrr
+    law i C1_DTTRIES
+    dac __dttry
+__dtrd,
+#ifdef C1_JDA_DRIO
+    cla
+    jda c___c1_drio
+#else
+    dzm ____c1_drio_p1
+    jsp c___c1_drio
+#endif
+    sza i                       // skip on an error
+    jmp i __dtrr
+    isp __dttry
+    jmp __dtrd
+    jmp __dtnone
+
+__dtrtn, 0
+__dtrr, 0
+__dtpr, 0
+__dtchk, 0                      // 1 once checked, -1 when the check failed
+__dtoff, 0
+__dtp, 0
+__dtdia, 0
+__dtsel, 0
+__dttry, 0
+__dthdr, 0
+    0
+__dtnul, 0                      // the empty string
+#ifndef C1_JDA_DTFETCH
+____c1_dtfetch_p1, 0
+#endif
+#endif
+
 #ifdef C1_MTIO
 #include <MICROTAPE/mtblock.ac>
 
@@ -637,11 +806,7 @@ __mtpb,
 #include <FILESYSTEM/fs.ah>
 
 #ifdef C1_FSDISK
-// The disk's device code in a handle's FS_HDEV, defined here when fs.ah
-// does not define it.
-#ifndef FS_DEVDISK
-#define FS_DEVDISK 3
-#endif
+// The disk's device code in a handle's FS_HDEV, from fs.ah.
 assert FS_DEVDISK == 3
 // The layer sets the handle's device words in order.
 assert FS_HBREAD == FS_HDEV + 1

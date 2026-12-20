@@ -8,7 +8,7 @@
 # Run in this directory, it builds here.
 #
 # c1 finds its headers, library, run-time sources and the Usr tree's
-# packages (curses) under SRCDIR.
+# packages under SRCDIR.
 # It runs am1 from the PATH and takes am1's includes from the installed
 # /opt/pidp1-mods/Am1Includes.
 # AM1 and AM1INCLUDE override those two.
@@ -39,9 +39,9 @@ YACC = bison
 
 OBJS = c1.o am1unit.o check.o tree.o types.o symbols.o diag.o targetarith.o targetfloat.o fiodec.o t340lit.o \
        callgraph.o negzero.o layout.o banks.o overlays.o devices.o gen.o emit.o ir.o dataflow.o frames.o \
-       opt.o loops.o interp.o inline.o pfsplit.o factor.o rtmap.o y.tab.o lex.yy.o
+       opt.o loops.o interp.o inline.o pfsplit.o factor.o rtmap.o sizes.o y.tab.o lex.yy.o
 HEADERS = am1unit.h check.h dataflow.h diag.h emit.h factor.h fiodec.h frames.h gen.h interp.h ir.h loops.h opt.h \
-       symbols.h t340lit.h targetarith.h tree.h types.h c1.h
+       sizes.h symbols.h t340lit.h targetarith.h tree.h types.h c1.h
 
 c1: $(OBJS)
 	$(CC) $(CFLAGS) -o $@ $(OBJS)

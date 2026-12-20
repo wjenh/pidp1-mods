@@ -53,6 +53,7 @@
 
 #include "fiodec.h"
 #include "gen.h"
+#include "sizes.h"
 #include "t340lit.h"
 #include "types.h"
 
@@ -1509,9 +1510,11 @@ char label[48];
 
 // Writes fnP's frame, its slots when frames.c shares them, else a word each,
 // then for a recursive function F<n>z and the pointer entry's words.
+// -size counts the frame in bss.
 void
 layoutWriteFrame(FILE *outP, FuncInfo *fnP)
 {
+    sizeMark(outP, SIZE_BSS);
     // A function a signal handler can reach has F<n>f before it all and
     // F<n>e after, the run a handler's call pushes.
     if( fnP->sigSet )
@@ -1541,6 +1544,7 @@ layoutWriteFrame(FILE *outP, FuncInfo *fnP)
     {
         fprintf(outP, "F%de,\n", fnP->number);
     }
+    sizeMark(outP, SIZE_TEXT);
 }
 
 // Writes characters as words, two to a word with the first in the high
@@ -1822,7 +1826,7 @@ int i;
             // When quiet, the write of the data reports the error.
             if( !gDataQuiet )
             {
-                diagError(dP->symP->loc, "initializer of '%s' is not supported yet", dP->nameP);
+                diagError(dP->symP->loc, "initializer of '%s' is not supported", dP->nameP);
             }
             free(items.itemsP);
             return 0;
@@ -1950,7 +1954,7 @@ writeDataList(FILE *outP, DataInfo *dP, int initialized, int copy)
         {
             if( !copy )
             {
-                diagError(dP->symP->loc, "type '%s' of '%s' is not supported yet", typeName(dP->symP->typeP), dP->nameP);
+                diagError(dP->symP->loc, "type '%s' of '%s' is not supported", typeName(dP->symP->typeP), dP->nameP);
             }
             continue;
         }
@@ -1969,9 +1973,11 @@ writeDataList(FILE *outP, DataInfo *dP, int initialized, int copy)
 // The initialized words lie between __idata and __eidata.
 // With restartable set, a copy of them follows at __icopy, from which the
 // start-up code restores them.
+// -size counts the initialized words and the copy in data, the rest in bss.
 void
 layoutWriteData(FILE *outP, int restartable)
 {
+    sizeMark(outP, SIZE_DATA);
     fprintf(outP, "// initialized data: its values come from the tape\n");
     fprintf(outP, "__idata,\n");
     writeDataList(outP, gProgram.dataP, 1, 0);
@@ -1984,11 +1990,13 @@ layoutWriteData(FILE *outP, int restartable)
         writeDataList(outP, gProgram.dataP, 1, 1);
         writeDataList(outP, gStaticsP, 1, 1);
     }
+    sizeMark(outP, SIZE_BSS);
     fprintf(outP, "// uninitialized data: the start-up code zeroes __bss to __ebss\n");
     fprintf(outP, "__bss,\n");
     writeDataList(outP, gProgram.dataP, 0, 0);
     writeDataList(outP, gStaticsP, 0, 0);
     fprintf(outP, "__ebss,\n");
+    sizeMark(outP, SIZE_TEXT);
 }
 
 // Writes every string literal used, an ASCII one zero-ended and packed as
@@ -2004,10 +2012,12 @@ StrEntry *eP;
     {
         fprintf(outP, "// string literals\n");
     }
+    sizeMark(outP, SIZE_DATA);
     for( eP = gStringsP; eP; eP = eP->nextP )
     {
         writeStringEntry(outP, eP);
     }
+    sizeMark(outP, SIZE_TEXT);
 }
 
 // Writes one literal's label, its text as a comment, each literal that is
@@ -2111,7 +2121,7 @@ layoutDataReady(DataInfo *dP)
     }
     if( !layoutSupported(dP->symP->typeP) )
     {
-        diagError(dP->symP->loc, "type '%s' of '%s' is not supported yet", typeName(dP->symP->typeP), dP->nameP);
+        diagError(dP->symP->loc, "type '%s' of '%s' is not supported", typeName(dP->symP->typeP), dP->nameP);
         return 0;
     }
     if( dP->initP && !dataWords(dP) )
@@ -2148,11 +2158,14 @@ StrEntry *eP;
     *wordsP = stringWords(eP);
 }
 
-// Writes string literal index, as layoutWriteStrings writes each.
+// Writes string literal index, as layoutWriteStrings writes each, in data
+// for -size.
 void
 layoutWriteString(FILE *outP, int index)
 {
+    sizeMark(outP, SIZE_DATA);
     writeStringEntry(outP, gStrByIndexPP[index]);
+    sizeMark(outP, SIZE_TEXT);
 }
 
 // Writes a data object's label, with its name and size as a comment.

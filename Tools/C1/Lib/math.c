@@ -47,6 +47,7 @@
 //
 // 07-Dec-2026 claude - function definitions and locals laid out to the standard.
 // 16-Dec-2026 claude - comments cleaned for the release.
+// 19-Dec-2026 claude - comments cleaned for the release.
 
 #include <math.h>
 #include <errno.h>
@@ -195,6 +196,10 @@ static const double kStir[4] =
 #define MIDW(v) (((unsigned *)&(v))[1])
 #define ISNEG(v) ((MIDW(v) & 0400000) != 0)
 #define ISZERO(v) (MIDW(v) == 0)
+
+// LOWW is v's low word, M's low 18 bits.
+// v with it cleared is v's top 17 bits, a split no operator rounds.
+#define LOWW(v) (((unsigned *)&(v))[2])
 
 // Returns x 2^k, exact, by the exponent word, as FOCAL's fnScl does.
 // Past the range it sets ERANGE and returns HUGE_VAL with x's sign, and
@@ -702,18 +707,60 @@ log10(double x)
     return (log(x) * INVLN10);
 }
 
+// Returns a b rounded, and in *eP the rest of the exact a b, for a and b
+// not negative.
+// Notes:
+// - *eP lacks only the rounding of al bl, under 2^-67 of a b.
+// - Each operand is split by its words, ah its top 17 bits and al the rest.
+//   ah bh, ah bl and al bh are then exact, and so is each sum, since each
+//   is a multiple of al bh's last place smaller than 2^35 of them.
+static double
+mulx(double a, double b, double *eP)
+{
+double p;
+double ah;
+double bh;
+double al;
+double bl;
+
+    p = (a * b);
+    ah = a;
+    LOWW(ah) = 0;
+    bh = b;
+    LOWW(bh) = 0;
+    al = (a - ah);
+    bl = (b - bh);
+    *eP = (((((ah * bh) - p) + (ah * bl)) + (al * bh)) + (al * bl));
+    return p;
+}
+
 // Returns x^y, EDOM for a negative x without an integer y or 0^y, y < 0.
 // An integer y of at most 1024 whose result is well inside the range
 // multiplies by squares, and any other is exp(y log x).
+// Notes:
+// - The squares are of x's fraction m in [1, 2), and the result is scaled
+//   after, so no power or its correction leaves the range.
+// - Each plain multiply rounds once, so for an n below 16 the result is
+//   within 15 last places, 2^-31, with the reciprocal.
+// - A larger n carries each square and the product as a double and the
+//   correction mulx gives, rounded once at the end, to within about 3 last
+//   places, where plain squares would lose 2^-35 n.
 double
 pow(double x, double y)
 {
 double r;
+double rl;
 double b;
+double bl;
+double p;
+double e;
+double t;
 double lx;
 int neg;
 int n;
 int ex;
+int k;
+int big;
 
     if( ISZERO(y) )
     {
@@ -749,24 +796,54 @@ int ex;
         ex = EXPW(x);
         if( ((ex >= 1) && (ex <= (2040 / n))) || ((ex < 1) && ((1 - ex) <= (2040 / n))) )
         {
+            k = (n * (ex - 1));
+            EXPW(x) = 1;
+            big = (n >= 16);
             r = 1.0;
+            rl = 0;
             b = x;
+            bl = 0;
             while( n > 0 )
             {
                 if( (n % 2) != 0 )
                 {
-                    r = (r * b);
+                    if( big )
+                    {
+                        p = mulx(r, b, &e);
+                        rl = (e + ((r * bl) + (rl * b)));
+                        r = p;
+                    }
+                    else
+                    {
+                        r = (r * b);
+                    }
                 }
                 n = (n / 2);
                 if( n > 0 )
                 {
-                    b = (b * b);
+                    if( big )
+                    {
+                        p = mulx(b, b, &e);
+                        t = (b * bl);
+                        bl = (e + (t + t));
+                        b = p;
+                    }
+                    else
+                    {
+                        b = (b * b);
+                    }
                 }
+            }
+            if( big )
+            {
+                r = (r + rl);
             }
             if( ISNEG(y) )
             {
                 r = (1.0 / r);
+                k = -k;
             }
+            r = scale(r, k);
             return ( neg?-r:r );
         }
     }

@@ -6,8 +6,8 @@ definition wins when two define the same name, and how to write and install a pa
 
 *UsingC1.md* describes the compiler, and its *Packages* section is the short form of this document.
 
-This is version 1.0 and covers c1 version 1.2.\
-Edit date 16-Dec-2026
+This is version 1.3 and covers c1 version 1.3.\
+Edit date 20-Dec-2026
 
 ## What is a package?
 
@@ -118,18 +118,18 @@ The order of the entire compilation is:
 
 1. the program's files, in the order on the command line
 2. the packages, in the order they were first named, each package's files in name order.
-   A package that one of these files names is added to the end of the list and compiled in its turn.
+   A package that one of the files names is also added to the end of the list and compiled in the same order.
 3. C's library
 
-The command line's `-D`, `-U` and `-I` apply to a package's files exactly as to the program's.
-One `-D` therefore reaches the program and its packages alike, as `-DCURSES_340` does for curses.
+The command line's `-D`, `-U` and `-I` apply to a package's files exactly as to a program's files.
+A `-D` is seen by the program and its packages, as `-DCURSES_340` does for curses.
 
 Once everything is compiled, c1 places in the program only the functions and data that `main` or an
-interrupt routine reaches.
-A package can therefore be large, and a program pays only for what it calls.
+interrupt routine calls.
+A package can be large but a program contains only what it calls.
 
-`-map`'s run-time section gives each package that was reached a line, with its words and the first
-line of the program that reached it.
+`-map`'s run-time section gives each package that was called a line with its word count and the first
+line of the program that called it.
 For the example above compiled with `-DCURSES_340 -map`:
 
 ```
@@ -137,10 +137,9 @@ For the example above compiled with `-DCURSES_340 -map`:
   package cursescore     466 words  reached by main (hello.c:5), through initscr
 ```
 
-A package's words are its functions' code.
+A package's words count only the code acually used.
 A function that the optimizer inlined into its caller is counted with the caller.
-A package whose few small functions were all inlined therefore has no line, though its code is in the
-program.
+A package whose few small functions were all inlined thas no line of its own.
 
 ## Which definition wins
 
@@ -175,10 +174,11 @@ c1's curses is three packages:
 
 `<curses.h>` names `curses`, or `curses340` when `CURSES_340` is defined, and each of those
 names `cursescore`.
-`CURSES_340` must be seen by every file that includes `<curses.h>`, so give it on the command line:
+`CURSES_340` must be seen by every file that includes `<curses.h>`, so give it on the command line.
+This is rogue's line from its Makefile in *FunStuff/C1Games/Rogue*, shortened here, where `nested.c` comes first and every other source follows it:
 
 ```
-c1 -DCURSES_340 -o rogue340 *.c
+c1 -console dcs -DCURSES_340 -DCURSES340_POOL=2500 -o rogue340 nested.c hit.c ... zap.c
 ```
 
 *UsingC1.md*'s *The curses library* describes what curses does and the calls it has.
@@ -188,9 +188,11 @@ c1 -DCURSES_340 -o rogue340 *.c
 `bsd` lets a program written for 4.3BSD, FreeBSD or OpenBSD compile with its sources unchanged.
 It adds the include files and calls that such a program expects and c1's library does not have, each as close
 to BSD's as the PDP-1 allows.
-The BSD games that come with c1, worm, worms, rain, tetris and monop, are built with it.
+The BSD games that come with c1 are built with it.
+A game does usually need a configuration file with various #pragmas to configure what would have been
+handled by the operating system, there is none for c1 programs.
 
-A BSD program is compiled with the package's include files ahead of c1's:
+A BSD program must be compiled with the package's include files ahead of c1's:
 
 ```
 c1 -I /opt/pidp1-mods/Tools/C1/Usr/include/bsd -lbsd -o worm wormpragmas.c worm.c
@@ -239,7 +241,7 @@ A text file written on the host then fails to read, with `EIO`.
 
 #### What it adds
 
-| Header | Adds |
+| Include file | Adds |
 |---|---|
 | `<sys/types.h>` | BSD's types, such as `u_char`, `u_int`, `u_long` and `u_int8_t` to `u_int32_t`, and `bool` as a `char` for a program that has no `<stdbool.h>` |
 | `<sys/cdefs.h>` | the compiler markers, such as `__P`, `__dead`, `__unused` and `__RCSID`, each defined to nothing, and `__DECONST` |
@@ -266,10 +268,13 @@ The `err` family names the program as `argv[0]` has it, and `getprogname` return
 #### How the calls behave on the PDP-1
 
 - **The environment.**
-  `getenv` returns `vt100` for `TERM`, `.` for `HOME`, `user` for `USER` and `LOGNAME`, and NULL for any
-  other name.
-  `getlogin` and the `<pwd.h>` calls give the same user.
-  Without `bsd`, c1's `getenv` returns NULL for every name.
+  `getenv` returns the value a `#pragma env` gives for a name first, so a program's pragma file can
+  set `TERM` or `USER`.
+  For a name that no pragma gives, `getenv` returns `vt100` for `TERM`, `.` for `HOME`, `user` for
+  `USER` and `LOGNAME`, and NULL for any other name.
+  `getlogin` and the `<pwd.h>` calls give the user `user` whatever `#pragma env` gives `USER`.
+  Without `bsd`, c1's `getenv` returns only the values `#pragma env` gives, see *Values for getenv*
+  in `UsingC1.md`.
 - **The terminal.**
   The console is a fixed 80 by 24 VT100.
   The termcap calls find its entry for any terminal name, and `TIOCGWINSZ` on the console gives 24 rows
@@ -345,12 +350,12 @@ int main(void)
   `unixv1_open`, `unixv1_creat`, `unixv1_read`, `unixv1_write`, `unixv1_seek`, `unixv1_close`,
   `unixv1_link`, `unixv1_unlink`, `unixv1_mkdir`, `unixv1_rmdir`, `unixv1_chmod`, `unixv1_chown`,
   `unixv1_stat` and `unixv1_fstat`.
-  Each call but `unixv1_setuid` returns -1 with `errno` set on failure.
-- Paths start at the volume's root, with or without a leading `/`, and a name keeps its first eight
+  Each call except `unixv1_setuid` returns -1 with `errno` set on failure.
+- Paths start at the volume's root, with or without a leading `/`, and a name keeps only its first eight
   chars, as V1's kernel does.
-- The package acts as the super-user and checks no permission.
+- The package acts as the super-user and checks no permissions.
 - A V1 byte is half a word, a c1 char, so a file's bytes are its chars with nothing converted.
-- Writes are held, at most four blocks, and written at `unixv1_close`, `unixv1_sync`,
+- Writes are held in a buffer, at most four blocks, and written at `unixv1_close`, `unixv1_sync`,
   `unixv1_umount`, and at the program's end.
 - `UNIXV1_NVOL` volumes, 4 by default, can be mounted simultaneously, and `UNIXV1_NFILE` files, 8 by
   default, can be open.
@@ -365,11 +370,11 @@ A package's file can do anything a program's file can.
 It can include any standard or `<pdp1/...>` include file, use `__asm`, use `#pragma bank`, or include another
 package's include file and so use that package.
 
-A package cannot reach into c1's library.
+A package cannot see into c1's library.
 It is compiled with the program's defines, not with the internal defines c1 gives its library.
 It therefore cannot use `#ifdef` to learn the optimizer level, `-heapcheck`, or which devices the
 program named.
-It uses only what the include files in `Include` declare, which is everything a program can use.
+It uses only what the include files in `Include` declare, the same as what a program can use.
 
 ### Layout
 
@@ -462,7 +467,7 @@ int queue_get(queue_t *qP, int *valueP)
 ```
 
 A package can be split across as many files as is convenient, up to 64.
-Since only what is reached is linked, splitting does not change what a program pays.
+Since only what is used is linked, splitting does not change what a program contains.
 
 ### Naming
 
@@ -549,18 +554,18 @@ one, since a package found by `-L` replaces the one of the same name in `Usr/lib
 
 An error in a package's file is reported with that file's path and line, like any other.
 
-## Rules in short
+## Rules summary
 
-- A package is `Usr/lib/NAME/*.c` with its include file `Usr/include/NAME.h`, and the include file holds
+- A package is `Usr/lib/NAME/*.c` with its include file `Usr/include/NAME.h`, and the include file has
   `#pragma library(NAME)`.
 - A program names a package by including its include file, by `#pragma library(NAME)`, or by `-l NAME`.
-  Each package is compiled once, and only what the program reaches is linked.
+  Each package is compiled once and only what the program uses is kept.
 - `-L dir` is searched before `Usr/lib`, and `-I dir` before c1's include files and `Usr/include`.
   A package outside `Usr` needs both.
-- `C1_USR` replaces the entire `Usr` tree, c1's packages included.
-- The program's definition replaces a package's, and a package's replaces C's library's, silently.
+- `Defining C1_USR` replaces the entire `Usr` tree, c1's packages included.
+- The program's definitions replace those in packages, and thone in packages replace those in C's library, silently.
   Two packages defining one name is an error.
-- Prefix every external name in a package with the package's name, and never start one with `__`.
-- Never name a package include file after a standard includ file, since c1 would never read it.
-- The program names the devices, and a package's include file says which it needs.
-- `-D`, `-U` and `-I` on the command line also apply to the packages' files.
+- Good practice is to prefix every external name in a package with the package's name and never start one with `__`.
+- Never name a package include file the same as a standard include file, since c1 would never read it.
+- The program names the devices, and a package's include file says which it uses.
+- `-D`, `-U` and `-I` on the command line also apply to package files.

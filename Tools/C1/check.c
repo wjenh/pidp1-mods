@@ -17,6 +17,7 @@
 // keeps them in source order.
 
 #include <stdio.h>
+#include <stdlib.h>
 #include <string.h>
 
 #include "check.h"
@@ -99,6 +100,7 @@ static Node *convAssign(Node *nP, Type *toP, SrcLoc loc, const char *contextP);
 static void setjmpAllowTest(Node *condP);
 static void setjmpAllowStmt(Node *exprP);
 static void setjmpRefuseRest(void);
+static void dtNoteTag(const char *nameP, Type *typeP, int typedefName);
 
 // Empties every per-file state for the next translation unit.
 void
@@ -1363,6 +1365,7 @@ Symbol *symP;
         symP = symNew(dP->nameP, SYM_TYPEDEF, typeP, dP->loc);
         symP->storage = SC_TYPEDEF;
         symBind(symP);
+        dtNoteTag(dP->nameP, typeP, 1);
         return symP;
     }
     if( typeP->kind == TY_FUNCTION )
@@ -2309,6 +2312,7 @@ DeclSpec *specP;
             diagError(loc, "%s has no members", (tagP->kind == TY_STRUCT)?"struct":"union");
         }
         typeLayoutTag(tagP);
+        dtNoteTag(tagP->nameP, tagP->typeP, 0);
     }
     tagP->defining = 0;
     nP = treeNew(N_TAGDEF, loc);
@@ -6699,4 +6703,811 @@ exprIntConstant(Node *exprP, long long *valueP)
     }
     *valueP = taToValue(typeTaKind(exprP->typeP), exprP->bits);
     return 1;
+}
+
+// The drum text, #pragma drumtext (Docs/UsingC1.md, "Strings kept on the
+// drum").
+// Its places are resolved after every file of the program is checked, from
+// the trees, which c1 keeps whole.
+// A member place resolves to the char * member of each struct with its tag,
+// or with its typedef name when no struct or union has that tag.
+// An object place resolves by name to char * objects and arrays of static
+// storage.
+// Each string literal stored in a place that goes to the drum is replaced in
+// the tree by its mark, and each load of a place by a call of the fetch,
+// __c1_dtfetch.
+// The later passes see an ordinary constant and an ordinary run-time call.
+// The marks are known only after every literal is, because the window's
+// size is the longest literal's words.
+
+// A struct or union tag defined in the program's files, or a typedef name of
+// one, with typedefName set.
+typedef struct DtTag
+{
+    const char *nameP;
+    Type *typeP;
+    int typedefName;
+    struct DtTag *nextP;
+} DtTag;
+
+// A member that a place names, in one struct with the place's tag.
+typedef struct DtMember
+{
+    Member *memberP;
+    DtPlace *placeP;
+    struct DtMember *nextP;
+} DtMember;
+
+// An object place's state as the declarations show it.
+typedef struct DtObject
+{
+    DtPlace *placeP;
+    int statics;                // declarations of static storage
+    int autos;                  // declarations of automatic storage
+    int bad;                    // refused, and not treated as a place
+    struct DtObject *nextP;
+} DtObject;
+
+// A literal stored in a place, which goes to the drum.
+// nodeP is the stored value in the tree, which the literal's mark replaces.
+typedef struct DtSite
+{
+    Node *nodeP;
+    StrLit *strP;
+    struct DtSite *nextP;
+} DtSite;
+
+// A load of a place, which a call of the fetch replaces.
+typedef struct DtLoad
+{
+    Node *nodeP;
+    struct DtLoad *nextP;
+} DtLoad;
+
+// How the walk's parent uses a node's value.
+enum
+{
+    DT_VALUE,                   // read
+    DT_VOID,                    // discarded
+    DT_STORE                    // an assignment's left side
+};
+
+// The longest literal the window can hold, in chars, not counting its zero.
+// The window's two halves of 2047 words each fit in a bank.
+#define DT_MAX_CHARS 4093
+
+static DtTag *gDtTagsP = NULL;
+static Node **gDtUnitsPP = NULL;
+static int gDtUnitCount = 0;
+static int gDtUnitCap = 0;
+static DtMember *gDtMembersP = NULL;
+static DtObject *gDtObjectsP = NULL;
+static DtSite *gDtSitesP = NULL;
+static DtLoad *gDtLoadsP = NULL;
+static Symbol *gDtFetchP = NULL;
+
+// Notes a struct or union tag defined in one of the program's files, or a
+// typedef name of one, for #pragma drumtext.
+static void
+dtNoteTag(const char *nameP, Type *typeP, int typedefName)
+{
+DtTag *tP;
+
+    if( !gProgramFile || !nameP )
+    {
+        return;
+    }
+    tP = treeAlloc(sizeof(DtTag));
+    tP->nameP = nameP;
+    tP->typeP = typeP;
+    tP->typedefName = typedefName;
+    tP->nextP = gDtTagsP;
+    gDtTagsP = tP;
+}
+
+// Keeps the tree of one of the program's checked files for the drum text's
+// walk.
+void
+checkDrumTextUnit(Node *unitP)
+{
+    if( gDtUnitCount >= gDtUnitCap )
+    {
+        gDtUnitCap = (gDtUnitCap * 2) + 16;
+        gDtUnitsPP = realloc(gDtUnitsPP, (size_t)gDtUnitCap * sizeof(Node *));
+        if( !gDtUnitsPP )
+        {
+            diagFatal("out of memory");
+        }
+    }
+    gDtUnitsPP[gDtUnitCount++] = unitP;
+}
+
+// Returns nonzero when typeP is char *, with or without qualifiers on the
+// pointer or the char.
+static int
+dtCharPtr(Type *typeP)
+{
+    typeP = typeUnqualified(typeP);
+    return ( (typeP->kind == TY_POINTER) && (typeUnqualified(typeP->baseP)->kind == TY_CHAR) );
+}
+
+// Returns the place a member names, or NULL.
+static DtPlace *
+dtMemberPlace(Member *mP)
+{
+DtMember *dP;
+
+    for( dP = gDtMembersP; dP; dP = dP->nextP )
+    {
+        if( dP->memberP == mP )
+        {
+            return dP->placeP;
+        }
+    }
+    return NULL;
+}
+
+// Returns the object entry of a name, or NULL.
+static DtObject *
+dtObjectNamed(const char *nameP)
+{
+DtObject *oP;
+
+    for( oP = gDtObjectsP; oP; oP = oP->nextP )
+    {
+        if( oP->placeP->nameP == nameP )
+        {
+            return oP;
+        }
+    }
+    return NULL;
+}
+
+// Returns the object entry of symP when it is a variable of static storage
+// whose name an object place gives, or NULL, also for a refused object.
+static DtObject *
+dtObjectOf(Symbol *symP)
+{
+DtObject *oP;
+
+    if( !symP || (symP->kind != SYM_VAR) || !hasStaticDuration(symP) )
+    {
+        return NULL;
+    }
+    oP = dtObjectNamed(symP->nameP);
+    return ( (oP && !oP->bad)?oP:NULL );
+}
+
+// Returns nonzero when the variable symP is an array.
+// Notes:
+// - A name can give an array in one file and a char * in another, so each
+//   use is judged by its own symbol, never by the name's entry.
+static int
+dtArrayVar(Symbol *symP)
+{
+    return ( typeUnqualified(symP->typeP)->kind == TY_ARRAY );
+}
+
+// Returns the array object entry when nP is the array's name decayed to a
+// pointer, else NULL.
+static DtObject *
+dtDecayed(Node *nP)
+{
+DtObject *oP;
+
+    if( !nP || (nP->kind != N_CONV) || (nP->op != CV_DECAY) || !nP->aP || (nP->aP->kind != N_IDENT) )
+    {
+        return NULL;
+    }
+    oP = dtObjectOf(nP->aP->symP);
+    return ( (oP && dtArrayVar(nP->aP->symP))?oP:NULL );
+}
+
+// Returns the place nP is, a member, a char * object or an array's element,
+// or NULL.
+static DtPlace *
+dtPlaceOf(Node *nP)
+{
+DtObject *oP;
+
+    if( !nP )
+    {
+        return NULL;
+    }
+    if( nP->kind == N_MEMBER )
+    {
+        return dtMemberPlace(nP->memberP);
+    }
+    if( nP->kind == N_IDENT )
+    {
+        oP = dtObjectOf(nP->symP);
+        return ( (oP && !dtArrayVar(nP->symP))?oP->placeP:NULL );
+    }
+    if( nP->kind == N_DEREF )
+    {
+        // msgs[i] is *(msgs + i), and msgs[0] may be *msgs.
+        oP = dtDecayed(nP->aP);
+        if( !oP && (nP->aP->kind == N_ADD) )
+        {
+            oP = dtDecayed(nP->aP->aP);
+        }
+        return ( oP?oP->placeP:NULL );
+    }
+    return NULL;
+}
+
+// Returns a place's name for a message, tag.member for a member place or
+// the object's name.
+static const char *
+dtName(DtPlace *pP)
+{
+char *textP;
+size_t size;
+
+    if( !pP->tagP )
+    {
+        return pP->nameP;
+    }
+    size = strlen(pP->tagP) + strlen(pP->nameP) + 2;
+    textP = treeAlloc(size);
+    snprintf(textP, size, "%s.%s", pP->tagP, pP->nameP);
+    return textP;
+}
+
+static void dtWalk(Node *nP, int ctx);
+
+// Walks a list of nodes.
+static void
+dtWalkList(Node *nP, int ctx)
+{
+    for( ; nP; nP = nP->nextP )
+    {
+        dtWalk(nP, ctx);
+    }
+}
+
+// Walks what a place's node reads besides the place, a member's struct or
+// an element's index.
+static void
+dtWalkInner(Node *nP)
+{
+    if( nP->kind == N_MEMBER )
+    {
+        dtWalk(nP->aP, DT_VALUE);
+    }
+    else if( (nP->kind == N_DEREF) && (nP->aP->kind == N_ADD) )
+    {
+        dtWalk(nP->aP->bP, DT_VALUE);
+    }
+}
+
+// Notes nP as a load of a place, or as an assignment to one whose value is
+// read.
+static void
+dtLoad(Node *nP)
+{
+DtLoad *lP;
+
+    lP = treeAlloc(sizeof(DtLoad));
+    lP->nodeP = nP;
+    lP->nextP = gDtLoadsP;
+    gDtLoadsP = lP;
+}
+
+// Checks valueP, the value an initializer or assignment stores in place pP,
+// as converted, counting each literal and noting each that goes to the drum.
+// Only a string literal, a null pointer or another place's value is allowed.
+static void
+dtStore(DtPlace *pP, Node *valueP)
+{
+DtSite *sP;
+Node *nP;
+int words;
+
+    nP = valueP;
+    while( ((nP->kind == N_CONV) || (nP->kind == N_CAST)) && (nP->op != CV_DECAY) )
+    {
+        nP = nP->aP;
+    }
+    if( (nP->kind == N_CONV) && (nP->op == CV_DECAY) && (nP->aP->kind == N_STRING) )
+    {
+        words = ((nP->aP->strP->len + 2) / 2);
+        if( nP->aP->strP->len < pP->pragmaP->min )
+        {
+            pP->coreCount++;
+            pP->coreWords += words;
+            return;
+        }
+        if( nP->aP->strP->len > DT_MAX_CHARS )
+        {
+            diagError(nP->aP->loc, "a string literal of %d chars stored in '%s', which #pragma drumtext keeps on the drum, is longer than its window can hold, %d chars",
+                      nP->aP->strP->len, dtName(pP), DT_MAX_CHARS);
+            return;
+        }
+        pP->drumCount++;
+        pP->drumWords += words;
+        sP = treeAlloc(sizeof(DtSite));
+        sP->nodeP = valueP;
+        sP->strP = nP->aP->strP;
+        sP->nextP = gDtSitesP;
+        gDtSitesP = sP;
+        return;
+    }
+    if( (nP->kind == N_CONST) && (nP->bits == 0) )
+    {
+        return;
+    }
+    if( dtPlaceOf(nP) )
+    {
+        // The stored value, mark or address, is copied with no fetch, so no
+        // buffer's address is kept.
+        dtWalkInner(nP);
+        return;
+    }
+    diagError(valueP->loc, "'%s' is kept on the drum by #pragma drumtext: it may be given only a string literal, a null pointer or another such place",
+              dtName(pP));
+}
+
+// Walks initP, an initializer of an object of typeP.
+// objP is the object's place when a pragma names the object, else NULL.
+static void
+dtInit(Type *typeP, Node *initP, DtPlace *objP)
+{
+Type *tP;
+Member *mP;
+Node *eP;
+
+    if( !initP )
+    {
+        return;
+    }
+    tP = typeUnqualified(typeP);
+    if( initP->kind == N_INITLIST )
+    {
+        if( initP->op == INIT_GAP )
+        {
+            return;
+        }
+        if( tP->kind == TY_ARRAY )
+        {
+            for( eP = initP->aP; eP; eP = eP->nextP )
+            {
+                dtInit(tP->baseP, eP, objP);
+            }
+            return;
+        }
+        if( typeIsStructOrUnion(tP) )
+        {
+            mP = initP->memberP?initP->memberP:typeNamedMember(tP->tagP->membersP);
+            for( eP = initP->aP; eP && mP; eP = eP->nextP )
+            {
+                dtInit(mP->typeP, eP, typeIsPartField(mP)?NULL:dtMemberPlace(mP));
+                mP = typeNamedMember(mP->nextP);
+            }
+            return;
+        }
+        dtWalkList(initP->aP, DT_VALUE);
+        return;
+    }
+    if( objP && dtCharPtr(tP) )
+    {
+        dtStore(objP, initP);
+        return;
+    }
+    dtWalk(initP, DT_VALUE);
+}
+
+// Walks nP, its value used as ctx says, noting places' loads and the
+// literals stored in places, and refusing a disallowed store to a place, a
+// place's address, and a named array used other than by subscript.
+static void
+dtWalk(Node *nP, int ctx)
+{
+DtPlace *pP;
+DtObject *oP;
+
+    if( !nP )
+    {
+        return;
+    }
+    switch( nP->kind )
+    {
+    case N_ASM:
+        // The names in an __asm block are the programmer's responsibility.
+        return;
+    case N_DECL:
+        oP = dtObjectOf(nP->symP);
+        dtInit(nP->symP?nP->symP->typeP:nP->typeP, nP->aP, oP?oP->placeP:NULL);
+        return;
+    case N_COMPLIT:
+        dtInit(nP->typeP, nP->aP, NULL);
+        return;
+    case N_TAGDEF:
+        return;
+    case N_FUNCDEF:
+        dtWalkList(nP->aP, DT_VOID);
+        return;
+    case N_EXPRSTMT:
+        dtWalkList(nP->aP, DT_VOID);
+        return;
+    case N_COMMA:
+        dtWalk(nP->aP, DT_VOID);
+        dtWalk(nP->bP, ctx);
+        return;
+    case N_FOR:
+        dtWalkList(nP->aP, DT_VOID);
+        dtWalk(nP->bP, DT_VALUE);
+        dtWalk(nP->cP, DT_VOID);
+        dtWalk(nP->dP, DT_VOID);
+        return;
+    case N_ADDR:
+        pP = dtPlaceOf(nP->aP);
+        oP = ( (nP->aP->kind == N_IDENT)?dtObjectOf(nP->aP->symP):NULL );
+        if( pP || oP )
+        {
+            diagError(nP->loc, "'%s' is kept on the drum by #pragma drumtext, and its address cannot be taken", dtName(pP?pP:oP->placeP));
+            return;
+        }
+        dtWalk(nP->aP, DT_VALUE);
+        return;
+    case N_ASSIGN:
+        pP = dtPlaceOf(nP->aP);
+        if( !pP )
+        {
+            dtWalk(nP->aP, DT_STORE);
+            dtWalk(nP->bP, DT_VALUE);
+            return;
+        }
+        dtWalkInner(nP->aP);
+        dtStore(pP, nP->bP);
+        if( ctx == DT_VALUE )
+        {
+            // The assignment's value is what it stored.
+            dtLoad(nP);
+        }
+        return;
+    case N_OPASSIGN:
+    case N_PREINC:
+    case N_PREDEC:
+    case N_POSTINC:
+    case N_POSTDEC:
+        pP = dtPlaceOf(nP->aP);
+        if( pP )
+        {
+            diagError(nP->loc, "'%s' is kept on the drum by #pragma drumtext: it may be given only a string literal, a null pointer or another such place",
+                      dtName(pP));
+            return;
+        }
+        break;
+    case N_CONV:
+    case N_CAST:
+        if( (nP->op == CV_DECAY) && (oP = dtDecayed(nP)) )
+        {
+            diagError(nP->loc, "'%s' is kept on the drum by #pragma drumtext, and the array may be used only subscripted or under sizeof",
+                      oP->placeP->nameP);
+            return;
+        }
+        dtWalk(nP->aP, (nP->op == CV_VOID)?DT_VOID:DT_VALUE);
+        return;
+    case N_MEMBER:
+    case N_IDENT:
+    case N_DEREF:
+        pP = dtPlaceOf(nP);
+        if( pP )
+        {
+            if( ctx == DT_VALUE )
+            {
+                dtLoad(nP);
+            }
+            dtWalkInner(nP);
+            return;
+        }
+        break;
+    default:
+        break;
+    }
+    dtWalkList(nP->aP, DT_VALUE);
+    dtWalkList(nP->bP, DT_VALUE);
+    dtWalkList(nP->cP, DT_VALUE);
+    dtWalkList(nP->dP, DT_VALUE);
+}
+
+// Counts the declarations, in the list nP and every node under it, of each
+// name an object place gives, and refuses a static object that is neither
+// char * nor a one-dimensional array of char *.
+static void
+dtFindObjects(Node *nP)
+{
+DtObject *oP;
+Type *tP;
+
+    for( ; nP; nP = nP->nextP )
+    {
+        if( (nP->kind == N_DECL) && nP->symP && (nP->symP->kind == SYM_VAR) && (oP = dtObjectNamed(nP->symP->nameP)) )
+        {
+            if( !hasStaticDuration(nP->symP) )
+            {
+                oP->autos++;
+            }
+            else
+            {
+                oP->statics++;
+                tP = typeUnqualified(nP->symP->typeP);
+                if( tP->kind == TY_ARRAY )
+                {
+                    if( typeUnqualified(tP->baseP)->kind == TY_ARRAY )
+                    {
+                        diagError(oP->placeP->pragmaP->loc, "#pragma drumtext names '%s', an array of more than one dimension", oP->placeP->nameP);
+                        oP->bad = 1;
+                    }
+                    else if( !dtCharPtr(tP->baseP) )
+                    {
+                        diagError(oP->placeP->pragmaP->loc, "#pragma drumtext names '%s', an array whose elements are not 'char *'", oP->placeP->nameP);
+                        oP->bad = 1;
+                    }
+                }
+                else if( !dtCharPtr(tP) )
+                {
+                    diagError(oP->placeP->pragmaP->loc, "#pragma drumtext names '%s', which is not 'char *'", oP->placeP->nameP);
+                    oP->bad = 1;
+                }
+            }
+        }
+        dtFindObjects(nP->aP);
+        dtFindObjects(nP->bP);
+        dtFindObjects(nP->cP);
+        dtFindObjects(nP->dP);
+    }
+}
+
+// Resolves member place pP to the member of each struct with its tag, or
+// with its typedef name when no struct or union has that tag.
+static void
+dtResolveMember(DtPlace *pP)
+{
+DtMember *dP;
+DtTag *tP;
+Member *mP;
+Type *typeP;
+int found;
+int pass;
+
+    found = 0;
+    for( pass = 0; (pass < 2) && !found; pass++ )
+    {
+        for( tP = gDtTagsP; tP; tP = tP->nextP )
+        {
+            typeP = typeUnqualified(tP->typeP);
+            if( (tP->nameP != pP->tagP) || (tP->typedefName != pass) || !typeIsStructOrUnion(typeP) )
+            {
+                continue;
+            }
+            found = 1;
+            if( typeP->kind == TY_UNION )
+            {
+                diagError(pP->pragmaP->loc, "#pragma drumtext names '%s', a union's member", dtName(pP));
+                continue;
+            }
+            for( mP = typeP->tagP->membersP; mP; mP = mP->nextP )
+            {
+                if( mP->nameP == pP->nameP )
+                {
+                    break;
+                }
+            }
+            if( !mP )
+            {
+                diagError(pP->pragmaP->loc, "#pragma drumtext names '%s', but 'struct %s' has no member '%s'", dtName(pP),
+                          typeP->tagP->nameP?typeP->tagP->nameP:pP->tagP, pP->nameP);
+                continue;
+            }
+            if( typeUnqualified(mP->typeP)->kind == TY_ARRAY )
+            {
+                diagError(pP->pragmaP->loc, "#pragma drumtext names '%s', a member that is an array", dtName(pP));
+                continue;
+            }
+            if( !dtCharPtr(mP->typeP) )
+            {
+                diagError(pP->pragmaP->loc, "#pragma drumtext names '%s', which is not 'char *'", dtName(pP));
+                continue;
+            }
+            if( !dtMemberPlace(mP) )
+            {
+                dP = treeAlloc(sizeof(DtMember));
+                dP->memberP = mP;
+                dP->placeP = pP;
+                dP->nextP = gDtMembersP;
+                gDtMembersP = dP;
+            }
+        }
+    }
+    if( !found )
+    {
+        diagError(pP->pragmaP->loc, "#pragma drumtext names '%s', but no struct is tagged or typedef named '%s'", dtName(pP), pP->tagP);
+    }
+}
+
+// Returns the symbol of the fetch, char *__c1_dtfetch(char *), defined in
+// devio.am1, creating the symbol on the first call.
+static Symbol *
+dtFetchSym(SrcLoc loc)
+{
+Param *paramP;
+Type *ptrP;
+
+    if( !gDtFetchP )
+    {
+        ptrP = typePointer(typeBasic(TY_CHAR));
+        paramP = treeAlloc(sizeof(Param));
+        paramP->typeP = ptrP;
+        paramP->loc = loc;
+        gDtFetchP = symNew(symIntern("__c1_dtfetch", 12), SYM_FUNC, typeFunction(ptrP, paramP, 1, 0), loc);
+        gDtFetchP->storage = SC_EXTERN;
+        gDtFetchP->linkage = LINK_EXTERNAL;
+        gDtFetchP->used = 1;
+    }
+    return gDtFetchP;
+}
+
+// Rewrites the load at nP, in place, as a call of the fetch whose argument
+// is the loaded value.
+// A load already rewritten is kept as-is.
+static void
+dtWrapLoad(Node *nP)
+{
+Node *argP;
+Node *identP;
+Node *fnP;
+Node *nextP;
+Type *typeP;
+
+    if( (nP->kind == N_CALL) && nP->aP && (nP->aP->kind == N_CONV) && (nP->aP->aP->kind == N_IDENT)
+        && (nP->aP->aP->symP == gDtFetchP) )
+    {
+        return;
+    }
+    typeP = typeUnqualified(nP->typeP);
+    argP = treeAlloc(sizeof(Node));
+    *argP = *nP;
+    argP->nextP = NULL;
+    argP->typeP = typeP;
+    identP = treeNew(N_IDENT, nP->loc);
+    identP->symP = dtFetchSym(nP->loc);
+    identP->typeP = identP->symP->typeP;
+    fnP = treeNew(N_CONV, nP->loc);
+    fnP->op = CV_FUNC2PTR;
+    fnP->typeP = typePointer(identP->typeP);
+    fnP->aP = identP;
+    nextP = nP->nextP;
+    memset(nP, 0, sizeof(Node));
+    nP->kind = N_CALL;
+    nP->loc = argP->loc;
+    nP->typeP = typeP;
+    nP->aP = fnP;
+    nP->bP = argP;
+    nP->nextP = nextP;
+}
+
+// Returns nonzero when two literals have the same chars.
+static int
+dtSameText(const StrLit *aP, const StrLit *bP)
+{
+    return ( (aP->len == bP->len) && (memcmp(aP->charsP, bP->charsP, (size_t)aP->len * sizeof(aP->charsP[0])) == 0) );
+}
+
+// Resolves #pragma drumtext's places, checks their uses and, when any
+// literal goes to the drum, rewrites literals as marks and loads as calls.
+// Returns nonzero when an error was reported, else 0.
+int
+checkDrumText(void)
+{
+DtPlace *pP;
+DtObject *oP;
+DtSite *sP;
+DtLoad *lP;
+StrLit **textsPP;
+TaBits *marksP;
+SrcLoc *locsP;
+Node *constP;
+Node *nextP;
+int *indexP;
+int errors;
+int count;
+int sites;
+int i;
+int k;
+
+    if( !ovlDrumTextPlaces() )
+    {
+        return 0;
+    }
+    errors = gErrorCount;
+    for( pP = ovlDrumTextPlaces(); pP; pP = pP->nextP )
+    {
+        if( pP->tagP )
+        {
+            dtResolveMember(pP);
+            continue;
+        }
+        oP = treeAlloc(sizeof(DtObject));
+        oP->placeP = pP;
+        oP->nextP = gDtObjectsP;
+        gDtObjectsP = oP;
+    }
+    for( i = 0; i < gDtUnitCount; i++ )
+    {
+        dtFindObjects(gDtUnitsPP[i]);
+    }
+    for( oP = gDtObjectsP; oP; oP = oP->nextP )
+    {
+        if( oP->statics > 0 )
+        {
+            continue;
+        }
+        oP->bad = 1;
+        if( oP->autos > 0 )
+        {
+            diagError(oP->placeP->pragmaP->loc, "#pragma drumtext names '%s', which no object of static storage is", oP->placeP->nameP);
+        }
+        else
+        {
+            diagError(oP->placeP->pragmaP->loc, "#pragma drumtext names '%s', which no object is", oP->placeP->nameP);
+        }
+    }
+    if( gErrorCount > errors )
+    {
+        return 1;
+    }
+    for( i = 0; i < gDtUnitCount; i++ )
+    {
+        dtWalkList(gDtUnitsPP[i], DT_VOID);
+    }
+    if( (gErrorCount > errors) || !gDtSitesP )
+    {
+        // With no literal on the drum the places' loads stay plain loads.
+        return ( gErrorCount > errors );
+    }
+
+    // The distinct texts, each kept once, and each site's text in indexP.
+    sites = 0;
+    for( sP = gDtSitesP; sP; sP = sP->nextP )
+    {
+        sites++;
+    }
+    textsPP = treeAlloc((size_t)sites * sizeof(StrLit *));
+    locsP = treeAlloc((size_t)sites * sizeof(SrcLoc));
+    marksP = treeAlloc((size_t)sites * sizeof(TaBits));
+    indexP = treeAlloc((size_t)sites * sizeof(int));
+    count = 0;
+    i = 0;
+    for( sP = gDtSitesP; sP; sP = sP->nextP )
+    {
+        for( k = 0; (k < count) && !dtSameText(textsPP[k], sP->strP); k++ )
+        {
+        }
+        if( k == count )
+        {
+            textsPP[count] = sP->strP;
+            locsP[count] = sP->nodeP->loc;
+            count++;
+        }
+        indexP[i++] = k;
+    }
+    if( bankDrumTextPack(textsPP, count, marksP, locsP) )
+    {
+        return 1;
+    }
+    i = 0;
+    for( sP = gDtSitesP; sP; sP = sP->nextP )
+    {
+        constP = treeConst(sP->nodeP->loc, typeUnqualified(sP->nodeP->typeP), marksP[indexP[i++]]);
+        nextP = sP->nodeP->nextP;
+        *sP->nodeP = *constP;
+        sP->nodeP->nextP = nextP;
+    }
+    for( lP = gDtLoadsP; lP; lP = lP->nextP )
+    {
+        dtWrapLoad(lP->nodeP);
+    }
+    return 0;
 }

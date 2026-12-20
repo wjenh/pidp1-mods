@@ -114,6 +114,7 @@ int gGenNoSigSave = 0;
 int gGenNoTagPops = 0;
 int gGenNoOvActive = 0;
 int gGenNoReload = 0;
+int gGenNoSkipRewrite = 0;
 int gGenNoSigAct = 0;
 int gGenDcsPutBlind = 0;
 int gGenNoAlarmWait = 0;
@@ -152,6 +153,10 @@ int gGenLdivShareStale = 0;
 int gGenLongSect = 1;
 int gGenLongIo = 1;
 int gGenFloatFb = 1;
+int gGenLongSign = 1;
+int gGenLongWideMul = 1;
+int gGenRtSect = 1;
+int gGenDropUnnamed = 1;
 int gGenShortTurn = 1;
 int gGenOpt = OPT_DEFAULT;
 int gGenConsole = CONS_AUTO;
@@ -307,7 +312,7 @@ static void genLineComment(SrcLoc loc);
 static void
 unsupported(SrcLoc loc, const char *whatP)
 {
-    diagError(loc, "%s not supported yet", whatP);
+    diagError(loc, "%s not supported", whatP);
 }
 
 // Returns the class of a value of the type.
@@ -386,7 +391,7 @@ reportType(SrcLoc loc, Type *typeP)
     }
     else
     {
-        diagError(loc, "type '%s' is not supported yet", typeName(typeP));
+        diagError(loc, "type '%s' is not supported", typeName(typeP));
     }
 }
 
@@ -2977,6 +2982,108 @@ int isUnsigned;
 static int genLongModPow2(Type *typeP, Node *aP, Node *bP);
 static int ldivShared(int isMod, int isUns, Node *aP, Node *bP);
 static void ldivRecord(int isMod, int isUns, Node *aP, Node *bP, Insn *callP, Insn *afterP);
+static void genMemOp(const char *opP, Node *aP, Node *bP, int commutative);
+
+// Returns nonzero when a long product of two widened ints is made by mul,
+// above -O0 unless -fno-long-widemul.
+static int
+mulWideOn(void)
+{
+    return ( (gGenOpt != OPT_O0) && gGenLongWideMul );
+}
+
+// Returns the int, short, enum or char value that a long product's factor
+// nP widens, a sign and at most 17 bits that mul takes whole, or NULL.
+// A constant within +-0377777 returns nP itself, with *isConstP and *kP set.
+static Node *
+mulWideOf(Node *nP, int *isConstP, long long *kP)
+{
+long long value;
+ValClass cls;
+Node *convP;
+
+    *isConstP = 0;
+    if( constValue(nP, &value) )
+    {
+        if( (value < -0377777) || (value > 0377777) )
+        {
+            return NULL;
+        }
+        *isConstP = 1;
+        *kP = value;
+        return nP;
+    }
+    if( ((nP->kind != N_CONV) && (nP->kind != N_CAST)) || (nP->op != CV_INT) || !nP->aP )
+    {
+        return NULL;
+    }
+    cls = valClass(nP->aP->typeP);
+    if( (cls == VC_INT) || (cls == VC_UCHAR) )
+    {
+        return nP->aP;
+    }
+    if( cls == VC_SCHAR )
+    {
+        // A signed char's word holds its 9 bits alone, so it is made an
+        // int first to carry its sign through the word.
+        convP = treeNew(N_CONV, nP->loc);
+        convP->op = CV_INT;
+        convP->typeP = typeBasic(TY_INT);
+        convP->aP = nP->aP;
+        return convP;
+    }
+    return NULL;
+}
+
+// Sets AC and IO to the signed long a * b with no __lmul, when both are
+// one-word values widened or one is a literal that fits a word.
+// Returns 1, or 0 with nothing written for any other product.
+// Notes:
+// - mul of two 17-bit magnitudes leaves twice their 34-bit product over
+//   AC:IO, with the low word's last bit a copy of the sign.
+//   scr 1s, a combined shift, therefore leaves the long itself.
+// - A -0 factor gives +0.
+static int
+genLongMulWide(Node *aP, Node *bP)
+{
+Node *xP;
+Node *yP;
+Node *tP;
+int aConst;
+int bConst;
+long long ka;
+long long kb;
+
+    if( !mulWideOn() )
+    {
+        return 0;
+    }
+    xP = mulWideOf(aP, &aConst, &ka);
+    yP = mulWideOf(bP, &bConst, &kb);
+    if( !xP || !yP || (aConst && bConst) )
+    {
+        return 0;
+    }
+    if( aConst )
+    {
+        tP = xP;
+        xP = yP;
+        yP = tP;
+        kb = ka;
+        bConst = 1;
+    }
+    if( bConst )
+    {
+        genExpr(xP, 1);
+        emitOp("mul", literal((kb < 0)?(TaBits)(0777777 & ~(TaBits)(-kb)):(TaBits)kb));
+    }
+    else
+    {
+        genMemOp("mul", xP, yP, 1);
+    }
+    emitOp("scr", "1s");
+    return 1;
+}
 
 // Sets AC and IO to a op b, the operator of a binary node or of a compound
 // assignment, in the two-word type typeP, an unsigned long's modulo 2^36.
@@ -3004,6 +3111,10 @@ Insn *callP;
         }
         break;
     case N_MUL:
+        if( !isUnsigned && genLongMulWide(aP, bP) )
+        {
+            break;
+        }
         longCall(isUnsigned?"__lumul":"__lmul", aP, bP);
         break;
     case N_DIV:
@@ -6502,6 +6613,112 @@ compareShape(Node *nP, Node **xPP, Node **yPP, int *negTrueP)
     }
 }
 
+// Returns nonzero when a signed long against 0 is tested by its words,
+// above -O0 unless -fno-long-sign.
+static int
+longSignOn(void)
+{
+    return ( (gGenOpt != OPT_O0) && gGenLongSign );
+}
+
+// Sets AC's sign exactly when the signed two-word nP is below 0, or, with
+// above, when it is above 0, with no __lcmp.
+// Notes:
+// - A -0 long is 0, and its words are both all ones.
+// - A computed value takes 6 or 7 words against the call's 5, but leaves no
+//   call to keep long.am1's compare family, 51 words, linked.
+static void
+longSignWord(Node *nP, int above)
+{
+Pair pair;
+const char *hiP;
+const char *loP;
+const char *tP;
+int mayZ;
+int inMemory;
+
+    mayZ = may(nP);
+    // A long in memory is read by its words' names.
+    // Any other long is loaded, the high word in AC and the low in IO, and
+    // one of the words is kept in a temporary.
+    // A volatile long is read once, as genLong reads it.
+    tP = NULL;
+    inMemory = ( !genHasVolatile(nP) && pairOf(nP, &pair) );
+    if( inMemory )
+    {
+        hiP = pair.hiP;
+        loP = pair.loP;
+    }
+    else
+    {
+        genLong(nP, 1);
+        hiP = NULL;
+        loP = NULL;
+    }
+    if( above )
+    {
+        // The low word is a magnitude whose first bit is not a sign, so it
+        // is taken as 1 when not 0 and or'ed with the high word.
+        // The result is +0 for +0 alone, positive for a positive value and
+        // negative otherwise.
+        // The complement, taken unless the result is +0, makes a positive
+        // value's result negative and the others positive or +0.
+        if( hiP )
+        {
+            emitOp("lac", loP);
+        }
+        else
+        {
+            tP = tempGet();
+            emitOp("dac", tP);
+            emitOp("lai", NULL);
+            hiP = tP;
+        }
+        emitSkip("sza", NULL);
+        emitOp("law", "1");
+        emitOp("ior", hiP);
+        emitSkip("sza", NULL);
+        emitOp("cma", NULL);
+        if( tP )
+        {
+            tempFree();
+        }
+        return;
+    }
+    // Below 0 is the high word's sign, except for -0.
+    if( !mayZ )
+    {
+        if( hiP )
+        {
+            emitOp("lac", hiP);
+        }
+        return;
+    }
+    // The words and'ed are all ones for -0 alone, and the complement makes
+    // that +0.
+    // Any other value gives its high word.
+    if( hiP )
+    {
+        emitOp("lac", hiP);
+        emitOp("and", loP);
+    }
+    else
+    {
+        tP = tempGet();
+        emitOp("dac", tP);
+        emitOp("lai", NULL);
+        emitOp("and", tP);
+        hiP = tP;
+    }
+    emitOp("cma", NULL);
+    emitSkip("sza", NULL);
+    emitOp("lac", hiP);
+    if( tP )
+    {
+        tempFree();
+    }
+}
+
 // Leaves in AC the sign of the comparison's difference, x - y.
 // When y is the constant 0 it is x alone, made +0 if -0, since x - 0
 // cannot overflow.
@@ -6530,6 +6747,20 @@ long long value;
     }
     if( isPair(xP) )
     {
+        // A signed long against 0 is tested by its words (longSignWord).
+        if( longSignOn() && !isULong(xP->typeP) )
+        {
+            if( constValue(yP, &value) && (value == 0) && !(constValue(xP, &value) && (value == 0)) )
+            {
+                longSignWord(xP, 0);
+                return;
+            }
+            if( constValue(xP, &value) && (value == 0) && !(constValue(yP, &value) && (value == 0)) )
+            {
+                longSignWord(yP, 1);
+                return;
+            }
+        }
         // -1, 0 or 1, whose sign is the difference's.
         genLongCompare(xP, yP);
         return;
@@ -7341,6 +7572,7 @@ static const struct
     { "__c1_dcswr", "C1_JDA_DCSWR" },
     { "__c1_drio", "C1_JDA_DRIO" },
     { "__c1_ovtrack", "C1_JDA_OVTRACK" },
+    { "__c1_dtfetch", "C1_JDA_DTFETCH" },
     { "__c1_mtio", "C1_JDA_MTIO" },
     { "__c1_mtmount", "C1_JDA_MTMOUNT" },
     { "__c1_fscall", "C1_JDA_FSCALL" },
@@ -9708,11 +9940,11 @@ const char *nameP;
     {
         if( symP->isComplit )
         {
-            diagError(symP->loc, "compound literal of type '%s' is not supported yet", typeName(symP->typeP));
+            diagError(symP->loc, "compound literal of type '%s' is not supported", typeName(symP->typeP));
         }
         else
         {
-            diagError(symP->loc, "type '%s' of '%s' is not supported yet", typeName(symP->typeP), symP->nameP);
+            diagError(symP->loc, "type '%s' of '%s' is not supported", typeName(symP->typeP), symP->nameP);
         }
         return;
     }
@@ -11257,13 +11489,13 @@ Flow *flowP;
     {
         if( !typeIsVoid(resultP) && (valClass(resultP) == VC_NONE) && !isFloatType(resultP) && !(typeIsStructOrUnion(resultP) && layoutSupported(resultP)) )
         {
-            diagError(fnP->defP->loc, "function result type '%s' is not supported yet", typeName(resultP));
+            diagError(fnP->defP->loc, "function result type '%s' is not supported", typeName(resultP));
         }
         for( pP = fnP->defP->typeP->paramsP; pP; pP = pP->nextP )
         {
             if( (valClass(pP->typeP) == VC_NONE) && !isFloatType(pP->typeP) && !(typeIsStructOrUnion(pP->typeP) && layoutSupported(pP->typeP)) )
             {
-                diagError(pP->loc, "type '%s' of parameter '%s' is not supported yet", typeName(pP->typeP), pP->nameP?pP->nameP:"");
+                diagError(pP->loc, "type '%s' of parameter '%s' is not supported", typeName(pP->typeP), pP->nameP?pP->nameP:"");
             }
         }
     }
@@ -12978,6 +13210,71 @@ static const SectEntry gFloatOpEntries[] =
     { NULL, NULL }
 };
 
+// float.am1's loads, stores, __fneg and __fzro, read as gFloatOpEntries
+// are, under C1_FGSECT.
+// float.am1 derives its shared parts' defines from them.
+static const SectEntry gFloatLdEntries[] =
+{
+    { "__fld", "C1_FLD" },
+    { "__fldi", "C1_FLDI" },
+    { "__flb", "C1_FLB" },
+    { "__flbi", "C1_FLBI" },
+    { "__fst", "C1_FST" },
+    { "__fsti", "C1_FSTI" },
+    { "__fneg", "C1_FNEG" },
+    { "__fzro", "C1_FZRO" },
+    { NULL, NULL }
+};
+
+// float.am1's entries within the float format's and the conversions'
+// sections, and __fone, under C1_FG2.
+static const SectEntry gFloatG2Entries[] =
+{
+    { "__ffld", "C1_FFLD" },
+    { "__ffldi", "C1_FFLDI" },
+    { "__fflb", "C1_FFLB" },
+    { "__fflbi", "C1_FFLBI" },
+    { "__ffst", "C1_FFST" },
+    { "__ffsti", "C1_FFSTI" },
+    { "__frnd", "C1_FRND" },
+    { "__fitof", "C1_FITOF" },
+    { "__fltof", "C1_FLTOF" },
+    { "__fftoi", "C1_FFTOI" },
+    { "__fftol", "C1_FFTOL" },
+    { "__fone", "C1_FONE" },
+    { NULL, NULL }
+};
+
+// Returns nonzero, above -O0 unless -fno-rt-sect, when the console's, DCS2's,
+// the typewriter's and fconv.am1's halves, float.am1's shared parts and the
+// sections are linked by what the written code names.
+static int
+rtSectOn(void)
+{
+    return ( (gGenOpt != OPT_O0) && gGenRtSect );
+}
+
+// Writes C1_FCVSECT and a define for each half of fconv.am1 the call graph
+// reached, the read half for strtod's family and the write half for printf's
+// %e, %f and %g, or nothing where the unit is assembled whole.
+void
+genFconvDefines(FILE *outP)
+{
+    if( !rtSectOn() )
+    {
+        return;
+    }
+    fprintf(outP, "#define C1_FCVSECT\n");
+    if( gProgram.needFloat & FL_CVRD )
+    {
+        fprintf(outP, "#define C1_FCVRD\n");
+    }
+    if( gProgram.needFloat & FL_CVWR )
+    {
+        fprintf(outP, "#define C1_FCVWR\n");
+    }
+}
+
 // Marks in usedP each entry of entriesP the text names, as a name standing
 // alone, __ladd but not __laddx.
 // The break level's copy, __Bladd, counts as the entry it copies.
@@ -13027,6 +13324,23 @@ int i;
     }
 }
 
+// Returns nonzero when fnP's code is read for the run-time's sections.
+// It is read when reachable and, with the sections on, not dropped, since a
+// dropped function's code is never written (inlineDrop).
+static int
+sectReads(const FuncInfo *fnP)
+{
+    if( !fnP->reachable )
+    {
+        return 0;
+    }
+    if( rtSectOn() && fnP->dropped )
+    {
+        return 0;
+    }
+    return 1;
+}
+
 // Writes the define sectP and the section name of each entry of entriesP
 // the finished code names, so the run-time file assembles only those
 // entries and what they reach (long.am1's C1_LSECT, float.am1's C1_FSECT).
@@ -13044,7 +13358,7 @@ int i;
     memset(used, 0, sizeof(used));
     for( fnP = gProgram.funcsP; fnP; fnP = fnP->nextP )
     {
-        if( !fnP->reachable )
+        if( !sectReads(fnP) )
         {
             continue;
         }
@@ -13065,6 +13379,146 @@ int i;
         {
             fprintf(outP, "#define %s\n", entriesP[i].defineP);
         }
+    }
+}
+
+// float.am1's entries in the sections that code generation sets (FL_), each
+// with its flag in gFloatFlBits.
+// An entry in two sections names both flags.
+static const SectEntry gFloatFlEntries[] =
+{
+    { "__fmul", "" }, { "__fmulm", "" },
+    { "__fquo", "" }, { "__frqu", "" }, { "__fquom", "" }, { "__frqum", "" },
+    { "__ffld", "" }, { "__ffldi", "" }, { "__fflb", "" }, { "__fflbi", "" },
+    { "__ffst", "" }, { "__ffsti", "" }, { "__frnd", "" },
+    { "__fltou", "" }, { "__fltof", "" }, { "__fitof", "" },
+    { "__fftoul", "" }, { "__fftol", "" }, { "__fftoi", "" },
+    { "__fftou", "" },
+    { NULL, NULL }
+};
+static const int gFloatFlBits[] =
+{
+    FL_MUL, FL_MUL,
+    FL_DIV, FL_DIV, FL_DIV, FL_DIV,
+    FL_F27, FL_F27, FL_F27, FL_F27,
+    FL_F27, FL_F27, FL_F27,
+    (FL_FROMI | FL_FROMUL), FL_FROMI, FL_FROMI,
+    (FL_TOI | FL_TOUL), FL_TOI, FL_TOI,
+    FL_TOU
+};
+
+// Returns needFloat less each section of gFloatFlBits that no code read for
+// the sections names, when the sections are on.
+// Notes:
+// - A section is set as the code is generated, so a call that a later pass
+//   removed, or a dropped function's call, would otherwise keep it.
+static int
+floatSectionsWritten(void)
+{
+unsigned char used[32];
+FuncInfo *fnP;
+Insn *iP;
+int all;
+int keep;
+int i;
+
+    if( !rtSectOn() )
+    {
+        return gProgram.needFloat;
+    }
+    memset(used, 0, sizeof(used));
+    for( fnP = gProgram.funcsP; fnP; fnP = fnP->nextP )
+    {
+        if( !sectReads(fnP) )
+        {
+            continue;
+        }
+        for( iP = fnP->codeP; iP; iP = iP->nextP )
+        {
+            if( iP->deleted )
+            {
+                continue;
+            }
+            entriesIn(iP->opP, gFloatFlEntries, used);
+            entriesIn(iP->argP, gFloatFlEntries, used);
+        }
+    }
+    all = 0;
+    keep = 0;
+    for( i = 0; gFloatFlEntries[i].labelP; i++ )
+    {
+        all |= gFloatFlBits[i];
+        if( used[i] )
+        {
+            keep |= gFloatFlBits[i];
+        }
+    }
+    return ( gProgram.needFloat & (~all | keep) );
+}
+
+// Returns nonzero when the function labelP is reached.
+// With the sections on, a run-time entry, having no definition, is reached
+// only when code read for the sections names it.
+static int
+rtNamed(const char *labelP)
+{
+SectEntry one[2];
+unsigned char used[32];
+FuncInfo *fnP;
+Insn *iP;
+
+    if( !rtSectOn() )
+    {
+        return genReaches(labelP);
+    }
+    for( fnP = gProgram.funcsP; fnP; fnP = fnP->nextP )
+    {
+        if( strcmp(fnP->labelP, labelP) == 0 )
+        {
+            break;
+        }
+    }
+    if( !fnP || !fnP->reachable )
+    {
+        return 0;
+    }
+    if( fnP->defP )
+    {
+        return 1;
+    }
+    one[0].labelP = labelP;
+    one[0].defineP = "";
+    one[1].labelP = NULL;
+    one[1].defineP = NULL;
+    memset(used, 0, sizeof(used));
+    for( fnP = gProgram.funcsP; fnP && !used[0]; fnP = fnP->nextP )
+    {
+        if( !sectReads(fnP) )
+        {
+            continue;
+        }
+        for( iP = fnP->codeP; iP && !used[0]; iP = iP->nextP )
+        {
+            if( iP->deleted )
+            {
+                continue;
+            }
+            entriesIn(iP->opP, one, used);
+            entriesIn(iP->argP, one, used);
+        }
+    }
+    return used[0];
+}
+
+// Writes the run-time's section define defineP when the sections are off,
+// or when one of the labels l1P to l3P is reached.
+// l2P and l3P are NULL when absent.
+static void
+rtSectDefine(FILE *outP, const char *defineP, const char *l1P, const char *l2P, const char *l3P)
+{
+    if( !rtSectOn() || rtNamed(l1P) || (l2P && rtNamed(l2P)) || (l3P && rtNamed(l3P)) )
+    {
+        fprintf(outP, "#define %s\n", defineP);
     }
 }
 
@@ -13091,6 +13545,16 @@ DataInfo *dP;
         }
         fprintf(outP, "#define C1_CONSOLE\n");
         fprintf(outP, "#define C1_CONS_%s\n", startNames[gGenConsole]);
+        // console.am1's read half, its switches and its block write's
+        // entries, each where it is reached.
+        // devio.am1's __c1_ttyget calls __c1_getc, and dcs.am1's
+        // console_auto jumps to console_tty.
+        rtSectDefine(outP, "C1_CONGETC", "c___c1_getc", "c___c1_ttyget", NULL);
+        rtSectDefine(outP, "C1_CONPUNCH", "c_console_punch", NULL, NULL);
+        rtSectDefine(outP, "C1_CONTTY", "c_console_tty", gProgram.needDcs ? "c_console_auto" : NULL, NULL);
+        rtSectDefine(outP, "C1_CONWHICH", "c_console_which", NULL, NULL);
+        rtSectDefine(outP, "C1_CONWRC", "c_console_write", NULL, NULL);
+        rtSectDefine(outP, "C1_CONRUN", "c___c1_conrun", NULL, NULL);
         // Only a program that reads the console clears program flag 1 at
         // the start, so every other program's tape stays as it was.
         // console_ready and console_getc read sense switch 3 as
@@ -13123,6 +13587,17 @@ DataInfo *dP;
         if( genReaches("c_console_getc") )
         {
             fprintf(outP, "#define C1_CONSGETC\n");
+        }
+        // dcs.am1's read half, __dcsget, and its switches, each where it
+        // is reached.
+        // console.am1's __c1_getc, reached itself or by devio.am1's
+        // __c1_ttyget, calls __dcsget, as console_getc does.
+        // console_auto jumps to console_dcs.
+        if( gProgram.needDcs )
+        {
+            rtSectDefine(outP, "C1_DCSGET", "c___c1_getc", "c___c1_ttyget", "c_console_getc");
+            rtSectDefine(outP, "C1_CONDCS", "c_console_dcs", "c_console_auto", NULL);
+            rtSectDefine(outP, "C1_CONAUTO", "c_console_auto", NULL, NULL);
         }
         // console.am1's block write, console_write and the library's
         // __c1_conrun sharing one loop.
@@ -13157,7 +13632,7 @@ DataInfo *dP;
     // The recursion stack (stack.am1), its first word and the word after
     // its last, by full address.
     // In bank 0 it runs from the label __stack, after bank 0's words, to
-    // the read-in loader.
+    // the read-in loader, or to the drum text's window (bankZeroEnd).
     if( gProgram.recursive )
     {
         fprintf(outP, "#define C1_STACK\n");
@@ -13168,7 +13643,7 @@ DataInfo *dP;
         }
         else
         {
-            fprintf(outP, "#define C1_STFIRST __stack\n#define C1_STEND 07751\n");
+            fprintf(outP, "#define C1_STFIRST __stack\n#define C1_STEND 0%o\n", bankZeroEnd());
         }
         if( gGenStackCheck )
         {
@@ -13192,36 +13667,43 @@ DataInfo *dP;
         if( floatFb() )
         {
             genWriteSections(outP, "C1_FSECT", gFloatOpEntries);
+            // The loads, stores and the entries within the sections, and
+            // with them the shared parts float.am1 derives.
+            if( rtSectOn() )
+            {
+                genWriteSections(outP, "C1_FGSECT", gFloatLdEntries);
+                genWriteSections(outP, "C1_FG2", gFloatG2Entries);
+            }
         }
-        if( gProgram.needFloat & FL_MUL )
+        if( floatSectionsWritten() & FL_MUL )
         {
             fprintf(outP, "#define C1_FMUL\n");
         }
-        if( gProgram.needFloat & FL_DIV )
+        if( floatSectionsWritten() & FL_DIV )
         {
             fprintf(outP, "#define C1_FDIV\n");
         }
-        if( gProgram.needFloat & FL_F27 )
+        if( floatSectionsWritten() & FL_F27 )
         {
             fprintf(outP, "#define C1_F27\n");
         }
-        if( gProgram.needFloat & FL_FROMI )
+        if( floatSectionsWritten() & FL_FROMI )
         {
             fprintf(outP, "#define C1_FFROMI\n");
         }
-        if( gProgram.needFloat & FL_TOI )
+        if( floatSectionsWritten() & FL_TOI )
         {
             fprintf(outP, "#define C1_FTOI\n");
         }
-        if( gProgram.needFloat & FL_TOU )
+        if( floatSectionsWritten() & FL_TOU )
         {
             fprintf(outP, "#define C1_FTOU\n");
         }
-        if( gProgram.needFloat & FL_FROMUL )
+        if( floatSectionsWritten() & FL_FROMUL )
         {
             fprintf(outP, "#define C1_FFROMUL\n");
         }
-        if( gProgram.needFloat & FL_TOUL )
+        if( floatSectionsWritten() & FL_TOUL )
         {
             fprintf(outP, "#define C1_FTOUL\n");
         }
@@ -13229,6 +13711,7 @@ DataInfo *dP;
         if( gProgram.needFloat & FL_CONV )
         {
             fprintf(outP, "#define C1_FCVBANK 0%o\n", gFcvBank);
+            genFconvDefines(outP);
         }
         // -fpcheck's stops, C1_FPJ for their code and C1_FPCHECK for each
         // condition's stop at once.
@@ -13402,6 +13885,12 @@ DataInfo *dP;
             fprintf(outP, "#define C1_CLOCK %s\n", fnP->labelP);
         }
     }
+    // The functions #pragma atstart names, which the start-up code calls
+    // through __atstrt (genWriteAtStart).
+    if( gProgram.atStartCount > 0 )
+    {
+        fprintf(outP, "#define C1_ATSTART\n");
+    }
     // long.am1's unsigned routines.
     if( gProgram.needLong && gProgram.needULong )
     {
@@ -13476,6 +13965,7 @@ static const struct
     { RT_DCSIO, "C1_DCSIO" },
     { RT_DCS0IO, "C1_DCS0IO" },
     { RT_DRUMIO, "C1_DRUMIO" },
+    { RT_DRUMTEXT, "C1_DRUMTEXT" },
     { RT_MTIO, "C1_MTIO" },
     { RT_FSIO, "C1_FSIO" },
     { RT_DISKIO, "C1_DISKIO" },
@@ -13495,6 +13985,12 @@ int i;
         {
             fprintf(outP, "#define %s\n", sections[i].nameP);
         }
+    }
+    // The typewriter's two halves, each where it is reached.
+    if( gProgram.needDevio & RT_TTYIO )
+    {
+        rtSectDefine(outP, "C1_TTYPUT", "c___c1_ttyput", NULL, NULL);
+        rtSectDefine(outP, "C1_TTYGET", "c___c1_ttyget", NULL, NULL);
     }
     if( gProgram.needDevio & RT_FSIO )
     {
@@ -13997,6 +14493,37 @@ int k;
     }
 }
 
+// Writes __atstrt, which the start-up code calls under C1_ATSTART.
+// __atstrt calls each function #pragma atstart names, in order, by its full
+// address when it is outside bank 0, and returns.
+// Notes:
+// - __atstrt goes in bank 0, where the start-up code's jsp reaches it.
+void
+genWriteAtStart(FILE *outP)
+{
+FuncInfo *fnP;
+int i;
+
+    if( gProgram.atStartCount == 0 )
+    {
+        return;
+    }
+    fprintf(outP, "\n// the functions #pragma atstart names, called before main\n__atstrt,\n    dac __atsrt\n");
+    for( i = 0; i < gProgram.atStartCount; i++ )
+    {
+        fnP = gProgram.atStartPP[i];
+        if( gProgram.multiBank && (fnP->bank != 0) )
+        {
+            fprintf(outP, "    jsp i [%s:%o]\n", fnP->labelP, fnP->bank);
+        }
+        else
+        {
+            fprintf(outP, "    jsp %s\n", fnP->labelP);
+        }
+    }
+    fprintf(outP, "    jmp i __atsrt\n__atsrt, 0\n");
+}
+
 // Writes the program, already generated by genAll, as one am1 file in
 // bank 0.
 // Returns nonzero on any error, which is reported.
@@ -14012,6 +14539,9 @@ int failed;
     gFcvBank = 0;
     gFcvBreakBank = 0;
     gSgtBank = 0;
+    // The drum text's window at bank 0's top, which the heap and the stack
+    // there end below.
+    bankDrumTextZero();
     // The heap goes in the empty banks above bank 0 unless named there.
     if( bankZeroPlace() )
     {
@@ -14025,6 +14555,7 @@ int failed;
     genJdaEntries();
     factorProgram();
     genWriteHeader(outP, titleP);
+    bankWriteZeroTableDefines(outP);
     genWriteBreakVector(outP);
     fprintf(outP, "100/\n");
     failed = genPasteRuntime(outP, runtimeDirP, "crt0.am1");
@@ -14060,12 +14591,14 @@ int failed;
     {
         failed |= genPasteRuntime(outP, runtimeDirP, "block.am1");
     }
+    genWriteAtStart(outP);
     genWritePtrEntries(outP);
     fprintf(outP, "\n");
     layoutWriteData(outP, gGenRestartable);
     layoutWriteStrings(outP);
     bankWriteHeapTable(outP);
     fprintf(outP, "    constants\n");
+    bankWriteDrumTextZero(outP);
     bankWriteZeroTail(outP);
     fprintf(outP, "start __start\n");
     return ( failed || (gErrorCount > 0) );

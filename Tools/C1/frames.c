@@ -45,6 +45,7 @@
 #include "dataflow.h"
 #include "frames.h"
 #include "opt.h"
+#include "sizes.h"
 #include "types.h"
 
 int gFramesShare = 1;
@@ -4945,6 +4946,7 @@ int s;
 // Writes bank b's area, when its frames are shared, its slots with every
 // label on its slot, then the pointer entries' words of its members of
 // cycles, which no save covers.
+// -size counts the area in bss.
 void
 framesWriteArea(FILE *outP, int b)
 {
@@ -4958,6 +4960,7 @@ FuncInfo *fnP;
     bkP = &gFrBanksP[b];
     // The heading's __frames<b> names the area in the output.
     fprintf(outP, "\n// __frames%d\n", b);
+    sizeMark(outP, SIZE_BSS);
     fprintf(outP, "// the frames of bank %d, shared: %d slots for %d words\n", b, bkP->size, bkP->unshared);
     layoutWriteSlots(outP, bkP->slotsP, bkP->slotCount, bkP->size, bkP->movedP);
     for( fnP = gProgram.funcsP; fnP; fnP = fnP->nextP )
@@ -4967,6 +4970,7 @@ FuncInfo *fnP;
             layoutWriteEntryWords(outP, fnP);
         }
     }
+    sizeMark(outP, SIZE_TEXT);
     fprintf(outP, "\n");
 }
 

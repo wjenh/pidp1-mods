@@ -26,7 +26,7 @@ typedef enum OptRule
     OPT_ZERO_DZM,               // `cla; dac x` made dzm x, AC dead after it
     OPT_CONST_PAIR,             // `lac [k]; and [m]` made one load of k & m,
                                 // or ior, xor, add, sub
-    OPT_CMA_CANCELLED,          // `cma; cma` deleted
+    OPT_CMA_CANCELED,          // `cma; cma` deleted
     OPT_COPY_DELETED,           // a lia or lai of the bits the other
                                 // register holds already
     OPT_CSE_REUSED,             // a run made lac t, its value reused

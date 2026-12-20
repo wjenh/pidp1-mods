@@ -264,10 +264,10 @@ const char *qP;
 // ignored.
 // Notes:
 // - bank(n) and bank(auto) are handled here.
-// - window, overlay, endoverlay, drumreserve, resident and nested go to
-//   overlays.c, device, tmpdir and formats to devices.c, and interrupt,
-//   stack, heap and args to callgraph.c.
-// - library goes to main.c and complement to check.c.
+// - window, overlay, endoverlay, drumreserve, drumtext, resident and nested
+//   go to overlays.c, device, tmpdir and formats to devices.c, and interrupt,
+//   stack, heap, args, atstart and env to callgraph.c.
+// - library goes to c1.c and complement to check.c.
 // - C99's STDC pragmas are accepted.
 static void
 lexPragma(const char *textP)
@@ -550,6 +550,45 @@ int count;
     }
     *pPP = pP;
     return value;
+}
+
+// Decodes a pragma's string literal at pP, its opening quote, into outP's
+// chars, escapes read as a string literal's, and leaves *endPP after its
+// closing quote.
+// Returns the count of chars, or -1 when the literal does not end on its
+// line.
+// Notes:
+// - outP has room for as many chars as the line has after pP.
+// - An escape's warning or error is at the pragma's line, the current
+//   token's.
+int
+lexPragmaLiteral(const char *pP, unsigned short *outP, const char **endPP)
+{
+const char *qP;
+int len;
+
+    // The closing quote is found first, so lexOneChar never reads past
+    // the line.
+    for( qP = (pP + 1); (*qP != '"') && (*qP != '\0') && (*qP != '\n'); qP++ )
+    {
+        if( (*qP == '\\') && (qP[1] != '\0') && (qP[1] != '\n') )
+        {
+            qP++;
+        }
+    }
+    if( *qP != '"' )
+    {
+        return -1;
+    }
+    pP++;
+    len = 0;
+    while( pP < qP )
+    {
+        outP[len] = (unsigned short)lexOneChar(&pP);
+        len++;
+    }
+    *endPP = (qP + 1);
+    return len;
 }
 
 // Returns the token for a character constant, an int.

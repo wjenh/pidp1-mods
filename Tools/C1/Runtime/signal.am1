@@ -30,8 +30,11 @@
 // A program that calls raise but never reaches signal is linked without
 // C1_SIGNAL.
 // Every disposition is then SIG_DFL, and __c1_sigraise returns 0.
+// The alarm's wait saves a console read's return word only when that read
+// is assembled, under console.am1's C1_CONGETC or dcs.am1's C1_DCSGET.
 //
 // 16-Dec-2026 claude - comments cleaned for the release.
+// 19-Dec-2026 claude - comments cleaned for the release.
 
 #ifdef C1_SIGNAL
 // __sigfpe -- raises SIGFPE, for __fdiv and __fret.
@@ -441,11 +444,11 @@ c___c1_alwait,
 #ifdef C1_SIGNAL
     lac __awrtn
     dac __awsv0
-#ifdef C1_GETC
+#if defined(C1_GETC) && defined(C1_CONGETC)
     lac __gcrtn
     dac __awsv1
 #endif
-#ifdef C1_DCS
+#if defined(C1_DCS) && defined(C1_DCSGET)
     lac __dsgrtn
     dac __awsv2
 #endif
@@ -456,11 +459,11 @@ c___c1_alwait,
     jsp __alsig
     sza i                       // skip if a handler ran or it is ignored
     jmp __awdfl
-#ifdef C1_GETC
+#if defined(C1_GETC) && defined(C1_CONGETC)
     lac __awsv1
     dac __gcrtn
 #endif
-#ifdef C1_DCS
+#if defined(C1_DCS) && defined(C1_DCSGET)
     lac __awsv2
     dac __dsgrtn
 #endif
@@ -643,10 +646,10 @@ __agrtn, 0
 // The waiting read's return words and __awrtn, kept around a handler.
 // One set serves, since no handler runs inside another.
 __awsv0, 0
-#ifdef C1_GETC
+#if defined(C1_GETC) && defined(C1_CONGETC)
 __awsv1, 0
 #endif
-#ifdef C1_DCS
+#if defined(C1_DCS) && defined(C1_DCSGET)
 __awsv2, 0
 #endif
 #ifdef C1_CONSGETC

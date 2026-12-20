@@ -75,9 +75,9 @@ The compiled-in locations can also be overridden when c1 runs by environment var
 
 ```
 c1 [-o prog] [-I dir] [-D name[=value]] [-U name] [-include file] [-S]
-   [-L dir] [-l name] [-v]
+   [-L dir] [-l name] [-v] [-w]
    [-O0 | -O | -Os] [-restartable] [-console auto|punch|tty|dcs]
-   [-banks n] [-map] [-stackcheck] [-fpcheck] [-heapcheck]
+   [-banks n] [-map] [-size] [-stackcheck] [-fpcheck] [-heapcheck]
    [-fsyntax-only] file.c ... [file.am1 ...]
 ```
 
@@ -124,11 +124,17 @@ The options:
   Without it, a restarted program's initialized statics are not reinitialized, left as the program last set them.
   The uninitialized ones are zeroed at every start, as C requires.
   Using this costs as many additional words as the initialized data takes.
+  A program that changes only a few initialized statics can reset them itself in a function
+  `#pragma atstart` names, see *Functions called at every start*.
 - **-console auto|punch|tty|dcs** sets the console when compiling, see *The console*.
   `auto`, the default, lets sense switch 6 choose between the typewriter and a telnet port when the program starts.
 - **-banks n** is how many 4K banks the PDP-1 has, 1 to 16, default 16.
   c1 places the program within them and gives an error for one that doesn't fit.
 - **-map** prints where everything was placed on stdout, see *The map*.
+- **-size** prints the program's size on stdout in words, as Unix `size` prints it, see *The map*.
+  It works with `-S` too, but not with `-fsyntax-only`.
+- **-w** suppresses every warning, from c1, the preprocessor, `#warning` and am1.
+  Errors are still written, and the program built is the same as without it.
 - **-stackcheck** checks the recursion stack for space at every recursive call, stopping the program with
   fault 2 when it is full.
   Without it, a full stack is not checked, and an overflow overwrites whatever follows the stack.
@@ -155,7 +161,7 @@ A program sees c1's `<stdio.h>`, never Linux's.
 c1 defines `__PDP1__`, `__c1__` and `__CHAR_BIT__` (9), and the usual `__FILE__`, `__LINE__`, `__DATE__`
 and `__TIME__`.
 
-A release build of c1 has the 19 options above.
+A release build of c1 has the 21 options above.
 
 A developer build (`make DEVELOPER=1`) also has switches to turn off each optimizer pass, produce dumps of the
 compiler's tree and intermediate code, and enable an interpreter that runs a program on the host.
@@ -203,16 +209,7 @@ This creates *hello.am1* and *hello.rim*.
 Load *hello.rim* with sense switch 6 on and the output appears on the typewriter.
 With the switch off it waits for a telnet connection on port 2030.
 
-The *Samples* directory has four more:
-
-- *greetings.c*: a greeting and a short table of numbers, in decimal, octal and hex.
-- *guess.c*: asks your name, then asks for guesses at a number from 1 to 100, answering "Higher" or "Lower".
-- *recurse.c*: factorials to 13! as `long` by a function that calls itself, the Towers of Hanoi, and a
-  calculator whose functions call one another at each parenthesis; after its examples it evaluates what
-  you type, until an empty line.
-- *numbers.c*: a table of square roots, logarithms and powers of two, pi three ways, then a list of
-  numbers held in memory from `realloc`, sorted by `qsort`, with its mean, median and standard
-  deviation, first a list of its own, then the numbers you type, one a line, until an empty line.
+The *Samples* directory has additional examples.
 
 ## The data types
 
@@ -468,7 +465,8 @@ C89, with these from C99:
 - A designated initializer naming a subobject twice keeps the last value with a warning.
 - Signals are raised only by the program itself, e.g. a division by zero, a floating error, `abort`, `raise`,
   and by ^C at a console read or write, never by a device.
-- `getenv` returns NULL for every name, and `system` runs nothing, 0 for NULL, -1 for a command.
+- `getenv` returns only the values `#pragma env` gives, see *Values for getenv*.
+  `system` runs nothing, 0 for NULL, -1 for a command.
 - The locale is "C" only.
 - `gmtime` and `localtime` are the same.
   The clock is the host's local time with no timezone.
@@ -524,7 +522,9 @@ c1 uses pragmas to add information specific to the PDP-1 and its environment:
 | `#pragma device(name, ...)` | names the device drivers the program needs, see *The devices as files* |
 | `#pragma library(name)` | links the package *name*, see *Packages* |
 | `#pragma tmpdir "PATH"` | where `tmpfile` and `tmpnam` put their files on the host |
+| `#pragma env("NAME", "value")` | gives `getenv` the value for NAME, see *Values for getenv* |
 | `#pragma args` or `args("prompt")` | reads a command line for `main` at every start |
+| `#pragma atstart(f, ...)` | calls the named functions at every start, before `main`, see *Functions called at every start* |
 | `#pragma bank(n)`, `bank(auto)` | puts the functions and data defined after it in bank n, or back to c1's choice |
 | `#pragma stack(N)`, `stack(N, B)`, either with `, signals` | the recursion stack's words, its bank, and whether the signal handlers' saved words are in them |
 | `#pragma heap(N)`, `heap(N, B)`, `heap(all)` | the heap's words, the bank it starts in, or every free word |
@@ -534,10 +534,47 @@ c1 uses pragmas to add information specific to the PDP-1 and its environment:
 | `#pragma drumreserve(...)` | keeps drum tracks from being used by overlays, as am1's `%%drumreserve` does |
 | `#pragma resident(f)` | keeps f memory resident and out of the overlays c1 makes |
 | `#pragma nested(f)` | lets overlay code call f, which is in an overlay itself, see *Nested calls* |
+| `#pragma drumtext(s.m, name, ..., min(N))` | keeps the strings of the named pointers on the drum, see *Strings kept on the drum* |
 | `#pragma complement(bits)` | converts a signed `~` to unsigned by its bits, see *The data types* |
 | `#pragma formats(all)` | makes c1 read every string literal for `printf`'s optional code, see *The differences from C99* |
 
 Each pragma can be in any of the program's files and can be repeated.
+
+**Functions called at every start**\
+`#pragma atstart(f, g)` makes the runtime call `f` and then `g` at every start.
+The calls come after the library is set up and before the `#pragma args` prompt and `main`, so the
+functions can call any library function.
+The functions of several pragmas are called in the order the pragmas appear, file by file in the order
+of the command line.
+Each function takes no parameters, and any value it returns is ignored.
+A name identifies the `static` function of that name in the pragma's file when there is one, and the
+external function otherwise.
+A program restarted at 0100 without reloading can use such a function to reset only the statics it
+changes, where `-restartable` keeps a copy of every initialized static.
+c1 gives an error for a name that no function in the program has, a function with parameters, `main`,
+a function named twice, and a function in an overlay or named by `#pragma nested`.
+
+**Values for getenv**\
+The PDP-1 has no environment, so the program's values for `getenv` are set when it is compiled.
+Each `#pragma env` gives one name and its value.
+
+```c
+#pragma env("TERM", "vt100")
+#pragma env("USER", "player")
+#pragma env("EMPTY", "")
+```
+
+With these pragmas `getenv("TERM")` returns `"vt100"`, and `getenv("EMPTY")` returns `""`, not NULL.
+`getenv` compares the name exactly, so `getenv("term")` returns NULL.
+A name that no pragma gives returns NULL, as every name does in a program without the pragma.
+Every call for a name returns the same pointer, and the program must not change the string.
+The name and the value are each one C string literal, with C's escapes.
+The value can be empty, and the name cannot be empty or hold `=`.
+The pragmas from every file of the program are collected, and c1 gives an error for a name given
+twice, even with the same value.
+c1 warns when the program has the pragma but never calls `getenv`.
+There is no `setenv`, `putenv`, `unsetenv` or `environ`, and no way to set a value when the program
+runs.
 
 ## Memory
 
@@ -615,7 +652,10 @@ A program too large for every allowed bank automatically gets drum overlays made
 Functions that are never active at the same time take turns in a window of memory,
 loaded from the drum when called.\
 `main`, the functions a break or signal handler reaches, and every function whose address is taken
-stay resident, as do ones designated by `#pragma resident(f)`.
+stay resident, as do ones designated by `#pragma resident(f)`.\
+c1 puts its own windows in banks 4 to 15 when one of them has room, so on a PDP-1D's memory crosspoint
+a drum read never delays the code running in banks 0 to 3.
+To put the windows in other banks, declare the overlays as shown below.
 
 The program can control overlays by declaring them itself:
 ```
@@ -679,12 +719,104 @@ With nested calls the overlay manager is about 95 words larger, plus 2 words for
 can be in progress simultaneously.
 `-map` gives that depth and lists each nested entry.
 
+### Strings kept on the drum
+
+A program whose string literals do not fit in memory can keep them on the drum.
+`#pragma drumtext` identifies the pointers that hold the strings, and each read of one of those pointers
+fetches its string from the drum into a buffer in memory.
+Only the strings stored in the pointers named are moved to the drum.
+A game's room descriptions are the typical use:
+```
+struct room
+{
+    char *name;
+    char *desc;
+    int exits[4];
+};
+
+#pragma drumtext(room.name, room.desc)
+```
+`room.name` names the `name` member of every `struct room` in the program.
+The struct is identified by its tag, or by a typedef name when no struct has that tag.
+`#pragma drumtext(msgs)` names a static `char *` object or a one-dimensional array of them.
+A bare name identifies every static object of that name, an external one, each file's static one
+and each static local.
+`min(N)` among the names keeps a literal of fewer than N chars in memory as an ordinary string, for
+that pragma's names, so a short name costs no drum read:
+```
+#pragma drumtext(room.name, room.desc, min(32))
+```
+The members can be `const char *`.
+The pragma can be in a file of its own, and the struct can be defined in another file.
+
+Each read of a named pointer returns the address of one of two buffers in memory.
+- The address stays valid until the second read of a named pointer after it, including reads made by a
+  signal handler.
+  A string needed for longer is copied with `strcpy`.
+- Two named pointers read together point into different buffers, so their strings are compared
+  with `strcmp`, not `==`.
+  A test against NULL works as usual.
+- A read whose drum transfer fails 4 times, or a drum holding another build's strings, gives an empty
+  string, and the program continues.
+
+What a named pointer can hold is limited, so that every read of one fetches its string.
+A named pointer can be initialized with a string literal or a null pointer, and assigned a string
+literal, a null pointer or the value of another named pointer.
+A struct copy or `memcpy` copies the stored values, and the copy reads as the original does.
+A struct written to a file by `fwrite` holds the stored values, which only the same build of the program
+can read back.
+c1 gives an error for each of these:
+- Any other value stored in a named pointer.
+- The address of a named pointer taken.
+  `offsetof` and `sizeof` are allowed.
+- A named array used other than by subscript or under `sizeof`.
+- A read of a named pointer in a function a sequence-break handler reaches.
+- A union's member, an array member, or an array of more than one dimension.
+- A literal longer than 4,093 chars.
+- A pointer named by two pragmas.
+
+The strings are packed into read-only overlays on the drum, loaded with the program's `.ovl` as code
+overlays are.
+The two buffers are one window of twice the longest string's words, at the top of the lowest bank from
+1 up with room.
+Under `-banks 1` the window is in bank 0 and ends at 07750.
+A program without the pragma is unchanged.
+With it the code costs about 160 words, plus the window and 4 words of the overlay table for each
+overlay.
+Each read of a string on the drum waits for the drum to rotate to it, 17.4 ms on average and 34.8 ms
+at most, plus 8.5 µs a word.
+Reading a pointer whose string stayed in memory costs no drum read.
+
+`-map` shows the window, each string overlay's track and drum addresses, and for each named pointer
+how many strings went to the drum and how many stayed in memory, with their words.
+`-size` counts the strings in the **overlays** column and the window in **bss**.
+`-interp` cannot run a program that reads a string from the drum.
+
 ### The map
 
 `-map` prints on stdout each bank's functions, data, and strings with their addresses and word count, bank
 0's free words, the overlays and their windows, the recursion stack, the heap and the am1 files on the
 command line, then the runtime, each package and library part linked, its word count, and the first line
 of the program that accessed it.
+
+`-size` prints one line under a heading, as Unix `size` does, its columns separated by tabs and counted in
+words:
+
+```
+   text   data    bss  overlays    dec     oct  filename
+  24526  10174  25815     16706  77221  226645  rogue
+```
+
+- **text** is the code of the program, the library, the runtime and the am1 files.
+- **data** is the initialized statics, the strings, the constants am1 places after the code, and the
+  copy `-restartable` keeps.
+- **bss** is the uninitialized statics, the functions' local words, the recursion stack, the heap and the
+  overlay windows.
+- **overlays** is the overlays' words on the drum, both code and data.
+- **dec** and **oct** give the total in decimal and in octal, the words in memory plus the overlays.
+  The words in memory are text, data and bss.
+  A program with no overlays shows `+ 0`.
+- **filename** is the program's name, as `-o` gives it.
 
 ## The console
 `printf`, `puts`, `putchar`, `getchar`, `gets`, `fgets`, `scanf`, and the other `stdin`, `stdout` and
@@ -835,7 +967,7 @@ The names are:
   Each open file uses 0417 words, a smaller F saves memory.
 - `ufs(N)` lets N host files be open, 1 to 5, five by default, each with a buffer of 128 words.\
   `ufs(buffered)` buffers writes as well as reads, as does `ufs(N, buffered)`.\
-  `ufs(binary)` opens every host file in binary mode, as if its `fopen` mode haD a `b` or its `open`
+  `ufs(binary)` opens every host file in binary mode, as if its `fopen` mode had a `b` or its `open`
   flags held `O_BINARY`.
   It is for a program whose sources cannot be changed to ask for binary mode, such as a BSD program,
   see *UsingC1Packages.md*.
@@ -1353,7 +1485,7 @@ command line.
   - `clk_ms()` is the BBN clock's counter, 0 to 59999 ms, wrapping each minute
   - `clk_delay(ms)` waits
   - `clk_start(ms)` starts a countdown of up to 8191 ms
-  - `clk_done()` true set when the countdown reaches 0
+  - `clk_done()` is true when the countdown reaches 0
 
 ## Sequence breaks
 
@@ -1456,7 +1588,7 @@ At the halt, AC holds the code N and IO holds `errno`, or 0 in a program that ne
 | 5 | a floating conversion out of range | -fpcheck |
 | 6 | abort, or a false assert ||
 | 7 | a bad free or realloc | -heapcheck |
-| 8 | a raise of SIGILL, SIGSEGV or SIGTERM with no handler ||
+| 8 | a raise of SIGILL, SIGSEGV, SIGTERM, SIGQUIT, SIGSTOP or SIGTSTP with no handler ||
 | 9 | a longjmp in a sequence-break handler ||
 
 A false `assert` first prints `Assertion failed: EXPR, file F, line N`.

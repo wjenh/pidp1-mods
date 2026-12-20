@@ -86,7 +86,7 @@ typedef enum Handler
     H_NONE,
     H_LDB, H_STB, H_PUSH, H_POP, H_POPX, H_MCPY, H_MCLR, H_PUTCHAR, H_GETC,
     H_FDIV, H_FAULT, H_EXIT, H_ABORT, H_MAINRET, H_ENDDONE, H_HEAPFAULT, H_SCHK, H_STAG,
-    H_CONWRITE, H_CONRUN
+    H_CONWRITE, H_CONRUN, H_ATNEXT
 } Handler;
 
 // How a step leaves the run.
@@ -162,6 +162,10 @@ static const XInsn *gLastP;
 static int gClosing;
 static const char *gEndHowP;
 static unsigned gStopAddr;
+// Under C1_ATSTART, the next #pragma atstart function to run, and main's
+// start, which runs after the last (startUp, atStartNext).
+static int gAtStartNext;
+static unsigned gMainAddr;
 
 // Names.
 
@@ -1099,27 +1103,39 @@ const FuncInfo *calleeP;
 // Notes:
 // - An __asm block's labels are local to it, by am1's local and endloc, so
 //   am1's table has none of them, and the count places them.
+// - A skip before an overlay call is written inverted with a jmp over the
+//   call (bankSkipRewritten), so the list places the inverted skip and the
+//   jmp, and checks the jmp's target once the call's words are counted.
 static void
 mapList(const Insn *firstP, const FuncInfo *fnP, int bank)
 {
 const Insn *iP;
+Insn *invP;
 XInsn *xP;
+XInsn *jmpP;
 unsigned labelAddr;
 unsigned addr;
 int placed;
 int inLocal;
+int prevSkips;
 int words;
 int ovlWords;
 char text[600];
 
     placed = 0;
     inLocal = 0;
+    prevSkips = 0;
+    jmpP = NULL;
     addr = 0;
     for( iP = firstP; iP; iP = iP->nextP )
     {
         if( iP->deleted || iP->commentP )
         {
             continue;
+        }
+        if( iP->raw )
+        {
+            prevSkips = 0;
         }
         if( iP->raw == 2 )
         {
@@ -1159,10 +1175,24 @@ char text[600];
         words = insnWords(iP);
         if( words == 0 )
         {
+            prevSkips = iP->isSkip;
             continue;
         }
         xP = treeAlloc(sizeof(XInsn));
-        decode(xP, iP, fnP, addr);
+        // The casts drop const, which is safe since banks.c only reads the
+        // entries.
+        if( bankSkipRewritten((FuncInfo *)fnP, (Insn *)iP, prevSkips) )
+        {
+            invP = treeAlloc(sizeof(Insn));
+            *invP = *iP;
+            invP->opP = emitInvertedSkip(iP);
+            invP->infoP = irOpInfo(invP->opP);
+            decode(xP, invP, fnP, addr);
+        }
+        else
+        {
+            decode(xP, iP, fnP, addr);
+        }
         if( (ovlWords = autoOvlWords(iP, fnP)) )
         {
             xP->op = X_OVCALL;
@@ -1171,11 +1201,36 @@ char text[600];
         }
         if( !wordMatches(xP, gMem[addr]) )
         {
-            snprintf(text, sizeof(text), "%s %s in %s", iP->opP, iP->argP?iP->argP:"", fnP->labelP);
+            snprintf(text, sizeof(text), "%s %s in %s", xP->iP->opP, iP->argP?iP->argP:"", fnP->labelP);
             mapError("%s at %06o is not the word am1 assembled there, %06o", text, addr, (unsigned)gMem[addr]);
         }
         gCodePP[addr & ADDR_MASK] = xP;
         addr = ( (addr & 0170000) | ((addr + (unsigned)words) & 07777) );
+        if( xP->iP != iP )
+        {
+            // The jmp over the call, its target known after the call.
+            jmpP = treeAlloc(sizeof(XInsn));
+            jmpP->iP = iP;
+            jmpP->fnP = fnP;
+            jmpP->addr = addr;
+            jmpP->op = X_JMP;
+            jmpP->code6 = 060;
+            jmpP->nameP = "jmp";
+            gCodePP[addr & ADDR_MASK] = jmpP;
+            addr = ( (addr & 0170000) | ((addr + 1) & 07777) );
+            prevSkips = 0;
+            continue;
+        }
+        if( (xP->op == X_OVCALL) && jmpP )
+        {
+            jmpP->val = addr;
+            if( !wordMatches(jmpP, gMem[jmpP->addr]) )
+            {
+                mapError("the jmp over the overlay call in %s at %06o is not the word am1 assembled there, %06o", fnP->labelP, jmpP->addr, (unsigned)gMem[jmpP->addr]);
+            }
+            jmpP = NULL;
+        }
+        prevSkips = ( (xP->op == X_OVCALL)?0:iP->isSkip );
     }
 }
 
@@ -1454,6 +1509,12 @@ ISym *sP;
     }
     gHandlerAt[gStopAddr] = H_MAINRET;
     gHandlerAt[(gStopAddr + 1) & ADDR_MASK] = H_ENDDONE;
+    // Each #pragma atstart function returns to __atstrt's return word,
+    // which is data, never run, so its handler runs the next.
+    if( defineOf("C1_ATSTART") )
+    {
+        handlerAt("__atsrt", 0, H_ATNEXT);
+    }
     if( gMapErrors > MAX_REPORTS )
     {
         fprintf(stderr, "c1: -interp: internal error: %d more\n", gMapErrors - MAX_REPORTS);
@@ -1870,8 +1931,11 @@ long value;
     return 1;
 }
 
+static Outcome atStartNext(void);
+
 // Models crt0.am1's start-up before main, then calls main by jsp, its
 // return modeled at __stop.
+// Under C1_ATSTART the #pragma atstart functions are called first.
 // Returns nonzero when the program's words are missing, after reporting it.
 static int
 startUp(void)
@@ -2008,9 +2072,47 @@ unsigned long consWord;
     {
         return 1;
     }
+    // The #pragma atstart functions run first, in order, as __atstrt calls
+    // them.
+    gMainAddr = mainAddr;
+    gAtStartNext = 0;
+    if( defineOf("C1_ATSTART") )
+    {
+        return ( atStartNext() != OUT_GO );
+    }
     gAC = returnWord(gStopAddr);
     gPC = mainAddr;
     return 0;
+}
+
+// Starts the next #pragma atstart function, returning to __atstrt's return
+// word, or main once the last has run.
+// Returns OUT_GO, or OUT_STOPPED when a label is not in am1's table.
+static Outcome
+atStartNext(void)
+{
+FuncInfo *fnP;
+unsigned a;
+
+    if( gAtStartNext >= gProgram.atStartCount )
+    {
+        gAC = returnWord(gStopAddr);
+        gPC = gMainAddr;
+        return OUT_GO;
+    }
+    fnP = gProgram.atStartPP[gAtStartNext++];
+    if( !wordOf("__atsrt", &a) )
+    {
+        return OUT_STOPPED;
+    }
+    gAC = returnWord(a);
+    if( !symFind(fnP->labelP, strlen(fnP->labelP), fnP->bank, &a) )
+    {
+        fprintf(stderr, "c1: -interp: internal error: the symbol %s is not in am1's table\n", fnP->labelP);
+        return OUT_STOPPED;
+    }
+    gPC = a;
+    return OUT_GO;
 }
 
 // Begins every end, once __status is set.
@@ -2618,6 +2720,8 @@ Outcome r;
         gMem[a] = gAC;
         gEndHowP = "main returned";
         return beginEnd(1);
+    case H_ATNEXT:
+        return atStartNext();
     case H_ENDDONE:
         // Back from atexit's functions or from closing the descriptors.
         if( defineOf("C1_CLOSEALL") && !gClosing )

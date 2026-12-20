@@ -17,6 +17,9 @@ typedef struct SrcLoc
 extern int gErrorCount;
 extern int gWarningCount;
 
+// Set by -w, under which warnings are counted but not written.
+extern int gDiagQuiet;
+
 void diagError(SrcLoc loc, const char *fmtP, ...);
 void diagWarning(SrcLoc loc, const char *fmtP, ...);
 void diagFatal(const char *fmtP, ...);

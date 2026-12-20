@@ -35,7 +35,25 @@
 // places.
 //
 // 16-Dec-2026 claude - comments cleaned for the release.
+// 19-Dec-2026 claude - comments cleaned for the release.
 
+// The read half, for strtod's family, is under C1_FCVRD.
+// The write half, for printf's %e, %f and %g, is under C1_FCVWR.
+// Under C1_FCVSECT, c1 defines each half's name when the program reaches
+// the half.
+// The limb arithmetic is shared.
+// Without C1_FCVSECT both are defined.
+// The names are defined once though the break level pastes a second copy
+// of the unit.
+#ifndef C1_FCVDEFS
+#define C1_FCVDEFS
+#ifndef C1_FCVSECT
+#define C1_FCVRD
+#define C1_FCVWR
+#endif
+#endif
+
+#ifdef C1_FCVRD
 // int __c1_fcvbeg(void) -- starts a number, with D = 0, no digit read after
 // the point and none dropped before it.
 // Exit:  AC = 0.
@@ -183,7 +201,9 @@ __fcst0,
     jsp __fcpda
     lac __fcst
     jmp __fcret
+#endif
 
+#ifdef C1_FCVWR
 // int __c1_fcvexp(double *p) -- returns X, where 10^X <= |*p| < 10^(X+1),
 // for *p not zero.
 // It starts from a guess off the binary exponent, then steps up or down
@@ -316,6 +336,7 @@ __fcck1,
     dac __fcM
     jsp __fcdiv
     jmp __fcret
+#endif
 
 // __fcret -- returns from every function, through __fcrt.
 // Reached by jmp.
@@ -327,6 +348,7 @@ __fcret,
     nop
     jmp i __fcrt
 
+#ifdef C1_FCVWR
 // __fcuda -- loads FA from the double at the full address in __fcpa.
 // __fcpa is left at the double's last word.
 // A copy of float.am1's __fuda, on this unit's FA.
@@ -357,7 +379,9 @@ __fcuda, dap __fcudax
     law 1
     dac __fca2
 __fcudax, jmp .
+#endif
 
+#ifdef C1_FCVRD
 // __fcpda -- stores FA in the double at the full address in __fcpa.
 // __fcpa is left at the double's last word.
 // A copy of float.am1's __fpda, on this unit's FA.
@@ -392,7 +416,9 @@ __fcpdaz,
     idx __fcpa
     dzm i __fcpa
 __fcpdax, jmp .
+#endif
 
+#ifdef C1_FCVRD
 // __fczA -- sets FA to 0.
 // A copy of float.am1's __fzA.
 // AC is not preserved, IO is preserved.
@@ -404,7 +430,9 @@ __fczA, dap __fczAx
     dzm __fca1
     dzm __fca0
 __fczAx, jmp .
+#endif
 
+#ifdef C1_FCVRD
 // __fcbig -- sets FA's magnitude to the largest double's, keeping its sign.
 // A copy of float.am1's __fbig.
 // AC is not preserved, IO is preserved.
@@ -418,7 +446,9 @@ __fcbig, dap __fcbigx
     dac __fca1
     dac __fca0
 __fcbigx, jmp .
+#endif
 
+#ifdef C1_FCVWR
 // __fcldm -- sets bn to FA's magnitude M.
 // AC is not preserved, IO is preserved.
 // Called via jsp.
@@ -432,6 +462,7 @@ __fcldm, dap __fcldmx
     law 3
     dac __fcN
 __fcldmx, jmp .
+#endif
 
 // __fcmul -- multiplies bn by __fcM, which is below 2^17.
 // AC and IO are not preserved.
@@ -722,6 +753,7 @@ __fcpw2,
     xct __fcpo
 __fcpw5x, jmp .
 
+#ifdef C1_FCVRD
 // __fcbit -- returns bn's bit count, 0 for zero.
 // Exit:  AC = the count.
 // AC is the result, IO is not preserved.
@@ -751,7 +783,9 @@ __fcbi1,
 __fcbi2,
     lac __fcw1
 __fcbitx, jmp .
+#endif
 
+#ifdef C1_FCVRD
 // __fcto35 -- sets FA's magnitude to bn, not zero, rounded once to 35
 // bits, half away from zero.
 // It sets __fcB to bn's bit count, one more when the rounding carries to
@@ -819,7 +853,9 @@ __fcto1,
     dzm __fca1
     idx __fcB
 __fcto3x, jmp .
+#endif
 
+#ifdef C1_FCVWR
 // __fcq2 -- sets bn = floor(2 |FA| 10^__fcK), for __fcK of either sign, as
 // M 2^(e-34+k) 5^k.
 // FA is preserved.
@@ -875,8 +911,10 @@ __fcq25,
     dac __fcP
     jsp __fcdv5
 __fcq2x, jmp .
+#endif
 
 // The parameters, and the conversions' words.
+#ifdef C1_FCVRD
 #ifndef C1_JDA_FCVDIG
 ____c1_fcvdig_p1, 0
 #endif
@@ -885,6 +923,8 @@ ____c1_fcvdig_p2, 0
 ____c1_fcvend_p1, 0
 #endif
 ____c1_fcvend_p2, 0
+#endif
+#ifdef C1_FCVWR
 #ifndef C1_JDA_FCVEXP
 ____c1_fcvexp_p1, 0
 #endif
@@ -892,6 +932,7 @@ ____c1_fcvexp_p1, 0
 ____c1_fcvrnd_p1, 0
 #endif
 ____c1_fcvrnd_p2, 0
+#endif
 // FA is this unit's, laid out as float.am1's FA.
 // It holds the sign, the exponent, and M's three 17-bit limbs, the top one
 // 1, or all five 0 for zero.
@@ -905,17 +946,23 @@ __fca0, 0
 __fcpa, 0                   // the full address of the double, as __fp
 __fcw0, 0                   // __fcuda's and __fcpda's word, as __fw0
 __fcrt, 0                   // a function's return address
+#ifdef C1_FCVRD
 __fcst, 0                   // __c1_fcvend's result
 __fcFd, 0                   // digits read after the point
 __fcDr, 0                   // digits dropped before it
 __fcX, 0                    // the power of ten E
 __fcq, 0                    // q, for E = -q
 __fcT, 0                    // t, D's shift for E < 0
+#endif
+#ifdef C1_FCVWR
 __fcE, 0                    // g, X + 1
 __fcK, 0                    // the power of ten k of __fcq2
 __fcqt, 0
 __fcqq, 0
+#endif
+#ifdef C1_FCVRD
 __fcB, 0                    // __fcto35's bit count
+#endif
 __fcM, 0                    // __fcmul's multiplier, __fcdiv's divisor
 __fcV, 0                    // __fcadd's addend
 __fcS, 0                    // __fcshl's and __fcshr's count

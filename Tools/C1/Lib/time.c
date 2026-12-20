@@ -15,10 +15,14 @@
 // clock, and <pdp1/clock.h>'s counter and countdown, are on the BBN
 // timesharing clock, IOT 32.
 // Its counter wraps each minute, so clock takes the wraps from the
-// Chrono-Log's seconds since the start.
+// Chrono-Log's fields since the start.
+// clock and time read the Chrono-Log by chronoRead, with single-word
+// divides only.
+// mktime and gmtime use the day counts.
 //
 // 07-Dec-2026 claude - function definitions and locals laid out to the standard.
 // 16-Dec-2026 claude - comments cleaned for the release.
+// 19-Dec-2026 claude - comments cleaned for the release.
 
 #include <time.h>
 #include <stddef.h>
@@ -30,28 +34,14 @@
 #define DAYS_MIN (-397682L)
 #define DAYS_MAX 397681L
 
-// The most seconds since the start for which clock's result fits a
-// clock_t, LONG_MAX / 1000, less 100, since the wraps chosen may put it
-// up to 91 s past the Chrono-Log's seconds.
-#define CLOCK_SECS_MAX 34359638L
-
 // gmtime's and localtime's one result, and asctime's and ctime's.
 static struct tm gTm;
 static char gAsc[32];
 
-// The BBN counter and the Chrono-Log at the start, which the start-up
-// code takes by __c1_clockstart before main when clock is reached.
+// The BBN counter at the start.
+// The start-up code takes it by __c1_clockstart before main when clock is
+// reached, with the Chrono-Log's fields in gClockStart.
 static int gClockMs;
-static time_t gClockSecs;
-
-// The Chrono-Log's date word that time last read, and the seconds from 1
-// Jan 1970 to that day's start, so a call on the same day skips daysFrom
-// and the long multiply by a day's seconds.
-// 0 is no date the clock gives, since its month and day start at 1, so
-// the start-up code's zeroing makes every start, a restart without a
-// reload included, find no date and compute the seconds afresh.
-static unsigned gDateWord;
-static time_t gDateSecs;
 
 // strftime's output, in file statics as printf's sink is, so its helpers
 // reach it with no pointer passed down.
@@ -232,16 +222,22 @@ int secs;
 }
 #endif
 
-// Returns the seconds since 1 Jan 1970 by the Chrono-Log, also stored in
-// *timerP when timerP is not NULL.
-time_t
-time(time_t *timerP)
+// Reads the Chrono-Log into tP[0] to tP[3], the year, the day, the minute
+// of the day and the second, every field an int.
+// Notes:
+// - The year starts on 1 March and counts from 1999's, 0 to 512.
+// - The day is the leap days before the year, the Februaries of 2000 to
+//   1999 + the year, plus the day of the year, 1 March being day 1.
+// - Two reads' days apart are their years apart times 365 plus the
+//   difference of their days.
+static void
+chronoRead(int *tP)
 {
 unsigned clockAc;
 unsigned clockIo;
-time_t now;
+int y;
+int m;
 
-    // One IOT gives both halves from the same instant.
     // AC holds the hour in bits 0-4, the minute in 6-11 and the second in
     // 12-17.
     // IO holds the month in bits 0-3, the day in 4-8 and the year less
@@ -249,17 +245,52 @@ time_t now;
     __asm("iot 70\n"
           "dac %clockAc\n"
           "dio %clockIo");
-    if( clockIo != gDateWord )
+    y = ((int)(clockIo & 0777) + 1);
+    m = (int)((clockIo >> 14) & 017);
+    if( m <= 2 )
     {
-        gDateSecs = (daysFrom(2000L + (clockIo & 0777), (int)((clockIo >> 14) & 017),
-                              (int)((clockIo >> 9) & 037)) * 86400L);
-        gDateWord = clockIo;
+        y = (y - 1);
+        m = (m + 9);
     }
-    // The seconds of the day fit an int, since the fields' greatest, 31
-    // hours, 63 minutes and 63 seconds, is 115443.
-    now = (gDateSecs
-           + (((int)((clockAc >> 13) & 037) * 3600) + ((int)((clockAc >> 6) & 077) * 60)
-              + (int)(clockAc & 077)));
+    else
+    {
+        m = (m - 3);
+    }
+    tP[0] = y;
+    tP[1] = ((((y + 3) / 4) - ((y + 99) / 100) + ((y + 399) / 400))
+             + (((153 * m) + 2) / 5) + (int)((clockIo >> 9) & 037));
+    tP[2] = (((int)((clockAc >> 13) & 037) * 60) + (int)((clockAc >> 6) & 077));
+    tP[3] = (int)(clockAc & 077);
+}
+
+// Returns the seconds since 1 Jan 1970 by the Chrono-Log, also stored in
+// *timerP when timerP is not NULL.
+// Notes:
+// - 1 Jan 1970 is 10650 days before chronoRead's day 0, so the days since
+//   then are its year times 365 plus its day plus 10650.
+// - The seconds of the day fit an int, since the fields' greatest, 31
+//   hours, 63 minutes and 63 seconds, is 115443.
+time_t
+time(time_t *timerP)
+{
+int t[4];
+time_t now;
+#ifdef __C1_OPT
+long days;
+#endif
+
+    chronoRead(t);
+#ifdef __C1_OPT
+    // Above -O0 the days, below 2^18, give their seconds as two int
+    // products widened by mul and a shift.
+    // The first is the days above the low 9 bits, the second those 9 bits.
+    // At -O0, which widens no product, one long product is fewer words.
+    days = ((((long)t[0] * 365) + t[1]) + 10650);
+    now = (((((long)(int)(days >> 9) * 86400) << 9) + ((long)((int)days & 0777) * 86400))
+           + ((t[2] * 60) + t[3]));
+#else
+    now = ((((long)t[0] * 31536000L) + ((t[1] + 10650) * 86400L)) + ((t[2] * 60) + t[3]));
+#endif
     if( timerP )
     {
         *timerP = now;
@@ -290,6 +321,14 @@ int ms;
     return ms;
 }
 
+// The Chrono-Log at the start, for clock, as chronoRead gives it.
+static int gClockStart[4];
+
+// The most wraps for which clock's result fits a clock_t.
+// The counter's part is up to 59999 ms, and 572661 * 60000 + 59999 is
+// under LONG_MAX.
+#define CLOCK_WRAPS_MAX 572661L
+
 // Takes the BBN counter and the Chrono-Log at the start, for clock.
 // The start-up code calls it before main, the clock already enabled, only
 // when callgraph.c finds clock reached.
@@ -299,15 +338,17 @@ __c1_clockstart(void)
     // The counter first, then the Chrono-Log, as clock reads them, so
     // the two reads' gap counts the same at both ends.
     gClockMs = clk_ms();
-    gClockSecs = time(NULL);
+    chronoRead(gClockStart);
 }
 
 // Returns the milliseconds since the start, or (clock_t)-1 past a clock_t.
 clock_t
 clock(void)
 {
+int now[4];
 int ms;
-time_t secs;
+int years;
+int v;
 long wraps;
 
     ms = (clk_ms() - gClockMs);
@@ -315,21 +356,55 @@ long wraps;
     {
         ms = (ms + 60000);
     }
-    secs = (time(NULL) - gClockSecs);
-    if( secs > CLOCK_SECS_MAX )
+    chronoRead(now);
+    // Years three apart, each starting on 1 March, are at least 731 days
+    // apart, past a clock_t's 397.
+    years = (now[0] - gClockStart[0]);
+    if( years > 2 )
     {
         return (clock_t)-1;
     }
     // The counter's milliseconds past its last wrap, plus the whole
-    // minutes that bring them nearest the Chrono-Log's seconds.
+    // minutes that bring them nearest the Chrono-Log's seconds since the
+    // start.
+    // The minutes are the Chrono-Log's whole minutes since the start, and
+    // -2 to 1 more from its seconds against the counter, v / 60000 floored.
     // Those are within a second or two of the truth, so the minute is
     // chosen with half a minute's margin.
-    wraps = floorDiv((secs * 1000L) - ms + 30000L, 60000L);
+    // v is -92999 to 93000 for any of the Chrono-Log's fields, so it fits
+    // an int.
+    v = ((((now[3] - gClockStart[3]) * 1000) - ms) + 30000);
+    wraps = ((((years * 365) + (now[1] - gClockStart[1])) * 1440L)
+             + (now[2] - gClockStart[2]));
+    if( v < -60000 )
+    {
+        wraps = (wraps - 2);
+    }
+    else if( v < 0 )
+    {
+        wraps = (wraps - 1);
+    }
+    else if( v >= 60000 )
+    {
+        wraps = (wraps + 1);
+    }
+    // A Chrono-Log set back before the start gives the counter alone.
     if( wraps < 0 )
     {
         wraps = 0;
     }
+    if( wraps > CLOCK_WRAPS_MAX )
+    {
+        return (clock_t)-1;
+    }
+#ifdef __C1_OPT
+    // Above -O0 wraps, below 2^20, gives its milliseconds as two int
+    // products widened by mul and a shift.
+    // The first is the wraps above the low 9 bits, the second those 9 bits.
+    return (((((long)(int)(wraps >> 9) * 60000) << 9) + ((long)((int)wraps & 0777) * 60000)) + ms);
+#else
     return ((wraps * 60000L) + ms);
+#endif
 }
 
 #ifdef __C1_ALARM

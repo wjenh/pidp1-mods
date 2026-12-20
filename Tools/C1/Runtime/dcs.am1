@@ -38,9 +38,14 @@
 // Under C1_INTRW a console write looks for a waiting ^C by __dcsiw.
 // A char it takes that is not a ^C is held in __dshold, which the next read
 // takes first.
+// Each part a program may not reach is assembled only under its define,
+// which c1 writes when the program reaches the part.
+// C1_DCSGET holds the read, C1_CONDCS console_dcs, and C1_CONAUTO
+// console_auto.
 //
 // 06-Dec-2026 claude - comments cleaned for the release.
 // 16-Dec-2026 claude - comments cleaned for the release.
+// 19-Dec-2026 claude - comments cleaned for the release.
 
 #include <DCS/dcs2defs.ah>
 
@@ -360,6 +365,7 @@ __diwsw,
     jmp i __diwrtn
 #endif
 
+#ifdef C1_DCSGET
 // __dcsget -- returns the next character the caller sends, waiting for it.
 // Under C1_INTRW a char held by a write, by __dcsiw, comes first.
 // Exit:  AC = the character, 0 to 0377, or -1 when the caller is lost, or
@@ -449,6 +455,7 @@ __dsgh,
     and [0377]
     jmp i __dsgrtn
 #endif
+#endif
 
 // __dcsend -- closes the line at the program's end, when main returns, exit
 // is called or a run-time error stops it.
@@ -492,6 +499,7 @@ __dsecl,
 // A lost line waits for a new caller at its next operation.
 // AC is not preserved, IO is preserved.
 // Called by the C convention.
+#ifdef C1_CONDCS
 c_console_dcs,
     dac __dsrtn
     law 2
@@ -501,15 +509,18 @@ c_console_dcs,
     law 1
     dac __dcsst
     jmp i __dsrtn
+#endif
 
 // void console_auto(void) -- makes the console the one sense switch 6
 // chooses, as at start-up, the typewriter while it is on, else DCS2 line 0.
 // AC is not preserved, IO is preserved, as by console_tty and console_dcs.
 // Called by the C convention.
+#ifdef C1_CONAUTO
 c_console_auto,
     szs 60                      // skip if switch 6 is off
     jmp c_console_tty
     jmp c_console_dcs
+#endif
 
 // int console_ready(void) -- returns nonzero when console_getc would not
 // wait.
@@ -680,7 +691,9 @@ __dshold, 0                     // a held char plus 01000, or 0 for none
 
 __dsrtn, 0
 __dsprtn, 0
+#ifdef C1_DCSGET
 __dsgrtn, 0
+#endif
 #ifdef C1_CONSRDY
 __crrtn, 0
 #endif

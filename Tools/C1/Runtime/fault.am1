@@ -20,6 +20,11 @@
 //   1  division by zero, at the div.
 //   2  the recursion stack overflows under -stackcheck, at the jsp that
 //      called stack.am1's __push or __schk.
+//   3  under -fpcheck (C1_FPCHECK), a floating overflow, at the jsp that
+//      entered float.am1's package.
+//   4  under -fpcheck, a floating division by zero, at the same jsp.
+//   5  under -fpcheck, a floating conversion out of range, at the same
+//      jsp.
 //   6  C's abort, under C1_ABORT, at the jsp that called it.
 //      For a tail call's jmp, at the jsp that called the function making
 //      it.
@@ -33,6 +38,7 @@
 //
 // 06-Dec-2026 claude - comments cleaned for the release.
 // 16-Dec-2026 claude - comments cleaned for the release.
+// 18-Dec-2026 claude - the floating codes 3, 4 and 5 listed.
 
 #ifdef C1_HEAPFAULT
 // void __c1_heapfault(unsigned at) -- stops with fault 7.

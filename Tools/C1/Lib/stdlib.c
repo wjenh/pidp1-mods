@@ -2,12 +2,16 @@
 // atof, strtod, strtof, strtold, strtol, strtoul, the pseudo-random
 // generator, qsort, bsearch, getenv and system, atexit's table and its
 // run, and _Exit.
+// getenv's values are the program's #pragma env, which c1 gives as
+// __C1_ENV.
+// A program with none gets NULL for every name.
 // exit is the run-time's, in the start-up code, since it ends where main's
 // return does.
 // abort is the run-time's fault 6, in fault.am1.
 //
 // 07-Dec-2026 claude - function definitions and locals laid out to the standard.
 // 16-Dec-2026 claude - comments cleaned for the release.
+// 19-Dec-2026 claude - comments cleaned for the release.
 
 #include <stdlib.h>
 #include <errno.h>
@@ -752,12 +756,44 @@ int c;
     return NULL;
 }
 
-// Returns NULL for every name, since the PDP-1 has no environment.
+#ifdef __C1_ENV
+
+#include <string.h>
+
+// The names and values the program's #pragma env lines give, each name followed
+// by its value, as c1 defines __C1_ENV.
+static const char *const gEnvPairs[] = { __C1_ENV, NULL };
+
+// Returns the value a #pragma env gives for nameP, compared exactly, or
+// NULL for a name none gives.
+// Notes:
+// - A name has one value, so every call for it returns the same pointer.
+char *
+getenv(const char *nameP)
+{
+int i;
+
+    for( i = 0; gEnvPairs[i]; i += 2 )
+    {
+        if( strcmp(gEnvPairs[i], nameP) == 0 )
+        {
+            return (char *)gEnvPairs[i + 1];
+        }
+    }
+    return NULL;
+}
+
+#else
+
+// Returns NULL for every name, since the PDP-1 has no environment and the
+// program gives no #pragma env.
 char *
 getenv(const char *nameP)
 {
     return NULL;
 }
+
+#endif
 
 // Runs no command, since the PDP-1 has no command processor.
 // Returns 0 for NULL, which asks whether there is one, and -1 for a

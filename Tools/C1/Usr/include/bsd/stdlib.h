@@ -33,9 +33,10 @@ extern int optreset;
 int getopt(int argc, char * const argv[], const char *optstring);
 
 // The layer's getenv() replaces c1's, as a package's definition does.
-// It has fixed values, TERM vt100, HOME ".", and USER and LOGNAME "user",
-// as <pwd.h>'s, and gives NULL for any other name.
-// The getenv() of c1 has no values.
+// A name the program's #pragma env gives has the pragma's value.
+// Any other name has the layer's fixed values, TERM vt100, HOME ".", and
+// USER and LOGNAME "user", as <pwd.h>'s, else NULL.
+// The getenv() of c1 has the pragma's values alone.
 
 // The bounds and value of strtonum are long, not BSD's long long, which c1
 // does not have.

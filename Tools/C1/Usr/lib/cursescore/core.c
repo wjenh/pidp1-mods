@@ -32,6 +32,9 @@
 // Initscr keeps the settings it found and clears ECHO, as curses echoes in
 // wgetch itself.
 // Cbreak clears ICANON, and raw clears ICANON, ISIG and ICRNL.
+// Each of the four mode calls sets all those bits, so leaving raw gives
+// ISIG and ICRNL back, and noraw gives ICANON back as cbreak or nocbreak
+// last left it.
 // Endwin and the end's restore put the settings found back, and a refresh
 // after endwin sets the curses settings again.
 //
@@ -41,6 +44,7 @@
 //
 // 07-Dec-2026 wje - edited for release
 // 16-Dec-2026 claude - comments cleaned for the release.
+// 19-Dec-2026 claude - comments cleaned for the release.
 
 #include "cursescore.h"
 #include <stdio.h>
@@ -58,6 +62,7 @@ typedef struct Screen
     int clearNext;              // the next refresh sends the whole screen
     int echoKeys;               // echo, the default
     int rawKeys;                // raw: a ^C is data
+    int cbreakKeys;             // cbreak, not nocbreak, was the last called
     int backCount;              // keys read ahead under keypad, to return
     int back[2];                // the next is back[backCount - 1]
     int tioSaved;               // tioShell holds the settings before initscr
@@ -377,6 +382,7 @@ int y;
     gScreen.clearNext = 1;
     gScreen.echoKeys = 1;
     gScreen.rawKeys = 0;
+    gScreen.cbreakKeys = 0;
     gScreen.backCount = 0;
     // The settings found are kept at the first initscr alone, so a second
     // initscr does not take the curses settings as the program's.
@@ -409,7 +415,9 @@ int
 cbreak(void)
 {
     gScreen.rawKeys = 0;
-    gScreen.tioL = (gScreen.tioL | ICANON);
+    gScreen.cbreakKeys = 1;
+    gScreen.tioL = (ECHO | ICANON);
+    gScreen.tioI = 0;
     tioCurses();
     return OK;
 }
@@ -420,7 +428,9 @@ int
 nocbreak(void)
 {
     gScreen.rawKeys = 0;
-    gScreen.tioL = (gScreen.tioL & ~(tcflag_t)ICANON);
+    gScreen.cbreakKeys = 0;
+    gScreen.tioL = ECHO;
+    gScreen.tioI = 0;
     tioCurses();
     return OK;
 }
@@ -431,8 +441,8 @@ int
 raw(void)
 {
     gScreen.rawKeys = 1;
-    gScreen.tioL = (gScreen.tioL | ICANON | ISIG);
-    gScreen.tioI = (gScreen.tioI | ICRNL);
+    gScreen.tioL = (ECHO | ICANON | ISIG);
+    gScreen.tioI = ICRNL;
     tioCurses();
     return OK;
 }
@@ -443,7 +453,11 @@ int
 noraw(void)
 {
     gScreen.rawKeys = 0;
-    gScreen.tioL = (gScreen.tioL & ~(tcflag_t)ISIG);
+    gScreen.tioL = ECHO;
+    if( gScreen.cbreakKeys )
+    {
+        gScreen.tioL = (ECHO | ICANON);
+    }
     gScreen.tioI = 0;
     tioCurses();
     return OK;

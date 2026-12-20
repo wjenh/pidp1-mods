@@ -632,9 +632,53 @@ int k;
     return 0;
 }
 
+// Returns nonzero when fnP is dropped unless written code still names it.
+// Above -O0, unless -fno-drop-unnamed, a function the optimizer's removed
+// branches left unnamed is not written, nor are the functions only it names.
+// Notes:
+// - A function the run-time calls is kept, such as main, the break handler,
+//   the library's __c1_ entries and each that #pragma atstart names.
+// - Also kept are a function a signal handler can reach, one at break level,
+//   one with a twin, and one whose address is taken, which code could reach
+//   unnamed.
+// - A program with a function already placed in an overlay, or copied into
+//   each, drops none this way.
+static int
+dropUnnamedSeed(const FuncInfo *fnP)
+{
+static int noOverlay = -1;
+const FuncInfo *gP;
+
+    if( (gGenOpt == OPT_O0) || !gGenDropUnnamed )
+    {
+        return 0;
+    }
+    if( noOverlay < 0 )
+    {
+        noOverlay = 1;
+        for( gP = gProgram.funcsP; gP; gP = gP->nextP )
+        {
+            if( gP->ovlP || gP->copied )
+            {
+                noOverlay = 0;
+            }
+        }
+    }
+    if( !noOverlay )
+    {
+        return 0;
+    }
+    return ( fnP->reachable && fnP->defP && !fnP->addrTaken && !fnP->atBreak && !fnP->sigSet && !fnP->twinP
+             && (fnP != gProgram.mainP) && (fnP != gProgram.handlerP) && (fnP != gProgram.closeP)
+             && (fnP != gProgram.dkfsP) && (fnP != gProgram.atexitP) && (fnP != gProgram.argsP)
+             && (fnP != gProgram.clockP) && !progIsAtStart(fnP) );
+}
+
 // Marks as not written, once every function's passes are done, each
 // function every call of which was inlined, whose address is not taken and
 // which no code still names.
+// Above -O0 it also marks each function no code still names
+// (dropUnnamedSeed).
 void
 inlineDrop(void)
 {
@@ -647,7 +691,9 @@ int any;
     for( fnP = gProgram.funcsP; fnP; fnP = fnP->nextP )
     {
         fnP->dropped = ( fnP->reachable && fnP->defP && (fnP->inlinedSites > 0) && (fnP->inlinedSites >= fnP->callSites)
-                         && !fnP->addrTaken && (fnP != gProgram.mainP) && (fnP != gProgram.handlerP) && (fnP != gProgram.closeP) );
+                         && !fnP->addrTaken && (fnP != gProgram.mainP) && (fnP != gProgram.handlerP) && (fnP != gProgram.closeP)
+                         && !progIsAtStart(fnP) );
+        fnP->dropped |= dropUnnamedSeed(fnP);
         any |= fnP->dropped;
     }
     // A function still named keeps its code, and so do those it names.

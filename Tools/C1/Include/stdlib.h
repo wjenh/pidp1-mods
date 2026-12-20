@@ -18,8 +18,10 @@
    LONG_MIN, LONG_MAX or ULONG_MAX.
    qsort is a heap sort, using no recursion stack.
    There is no environment and no command processor.
-   getenv returns NULL for every name, system(NULL) returns 0 and system
-   of a command -1.
+   getenv returns the value the program's #pragma env("NAME", "value")
+   gives for a name, compared exactly, and NULL for any other name.
+   A program with no such pragma gets NULL for every name.
+   system(NULL) returns 0 and system of a command -1.
    A char is an entire character, so MB_CUR_MAX is 1 and the multibyte
    functions are not provided.
 
@@ -35,6 +37,7 @@
    <pdp1/heap.h>'s heap_free returns the words free.
 
    16-Dec-2026 claude - comments cleaned for the release.
+   19-Dec-2026 claude - comments cleaned for the release.
 */
 
 #ifndef _C1_STDLIB_H

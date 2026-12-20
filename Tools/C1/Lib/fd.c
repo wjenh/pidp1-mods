@@ -87,6 +87,7 @@
 // 06-Dec-2026 claude - comments cleaned for the release.
 // 07-Dec-2026 claude - function definitions and locals laid out to the standard.
 // 16-Dec-2026 claude - comments cleaned for the release.
+// 18-Dec-2026 claude - __c1_fdputs laid out to the standard.
 
 #include <errno.h>
 #include <fcntl.h>
@@ -5820,14 +5821,15 @@ Desc *dP;
 // Writes the n chars at sP, n above 0, to fd in one write, as fputs's n
 // writes of one char each would, opening the window after when win is set.
 // Returns n, or -1 with errno set.
+int
 #ifdef C1_WFAST
-int __c1_fdputs(int fd, const char *sP, int n, int win)
+__c1_fdputs(int fd, const char *sP, int n, int win)
 #else
-int __c1_fdputs(int fd, const char *sP, int n)
+__c1_fdputs(int fd, const char *sP, int n)
 #endif
 {
-    Desc *dP;
-    int count;
+Desc *dP;
+int count;
 
     // With the write window, the chars go into it when it is open on fd and
     // has room for them all, else by write.

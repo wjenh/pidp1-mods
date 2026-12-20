@@ -498,8 +498,9 @@ int prevSkips;
 // The operate group's skips invert by their i bit, sad and sas by each
 // other.
 // isp and div skip on what they compute, a jsp on what its routine finds.
-static const char *
-invertedSkip(const Insn *iP)
+// banks.c inverts a skip again before an overlay call of several words.
+const char *
+emitInvertedSkip(const Insn *iP)
 {
 static const char *const skipsPP[] = { "sza", "spa", "sma", "szo", "spi", "sza sma", NULL };
 static const char *const invertedPP[] = { "sza i", "spa i", "sma i", "szo i", "spi i", "sza sma i", NULL };
@@ -620,7 +621,9 @@ int found;
         // The skip must not itself be a skip's target, and the instruction
         // must be one word that stays one word, with no data words after it
         // and not a tail call that may become an overlay call.
-        if( iP->isSkip && !(prevP && prevP->isSkip) && !kept(iP) && (invP = invertedSkip(iP)) )
+        // A jsp that the overlays later make an overlay call is still taken.
+        // banks.c's writeFunc then writes the skip inverted again, with a jmp.
+        if( iP->isSkip && !(prevP && prevP->isSkip) && !kept(iP) && (invP = emitInvertedSkip(iP)) )
         {
             jP = nextLive(iP);
             xP = jP?nextLive(jP):NULL;

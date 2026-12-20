@@ -88,9 +88,14 @@
 //   C1_ALARM  a program that reaches signal.am1's alarm, with C1_CLOCKON.
 //       No alarm is set at the start, and SIGALRM's default ends the
 //       program at __crtend.
+//   C1_ATSTART  a program with #pragma atstart, with __atstrt, which c1
+//       writes in bank 0 to call the functions named, in order.
+//       It is called after the clock's start and before main, so every
+//       start-up step above has run.
 //
 // 06-Dec-2026 claude - comments cleaned for the release.
 // 16-Dec-2026 claude - comments cleaned for the release.
+// 19-Dec-2026 claude - comments cleaned for the release.
 
 // __start -- starts the program, at 0100.
 // Never returns.
@@ -267,6 +272,9 @@ __zdone,
 #else
     jsp C1_CLOCK                // clock's start, the counter and the time
 #endif
+#endif
+#ifdef C1_ATSTART
+    jsp __atstrt                // the #pragma atstart functions
 #endif
 #ifdef C1_ARGS
 #ifdef C1_FARARGS

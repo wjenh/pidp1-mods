@@ -108,6 +108,8 @@ void checkReset(void);
 void checkProgramFile(int programFile);
 void checkComplementScan(const char *textP, size_t len);
 int checkComplementPragma(SrcLoc loc, const char *textP);
+void checkDrumTextUnit(Node *unitP);
+int checkDrumText(void);
 Node *checkUnitEnd(Node *itemsP);
 Node *checkTakePending(Node *itemsP);
 

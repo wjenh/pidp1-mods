@@ -1,5 +1,7 @@
 /*
- * This is a -op replacement for the BSD getopt() function.
+ * This is a drop-in replacement for the BSD getopt() function.
+ *
+ * 18-Dec-2026 claude - "drop-in" spelled out.
 */
 
 #include <stdio.h>

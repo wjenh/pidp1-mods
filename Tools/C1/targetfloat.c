@@ -19,6 +19,7 @@
 #include <stdlib.h>
 #include <string.h>
 
+#include "diag.h"
 #include "targetarith.h"
 
 #define W18 0777777ULL
@@ -503,6 +504,10 @@ bigInit(Big *bP, int cap)
 {
     bP->cap = (cap < 4)?4:cap;
     bP->limbsP = calloc((size_t)bP->cap, sizeof(unsigned int));
+    if( !bP->limbsP )
+    {
+        diagFatal("out of memory");
+    }
     bP->count = 0;
 }
 
@@ -527,6 +532,10 @@ int old;
     old = bP->cap;
     bP->cap = (need * 2);
     bP->limbsP = realloc(bP->limbsP, (size_t)bP->cap * sizeof(unsigned int));
+    if( !bP->limbsP )
+    {
+        diagFatal("out of memory");
+    }
     memset(bP->limbsP + old, 0, (size_t)(bP->cap - old) * sizeof(unsigned int));
 }
 

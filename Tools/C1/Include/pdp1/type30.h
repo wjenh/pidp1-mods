@@ -16,12 +16,13 @@
 // Each function is inline code, no call.
 
 // __dpy's value is the light pen hit check, 1 when the pen saw the point,
-// 0 otherwise; the hit also sets program flag 3.
+// 0 otherwise.
+// The hit also sets cks flag 0.
 // __dpyi is void since a point drawn without the wait is never seen by the pen.
 // A point drawn without waiting for the last to complete will not be drawn.
 // A __dpy less than 35 microseconds after a __dpyi loses the __dpyi's point,
 // so be sure there are enough intervening instructions, using __dpyi is the safest method.
-// The pen's aperture is the pen_apertures from <pdp1/lightpen.h>.
+// The pen's aperture is the pen_aperture from <pdp1/lightpen.h>.
 // The Type 30 must be continuously refreshed, a program has to redraw its points continuously
 // for them to remain visible.
 //
@@ -36,7 +37,7 @@
 //     t33_space()          One character's place to the right;
 //     t33_glyph(left, right)  One character drawn from the left and right words as the
 //                          Type 33 gpl and gpr IOTs expect them.
-//                          (T33_SUBSCRIPT in the left word lowers it two dot pitches;
+//                          (T33_SUBSCRIPT in the left word lowers it two dot pitches.)
 //     t33_putc(c)          Display an ASCII character, 040 to 0177.
 //                          Any other, '\n' included, is skipped.
 //     t33_puts(s)          Display each character of a string using t33_putc.
@@ -45,11 +46,10 @@
 // T33_AUTOSPACE is on.
 // Unless lines are being concatenated, position with t33_at first.
 //
-// This automatically #includes <LIGHTPEN/lightpen.h> and.
+// This automatically #includes <pdp1/lightpen.h>.
 //
 // If there was a pen hit on a glyph, a character, or in a string, 1 is returned by the respective
 // functions, 0 otherwise.
-// The lightpen position function defined in its file can be used to get the exact coordinates.
 //
 // The pen sees a character only at its bottom center or bottom right dot.
 //
@@ -60,6 +60,7 @@
 //
 // 07-Dec-2026 wje - edited for release
 // 16-Dec-2026 claude - comments cleaned for the release.
+// 18-Dec-2026 claude - the light pen's include, aperture and flag named as lightpen.h has them.
 
 
 #ifndef _C1_PDP1_TYPE30_H

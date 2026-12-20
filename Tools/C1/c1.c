@@ -2,9 +2,9 @@
 // build driver.
 //
 // Usage: c1 [-o prog] [-I dir] [-D name[=value]] [-U name] [-include file] [-S]
-//           [-L dir] [-l name] [-v]
+//           [-L dir] [-l name] [-v] [-w]
 //           [-O0 | -O | -Os] [-restartable] [-console auto|punch|tty|dcs]
-//           [-banks n] [-map] [-stackcheck] [-fpcheck] [-heapcheck]
+//           [-banks n] [-map] [-size] [-stackcheck] [-fpcheck] [-heapcheck]
 //           [-fsyntax-only] file.c ... [file.am1 ...]
 //
 // Built with C1_DEVELOPER (the Makefile's DEVELOPER=1), it also takes the
@@ -60,6 +60,9 @@
 // A program using #pragma args or whose main takes (int, char **) has its
 // main called by Lib/args.c with the command line, argv[0] being -o's base
 // name without its extension or the first file's base name if -o wasn't given.
+// The names and values a program's #pragma env gives reach getenv as the
+// define __C1_ENV, for the library and the packages.
+// A program without the pragma gets no such define.
 //
 // -O optimizes for speed, -Os for space and -O0 not at all.
 // The last one given wins.
@@ -81,6 +84,18 @@
 // zero, a conversion to an integer type out of its range) stop in __fault.
 // Without it the result is the type's largest value with the proper sign.
 // In a constant expression the same condition is an error, not a warning.
+//
+// -w writes no warning from c1, from the preprocessor, #warning included,
+// or from am1.
+// c1's warnings are still counted, so the program built does not change.
+//
+// -size writes the line of Unix size on stdout once the program is built,
+// under -S as well.
+// The line gives text, data, bss and overlays in words, then core plus drum
+// as c + o = s in decimal and in octal, and the program's name (sizes.c).
+// The sizes are measured from a private assembly of the .am1 with am1's
+// listing and origin map, guided by marker comments c1 writes into the .am1
+// only under -size.
 //
 // -console names the console a program starts on, the paper-tape punch, the
 // typewriter or DCS2 line 0.
@@ -128,6 +143,8 @@
 // instructions as gen.c wrote them with their dataflow sets, then the
 // frames' slots, the write summaries and the calls inlined.
 // -opt-counts writes each pass rule's count for the build on stderr.
+// -opt-rounds N caps the optimizer's rounds over a function at N, 32 by
+// default.
 // -share-steps N stops the search for shared frame slots after N
 // placements in one graph, 200000 by default.
 // -factor-steps N stops the -Os factoring's search after N windows.
@@ -146,19 +163,19 @@
 // and 2 when it stops with something not modeled, at the step limit, or on an internal
 // error of the model.
 //
-// 07-Dec-2026 wje - edited for release
+// 07-Dec-2026 wje - first release
 // 08-Dec-2026 claude - a program over banks whose bank 0 does not fit is refused by c1 itself
-//   (gen.c gives the signal save code's words for the report).
-// 11-Dec-2026 claude - -include file for the program's files, and __C1_PROG_NAME for a
-//   package's.
-// 11-Dec-2026 claude - callgraph.c, gen.h: a signal handler reaches the functions a call
-//   through a pointer may call, a const table's by its initializer, rather than refusing it.
-// 13-Dec-2026 claude - am1unit.c, banks.c, gen.c: am1 files on the command line, one unit
+// 11-Dec-2026 claude - -include file for the program's files, and __C1_PROG_NAME for a package
+// 11-Dec-2026 claude -  a signal handler reaches the functions a call
+//   through a pointer can call, a const table's by its initializer, rather than refusing it.
+// 13-Dec-2026 claude -  am1 files on the command line, one unit
 //   placed with the code whose __asm names its labels.
-// 16-Dec-2026 claude - check.c, lexer.l, tree.h: #pragma complement(bits) and its warning,
+// 16-Dec-2026 claude -  #pragma complement(bits) and its warning,
 //   the program's files all preprocessed before the first is checked.
-// 16-Dec-2026 claude - comments of the compiler's sources cleaned for the release.
 // 16-Dec-2026 wje - release cleanup, version number support
+// 18-Dec-2026 claude -  -opt-counts' "cma-canceled", and -opt-rounds described here.
+// 18-Dec-2026 claude - -w, no warning written, and -size, Unix size's form.
+// 19-Dec-2026 wje - #pragma drumtext, general release cleanup
 
 #include <dirent.h>
 #include <fcntl.h>
@@ -181,6 +198,7 @@
 #include "interp.h"
 #include "loops.h"
 #include "opt.h"
+#include "sizes.h"
 #include "symbols.h"
 #include "tree.h"
 
@@ -244,6 +262,9 @@ static int gHeapCheck = 0;
 // overfilled bank 0 to am1 alone and keeps the .am1 for inspection.
 static int gBank0Check = 1;
 
+// Set by -size, which writes Unix size's line once the program is built.
+static int gSizeWanted = 0;
+
 // The program's name, argv[0] when main is given its command line.
 static const char *gArgsNameP = NULL;
 
@@ -283,9 +304,9 @@ usage(void)
 {
     fprintf(stderr,
         "usage: c1 [-o prog] [-I dir] [-D name[=value]] [-U name] [-include file] [-S]\n"
-        "          [-L dir] [-l name] [-v]\n"
+        "          [-L dir] [-l name] [-v] [-w]\n"
         "          [-O0 | -O | -Os] [-restartable] [-console auto|punch|tty|dcs]\n"
-        "          [-banks n] [-map] [-stackcheck] [-fpcheck] [-heapcheck]\n"
+        "          [-banks n] [-map] [-size] [-stackcheck] [-fpcheck] [-heapcheck]\n"
         "          [-fsyntax-only] file.c ... [file.am1 ...]\n");
 #ifdef C1_DEVELOPER
     fprintf(stderr,
@@ -316,6 +337,8 @@ usage(void)
         "          [-fno-range-div] [-fno-range-volatile] [-fno-range-ucompare]\n"
         "          [-fno-range-sar] [-fno-void-exit] [-fno-jda-group]\n"
         "          [-fno-long-sect] [-fno-long-io] [-fno-float-fb]\n"
+        "          [-fno-long-sign] [-fno-long-widemul] [-fno-rt-sect]\n"
+        "          [-fno-drop-unnamed]\n"
         "          [-dump-tree] [-dump-ir] [-interp] [-interp-steps n]\n");
 #endif
     exit(1);
@@ -892,13 +915,37 @@ int pragma;
     }
 }
 
+// Defines __C1_ENV, the table of getenv's names and values, for a program
+// that gives #pragma env, and closes the pragma to the files compiled later.
+// A program without the pragma gets no define, and its getenv returns NULL.
+static void
+envDefine(void)
+{
+char *initP;
+char *textP;
+
+    progEnvClose();
+    initP = progEnvInit();
+    if( !initP )
+    {
+        return;
+    }
+    textP = treeAlloc(strlen(initP) + 16);
+    sprintf(textP, "-D__C1_ENV=%s", initP);
+    cppArg(textP);
+}
+
 // Runs am1 on fileP in dirP, where its outputs go, flagP and flag2P (or
 // NULL) before the file, stdout and stderr on outFd and errFd (or -1).
 // Returns nonzero on a status other than 0 or no .rim beside the source.
+// Notes:
+// - Under -w am1's warnings are also turned off.
+//   These are the three am1 writes by default, which a program's __asm can
+//   draw.
 static int
 runAm1Flags(const char *dirP, const char *fileP, const char *flagP, const char *flag2P, int outFd, int errFd)
 {
-const char *argv[8];
+const char *argv[12];
 char *rimP;
 pid_t pid;
 size_t len;
@@ -923,6 +970,12 @@ int argc;
     argv[argc++] = setting("C1_AM1", C1_AM1);
     argv[argc++] = "-i";
     argv[argc++] = setting("C1_AM1INCLUDE", C1_AM1_INCLUDE);
+    if( gDiagQuiet )
+    {
+        argv[argc++] = "-W=-law";
+        argv[argc++] = "-W=-type340";
+        argv[argc++] = "-W=-overlay";
+    }
     if( flagP )
     {
         argv[argc++] = flagP;
@@ -1043,7 +1096,7 @@ char *am1NameP;
     }
     am1NameP = treeAlloc(strlen(fileP) + 8);
     sprintf(am1NameP, "%s.am1", fileP);
-    if( !(gBankMap && ovlUsed()) )
+    if( !(gBankMap && (ovlUsed() || bankDrumText())) )
     {
         return runAm1(dirP, am1NameP, NULL, -1, -1);
     }
@@ -1322,6 +1375,68 @@ RtMap *mP;
     }
 }
 
+// Writes -size's line for the program written at basePathP.am1, named nameP,
+// measured by a trial assembly with am1 -S -l (sizes.c).
+// Returns 0, or nonzero, reported, when the program cannot be measured.
+// Notes:
+// - bss takes the stack, the heap and the windows, which hold no word of
+//   the tape.
+//   A stack in bank 0 runs from __stack to the read-in loader at 07751.
+static int
+sizeProgram(const char *basePathP, const char *nameP)
+{
+char fromText[4096];
+char am1Text[4096];
+char lstText[4096];
+char mapText[4096];
+char outText[4096];
+char errText[4096];
+SizeCounts counts;
+long stack;
+int outFd;
+int errFd;
+int failed;
+
+    snprintf(fromText, sizeof(fromText), "%s.am1", basePathP);
+    snprintf(am1Text, sizeof(am1Text), "%s/size.am1", trialDir());
+    snprintf(lstText, sizeof(lstText), "%s/size.lst", trialDir());
+    snprintf(mapText, sizeof(mapText), "%s/size.map", trialDir());
+    snprintf(outText, sizeof(outText), "%s/size.out", trialDir());
+    snprintf(errText, sizeof(errText), "%s/am1.err", trialDir());
+    if( copyFile(fromText, am1Text) )
+    {
+        diagFatal("cannot copy %s for the trial assembly", fromText);
+    }
+    outFd = open(outText, (O_WRONLY | O_CREAT | O_TRUNC), 0644);
+    errFd = open(errText, (O_WRONLY | O_CREAT | O_TRUNC), 0644);
+    if( (outFd < 0) || (errFd < 0) )
+    {
+        diagFatal("cannot write in %s", trialDir());
+    }
+    failed = runAm1Flags(trialDir(), "size.am1", "-S", "-l", outFd, errFd);
+    close(outFd);
+    close(errFd);
+    if( !failed )
+    {
+        failed = sizeMeasure(am1Text, lstText, mapText, outText, &counts);
+    }
+    if( failed )
+    {
+        showFile(errText);
+        fprintf(stderr, "c1: -size: the program could not be measured\n");
+        removeTrialDir();
+        return 1;
+    }
+    stack = 0;
+    if( gProgram.recursive )
+    {
+        stack = ( (counts.stackAt >= 0)?(bankZeroEnd() - counts.stackAt):gProgram.stackSize );
+    }
+    sizeWrite(stdout, &counts, stack, bankHeapWords(counts.highest), nameP);
+    removeTrialDir();
+    return 0;
+}
+
 // Open the trial directory's baseP.am1 for a measure in bank 1, a program of
 // one word in bank 0 and then bank 1 from 0.
 // The caller writes what is measured and closes it with measureBank1.
@@ -1417,6 +1532,8 @@ FILE *fP;
 
 // The words the decimal conversions, fconv.am1, take alone in a bank, their
 // constants included, measured as bytesWords does.
+// Only the halves the program reaches are measured, as the program
+// assembles them.
 // Returns -1, reported, when they cannot be.
 static int
 fcvWords(const char *runtimeDirP)
@@ -1427,6 +1544,7 @@ FILE *fP;
     // No C1_JDA_FCV define, each of which leaves a parameter word out, so
     // the measure is the most they take.
     fprintf(fP, "#define C1_FCVBANK 1\n");
+    genFconvDefines(fP);
     genPasteRuntime(fP, runtimeDirP, "fconv.am1");
     fprintf(fP, "    constants\n");
     return measureBank1(fP, "fconv", "the run-time's fconv.am1");
@@ -1439,7 +1557,7 @@ FILE *fP;
 // outside bank 1 or holds a label of the form of c1's names.
 // Notes:
 // - It runs for every program with an am1 file, since the .sym is where c1
-//   learns the labels an __asm may name.
+//   learns the labels an __asm can name.
 static int
 unitMeasure(void)
 {
@@ -1868,7 +1986,7 @@ int inChild;
     }
     if( !bankForced() )
     {
-        // When banks may follow, the trial is written by a child, so this
+        // When banks can follow, the trial is written by a child, so this
         // process keeps the code unwritten for the placement over banks,
         // which keeps it when it is the same (genAgainForBanks).
         // When the trial fits, it is written here again, quietly, for -map
@@ -1896,7 +2014,7 @@ int inChild;
                 }
                 if( gProgram.recursive )
                 {
-                    printf("  the recursion stack: from __stack to 07750, at least %d words\n",
+                    printf("  the recursion stack: from __stack to 0%o, at least %d words\n", (bankZeroEnd() - 1),
                            genStackNeed(gProgram.stackWords?gProgram.stackWords:0400));
                 }
                 if( genSigTableWords() > 0 )
@@ -1908,6 +2026,7 @@ int inChild;
                     printf("  the am1 file%s %s: %d words\n", (unitCount() > 1)?"s":"", unitNames(), unitWords());
                 }
                 framesMapLine(stdout, 0);
+                bankDrumTextZeroMap();
                 bankHeapMap(stdout);
                 if( mP )
                 {
@@ -1951,8 +2070,9 @@ int inChild;
 // the program and its packages name, with the printf split's entries only
 // when gPfSplit is set, then link and generate the code.
 // The packages are compiled before the library's defines are added, which
-// they do not see except the program's name, -O's and the alarm's, and
-// before the library, whose definitions theirs replace.
+// they do not see except the program's name, -O's, the alarm's and
+// getenv's values, and before the library, whose definitions theirs
+// replace.
 // Returns nonzero on any error, reported.
 static int
 backEnd(int fileCount)
@@ -1969,8 +2089,17 @@ int nextIndex;
     {
         cppArg("-D__C1_OPT_SPEED=1");
     }
+    // Above -O0 the library and the packages take the forms that pay only
+    // where the optimizer acts, such as time.c's products widened by mul.
+    if( gGenOpt != OPT_O0 )
+    {
+        cppArg("-D__C1_OPT=1");
+    }
     // The packages' waits and the library's take the alarm's test.
     devPackageDefines(cppArg);
+    // getenv's values reach the library's getenv and a package's, such as
+    // the BSD layer's.
+    envDefine();
     if( compilePackages(&nextIndex) || (gErrorCount > 0) )
     {
         return 1;
@@ -2001,6 +2130,8 @@ int nextIndex;
         return 1;
     }
     ovlCheck();
+    progAtStartCheck();
+    progEnvCheck();
     if( gErrorCount > 0 )
     {
         return 1;
@@ -2357,6 +2488,16 @@ int i;
     else if( strcmp(argv[i], "-fcontrol-no-reload") == 0 )
     {
         gGenNoReload = 1;
+    }
+    else if( strcmp(argv[i], "-fcontrol-no-skip-rewrite") == 0 )
+    {
+        gGenNoSkipRewrite = 1;
+    }
+    else if( strcmp(argv[i], "-fcontrol-dtstamp") == 0 )
+    {
+        // The drum text's check expects the wrong overlay, so every fetch
+        // from the drum gives the empty string.
+        gBankDtStamp = 1;
     }
     else if( strcmp(argv[i], "-fcontrol-no-sigact") == 0 )
     {
@@ -2887,6 +3028,22 @@ int i;
     {
         gGenFloatFb = 0;
     }
+    else if( strcmp(argv[i], "-fno-long-sign") == 0 )
+    {
+        gGenLongSign = 0;
+    }
+    else if( strcmp(argv[i], "-fno-long-widemul") == 0 )
+    {
+        gGenLongWideMul = 0;
+    }
+    else if( strcmp(argv[i], "-fno-rt-sect") == 0 )
+    {
+        gGenRtSect = 0;
+    }
+    else if( strcmp(argv[i], "-fno-drop-unnamed") == 0 )
+    {
+        gGenDropUnnamed = 0;
+    }
     else if( strcmp(argv[i], "-fcontrol-ldiv-share-stale") == 0 )
     {
         gGenLdivShareStale = 1;
@@ -3204,6 +3361,7 @@ int
 main(int argc, char **argv)
 {
 const char *files[MAX_FILES];
+Node *units[MAX_FILES];
 const char *outP;
 const char *textP;
 char *basePathP;
@@ -3224,6 +3382,8 @@ int i;
     dumpTree = 0;
     cppFailed = 0;
     outP = NULL;
+    // -v acts whatever else the command line holds, so it is found before
+    // any other option can stop at an error.
     for( i = 1; i < argc; i++ )
     {
         if( strcmp(argv[i], "-v") == 0 )
@@ -3231,7 +3391,10 @@ int i;
             puts(C1VERSION);
             exit(0);
         }
-        else if( strcmp(argv[i], "-fsyntax-only") == 0 )
+    }
+    for( i = 1; i < argc; i++ )
+    {
+        if( strcmp(argv[i], "-fsyntax-only") == 0 )
         {
             syntaxOnly = 1;
         }
@@ -3318,6 +3481,17 @@ int i;
         {
             gBankMap = 1;
         }
+        else if( strcmp(argv[i], "-size") == 0 )
+        {
+            gSizeWanted = 1;
+            sizeMarksOn();
+        }
+        else if( strcmp(argv[i], "-w") == 0 )
+        {
+            // cpp's warnings and #warning go quiet with c1's.
+            gDiagQuiet = 1;
+            cppArg("-w");
+        }
         else if( strcmp(argv[i], "-o") == 0 )
         {
             if( (i + 1) >= argc )
@@ -3397,6 +3571,11 @@ int i;
         fprintf(stderr, "c1: -interp runs the assembled program, which -S and -fsyntax-only stop short of\n");
         usage();
     }
+    if( gSizeWanted && syntaxOnly )
+    {
+        fprintf(stderr, "c1: -size measures the program as built, which -fsyntax-only stops short of\n");
+        usage();
+    }
     // Every one of the program's files is preprocessed before any is
     // checked, so a #pragma complement(bits) in any of them reaches them all.
     for( i = 0; i < fileCount; i++ )
@@ -3404,13 +3583,24 @@ int i;
         preprocessFile(files[i], 1, &gProgTexts[i]);
         checkComplementScan(gProgTexts[i].textP, gProgTexts[i].len);
     }
+    // Their trees are dumped once #pragma drumtext has rewritten them.
     for( i = 0; i < fileCount; i++ )
     {
-        if( checkText(files[i], &gProgTexts[i], dumpTree, 1) )
+        if( checkText(files[i], &gProgTexts[i], 0, 1) )
         {
             cppFailed = 1;
         }
+        units[i] = gUnitP;
+        checkDrumTextUnit(gUnitP);
         progAddUnit(gUnitP, (i + 1), 0);
+    }
+    checkDrumText();
+    for( i = 0; dumpTree && (i < fileCount); i++ )
+    {
+        if( !gProgTexts[i].failed )
+        {
+            treeDumpUnit(stdout, units[i]);
+        }
     }
     devCheck();
     argsCheck();
@@ -3444,6 +3634,12 @@ int i;
     unitCheckLevels();
     basePathP = baseName(outP, files[0]);
     status = buildProgram(basePathP, stopAtAsm);
+    // -size acts under -S too, since the trial assembly measures the .am1
+    // written.
+    if( (status == 0) && gSizeWanted )
+    {
+        status = sizeProgram(basePathP, outP?outP:baseName(NULL, files[0]));
+    }
     if( gIrDump )
     {
         // After the build, which generates again for several banks.

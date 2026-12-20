@@ -78,6 +78,32 @@ struct Overlay
     Overlay *nextP;
 };
 
+// A #pragma drumtext, whose places keep their string literals on the drum.
+// min is its min(N), 0 when it has none.
+// A literal of fewer than min chars stays in core.
+typedef struct DtPragma
+{
+    SrcLoc loc;
+    long min;
+    struct DtPragma *nextP;
+} DtPragma;
+
+// A place a #pragma drumtext names.
+// It is a struct's char * member, tagP the struct's tag or a typedef name
+// of it, or a char * object or array of static storage, tagP NULL.
+// check.c counts what the program stores there, for -map.
+typedef struct DtPlace
+{
+    const char *tagP;
+    const char *nameP;
+    DtPragma *pragmaP;
+    int drumCount;              // literals kept on the drum, and their words
+    int drumWords;
+    int coreCount;              // literals min(N) keeps in core
+    int coreWords;
+    struct DtPlace *nextP;
+} DtPlace;
+
 // A line of am1 text kept for later, such as a jump table's entry.
 typedef struct TextLine
 {
@@ -431,6 +457,9 @@ typedef struct Program
     FuncInfo *clockP;           // the library's __c1_clockstart, which the
                                 // start-up code calls before main when
                                 // the program reaches clock
+    FuncInfo **atStartPP;       // the functions #pragma atstart names, which
+    int atStartCount;           // the start-up code calls in this order
+                                // before main, through gen.c's __atstrt
     FuncInfo *handlerP;       // the break handler's break-level copy, or
                                 // NULL (#pragma interrupt)
     int breakCopies;            // gen.c: the run-time sources both levels
@@ -502,7 +531,9 @@ enum
                                 // functions the library calls (callgraph.c)
     FL_TOU = 0200,              // C1_FTOU, to an 18-bit unsigned
     FL_FROMUL = 0400,           // C1_FFROMUL, from a 36-bit unsigned long
-    FL_TOUL = 01000             // C1_FTOUL, to a 36-bit unsigned long
+    FL_TOUL = 01000,            // C1_FTOUL, to a 36-bit unsigned long
+    FL_CVRD = 02000,            // C1_FCVRD, fconv.am1's read half
+    FL_CVWR = 04000             // C1_FCVWR, fconv.am1's write half
 };
 
 // The run-time sections the device drivers reach, each with a separate C1_
@@ -529,7 +560,8 @@ enum
     RT_T33TAB = 040000,         // t33_putc, t33_puts and their glyph
                                 // table (display.am1), with RT_T33
     RT_DISKIO = 0100000,        // the IBM 1301 disk's commands
-    RT_ALARM = 0200000          // signal.am1's alarm, not a driver's
+    RT_ALARM = 0200000,         // signal.am1's alarm, not a driver's
+    RT_DRUMTEXT = 0400000       // #pragma drumtext's fetch, with RT_DRUMIO
 };
 
 extern Program gProgram;
@@ -567,6 +599,12 @@ int progUsesLong(void);
 int progUsesFloat(void);
 int progPragma(SrcLoc loc, const char *textP);
 int progArgsPragma(const char **promptPP, SrcLoc *locP);
+void progEnvClose(void);
+char *progEnvInit(void);
+void progEnvCheck(void);
+int lexPragmaLiteral(const char *pP, unsigned short *outP, const char **endPP);
+void progAtStartCheck(void);
+int progIsAtStart(const FuncInfo *fnP);
 int progHasHandler(void);
 FuncInfo *progCalleeAt(Node *callP, FuncInfo *callerP);
 int progNoReturnLabel(const char *labelP);
@@ -744,6 +782,9 @@ extern int gGenNoTagPops;   // a test fault, longjmp setting __stp back
 extern int gGenNoOvActive;  // a test fault, longjmp leaving the overlay
                             // manager's ovActive as it is (C1_LJNOOV)
 extern int gGenNoReload;    // a test fault, no overlay written reloadable
+extern int gGenNoSkipRewrite; // a test fault, a skip before an overlay call
+                            // written as it stands and not refused, so it
+                            // passes over the call's first word only
 extern int gGenNoSigAct;    // a test fault, longjmp leaving __sigact as it
                             // is (C1_LJNOSIG)
 extern int gGenDcsPutBlind; // a test fault, a DCS2 send on a connected line
@@ -832,6 +873,17 @@ extern int gGenLongIo;      // -fno-long-io, a long.am1 call storing a's
 extern int gGenFloatFb;     // -fno-float-fb, a floating operation on a
                             // double in memory loading FB by __flb first
                             // above -O0 also
+extern int gGenLongSign;    // -fno-long-sign, a signed long against 0
+                            // calling __lcmp above -O0 also
+extern int gGenLongWideMul; // -fno-long-widemul, a long product of two
+                            // widened ints calling __lmul above -O0 also
+extern int gGenRtSect;      // -fno-rt-sect, the console's, DCS2's, the
+                            // typewriter's, float.am1's and fconv.am1's
+                            // parts linked whole above -O0 also, and the
+                            // sections read from every reachable function
+extern int gGenDropUnnamed; // -fno-drop-unnamed, a function no written code
+                            // names kept above -O0 also, unless inlined at
+                            // every call
 extern int gGenShortTurn;   // -fno-short-turn, an unsigned's or a __word's
                             // shift by a constant above 9 turning that way
                             // in two instructions, not the other way in one
@@ -946,6 +998,7 @@ void genNoteStaticPtr(void);
 void genJdaEntries(void);
 void genParkLate(void);
 int genPasteRuntime(FILE *outP, const char *dirP, const char *fileP);
+void genFconvDefines(FILE *outP);
 int genPasteBank0Runtime(FILE *outP, const char *runtimeDirP);
 void genSetFcvBank(int bank);
 void genSetFcvBreakBank(int bank);
@@ -958,6 +1011,7 @@ int genSigTableBank(void);
 int genSigTableZero(int *funcsP);
 void genWriteSigTable(FILE *outP, int bank);
 void genWritePtrEntries(FILE *outP);
+void genWriteAtStart(FILE *outP);
 void genWriteHeader(FILE *outP, const char *titleP);
 void genWriteBreakVector(FILE *outP);
 extern const char *gGenRuntimeDirP;  // the run-time sources, set before genAll
@@ -1018,10 +1072,22 @@ int bankFillWanted(void);
 void bankMap(int bank0Words);
 int bankZeroPlace(void);
 void bankWriteHeapTable(FILE *outP);
+int bankSkipRewritten(FuncInfo *fnP, Insn *iP, int prevSkips);
 void bankWriteZeroTail(FILE *outP);
 void bankHeapMap(FILE *outP);
 void bankHeapCheck(const int *highestP);
+int bankHeapWords(const int *highestP);
 int bankUnitBank(void);
+extern int gBankDtStamp;    // a test fault, the drum text's check expecting
+                            // the wrong overlay, -fcontrol-dtstamp
+int bankDrumTextPack(StrLit **textsPP, int count, TaBits *marksP, SrcLoc *locsP);
+int bankDrumText(void);
+int bankDrumTextWindow(int *bankP, int *firstP, int *lastP);
+void bankDrumTextZero(void);
+int bankZeroEnd(void);
+void bankWriteDrumTextZero(FILE *outP);
+void bankWriteZeroTableDefines(FILE *outP);
+void bankDrumTextZeroMap(void);
 
 // rtmap.c: -map's run-time section, read from am1 -l's listing and origin
 // map
@@ -1051,5 +1117,6 @@ FuncInfo *ovlStubCallee(FuncInfo *callerP, FuncInfo *calleeP);
 int ovlReloadable(Overlay *oP);
 void ovlNestChecks(void);
 void ovlMapNestLoads(void);
+DtPlace *ovlDrumTextPlaces(void);
 
 #endif

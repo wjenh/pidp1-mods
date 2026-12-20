@@ -1,6 +1,6 @@
 Rogue for the PDP-1
 
-This is 4.3BSD-Tahoe Rogue compiled by c1 using its curses package.
+This is Tim Stoehr's rogue-clone, as NetBSD keeps it, compiled by c1 using its curses package.
 It plays via DCS2 telnet on port 2030 with a VT100-style 80 by 24 terminal.
 Be sure your telnet client supports VT100+ terminal protocol.
 
@@ -11,14 +11,20 @@ What's here:
 
   *.c, rogue.h   the game, with the PDP-1 port's changes conditionalized with  __PDP1__,
                  each marked "PDP-1 port"
+  nested.c       the pragmas naming the functions c1 puts each in an overlay of its own,
+                 called from the other overlays by nested overlay calls
   Makefile       builds rogue.rim and rogue.ovl with c1 by make, and
                  rogue340.rim and rogue340.ovl by make rogue340.rim
+  LICENSE        the licenses of the original sources
+
+What make writes:
+
   rogue.rim      the program
-  rogue.ovl      its drum overlays (53 of them!), which go with rogue.rim
+  rogue.ovl      its drum overlays (74 of them!), which go with rogue.rim
   rogue.am1      c1's output for the same build, not needed except for general interest.
                  am1 rogue.am1 gives the same rogue.rim and rogue.ovl files.
   rogue340.rim   the Type 340 program
-  rogue340.ovl   its 53 overlays
+  rogue340.ovl   its overlays
   rogue340.am1   and its am1 source
 
 Building
@@ -29,10 +35,7 @@ With c1 on the PATH:
   make
   make rogue340.rim
 
-Each build gives four warnings.
-object.c:260's missing return and the "may be used uninitialized" at object.c:357 are not harmful.
-The two "this loop may load overlays" in play.c:50, main.c:54 say that a fight can read from the drum on each turn.
-There is also one note, that the program does not fit in 16 banks, which is why there are overlays.
+A build gives 31 warnings and one note, these are not of conern and are suppressed with -w.
 
 Running
 
@@ -99,7 +102,7 @@ What the port changes:
 - For more heap space, the damage strings are shorter, 12 chars.
   The object name tables hold 36 chars per title.
   A called name is 30 chars, even for the Unix version.
-- c1 compiles it with 53 drum overlays to leave the recursion stack and
+- c1 compiles it with 74 drum overlays to leave the recursion stack and
   the heap enough room.
 - Defects in the original are fixed.
   Two file name buffers were overrun by a long name,

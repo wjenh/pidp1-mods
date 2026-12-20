@@ -399,6 +399,9 @@ int px, py, pz;
 // Patches each edge's Y, X and vector words into the running list.
 // Notes:
 // - The vector's length is unscaled here, since the 340 scales it.
+// - The positions are unscaled before the difference, not after.
+//   A negative difference shifted right can become -0, which T340_DX
+//   takes as positive with every magnitude bit set.
 void
 buildEdges(void)
 {
@@ -411,8 +414,8 @@ int *wordP;
     {
         from = edges[e][0];
         to = edges[e][1];
-        dx = ((screenX[to] - screenX[from]) >> SCALE);
-        dy = ((screenY[to] - screenY[from]) >> SCALE);
+        dx = ((screenX[to] >> SCALE) - (screenX[from] >> SCALE));
+        dy = ((screenY[to] >> SCALE) - (screenY[from] >> SCALE));
 
         wordP = &display[(4 * e) + 1];
         wordP[0] = (T340_Y(screenY[from]) | T340_NEXT(T340_POINT));

@@ -7,7 +7,7 @@
 # The default is correct for a normal pidp1-mods install.
 
 CC = c1
-CFLAGS =
+CFLAGS = -O
 BSDINC = /opt/pidp1-mods/Tools/C1/Usr/include/bsd
 BSDFLAGS = -console dcs -I $(BSDINC) -lbsd
 

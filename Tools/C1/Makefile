@@ -70,6 +70,7 @@ c1.o: c1.c $(HEADERS)
 	$(CC) $(CFLAGS) -c $<
 
 clean:
-	rm -f c1 $(OBJS) y.tab.c y.tab.h lex.yy.c y.output
+	rm -f c1 $(OBJS) y.tab.c y.tab.h lex.yy.c y.output >/dev/null 2>&1
+	cd Samples; make clean
 
 .PHONY: clean

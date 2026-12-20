@@ -30,5 +30,5 @@ all valid examples of 60's era graphics capability.
 Dual, however, is a special case.
 The real PDP-1 could have both a Type 340 and a Type 30, but only as separate display devices.
 While they are implemented as separate driver 'hardware' in the emulator, both write to the same display,
-e.g.t 30dpy, and that's not really authentic.
+e.g. t30dpy, and that's not really authentic.
 Useful, though.

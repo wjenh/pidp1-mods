@@ -11,8 +11,7 @@
 // stack, the heap and the overlay windows, including the drum text's window.
 // A fourth column, overlays, counts every word on the drum, the overlays'
 // code and data.
-// The totals read "c+o=s", where c is the core words, o the drum's
-// words and s their sum, in decimal and in octal.
+// The totals give the values in both decimal and octal.
 //
 // The figures are measured on the program as written.
 // Under -size the writers of the .am1 put a line "//c1-size KIND" where

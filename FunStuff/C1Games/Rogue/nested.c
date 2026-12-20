@@ -25,7 +25,6 @@
 
 // the start
 #pragma nested(seed)
-#pragma nested(daysFrom)
 
 // rare commands and events
 #pragma nested(inventory)

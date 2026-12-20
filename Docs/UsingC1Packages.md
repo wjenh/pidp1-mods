@@ -137,9 +137,9 @@ For the example above compiled with `-DCURSES_340 -map`:
   package cursescore     466 words  reached by main (hello.c:5), through initscr
 ```
 
-A package's words count only the code acually used.
+A package's words count only the code actually used.
 A function that the optimizer inlined into its caller is counted with the caller.
-A package whose few small functions were all inlined thas no line of its own.
+A package whose few small functions were all inlined has no line of its own.
 
 ## Which definition wins
 
@@ -562,8 +562,8 @@ An error in a package's file is reported with that file's path and line, like an
   Each package is compiled once and only what the program uses is kept.
 - `-L dir` is searched before `Usr/lib`, and `-I dir` before c1's include files and `Usr/include`.
   A package outside `Usr` needs both.
-- `Defining C1_USR` replaces the entire `Usr` tree, c1's packages included.
-- The program's definitions replace those in packages, and thone in packages replace those in C's library, silently.
+- Defining `C1_USR` replaces the entire `Usr` tree, c1's packages included.
+- The program's definitions replace those in packages, and those in packages replace those in C's library, silently.
   Two packages defining one name is an error.
 - Good practice is to prefix every external name in a package with the package's name and never start one with `__`.
 - Never name a package include file the same as a standard include file, since c1 would never read it.

@@ -24,18 +24,19 @@ ad1port|Debugger|port|0..65535|1044|pdp1|restart||The local port ad1 and fastloa
 ad1remoteport|Debugger|port|0..65535|off|pdp1|restart||The port on all interfaces, the port a remote debugger uses
 
 # Emulator tuning
-throttleburst|Throttle|int|0..250|10|pdp1|reload||How far, in microseconds, simulated time must lead the wall clock before the throttle waits
-throttlequantum|Throttle|int|0..1000000|1000|pdp1|reload||The longest single wait, in microseconds
-throttlespin|Throttle|int|0..1000000|0|pdp1|reload||Time in microseconds spent spinning instead of sleeping
-throttlemaxlag|Throttle|int|0..1000000|20|pdp1|reload||How far, in milliseconds, the emulator can fall behind before a wwait is skipped
+throttleburst|Throttle|int|0..250|10|pdp1|reload||How far simulated time must lead the wall clock before the throttle waits, microseconds
+throttlequantum|Throttle|int|0..1000000|1000|pdp1|reload||The longest single wait, microseconds
+throttlespin|Throttle|int|0..1000000|0|pdp1|reload||Time spent spinning instead of sleeping, microseconds
+throttlemaxlag|Throttle|int|0..1000000|20|pdp1|reload||How far the emulator can fall behind before a wait is skipped, milliseconds
 pidp1timing|Timing|bool||off|pdp1|reload-sticky||Append the emulator's timing to /tmp/pidp1-timing.txt at each stop
 
 # Emulator features
-lailia|CPU|bool||off|pdp1|reload||The PDP-1D lai and lia instructions, always on if core1D or all1D is on
-core1D|CPU|bool||on|pdp1|reload||The core PDP-1D extensions; always on while all1D is on
-all1D|CPU|bool||off|pdp1|reload||All the PDP-1D extensions
 muldiv|CPU|bool||on|pdp1|reload||Hardware multiply and divide
 sbs16|CPU|bool||off|pdp1|reload||The 16-channel sequence break system
+lailia|CPU|bool||off|pdp1|reload||The PDP-1D lai and lia instructions, always on if core1D or all1D is on
+crospoint|CPU|bool||off|pdp1|reload||The PDP-1D 4x4 memory access crosspoint switch, always on if all1D is on
+core1D|CPU|bool||on|pdp1|reload||The core PDP-1D extensions; always on if all1D is on
+all1D|CPU|bool||off|pdp1|reload||All of the PDP-1D extensions
 
 # Display features
 aperture|Displays|int|1..63|22| Type 30 and 340|run-sticky||The lightpen's aperture, 22 is 0.200 inches
@@ -63,7 +64,7 @@ audiodepth|Audio|int|10..500|40|pdp1|reload||Milliseconds of sound kept queued a
 # The 4-channel DAC
 dacgain|Audio|float|0.0..100.0|1.0|DAC|reload||The DAC mixer gain
 dacroom|Audio|choice|voices,busch,hall,none|none|DAC|reload||The DAC room setting, none is no room
-daconset|Audio|int|0..1000|0|DAC|reload||The delay before an organ note starts, in milliseconds; 8 for the Flentrop
+daconset|Audio|int|0..1000|0|DAC|reload||The delay before an organ note starts, 0 for the Flentrop,  millieconds
 
 # Misc device features
 fasttyo|Devices|bool||off|typewriter|reload||output at 200 characters a second instead of 10
@@ -81,9 +82,9 @@ microtapesbs|Devices|int|0..15|2|Microtape|reload||The Type 550 microtape's sequ
 # Plotter features
 plottermodel|Devices|choice|560,563,565|560|Plotter|reload||The plotter type, CalComp 560, 563, or 565
 plotterfile|Devices|text||plotter.png|Plotter|reload||The filename to save a plot to, %d numbers sheets, relative to /opt/pidp1-mods unless /path
-plotterstep|Devices|int|0..100000|5000|Plotter|reload||The time in microsecs a pen move takes
-plotterpendown|Devices|int|0..1000|100|Plotter|reload||The time in millisecs a pen down takes
-plotterpenup|Devices|int|0..1000|100|Plotter|reload||The time in millisecs pen up takes
+plotterstep|Devices|int|0..100000|5000|Plotter|reload||The time a pen move takes, microseconds
+plotterpendown|Devices|int|0..1000|100|Plotter|reload||The time a pen down takes, milliseconds
+plotterpenup|Devices|int|0..1000|100|Plotter|reload||The time a pen up takes, milliseconds
 plotterpen|Devices|int|1..50|1|Plotter|reload||The width of the line the pen draws
 plotteridle|Devices|int|0..30|5|Plotter|reload||The idle time in seconds before a print is saved, 0 is never
 plottersbs|Devices|int|0..15|0|Plotter|reload||The sbs channel the plotter uses, 1-15, 0 for none
@@ -96,9 +97,9 @@ drumfile|Devices|text||/opt/pidp1-mods/pdp23drum|Drum|reload||The drum image cop
 # IBM 1301 disk features
 ibm1301modules|Devices|int|1..10|2|IBM 1301|reload||The disk modules installed, numbered from 0
 ibm1301file|Devices|text||/opt/pidp1-mods/ibm1301m%d|IBM 1301|reload||Each module's image file, %d for its number
-ibm1301format|Devices|bool||off|IBM 1301|reload||The format key-lock switches, allowing a program to rewrite a format with DWRF
-ibm1301sbs|Devices|int|0..15|6|IBM 1301|reload||The sequence break channel for end, unusual end and attention
-ibm1301cks|Devices|int|0..17|10|IBM 1301|reload||The cks bit that is 1 while end, unusual end or attention is up
+ibm1301format|Devices|bool||off|IBM 1301|reload||The format key-lock switch enabling a format rewrite with DWRF
+ibm1301sbs|Devices|int|0..15|6|IBM 1301|reload||The sequence break channel for end, unusual end, and attention
+ibm1301cks|Devices|int|0..17|10|IBM 1301|reload||The cks bit that is 1 while end, unusual end, or attention is set
 
 # Hardware panel features
 panelbrightness|Panel|int|0..100|100|newpanel|panel-sticky||The brightness cap of the hardware panel's lights
@@ -106,5 +107,9 @@ panelonalpha|Panel|float|0.0..1.0|0.45|newpanel|panel-sticky||The light turn-on 
 paneloffalpha|Panel|float|0.0..1.0|0.04|newpanel|panel-sticky||The light turn-off rate
 panelrealtime|Panel|bool||off|newpanel|restart||Realtime priority for the panel driver
 panellevels|Panel|int|8..64|8|newpanel|panel-sticky||Brightness levels
-panelcycletime|Panel|int|100..1000000|1000|newpanel|panel-sticky||How often the light brightnesses are recomputed, in microseconds
-panelscantime|Panel|int|100..1000000|1000|newpanel|panel-sticky||The time to scan one row of light, in microseconds
+panelcycletime|Panel|int|100..1000000|1000|newpanel|panel-sticky||How often the light intensity is recomputed, microseconds
+panelscantime|Panel|int|100..1000000|1000|newpanel|panel-sticky||The interval to scan the panel lights, microseconds
+
+# Philco READ display, for the STSS timesharing system
+philcoread|Displays|bool||off|readdpy|reload||Enable the Philco READ display subsystem
+philcoport|Displays|port|0..65535|3420|readdpy|reload||The default base port for the Philco displays

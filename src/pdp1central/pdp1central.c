@@ -12,39 +12,11 @@
 // Nothing in the loop blocks longer than a command port's timeout.
 // Usage: pdp1central [-r root] [-s schema]
 //
-// 30-Sep-2026 wje (Claude) - written.
-// 01-Oct-2026 wje (Claude) - color schemes (style.c), chosen on the Control tab and kept with
-//     any overrides in pdp1central.config.
-// 01-Oct-2026 wje (Claude) - usage fixes: when a setting applies, checked against its reader; a
-//     checkbox says what a click does; schema labels; the live audio control, which sends a
-//     command only when clicked; the right button drags the window.
-// 02-Oct-2026 wje (Claude) - the "also start t30dpy" choice; fast load; the Microtape tab.
-// 06-Oct-2026 wje (Claude) - Save punch to... runs bin/save_ptp.sh
-//    "Last saved to:" replaces "Punch file:" and the web note.
-// 09-Oct-2026 wje - use the new askfile script to use the much better looking file dialogs
-// 14-Oct-2026 wje (Claude) - no Retired tab; the schema's retired settings are shown on no tab.
-// 14-Oct-2026 wje (Claude) - the Live tab: gain, cutoffs, tuning and sample rate sent live to the
-//     emulator, saved to pidp1.config on request, and multiply and divide read and set.
-// 18-Oct-2026 wje (Claude) - fast load runs ovlload for a tape with a .ovl of the same name beside
-//     it, or for a .ovl chosen, once their dates agree.
-// 23-Oct-2026 wje (Claude) - a relative microtape name is relative to Microtapes/, as the plugin
-//     takes it, with . and .. taken out; the write lock keeps the tape of a ./ or ../ line.
-// 25-Oct-2026 wje (Claude) - image libraries (library.c): the Drums tab picks and saves drum
-//     images, and the Microtape tab mounts a tape from its library; a new tape name gets .mtp.
-// 25-Oct-2026 wje (Claude) - the Control tab's Companions row starts the typewriter, t30dpy and
-//     the console detached, with the commands of their desktop launchers.
-// 30-Oct-2026 wje - add vertical scrolling for small displays
-// 06-Nov-2026 wje (Claude) - Run, Continue and Halt set the emulator start, continue, and stop states
-//     through the emulator's command port; Reload config is now Reload.
-// 07-Nov-2026 wje (Claude) - the "Also launch:" row: t30dpy and Soroban, the typewriter terminal,
-//     started by pdp1control.sh; the Companions row's Typewriter is now Soroban.
-// 09-Nov-2026 wje - add choice to the schema, clean out unused items, add missing ones.
-// 15-Nov-2026 wje - rename the pdp1 emulator start and stop buttons to 'Launch' and 'Terminate'.
-// 22-Nov-2026 wje (Claude) - the Drums tab's Pick sets pidp1.config's drumfile, which the drum
-//     plugin copies in, instead of copying the image onto pdp23drum.
+// 30-Sep-2026 wje (Claude) - initial version
 // 24-Nov-2026 pporch/wje - apply mouse-down delay fix from pporch
 // 09-Dec-2026 wje (Claude) - the Disks tab: a library of IBM 1301 disk images in Disk/, Pick
 // 09-Dec-2026 wje - disk support added, cleanup, there are no lamps
+// 21-Dec-2026 wje - Philco display support added, excess history trimmed
 
 #include <errno.h>
 #include <limits.h>

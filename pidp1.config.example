@@ -71,6 +71,8 @@
 #all1D=on
 
 # Enable/disable various features.
+# Extended hardware multiply/divide.
+# There is rarely any reason to turn this off.
 muldiv=on
 # This is the 16 channel break system.
 sbs16=off
@@ -78,7 +80,7 @@ sbs16=off
 # By default, the Type 23 drum image file is /opt/pidp1-mods/pdp23drum but it can be overridden by
 # the drumfile entry.
 # This can be changed on the fly, a reload will pick up the new value.
-# If an alternate file is given, it is copied to pdp23drum then pdp23drum is copied back
+# If an alternate file is given, it is copied to pdp23drum, then pdp23drum is copied back
 # when the drum is stopped.
 # If a relative path is used, it is relative to the directory the emulator is running in.
 # drumfile=/tmp/my.drum
@@ -182,10 +184,12 @@ lptType64=false
 # This is for the Type 62.
 # For the 64, typical would be 0,1,2,3,11,22,33,44,-1
 lptLineSpacing=1,2,3,4,11,22,33,-1
+
 # Set the lines per page.
 # The default is 66 lines per page.
 # This affects the delay time when a form feed is requested.
 lptLines=66
+
 # Normally, a form feed puts a form feed character in the file.
 # If this is on, the necessary number of newlines is used instead.
 lptNoFF=yes
@@ -237,10 +241,12 @@ panelrealtime=false
 # panellevels is the number of brightness levels each lamp can show, 8 to 64.
 # The row scan time stays the same, so more levels means shorter steps between them.
 #panellevels=8
+
 # panelcycletime is how often, in microseconds, the lamp brightnesses are recomputed from the
 # emulator's counts, at least 100.
 # At the emulator's 5 us cycle, 1000 is about 200 cycles a sample.
 #panelcycletime=1000
+
 # panelscantime is the time, in microseconds, to scan one row of lamps through all its levels,
 # at least 100.
 #panelscantime=1000
@@ -248,7 +254,7 @@ panelrealtime=false
 # If you get to the point you just can't stand waiting on the (accurately) slow typewriter,
 # you can pretend someone invented a supercharged soroban and up it to 200 chars/sec instead of 10.
 # Heresy? Well,then don't use it.
-fasttyo=false
+#fasttyo=false
 
 # Type 550 Microtape break channel.
 # Set the sequence break channel for the data, block end, and error flags.
@@ -260,39 +266,52 @@ fasttyo=false
 # The model, 560, 563 or 565: its step time and paper width.
 # The 560 and 563 step in 5 ms, the 565 in 3.33 ms; the 563's paper is 2950 steps wide, the others 1100.
 #plottermodel=560
+
 # The step time in microseconds, overriding the default.
 # A fraction is allowed, 3333.3.
 #plotterstep=5000
+
 # The pen's down and up times in milliseconds.
 #plotterpendown=100
 #plotterpenup=100
+
 # The PNG the paper is written to, in the pip1-mods directory unless a path is given.
 # A %d in the name numbers the sheets, one per power-on: sheet%d.png.
 # At most 63 characters.
 #plotterfile=plotter.png
+
 # Seconds the plotter is idle after drawing before the sheet is written, 0 for never.
 # The sheet is also written at a halt and at power clear.
 #plotteridle=5
+
 # The pen's width in steps, 1 to 50.
 #plotterpen=1
+
 # The sequence break channel, 1 to 15, when each command finishes; off or 0 for none.
 #plottersbs=off
+
 # The cks bit that is 1 when the plotter is free, 0 to 17.
 #plottercks=7
+
 # Where the pen starts, in steps from the left edge.
 #plotterorigin=0
 
 # Settings for the IOT 10 IBM 1301 disk, see Docs/UsingIBM1301Disk.md.
 # The values shown are the defaults.
-# The modules installed, 1 to 10, numbered from 0.
+# The number of modules available, 1 to 10, modules are numbered from 0.
 #ibm1301modules=2
+
 # Each module's image file, %d for the module number.
-# A missing file is created, formatted, at the first disk IOT; dsk1301 make creates one beforehand.
+# A missing file is created, formatted, at the first disk IOT, 'dsk1301 make' creates one beforehand.
 #ibm1301file=/opt/pidp1-mods/ibm1301m%d
+
 # The format key-lock switches, when on allows a program to rewrite a cylinder's format with DWRF.
+# Annoying, but authentic.
 #ibm1301format=off
+
 # The sequence break channel for end, unusual end, and attention, 0 to 15.
 #ibm1301sbs=6
+
 # The cks bit that is 1 while end, unusual end, or attention is up, 0 to 17.
 #ibm1301cks=10
 
@@ -320,4 +339,9 @@ daconset=8
 # punchspeed sets the characters/sec the punch runs.
 # 63 cps is the authentic value, you can set it to anything between 63 and 1000 inclusive.
 # The default is 63.
-punchspeed=1000
+#punchspeed=1000
+
+# These settings are for the Philco READ terminals, used by the Stanford STSS system.
+# The display client, readdpy, connects by default to port 3420.
+#philcoread=on
+#philcoport=3420

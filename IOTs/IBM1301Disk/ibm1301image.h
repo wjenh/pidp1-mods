@@ -1,30 +1,31 @@
 // The IBM 1301 disk image, one file per module, shared by the IOT_10 plugin and the
 // dsk1301 tool.
 // It defines the file's layout, reads a cylinder's format record into the map of its areas,
-// builds format records, and creates a fresh image.
-// Every function is static, so each program that includes it gets a private copy.
+// builds format records, and creates a new image.
+// Every function is static so each program that includes it gets a private copy.
 //
-// The file is little-endian, with one host byte per character (a six-bit or eight-bit value).
+// The file is little-endian with one host byte per character, a six-bit or eight-bit value.
 // It starts with a header of IBM1301_HEADERSIZE bytes, the magic "IBM1301\0" then 32-bit words
-// for the format version, the module number and the slot size.
-// Then each of the 250 cylinders has 41 slots of IBM1301_SLOTSIZE bytes, the format slot and
-// then tracks 0-39.
-// A format slot is a 2-byte length and the format record's characters (BCD 1-4) as written;
-// length 0 is a cylinder never formatted.
-// A track slot holds the characters of HA2, then each record address and record in track order,
-// as the cylinder's format lays them out, with nothing between them.
-// HA1, the track number, is fixed on the drive and not stored.
+// for the format version, the module number, and the slot size.
+// Then each of the 250 cylinders has 41 slots of IBM1301_SLOTSIZE bytes, the format slot,
+// and then tracks 0-39.
+// A format slot is a 2-byte length and the format record's characters, BCD 1-4, as written.
+// Length 0 is a cylinder that was never formatted.
+// A track slot holds the HA2 characters, then each record address and record in track order
+// as the cylinder's format specifies, with nothing else between them.
+// HA1, the track number, is a fixed value on the drive and not stored.
 //
 // The format record is laid out in IBM's 7631 OEM manual A22-6725.
 // It starts with the track identification area, 444 333333333 4 3333333333 4, always
 // eight-bit, and HA2's area, n + 4 ones.
-// Each record follows as an X gap of 12 zeros, a record address area of n + 4 ones (n >= 6), a
-// Y gap (a zero, ten ones, a zero) and a record area of n + 4 ones (n >= 2).
+// Each record follows as an X gap of 12 zeros, a record address area of n + 4 ones (n >= 6),
+// a Y gap of a zero, ten ones, a zero, and a record area of n + 4 ones (n >= 2).
 // A zero, gap 3, ends it.
-// Ones and zeros are 1 and 2 in a six-bit cylinder, 3 and 4 in an eight-bit one.
+// Ones and zeros are 1 and 2 in a six-bit cylinder, 3 and 4 in an eight-bit cylinder.
 //
-// 23-Nov-2026 Claude initial verson.
-// 23-Nov-2026 wje cleanup.
+// 23-Nov-2026 Claude - initial verson.
+// 23-Nov-2026 wje - cleanup.
+// 21-Dec-2026 wje - STSS review and cleanup.
 
 #ifndef IBM1301IMAGE_H
 #define IBM1301IMAGE_H
@@ -55,11 +56,11 @@
 #define IBM1301_CAPACITY6 2840
 #define IBM1301_CAPACITY8 2205
 
-// The track identification area's 24 positions, and the fewest a record can take.
+// The track identification area's 24 positions and the fewest a record can use.
 #define IBM1301_TIPOS 24
 #define IBM1301_MAXRECORDS 72
 
-// A fresh image as the IOTs default and dsk1301 makes, is six-bit, with HA2 of two
+// A new image as the IOTs default and dsk1301 creates is six-bit with HA2 of two
 // characters and five records of 528 characters.
 // This was Stanford's 176-word record with six-character record addresses.
 #define IBM1301_DEFHA2 2
@@ -74,7 +75,7 @@
 #define IBM1301_FMT_MIXED 3            // six-bit and eight-bit characters in one record
 #define IBM1301_FMT_TOOLONG 4          // more than the track holds
 
-// One area of a track, with where it starts in the format record, counted in positions from
+// One area of a track with where it starts in the format record, counted in positions from
 // the first position of the track identification area, how many characters it holds, and
 // where they are in the track slot.
 // The characters are in the area's positions 1 to n; positions 0, n + 1, n + 2 and n + 3 are
@@ -99,8 +100,7 @@ typedef struct
     int trackChars;                     // characters in a track slot
 } Ibm1301Map;
 
-// Returns the byte offset of a cylinder's slot in the file, slot 0 the format and 1-40 the
-// tracks.
+// Returns the byte offset of a cylinder's slot in the file, slot 0 the format and 1-40 the tracks.
 static off_t
 ibm1301SlotOffset(int cyl, int slot)
 {
@@ -140,7 +140,7 @@ ibm1301SetFormatLength(unsigned char *slotP, int len)
 }
 
 // Checks a header for this module.
-// Returns NULL if it is good, else a phrase saying what is wrong.
+// Returns NULL if it is good, else a message saying what is wrong.
 static const char *
 ibm1301CheckHeader(const unsigned char *hdrP, int module)
 {
@@ -182,7 +182,7 @@ int n;
 }
 
 // Reads a format record into a map.
-// Characters of value 0 after gap 3 are ignored, since they fill out the program's last word.
+// Characters of value 0 after gap 3 are ignored since they fill out space not written.
 // Returns IBM1301_FMT_OK, or the IBM1301_FMT_ value saying what is wrong.
 static int
 ibm1301ParseFormat(const unsigned char *fmtP, int len, Ibm1301Map *mapP)
@@ -198,7 +198,7 @@ int i;
 
     memset(mapP, 0, sizeof(*mapP));
 
-    // Every character before the padding is 1-4, and none of the other mode's after the
+    // Every character before the padding is 1-4, and none of the other mode's characters after the
     // track identification area.
     while( (len > 0) && (fmtP[len - 1] == 0) )
     {
@@ -374,7 +374,7 @@ int r;
     return( at );
 }
 
-// Writes a track's record addresses as a fresh image has them, the four track digits and the
+// Writes a track's record addresses as a new image has them, the four track digits and the
 // record number as two digits, 01 up, then zeros to the area's length.
 // BCD digits are 0-9.
 static void
@@ -430,8 +430,8 @@ ssize_t n;
     return( true );
 }
 
-// Creates a fresh image for a module at path, formatted as a fresh image is (the defaults
-// above), or blank, every cylinder never formatted.
+// Creates a new image for a module at path, formatted as a new image is with the defaults
+// above, or blank, every cylinder never formatted.
 // The file is sparse, its unwritten bytes 0.
 // An existing file is replaced only if replace is true.
 // Returns true on success, else false with errno set.

@@ -1,28 +1,37 @@
 /*
- * The IBM 1301 disk as the Stanford PDP-1 used it with the disk adapter on IOT 10, the
+ * The IBM 1301 disk as the Stanford PDP-1 used it with the disk adapter on IOT 10 and the
  * 131D data channel on IOTs 46 and 36 aliased to IOT 10 with an IBM 7631 file controller
- * and a 1301 of up to ten modules behind that.
+ * and a 1301 of up to ten modules connected to that.
  * See Docs/UsingIBM1301Disk.md for details.
- * IBM's 7631 OEM manual (A22-6725) is the source for the orders,
- * the status word, the format track and the timing.
+ * IBM's 7631 OEM manual (A22-6725) is the source for the commands, the status word,
+ * the format track, and the timing.
  *
  * The program gives the 7631 a command with IOT 10.
- * Every character the command moves, its order and its status included, goes between core and
+ * Every character the command transfers, its order and its status included, goes between core and
  * the 7631 through the 131D channel, three six-bit characters or two eight-bit ones to a
  * word, one word per high-speed channel steal on channel HSC_CHAN.
- * The 7631 answers with end, unusual end, or attention, seen in IO after any IOT 10,
+ * The 7631 answers with end, unusual end, or attention, returned in IO after any IOT 10,
  * in a cks bit, and as a sequence break.
  *
- * Everything runs on the emulator time base (iotTime(IOT_TIME_DEVICE)), which keeps running
- * through a halt, never on host time.
- * The disk spins and the accesses move and each word is transferred with the proper timing.
+ * Everything runs on the emulator time base, iotTime(IOT_TIME_DEVICE), which keeps running
+ * through a halt, not on host time.
+ * The disk spins, accesses move the heads, and each word is transferred with the proper timing.
  *
- * Each disk module is a file laid out as ibm1301image.h defined, mapped shared.
- * A change another program makes to the file is seen immediately
+ * Each disk module is a file laid out as ibm1301image.h defines, mapped shared.
+ * A change another program makes to the file is seen immediately.
  *
- * 23-Nov-2026 Claude written.
- * 23-Nov-2026 wje cleanup.
- * 18-Dec-2026 wje change HSC channel to 2, matches the Stanford specs
+ * The Philco READ display system shares devices 36 and 46 with the 131D, so it is compiled in
+ * here, from ../PhilcoREAD/read.c.
+ * With philcoread on, READ answers sim and swm+5000 on 46, rlm on 36, and rkb on 37,
+ * which IOT_37 aliases here, and is stepped on every main-loop pass.
+ * With it off, those IOTs do nothing, as before.
+ * See Docs/UsingPhilcoREAD.md.
+ *
+ * 23-Nov-2026 Claude - written.
+ * 23-Nov-2026 wje - cleanup.
+ * 18-Dec-2026 wje - change HSC channel to 2, matches the Stanford specs.
+ * 18-Dec-2026 Claude - the Philco READ display system on devices 36, 37 and 46 behind philcoread.
+ * 21-Dec-2026 wje - updates for release.
  */
 
 #include <errno.h>
@@ -39,6 +48,7 @@
 #include "iotHandler.h"
 #include "configuration.h"
 #include "ibm1301image.h"
+#include "read.h"
 
 //#define DOLOGGING
 #include "iotLogger.h"
@@ -125,11 +135,11 @@
 
 // What a command is doing; PH_IDLE when none is busy.
 #define PH_IDLE 0
-#define PH_ORDER 1                      // a control command's order words moving
-#define PH_SENSE 2                      // a sense's status words moving
+#define PH_ORDER 1                      // a control command's order words transferring
+#define PH_SENSE 2                      // a sense's status words transferring
 #define PH_HOME 3                       // waiting for a home address to compare
-#define PH_DATA 4                       // a read, write or write check moving words
-#define PH_FORMAT 5                     // a format write moving words
+#define PH_DATA 4                       // a read, write or write check transferring words
+#define PH_FORMAT 5                     // a format write's words transferring
 #define PH_ENDING 6                     // waiting for the command's end
 
 // A transfer's direction.
@@ -139,9 +149,9 @@
 
 // What stepWords() found.
 #define XS_WAIT 0                       // nothing more until eventAt
-#define XS_MOVED 1                      // a word finished moving
-#define XS_DONE 2                       // every word has moved
-#define XS_STOPPED 3                    // the channel stopped first, its count run out or by SDF
+#define XS_MOVED 1                      // a word finished transferring
+#define XS_DONE 2                       // every word has transferred
+#define XS_STOPPED 3                    // the channel stopped first, its count ran out or by SDF
 #define XS_ABORT 4                      // the channel did not answer, at a halt
 
 // One module, with its access, its image and its place in the rotation.
@@ -196,7 +206,7 @@ typedef struct
     int cpw;                            // characters to a word, 3 or 2
     int dir;
     bool dueFirst;                      // a word is due when its first character is, not its last
-    int nextWord;                       // the next word to move
+    int nextWord;                       // the next word to transfer
     bool inFlight;                      // nextWord is on the high-speed channel
     bool mismatch;                      // a write check found a difference
 } Transfer;
@@ -301,9 +311,9 @@ static bool openModule(Module *mP, int module);
 static void syncModules(FileControl *fcP);
 static void atExit(void) __attribute__((destructor));
 
-// One edge of each IOT on devices 10, 46 and 36.
+// One edge of each IOT on devices 10, 46, 36 and 37.
 // None waits and none skips, each completing at once, and each device-10 IOT leaves the
-// adapter word in IO.
+// adapter word in IO. READ's IOTs go to READ.
 int
 iotHandler(PDP1 *pdp1P, int dev, int pulse, int completion)
 {
@@ -326,6 +336,12 @@ Word before;
 
     // The C bit is bit 6 of the instruction, inside the subcode's field.
     sub = (MB(pdp1P) >> 6) & 037;
+    if( readClaims(dev, sub) )
+    {
+        readIot(pdp1P, dev, sub);
+        return( 1 );
+    }
+
     iotCondLog(LOG_IOT, "ibm1301: iot %02o subcode %02o io %06o\n", dev, sub, IO(pdp1P));
     serviceAccesses(fcP, now());
     serviceCommand(fcP, now());
@@ -397,7 +413,7 @@ Word before;
         }
         else if( sub == 001 )                                   // SDF
         {
-            // The command sees the stop at once if it is moving words, else when it would.
+            // The command sees the stop at once if it is transferring words, else when it would.
             if( fcP->chan.moving )
             {
                 fcP->chan.moving = false;
@@ -447,6 +463,7 @@ iotStart(void)
     }
 
     openModules(&fc);
+    readStart();
 }
 
 // At a STOP, the images are flushed to their files.
@@ -454,6 +471,7 @@ void
 iotStop(void)
 {
     syncModules(&fc);
+    readStop();
     iotCloseLog();
 }
 
@@ -462,11 +480,19 @@ void
 iotUpdate(void)
 {
     configure(false);
+    readUpdate();
+}
+
+// Steps READ on every main-loop pass, running or halted. The disk keeps its own deadline.
+void
+iotIOPoll(PDP1 *pdp1P)
+{
+    readPoll(pdp1P);
 }
 
 // The power switch went off, and a power clear is a DRS.
 // The drive is separate equipment and keeps its accesses where they are.
-// One that was moving is put at rest at its target, its attention bit set in the status word
+// One that was active is stopped at its target, its attention bit set in the status word
 // but not raised as a signal.
 // Every deadline is already canceled.
 void
@@ -474,6 +500,7 @@ iotPowerClear(void)
 {
 int m;
 
+    readPowerClear();
     resetControl(&fc);
     fc.xfer.inFlight = false;
     for( m = 0; m < fc.nModules; ++m )
@@ -554,7 +581,7 @@ Word w;
 
 // A command can start only when none is busy and the last one's end is answered.
 // An unanswered attention does not hold it off.
-// Returns true if it may start, with the channel set to move words for it.
+// Returns true if it can start, with the channel set to transfer words for it.
 static bool
 startCommand(FileControl *fcP)
 {
@@ -615,7 +642,7 @@ endCommand(FileControl *fcP)
 // Any command ends at once with no end signal, the channel stops, the signals drop, and the
 // error bits and any prepare-to-verify are cleared.
 // The mode, the accesses, their attention bits and the channel's address and count are kept.
-// A write cut short keeps what moved and has the rest of its record zeroed, as a halt leaves
+// A write cut short keeps what transferred and has the rest of its record zeroed, as a halt leaves
 // it.
 static void
 resetControl(FileControl *fcP)
@@ -666,7 +693,7 @@ int m;
         }
     }
 
-    // Spread so the last word moves as the sense ends, character k done at (k + 1) tenths.
+    // Spread so the last word transfers as the sense ends, character k done at (k + 1) tenths.
     pos = SENSE_NS(fcP->sixBit) / 10;
     xferInit(&fcP->xfer, (fcP->sixBit ? 3 : 2), DIR_READ, false);
     xferAdd(&fcP->xfer, (fcP->startAt - pos), pos, 10, cP, false);
@@ -817,8 +844,8 @@ int i;
     switch( code )
     {
     case OP_DSEK:
-        // Head selection is electronic; the access moves after the order ends and raises
-        // attention when it comes to rest, at once if it is already on the cylinder.
+        // Head selection is electronic, the heads move after the order ends and raises
+        // attention when they reach position, immediately if already on the cylinder.
         mP->head = track % IBM1301_HEADS;
         mP->restAt = fcP->endAt + seekNs(mP->cylinder, (track / IBM1301_HEADS));
         mP->cylinder = track / IBM1301_HEADS;
@@ -946,9 +973,9 @@ bool six;
 }
 
 // DVSR starts the search wherever the track is.
-// Each record address that passes whole is compared, the first four characters by their digit
-// portion, the fifth and sixth in full, and at the first match the record after it moves.
-// No match by the second passing of the index ends with no record found.
+// Each record address that passes is compared, the first four characters by their digit
+// portion, the fifth and sixth in full, and at the first match of the record after it passes.
+// No match found by the second passing of the index ends with no record found.
 static void
 searchRecord(FileControl *fcP, Module *mP, const Ibm1301Map *mapP)
 {
@@ -1076,8 +1103,7 @@ int r;
     fcP->phase = PH_DATA;
 }
 
-// The channel stopped a format write, and the record is what moved, checked as the 7631 reads
-// it.
+// The channel stopped a format write and the record is what transferred, checked as the 7631 reads it.
 // A good one is written, or compared in a write check, and the 7631 writes filler to the next
 // index and ends three positions after it.
 // A bad one is refused at once.
@@ -1130,7 +1156,7 @@ int code;
 // A read or write the channel stopped (its count ran out, or SDF), or that a halt cut short.
 // At a stop the 7631 goes on to the end of the record it is in, a read without sending and a
 // write filling it with 0.
-// A halt gives response check at the end of the area it was in, a write keeping what moved and
+// A halt gives response check at the end of the area it was in, a write keeping what transferred and
 // zeroing the rest of its record.
 static void
 dataStopped(FileControl *fcP, bool abort)
@@ -1728,7 +1754,6 @@ int cks;
         cks = settingP->ivalue;
     }
 
-    // A changed cks bit moves the signal with it.
     if( fc.pdp1P && fc.cksMask )
     {
         CKS(fc.pdp1P) &= ~fc.cksMask;

@@ -1,6 +1,6 @@
 /*
  * Device 36 is the IBM 1301 disk's 131D channel location counter, RLD.
- * Processing is handled by IOT 10 (IOT_10.c), this aliased to it.
+ * Processing is handled by IOT 10, this aliased to it.
  */
 #include "iotHandler.h"
 

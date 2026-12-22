@@ -3,7 +3,6 @@
 #include <stdio.h>
 #include <stdbool.h>
 #include <pdp1/type30.h>
-#include <type30/type30pen.h>
 #include <type30/type30utils.h>
 
 #define DELTA 8         // pixel spacing for the capture grid

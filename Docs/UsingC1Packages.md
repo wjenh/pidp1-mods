@@ -6,7 +6,8 @@ definition wins when two define the same name, and how to write and install a pa
 
 *UsingC1.md* describes the compiler, and its *Packages* section is the short form of this document.
 
-This is version 1.4 and covers c1 version 1.4.\
+This is version 1.4 and covers c1 version 1.5\
+It is updated as needed, it is valid for later c1 versions.\
 Edit date 22-Dec-2026
 
 ## What is a package?

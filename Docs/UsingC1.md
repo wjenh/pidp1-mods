@@ -5,7 +5,7 @@ It is not a guide to C: it covers what is specific to C on the PDP-1, the comman
 compiler differs from C99, what its data types mean on an 18-bit 1's complement machine, and how a
 program uses the emulated devices.
 
-This is version 1.4 and covers c1 v1.4.\
+This is version 1.4 and covers c1 v1.5\
 It is updated as needed, it is valid for later c1 versions.\
 Edit date 22-Dec-2026
 

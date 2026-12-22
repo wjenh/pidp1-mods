@@ -5,7 +5,8 @@
 //
 // The VT100 is driven by CUP (ESC [ r ; c H), the steps CUU, CUD, CUF and
 // CUB (ESC [ n A to D) and BS where they are shorter than the CUP, EL
-// (ESC [ K), the clear (ESC [ H ESC [ J), SGR 0, 1 and 7, nothing else.
+// (ESC [ K), the clear (ESC [ H ESC [ J), SGR 0, 1 and 7, and for flash
+// DECSCNM (ESC [ ? 5 h and l), nothing else.
 // The bottom-right cell is never sent since writing it would scroll a VT100.
 // A range reaching a row's trailing blanks ends with EL.
 // At -O alone a run of plain cells is sent by the console's block write,
@@ -18,6 +19,8 @@
 //
 // 07-Dec-2026 wje - edited for release.
 // 16-Dec-2026 claude - comments cleaned for the release.
+// 21-Dec-2026 claude - the flash, the cursor refused, the cell mask.
+// 22-Dec-2026 claude - comments cleaned for the release.
 
 #include "../cursescore/cursescore.h"
 #include <stdio.h>
@@ -408,9 +411,9 @@ int x;
             sendMove(y, x);
             place = 0;
         }
-        if( (cell & A_ATTRIBUTES) != gScreen.termAttrs )
+        if( (cell & CELL_ATTRS) != gScreen.termAttrs )
         {
-            sendAttrs(cell & A_ATTRIBUTES);
+            sendAttrs(cell & CELL_ATTRS);
         }
 #ifdef __C1_OPT_SPEED
         // A plain char with RUN_LEAST cells left in the range starts a run.
@@ -478,4 +481,22 @@ __curs_moved(int y, int x)
 void
 __curs_wait(void)
 {
+}
+
+#define FLASH_MS 100            // how long the screen is reversed, as in the VT100's terminfo flash
+
+// Flashes the screen, reversing it by DECSCNM for FLASH_MS.
+void
+__curs_flash(void)
+{
+    sendCsi("?5h");
+    napms(FLASH_MS);
+    sendCsi("?5l");
+}
+
+// Returns ERR, sending nothing, since the cursor is left to the terminal.
+int
+__curs_cursor(int visibility)
+{
+    return ERR;
 }

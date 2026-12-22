@@ -4204,8 +4204,8 @@ SrcLoc noLoc;
     }
     if( gProgram.recursive && (gStackBank >= gBankCount) )
     {
-        diagError(gStackLoc, "#pragma stack(%ld, %ld): the program has banks 0 to %d (-banks)", gStackWords, gStackBank,
-                  (gBankCount - 1));
+        diagError(gStackLoc, "#pragma stack(%ld, %ld): the program has banks 0 to %d (%s)", gStackWords, gStackBank,
+                  (gBankCount - 1), bankCountSource());
     }
     // Under -stackcheck an overflow stops the program through stack.am1's
     // call of __fault, code 2.
@@ -4435,7 +4435,7 @@ char what[32];
     }
     if( gHeapBank >= gBankCount )
     {
-        diagError(gHeapLoc, "#pragma heap(%s): the program has banks 0 to %d (-banks)", what, (gBankCount - 1));
+        diagError(gHeapLoc, "#pragma heap(%s): the program has banks 0 to %d (%s)", what, (gBankCount - 1), bankCountSource());
         return;
     }
     for( wP = ovlWindows(); wP; wP = wP->nextP )

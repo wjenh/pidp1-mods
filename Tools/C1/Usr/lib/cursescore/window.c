@@ -15,6 +15,8 @@
 // cells beneath it.
 //
 // 16-Dec-2026 claude - comments cleaned for the release.
+// 21-Dec-2026 claude - the cell mask apart from A_ATTRIBUTES.
+// 22-Dec-2026 claude - comments cleaned for the release.
 
 #include "cursescore.h"
 #include <stdlib.h>
@@ -300,7 +302,7 @@ putBorder(WINDOW *win, int y, int x, chtype ch)
 unsigned char *cellP;
 unsigned cell;
 
-    cell = (ch & (A_CHARTEXT | A_ATTRIBUTES));
+    cell = (ch & (A_CHARTEXT | CELL_ATTRS));
     cellP = &win->_rows[y][x];
     if( *cellP != cell )
     {
@@ -373,7 +375,7 @@ doupdate(void)
     return OK;
 }
 
-// Returns OK for FALSE and ERR for TRUE, since nothing scrolls.
+// Returns OK for FALSE and ERR for TRUE, since waddch never scrolls.
 int
 scrollok(WINDOW *win, bool bf)
 {

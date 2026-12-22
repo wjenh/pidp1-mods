@@ -52,7 +52,15 @@
 // name tcsetattr.
 // The library's and the packages' waits test the alarm, __C1_ALARM, only
 // when the program's own files name alarm or setitimer.
-// devPackageDefines gives that name before the packages are compiled.
+// Four parts of the curses are likewise compiled only when the program's own
+// files name a call that needs them.
+// The timed key wait, __C1_CURS_TIMEOUT, is for wtimeout and halfdelay.
+// The record of nl and nonl, __C1_CURS_NL, is for is_nl.
+// The Type 340's hidden cursor, __C1_CURS_CURSOR, is for curs_set.
+// The body of mousemask, __C1_CURS_MOUSE, is for mousemask alone.
+// Its mmask_t is a long, which would otherwise compile the library's long
+// conversions into every curses program (progUsesLong).
+// devPackageDefines gives these names before the packages are compiled.
 // printf's C99 forms, __C1_PF_C99, are compiled for a program one of whose
 // formats holds one, as pfsplit.c's pfFormatsC99 finds.
 // Its precision on %s, %c and the integers, __C1_PF_PREC, is compiled
@@ -145,6 +153,10 @@ static const char *const gBoundNames[] = { "snprintf", "vsnprintf", NULL };
 static const char *const gSignalNames[] = { "signal", NULL };
 static const char *const gTermiosNames[] = { "tcsetattr", "tcflush", NULL };
 static const char *const gAlarmNames[] = { "alarm", "setitimer", NULL };
+static const char *const gCursTimeoutNames[] = { "wtimeout", "halfdelay", NULL };
+static const char *const gCursNlNames[] = { "is_nl", NULL };
+static const char *const gCursCursorNames[] = { "curs_set", NULL };
+static const char *const gCursMouseNames[] = { "mousemask", NULL };
 static const char *const gTermiosAllNames[] = { "tcsetattr", NULL };
 
 #define TMPDIR_MAX 15           // L_tmpnam 24, less ":TMPnnnn" and the zero
@@ -595,13 +607,30 @@ devFsDefines(FILE *outP)
 
 // Gives the preprocessor, through addArg, the names the packages' files are
 // compiled with, which the library's files then see too.
-// The one such name is the alarm's waits, __C1_ALARM.
+// They are __C1_ALARM, for the alarm's waits, and the __C1_CURS_ names, for
+// the parts of the curses that only some calls need.
 void
 devPackageDefines(void (*addArg)(const char *argP))
 {
     if( progOwnNamesAny(gAlarmNames) )
     {
         addArg("-D__C1_ALARM=1");
+    }
+    if( progOwnNamesAny(gCursTimeoutNames) )
+    {
+        addArg("-D__C1_CURS_TIMEOUT=1");
+    }
+    if( progOwnNamesAny(gCursNlNames) )
+    {
+        addArg("-D__C1_CURS_NL=1");
+    }
+    if( progOwnNamesAny(gCursCursorNames) )
+    {
+        addArg("-D__C1_CURS_CURSOR=1");
+    }
+    if( progOwnNamesAny(gCursMouseNames) )
+    {
+        addArg("-D__C1_CURS_MOUSE=1");
     }
 }
 

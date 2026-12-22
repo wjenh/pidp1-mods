@@ -2,11 +2,12 @@
 #define COMPAT_BSD_UNISTD_H
 // This is part of a compatibility library for helping with compiling BSD C programs.
 // Implemented here:
-// usleep() and sleep(), getopt(), and the user and process ids.
+// usleep() and sleep(), getopt(), the user and process ids, and unlink().
 // Each is a function, not a macro, so it can be used anywhere a call can,
 // an if without braces or an expression included, and costs words only
 // in a program that calls it.
 // 16-Dec-2026 claude - comments cleaned for the release.
+// 21-Dec-2026 claude - unlink() added.
 
 #pragma library(bsd)
 
@@ -49,5 +50,11 @@ char *getlogin(void);
 // Ends the program as c1's _Exit() does, without the atexit functions.
 // A stream's buffer is not written.
 void _exit(int status);
+
+// Removes a file as c1's remove() does, through the devices the program
+// names.
+// c1's files have no links, so the file's one name is its last.
+// Returns 0, or -1 with errno set.
+int unlink(const char *path);
 
 #endif

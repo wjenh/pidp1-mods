@@ -90,10 +90,21 @@
 #define WINDOW_LEAST 3
 
 int gBankCount = MAX_BANKS;
+int gBankOption = 0;
 int gBankSpread = 0;
 int gBankMap = 0;
 int gBankFill = 1;
 int gBankFillGroups = 1;
+
+// #pragma banks(n)'s count, 0 when no file gives one, and the first one's
+// place, which the error for a different count shows.
+static int gBanksPragma = 0;
+static SrcLoc gBanksPragmaLoc;
+// Set once the program's files are read, so a package's pragma is refused.
+static int gBanksClosed = 0;
+// Set when the pragma's count is the one used, so a message about the limit
+// names the pragma.
+static int gBanksByPragma = 0;
 
 // A #pragma bank.
 // From its line on in its file, definitions go to bank, -1 for bank(auto).
@@ -297,6 +308,91 @@ typedef struct FillEdge
 } FillEdge;
 
 // The pragmas.
+
+// Records #pragma banks(count), read at loc, its count already checked to
+// be 1 to 16.
+// Notes:
+// - The same count again is accepted, in any of the program's files.
+//   A different count is an error at its pragma, and the message shows where
+//   the first one is.
+// - A package's file is refused, since a package does not know the machine it
+//   will run on.
+void
+bankCountPragma(SrcLoc loc, int count)
+{
+    if( gBanksClosed )
+    {
+        diagError(loc, "#pragma banks(%d): only the program's own files give the machine's banks, not a package's", count);
+        return;
+    }
+    if( gBanksPragma == 0 )
+    {
+        gBanksPragma = count;
+        gBanksPragmaLoc = loc;
+        return;
+    }
+    if( count == gBanksPragma )
+    {
+        return;
+    }
+    if( gBanksPragmaLoc.fileP && loc.fileP && (strcmp(gBanksPragmaLoc.fileP, loc.fileP) == 0) )
+    {
+        diagError(loc, "#pragma banks(%d): the banks are given already as %d, at line %d", count, gBanksPragma,
+                  gBanksPragmaLoc.line);
+    }
+    else
+    {
+        diagError(loc, "#pragma banks(%d): the banks are given already as %d, at line %d of %s", count, gBanksPragma,
+                  gBanksPragmaLoc.line, gBanksPragmaLoc.fileP);
+    }
+}
+
+// Combines #pragma banks with -banks once the program's files are read.
+// The smaller count is used.
+// Notes:
+// - The pragma states the machine the program was written for.
+//   The command line can lower that limit but not raise it.
+// - A pragma in a file read after this call is refused.
+// - With the two equal, the messages name -banks, the setting given for this
+//   build.
+// - Calling it again changes nothing.
+void
+bankCountJoin(void)
+{
+    gBanksClosed = 1;
+    if( (gBanksPragma > 0) && ((gBankOption == 0) || (gBanksPragma < gBankOption)) )
+    {
+        gBankCount = gBanksPragma;
+        gBanksByPragma = 1;
+    }
+}
+
+// Returns what sets the program's banks, for a message.
+// That is "#pragma banks" when the pragma's count is used, else "-banks".
+const char *
+bankCountSource(void)
+{
+    return ( gBanksByPragma?"#pragma banks":"-banks" );
+}
+
+// Returns the setting used as it is written, "#pragma banks(n)" or
+// "-banks n", for a message.
+// The text is in a static buffer, overwritten by the next call.
+const char *
+bankCountSetting(void)
+{
+static char text[24];
+
+    if( gBanksByPragma )
+    {
+        snprintf(text, sizeof(text), "#pragma banks(%d)", gBankCount);
+    }
+    else
+    {
+        snprintf(text, sizeof(text), "-banks %d", gBankCount);
+    }
+    return text;
+}
 
 // Records a #pragma bank(n), or bank(auto) as -1, read at loc.
 void
@@ -1354,15 +1450,15 @@ int k;
         count = ((oP->stream + BANK_WORDS - 1) / BANK_WORDS);
         if( pinned || (count > (gBankCount - 1)) )
         {
-            fprintf(stderr, "c1: '%s' (%d words) needs %d empty banks in a row, and %d banks (-banks) do not have them\n",
-                    oP->dataP->nameP, oP->stream, count, gBankCount);
+            fprintf(stderr, "c1: '%s' (%d words) needs %d empty banks in a row, and %d banks (%s) do not have them\n",
+                    oP->dataP->nameP, oP->stream, count, gBankCount, bankCountSource());
             gOtherFail = 1;
             continue;
         }
         if( !gQuietRoom )
         {
-            fprintf(stderr, "c1: the program does not fit in %d banks (-banks): '%s' (%d words) needs %d empty banks in a row, and none are left\n",
-                    gBankCount, oP->dataP->nameP, oP->stream, count);
+            fprintf(stderr, "c1: the program does not fit in %d banks (%s): '%s' (%d words) needs %d empty banks in a row, and none are left\n",
+                    gBankCount, bankCountSource(), oP->dataP->nameP, oP->stream, count);
         }
         gNoRoom = 1;
     }
@@ -1441,7 +1537,7 @@ badPin(int pin, const char *nameP)
     {
         return 0;
     }
-    fprintf(stderr, "c1: #pragma bank(%d) for '%s': the program has banks 0 to %d (-banks)\n", pin, nameP, (gBankCount - 1));
+    fprintf(stderr, "c1: #pragma bank(%d) for '%s': the program has banks 0 to %d (%s)\n", pin, nameP, (gBankCount - 1), bankCountSource());
     return 1;
 }
 
@@ -2593,6 +2689,7 @@ bankHeapCheck(const int *highestP)
 {
 HeapRun *rP;
 const char *whyP;
+char whyText[24];
 int start;
 int total;
 int k;
@@ -2634,7 +2731,8 @@ int k;
     }
     else if( gBankCount < MAX_BANKS )
     {
-        whyP = " (-banks)";
+        snprintf(whyText, sizeof(whyText), " (%s)", bankCountSource());
+        whyP = whyText;
     }
     else
     {
@@ -3644,8 +3742,8 @@ int k;
         {
             if( !gQuietRoom )
             {
-                fprintf(stderr, "c1: the program does not fit in %d banks (-banks): function '%s' (%d words) has no room\n",
-                        gBankCount, fnP->nameP, words);
+                fprintf(stderr, "c1: the program does not fit in %d banks (%s): function '%s' (%d words) has no room\n",
+                        gBankCount, bankCountSource(), fnP->nameP, words);
             }
             failed = 1;
             gNoRoom = 1;
@@ -3727,8 +3825,8 @@ int k;
         {
             if( !gQuietRoom )
             {
-                fprintf(stderr, "c1: the program does not fit in %d banks (-banks): '%s' (%d words) has no room\n",
-                        gBankCount, dP->nameP, gObjsP[k].stream);
+                fprintf(stderr, "c1: the program does not fit in %d banks (%s): '%s' (%d words) has no room\n",
+                        gBankCount, bankCountSource(), dP->nameP, gObjsP[k].stream);
             }
             failed = 1;
             gNoRoom = 1;
@@ -3774,8 +3872,8 @@ int k;
         {
             if( !gQuietRoom )
             {
-                fprintf(stderr, "c1: the program does not fit in %d banks (-banks): a string of %d words has no room\n",
-                        gBankCount, gStrsP[k].words);
+                fprintf(stderr, "c1: the program does not fit in %d banks (%s): a string of %d words has no room\n",
+                        gBankCount, bankCountSource(), gStrsP[k].words);
             }
             failed = 1;
             gNoRoom = 1;
@@ -3790,8 +3888,9 @@ int k;
     {
         if( !gQuietRoom )
         {
-            fprintf(stderr, "c1: the am1 file%s %s (%d words) %s no room in %d banks (-banks)\n",
-                    (unitCount() > 1)?"s":"", unitNames(), gUnitWords, (unitCount() > 1)?"have":"has", gBankCount);
+            fprintf(stderr, "c1: the am1 file%s %s (%d words) %s no room in %d banks (%s)\n",
+                    (unitCount() > 1)?"s":"", unitNames(), gUnitWords, (unitCount() > 1)?"have":"has", gBankCount,
+                    bankCountSource());
         }
         failed = 1;
         gNoRoom = 1;
@@ -3804,8 +3903,8 @@ int k;
     {
         if( !gQuietRoom )
         {
-            fprintf(stderr, "c1: the file system's library (%d words, for #pragma device(fs)) has no room in %d banks (-banks)\n",
-                    gFsWords, gBankCount);
+            fprintf(stderr, "c1: the file system's library (%d words, for #pragma device(fs)) has no room in %d banks (%s)\n",
+                    gFsWords, gBankCount, bankCountSource());
         }
         failed = 1;
         gNoRoom = 1;
@@ -3834,8 +3933,8 @@ int k;
     {
         if( !gQuietRoom )
         {
-            fprintf(stderr, "c1: the drum text's window (%d words, for #pragma drumtext) has no room in %d banks (-banks)\n",
-                    (2 * gDtB), gBankCount);
+            fprintf(stderr, "c1: the drum text's window (%d words, for #pragma drumtext) has no room in %d banks (%s)\n",
+                    (2 * gDtB), gBankCount, bankCountSource());
         }
         failed = 1;
         gNoRoom = 1;
@@ -4003,7 +4102,8 @@ int k;
     }
     if( bank[0] < 0 )
     {
-        fprintf(stderr, "c1: the program does not fit in %d banks (-banks): no bank has room for an overlay window\n", gBankCount);
+        fprintf(stderr, "c1: the program does not fit in %d banks (%s): no bank has room for an overlay window\n", gBankCount,
+                bankCountSource());
         return 1;
     }
     windowsP[0] = ovlAddWindow("auto1", bank[0], 0, (BANK_WORDS - 1));
@@ -4082,8 +4182,8 @@ int k;
     gBanks[b].used += words;
     if( (b == gDtBank) && (b != bank[0]) && (b != bank[1]) && (gBanks[b].used > gBanks[b].limit) )
     {
-        fprintf(stderr, "c1: the program does not fit in %d banks (-banks): bank %d has no room for the overlay table\n",
-                gBankCount, b);
+        fprintf(stderr, "c1: the program does not fit in %d banks (%s): bank %d has no room for the overlay table\n",
+                gBankCount, bankCountSource(), b);
         return 1;
     }
 
@@ -4099,8 +4199,8 @@ int k;
                 gAutoRedo = 1;
                 return 1;
             }
-            fprintf(stderr, "c1: the program does not fit in %d banks (-banks): bank %d has no room left for an overlay window\n",
-                    gBankCount, b);
+            fprintf(stderr, "c1: the program does not fit in %d banks (%s): bank %d has no room left for an overlay window\n",
+                    gBankCount, bankCountSource(), b);
             return 1;
         }
         windowsP[i]->first = gBanks[b].used;
@@ -4219,8 +4319,8 @@ int k;
             {
                 windows++;
             }
-            fprintf(stderr, "c1: the program does not fit in %d banks (-banks), so c1 made %d overlays in %d window%s, read from the drum when called (-map lists them)\n",
-                    gBankCount, overlays, windows, (windows == 1)?"":"s");
+            fprintf(stderr, "c1: the program does not fit in %d banks (%s), so c1 made %d overlays in %d window%s, read from the drum when called (-map lists them)\n",
+                    gBankCount, bankCountSource(), overlays, windows, (windows == 1)?"":"s");
             ovlLoopWarnings();
         }
         else
@@ -5277,7 +5377,7 @@ int failed;
     // caller kept unwritten, since bankWrite's passes change it.
     if( gBankSpread && (gBankCount < 2) )
     {
-        fprintf(stderr, "c1: -spread needs at least 2 banks (-banks)\n");
+        fprintf(stderr, "c1: -spread needs at least 2 banks (%s)\n", bankCountSource());
         return 1;
     }
     gBytesWords = bytesWords;

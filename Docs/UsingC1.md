@@ -5,9 +5,9 @@ It is not a guide to C: it covers what is specific to C on the PDP-1, the comman
 compiler differs from C99, what its data types mean on an 18-bit 1's complement machine, and how a
 program uses the emulated devices.
 
-This is version 1.3 and covers c1 v1.3.\
+This is version 1.4 and covers c1 v1.4.\
 It is updated as needed, it is valid for later c1 versions.\
-Edit date 16-Dec-2026
+Edit date 22-Dec-2026
 
 ## What is **c1**?
 
@@ -44,8 +44,8 @@ Features supported include:
 
 ## What it needs
 
-To build and run **c1**, gcc, flex, bison, make, and **am1** v5.15 or later.
-`#pragma nested` needs the overlay manager of am1 v5.15.
+To build and run **c1**, gcc, flex, bison, make, and **am1** v5.16 or later.
+`-size` reads the overlays' sizes as am1 v5.16 reports them.
 c1 runs **am1** from the search path.
 **am1** finds its includes as usual in `/opt/pidp1-mods/Am1Includes`.
 
@@ -106,7 +106,7 @@ The options:
   with `#include "file"`.
   c1 looks for the file first in the current directory.
   A package's files and the library's do not look in it.
-  It is useful for including file of pragmas for a program whose sources are not to be changed, as in
+  It is useful for including a file of pragmas for a program whose sources are not to be changed, as in
   `-include pragmas.h`.
   It also suits a header such as `sys/cdefs.h` that sources expect without including it, as many older programs do.
   Up to 16 can be given.
@@ -132,6 +132,7 @@ The options:
   `auto`, the default, lets sense switch 6 choose between the typewriter and a telnet port when the program starts.
 - **-banks n** is how many 4K banks the PDP-1 has, 1 to 16, default 16.
   c1 places the program within them and gives an error for one that doesn't fit.
+  With `#pragma banks(n)` also given, the smaller count is used, see *Banks*.
 - **-map** prints where everything was placed on stdout, see *The map*.
 - **-size** prints the program's size on stdout in words as Unix `size` prints it, see *The map*.
   It works with `-S` also, but not with `-fsyntax-only`.
@@ -163,7 +164,7 @@ A program sees c1's `<stdio.h>`, never Linux's.
 c1 defines `__PDP1__`, `__c1__` and `__CHAR_BIT__` (9), and the usual `__FILE__`, `__LINE__`, `__DATE__`
 and `__TIME__`.
 
-A release build of c1 has the 21 options above.
+A release build of c1 has the 22 options above.
 
 A developer build (`make DEVELOPER=1`) also has switches to turn off each optimizer pass, produce dumps of the
 compiler's tree and intermediate code, and enable an interpreter that runs a program on the host.
@@ -422,7 +423,8 @@ Conversion is handled by the library and/or the device.
 
 ## The differences from C99
 
-**What it accepts:**\
+### What it accepts
+
 C89, with these from C99:
 - a declaration in a `for`'s first clause
 - `_Bool` with `<stdbool.h>`
@@ -436,7 +438,8 @@ C89, with these from C99:
 - `<stdint.h>`, `<inttypes.h>`, `<fenv.h>`, C99's `<math.h>`
 - `snprintf`, `va_copy`, `isblank` and `printf`'s and `scanf`'s `hh`, `z`, `j` and `t`
 
-**What it leaves out:**
+### What it leaves out
+
 - `long long`, and so `llround` and `llrint`
 - variable-length arrays
 - flexible array members
@@ -453,7 +456,8 @@ C89, with these from C99:
   There is no `NAN`.
 - gcc's range designator, `[1 ... 5] = 0`
 
-**What behaves differently:**
+### What behaves differently
+
 - `main` falling off its end returns whatever AC holds, not 0.
   End it with `return(n);` or `exit(n)`.
 - A call of an undeclared function is an error, not an implicit declaration.
@@ -477,13 +481,13 @@ C89, with these from C99:
 - *A `printf` precision on `%s` and integers.*\
   A precision such as `%.3s` or `%08.3d` is compiled in only when one of the
   program's string literals has one so a program without one doesn't have memory wasted by its support.
-  However, program without a literal format using one will not use a precision on `%s`, `%c`
+  However, a program without a literal format using one will not use a precision on `%s`, `%c`
   or an integer in a format built at run time.
   It ignores the precision when the program uses a floating type, and otherwise writes the
   conversion as text.
 - *`printf`'s `+`, space and `#` flags on the integers.*\
   The flags on `%d`, `%i`, `%o`, `%x` and `%X` are compiled in only when one of the
-  program's string literals has one, as for above.
+  program's string literals has one, as above.
   A program without one does not honor one of these flags on an integer in a format built at
   run time.
   It ignores the flag when the program uses a floating type, and otherwise writes the
@@ -518,8 +522,15 @@ Note that the prefix is two underscores.
   - gcc's `__builtin_stdc_rotate_left(x, n)` and `__builtin_stdc_rotate_right(x, n)` also work
     using the width of x's unsigned type.
   - A rotate by a constant is inline, one or two instructions for 18 or 36 bits.
+- `<pdp1/switches.h>`, the front panel's switches and the program flags
+  - `getTestSwitches()` returns the 18 test switches as an `unsigned int`.
+  - `getSenseSwitch(n)` returns 1 when sense switch n, 1 to 6, is on, and 0 when it is off.
+  - `getProgramFlag(n)` returns 1 when program flag n, 1 to 6, is set, and 0 when it is clear.
+  - `setProgramFlag(n)` and `clearProgramFlag(n)` set and clear flag n, or all six flags when n is 7.
 - The `<pdp1/...>` headers for the console, the clocks, the devices, the displays, sequence breaks and
   the heap, each described below.
+
+### Pragmas
 
 c1 uses pragmas to add information specific to the PDP-1 and its environment:
 
@@ -532,6 +543,7 @@ c1 uses pragmas to add information specific to the PDP-1 and its environment:
 | `#pragma args` or `args("prompt")` | reads a command line for `main` at every start |
 | `#pragma atstart(f, ...)` | calls the named functions at every start, before `main`, see *Functions called at every start* |
 | `#pragma bank(n)`, `bank(auto)` | puts the functions and data defined after it in bank n, or back to c1's choice |
+| `#pragma banks(n)` | limits the program to banks 0 to n-1, see *Banks* |
 | `#pragma stack(N)`, `stack(N, B)`, either with `, signals` | the recursion stack's words, its bank, and whether the signal handlers' saved words are in them |
 | `#pragma heap(N)`, `heap(N, B)`, `heap(all)` | the heap's words, the bank it starts in, or every free word |
 | `#pragma interrupt(f)` | makes `void f(void)` the sequence-break handler |
@@ -546,21 +558,25 @@ c1 uses pragmas to add information specific to the PDP-1 and its environment:
 
 Each pragma can be in any of the program's files and can be repeated.
 
-**Functions called at every start**\
-`#pragma atstart(f, g)` makes the runtime call `f` and then `g` at every start.
+### Functions called at every start
+
+`#pragma atstart(f, g)` makes the runtime call `f` and then `g` at every start.\
 The calls come after the library is set up and before the `#pragma args` prompt and `main`, so the
 functions can call any library function.
-The functions of several pragmas are called in the order the pragmas appear, file by file in the order
-on the command line.
+The functions of multiple atstart pragmas are called in the order the pragmas are given, file by file
+in command line order.
+
 Each function takes no parameters and any value it returns is ignored.
+
 A name identifies the `static` function of that name in the pragma's file when there is one, and the
 external function otherwise.
 A program restarted at 0100 without reloading can use such a function to reset only the statics it
-changes, `-restartable` keeps a copy of every initialized static and can use signifcant amounts of memory.
-c1 gives an error for a function  the program doesn't declare, a function with parameters, the name `main`,
+changes, `-restartable` keeps a copy of every initialized static and can use significant amounts of memory.
+c1 gives an error for a function the program doesn't declare, a function with parameters, the name `main`,
 a function named twice, and a function in an overlay or named by `#pragma nested`.
 
-**Values for getenv**\
+### Values for getenv
+
 The PDP-1 has no environment, so the program's values for `getenv` are set when it is compiled.
 Each `#pragma env` gives one name and its value.
 
@@ -599,7 +615,14 @@ The program's rim executable loads only the banks it uses.
 `#pragma bank(n)` puts the functions and data defined after it into bank n, `#pragma bank(auto)`
 returns to c1's automatic placement.
 `-banks n` tells c1 how much memory the PDP-1 has, a full 16 banks, 64K words, by default.\
-A program that does not fit is refused, giving the words it needs.\
+`#pragma banks(n)` does the same thing in the program's source, 1 to 16 banks.
+A program written for a PDP-1 with less memory states the limit in its source and enforces it during compilation.
+`#pragma banks(2)` limits the program to banks 0 and 1, including its heap.
+The pragma can be in any of the program's files and repeated with the same count.
+A different count, or the pragma in a package's file, is an error.
+With both `-banks` and the pragma given, the smaller count is used, the command line can lower the program's limit
+but never raise it.\
+A program that does not fit is refused, giving the number of words it needs.\
 The only general use for this would be to create a program to run on a real PDP-1, of which
 the only working one is at the Computer History Museum in California.
 
@@ -1397,40 +1420,47 @@ c1 comes with an implementation of curses as three packages,
 `cursescore` containing the screen, the calls, and the keystroke processing, `curses` for VT100 output,
 and `curses340` for output on the Type 340 display.
 
-`#include <curses.h>` names the ones the program needs.
+`#include <curses.h>` adds the ones the program needs.
+`<curses.h>` also adds `terminfo`, the package that has the terminfo calls.
 
 c1 also comes with `bsd`, a package that lets a BSD program compile with its sources unchanged,
-and `unixv1`, which reads and writes a Unix V1 file system on the IBM 1301 disk,
-see *UsingC1Packages.md*.
+`unixv1`, which reads and writes a Unix V1 file system on the IBM 1301 disk,
+and `type30`, which finds and tracks the light pen on the Type 30, see *UsingC1Packages.md*.
 
 ### The curses library
 
-The curses implementation is a trimmed one for full-screen programs,
-written to the *ncurses* interface so a program written for that compiles unchanged where it uses only these calls:
+The curses implementation is for full-screen programs.
+It is written to the *ncurses* interface so a program written for ncurses compiles unchanged.
+*Every ncurses call*, below, lists the calls that work, the calls that are accepted and do nothing,
+and the calls that are not implemented and will give a copile error.
+
+The screen and the keys:
 - The screen is a fixed 80 by 24 VT100 on a DCS2 console, its telnet client's terminal.
   `initscr` on the typewriter or the punch writes a message and ends the program with status 1.
 - `stdscr` is the screen itself.
-  `curscr` is a name only, and `wrefresh(curscr)` clears the terminal and sends the entire screen again.
+  `curscr` is a name only, `wrefresh(curscr)` clears the terminal and sends the entire screen again.
 - `newwin` makes a window with cells of its own, taken from the heap.
   A 23 by 79 window takes about 1,000 words, so a program with a window that large needs a
   `#pragma heap`.
   `subwin` and `derwin` make a window that shares the cells of its parent.
 - A window's refresh copies its changes onto the screen at the window's position.
-  The `stdscr` cells under the window are overwritten, and `touchwin(stdscr)` cannot restore them.
+  The `stdscr` cells under the window are overwritten, `touchwin(stdscr)` cannot restore them.
   A window that shares the cells of `stdscr` sends every change on the screen at its refresh.
 - `wnoutrefresh` copies a window's changes onto the screen, and `doupdate` sends the screen's changes
   to the terminal.
 - `delwin` returns `ERR` for `stdscr` and for a window that still has subwindows.
-- `box` and `wborder` draw a character given as 0 as `|` for a side, `-` for the top or bottom, and `+`
+- `box` and `wborder` draw a character given as 0 using `|` for a side, `-` for the top or bottom, and `+`
   for a corner.
 - `scrollok` accepts `FALSE` and returns `ERR` for `TRUE`.
   `baudrate` returns 9600, and `mvcur` moves the terminal's cursor immediately.
 - A cell holds a char of 7 bits and two attributes, `A_BOLD` and `A_REVERSE`.
   `A_STANDOUT` is `A_REVERSE`, as a VT100 shows standout.
   `winch` returns the char with its attributes, and `A_CHARTEXT` masks it to the char alone.
+  The other attributes, such as `A_UNDERLINE` and `A_DIM`, each have a bit above the cell's 9 bits,
+  and a cell drops them.
 - `waddch` draws BS, CR, LF and TAB as curses does, any other control char as ^X in two cells, and wraps
   at the right margin.
-- Nothing scrolls.
+- `waddch` never scrolls.
   A char stored at the bottom-right corner is kept but never sent, since the VT100 would scroll, and
   `waddch` returns `ERR` there.
   The same holds at a window's bottom-right corner, and a window wraps at its own right margin.
@@ -1447,7 +1477,7 @@ written to the *ncurses* interface so a program written for that compiles unchan
 - A ^C, a client's 003, or sense switch 3, raises `SIGINT` as `getchar` does unless `raw` has made it
   data.
   `nocbreak` changes nothing else.
-- The curses set the console's settings as on Unix.
+- Curses sets the console's settings as on Unix.
   `initscr` turns the echo off, `cbreak` and `raw` give character mode, and `endwin` restores the
   settings.
   `getchar` and `read` also follow these settings.
@@ -1457,17 +1487,10 @@ written to the *ncurses* interface so a program written for that compiles unchan
   its attributes off and the cursor on the last row, so a program that ends by `exit`,
   `main`'s return or a ^C leaves it clean, `endwin` or not.
 
-The calls are `initscr`, `endwin`, `cbreak`, `nocbreak`, `raw`, `noraw`, `echo`, `noecho`, `nl`,
-`nonl`, `keypad`, `nodelay`, `clearok`, `waddch`, `waddnstr`, `wmove`, `winch`, `winchnstr`,
-`waddchnstr`, `wclear`, `werase`, `wclrtoeol`, `wclrtobot`, `wrefresh`, `wgetch`, `wattrset`,
-`wattr_on`, `wattr_off`, `beep`, `napms`, `printw`, `wprintw`, `mvprintw`, `vwprintw`, `mvwprintw`,
-`newwin`, `subwin`, `derwin`, `delwin`, `touchwin`, `box`, `wborder`, `wnoutrefresh`, `doupdate`,
-`scrollok`, `baudrate` and `mvcur`, with their usual macros `addch`, `addstr`, `move`, `mvaddstr`,
-`getch`, `refresh`, `attron`, `getyx`, `getmaxyx`, `getbegyx`, `getparyx`, the `mvw` forms such as
-`mvwaddstr`, and the rest.
-`<curses.h>` lists each.
+`<curses.h>` declares each call.
 
-**Curses on the Type 340.**\
+#### Curses on the Type 340
+
 A program compiled with `-DCURSES_340` draws its screen on the Type 340, its keys still come from the DCS2
 client's telnet session.
 The macro must be seen by every file that includes `<curses.h>`, which is why it should be given on the
@@ -1478,9 +1501,105 @@ command line.
 - The 340 redraws the screen by itself from a pool of `CURSES340_POOL` words in bank 1, 1000 unless
   the program defines it, again the same in every file (`-DCURSES340_POOL=2500`).
   A screen too large for the pool is drawn by the program while `wgetch` waits for a key.
-- `curses340_stop()` stops the 340 and the screen fades.
-  `curses340_start()` starts it again.
+- `curses340_stop()` stops the 340 and the screen fades. `curses340_start()` starts it again.
 - A file that sets `#pragma bank` before including `<curses.h>` finds it set to `bank(auto)` after.
+
+#### The calls
+
+- `<curses.h>` has every name of ncurses 6.6's `<curses.h>` that works with plain chars.
+- `<curses.h>` has none of the wide-char calls, the `_sp` calls, or the panel, menu and form libraries.
+- `NCURSES_VERSION` is `"6.6"`, and `__C1_CURSES` is defined for a program that needs to know this is curses,
+  not ncurses.
+A call that a program does not use adds nothing to the program.
+
+Each call is in one of three groups:
+- A call that is functional does what ncurses does, within the 80 by 24 screen and the cell's 9 bits.
+- An accepted call returns `OK`, or the answer ncurses would give, and does nothing.
+- A refused call returns `ERR`, `NULL`, `FALSE` or 0 and does nothing.
+
+Each call below also has the `w`, `mv` and `mvw` forms that ncurses gives it, such as `addch`, `mvaddch`
+and `mvwaddch` for `waddch`.
+
+| Calls that work | Names |
+|---|---|
+| Writing | `waddch`, `waddnstr`, `waddchnstr`, `wechochar`, `wprintw` and the rest of the `printw` family, `box`, `wborder`, `whline`, `wvline` |
+| Inserting and deleting | `winsch`, `winsstr`, `winsnstr`, `wdelch`, `winsertln`, `wdeleteln`, `winsdelln` |
+| Clearing | `werase`, `wclear`, `wclrtoeol`, `wclrtobot`, `clearok` |
+| Reading the screen | `winch`, `winchnstr`, `winstr`, `winnstr` |
+| Attributes | `wattrset`, `wattr_on`, `wattr_off`, `wattr_get`, `wattr_set`, `wchgat`, `termattrs` |
+| Keys | `wgetch`, `wgetstr`, `wgetnstr`, `ungetch`, `flushinp`, `wscanw` and the rest of the `scanw` family, `keypad`, `nodelay`, `wtimeout`, `halfdelay`, `wgetdelay`, `set_escdelay`, `get_escdelay`, `keyname`, `unctrl`, `has_key`, `erasechar`, `killchar` |
+| Modes | `initscr`, `endwin`, `isendwin`, `exit_curses`, `newterm`, `new_prescr`, `set_term`, `delscreen`, `cbreak`, `nocbreak`, `raw`, `noraw`, `echo`, `noecho`, `nl`, `nonl`, `def_prog_mode`, `reset_prog_mode`, `def_shell_mode`, `reset_shell_mode`, `savetty`, `resetty` |
+| Windows | `newwin`, `subwin`, `derwin`, `dupwin`, `delwin`, `mvwin`, `mvderwin`, `overlay`, `overwrite`, `copywin`, `wgetparent`, `use_window`, `use_screen`, and the `get` macros such as `getmaxyx` and `getbegx` |
+| Refreshing | `wrefresh`, `wnoutrefresh`, `doupdate`, `redrawwin`, `wredrawln`, `touchwin`, `touchline`, `wtouchln`, `untouchwin`, `is_linetouched`, `is_wintouched`, `wsyncup`, `wsyncdown`, `wcursyncup`, `syncok`, `mvcur` |
+| Scrolling | `wscrl`, `scroll`, `wsetscrreg`, `wgetscrreg`, and `scrollok`, which accepts only `FALSE` |
+| The terminal | `baudrate`, `beep`, `flash`, `curs_set`, `napms`, `delay_output`, `termname`, `longname`, `curses_version`, every `is_` query, and `has_ic` and `has_il`, which return `FALSE` |
+
+The accepted calls are `idlok`, `idcok`, `immedok`, `leaveok`, `notimeout`, `meta`, `intrflush`,
+`typeahead`, `qiflush`, `noqiflush`, `use_env`, `use_tioctl`, `filter`, `nofilter`,
+`use_extended_names`, `curses_trace`, `trace` and `mouseinterval`, and `color_set` and `wcolor_set`
+for color pair 0.
+The `is_` queries report the settings these calls make.
+
+The refused calls:
+- Color.
+  `has_colors` and `can_change_color` return `FALSE`, and `reset_color_pairs` does nothing.
+  Every other color call except `color_set` and `wcolor_set` returns `ERR`.
+  `COLORS`, `COLOR_PAIRS` and `COLOR_PAIR(n)` are 0.
+- Pads.
+  `newpad` and `subpad` return `NULL`, and `prefresh`, `pnoutrefresh` and `pechochar` return `ERR`.
+- The mouse.
+  `has_mouse`, `wenclose`, `mouse_trafo` and `wmouse_trafo` return `FALSE`, `mousemask` returns 0, and
+  `getmouse` and `ungetmouse` return `ERR`.
+- The screen's size.
+  `resizeterm`, `resize_term` and `wresize` return `ERR`, `is_term_resized` returns `FALSE`, and `wgetch`
+  never returns `KEY_RESIZE`.
+- Soft labels.
+  Every `slk_` call returns `ERR`, except `slk_label`, which returns `NULL`, and `slk_attr`, which returns 0.
+- `ripoffline`, `putwin`, `scr_dump`, `scr_restore`, `scr_init` and `scr_set` return `ERR`, and `getwin`
+  returns `NULL`.
+- `define_key` and `keyok` return `ERR`, `key_defined` returns 0, and `keybound` returns `NULL`.
+- `vidattr`, `vidputs`, `mcprint` and `use_legacy_coding` return `ERR`.
+- `wbkgd` returns `OK` only for a plain blank or 0, `wbkgdset` does nothing, and `getbkgd` returns a
+  plain blank.
+- `set_tabsize` returns `OK` only for 8, the value of `TABSIZE`.
+
+#### Where a call differs from ncurses
+- `wscrl`, `scroll` and `scrl` scroll a window's scrolling region whether `scrollok` is set or not.
+- A window's scrolling region and its `wtimeout` delay take one of 16 slots when the window first sets
+  either one.
+  With all 16 slots in use `wsetscrreg` returns `ERR`, and `wgetch` does not wait for a key in a window
+  that calls `wtimeout`.
+  A window that `delwin` frees keeps its slot until a new window takes the same memory.
+- `mvwin` returns `ERR` for a subwindow, since a subwindow shows its parent's cells.
+  `mvderwin` moves the subwindow's position on the screen along with its view of the parent.
+- `ungetch` holds 2 keys.
+- Half-delay mode ends at the first read after `nocbreak` or `raw`.
+  `cbreak` does not end it.
+- `def_shell_mode` called under `cbreak` or `raw` saves that mode as the settings that the mode calls
+  start from.
+  A later `nocbreak` then leaves `getchar` and `read` reading a char at a time, where ncurses reads a line.
+- `is_linetouched` returns `FALSE` for a line outside the window, where ncurses returns `ERR`.
+- `wchgat`, `whline` and `wvline` mark a line changed only where a cell changes.
+- `keyname` puts `M-` before a key with the eighth bit set.
+- `has_key` returns `TRUE` for the keys that `wgetch` returns under `keypad`, whatever the window.
+- `flash` reverses the VT100's screen for 100 ms, and beeps on the Type 340.
+- `curs_set` returns `ERR` on the VT100, and the cursor stays visible.
+  On the Type 340 a visibility of 0 hides the cursor, and 1 or 2 shows it.
+- `termname` returns `vt100` on the Type 340 as well.
+- On the Type 340 a program calls `initscr` before `newterm`, since `initscr` gives the package its pool.
+- On the Type 340 a wait by `wtimeout` or `halfdelay` does not draw a screen too large for the pool.
+- The `ACS_` line-drawing names are plain chars, `+` for a corner or a tee and `-` and `|` for the lines,
+  since the cell has no room for the VT100's line-drawing set.
+  `acs_map` holds the same chars.
+- A call that `<curses.h>` defines as a macro, such as `mvaddch`, `getbegx` or `bkgd`, has no function,
+  so a program cannot take its address.
+
+#### Terminfo
+
+`<curses.h>` declares the same terminfo calls as ncurses' `<curses.h>`, `setupterm`, `tigetflag`, `tigetnum`,
+`tigetstr`, `tparm`, `tiparm`, `tiparm_s`, `tiscan_s` and `putp`.
+Each answers for the console's VT100, whatever the terminal name.
+The `bsd` package's `<term.h>` has the rest of terminfo, see *UsingC1Packages.md*.
 
 ## Clocks and time
 

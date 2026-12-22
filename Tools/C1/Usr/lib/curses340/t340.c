@@ -8,7 +8,8 @@
 // word (its code, the shift where set 2 holds it, the end code), 3 words a
 // char; a blank is never sent.
 // Plain chars are drawn at intensity 5, A_BOLD at 7, A_REVERSE at 7 with a
-// vector under its run; the cursor is a steady vector under its cell.
+// vector under its run; the cursor is a steady vector under its cell,
+// drawn dark after curs_set(0).
 // @ is the 342's blob, code 00; ^ and ` are a space and the accent over it.
 //
 // The 340 loops by itself.
@@ -39,6 +40,8 @@
 //
 // 07-Dec-2026 wje - edited for release.
 // 16-Dec-2026 claude - comments cleaned for the release.
+// 21-Dec-2026 claude - flash, the cursor hidden by curs_set, the cell mask.
+// 22-Dec-2026 claude - comments cleaned for the release.
 
 #include "../cursescore/cursescore.h"
 #include <stdio.h>
@@ -122,6 +125,9 @@ typedef struct Display
     int stopped;                // curses340_stop, and no curses340_start since
     int overflow;               // the screen does not fit: the wait draws it
     int stale;                  // a row changed while not built
+#ifdef __C1_CURS_CURSOR
+    int hidden;                 // curs_set(0), the cursor's vector drawn dark
+#endif
 } Display;
 
 static Display gD;
@@ -258,7 +264,7 @@ int x;
             {
                 return NULL;
             }
-            *p = ( (cell & A_ATTRIBUTES)?BRIGHT:PLAIN );
+            *p = ( (cell & CELL_ATTRS)?BRIGHT:PLAIN );
             p++;
             if( (p - 1) == startP )
             {
@@ -492,7 +498,11 @@ int *whereP;
     cP[0] = (T340_SCALE(1) | T340_INTENSITY(5) | T340_NEXT(T340_POINT));
     cP[1] = (T340_Y(Y0 - (y * PITCH) - UNDER) | T340_NEXT(T340_POINT));
     cP[2] = (T340_X(X0 + (x * CELL)) | T340_NEXT(T340_VECTOR));
+#ifdef __C1_CURS_CURSOR
+    cP[3] = (T340_DELTAX(4) | T340_RIGHT | ( gD.hidden?0:T340_VISIBLE ) | T340_END);
+#else
     cP[3] = (T340_DELTAX(4) | T340_RIGHT | T340_VISIBLE | T340_END);
+#endif
     cP[4] = ( gD.overflow?T340_HALT:T340_NEXT(T340_SUBROUTINE) );
     cP[5] = (T340_JUMP | ADDR(gD.poolP));
     gD.poolP[CURSOR_JUMP] = (T340_JUMP | ADDR(cP));
@@ -676,4 +686,37 @@ curses340_start(void)
     {
         __curs_done(gD.curY, gD.curX);
     }
+}
+
+// Sends a BEL to the DCS2 caller's terminal, as beep does, since the 340 has
+// no reversed screen.
+void
+__curs_flash(void)
+{
+    putchar('\a');
+}
+
+// Shows the cursor for a visibility of 1, or hides it for 0.
+// Returns the previous visibility.
+// Notes:
+// - The change shows immediately once the screen has been refreshed, else at
+//   the first refresh.
+// - Only a program that names curs_set has this code, under
+//   __C1_CURS_CURSOR, so no other program's cursor list changes.
+int
+__curs_cursor(int visibility)
+{
+#ifdef __C1_CURS_CURSOR
+int had;
+
+    had = !gD.hidden;
+    gD.hidden = (visibility == 0);
+    if( gD.curY >= 0 )
+    {
+        showCursor(gD.curY, gD.curX);
+    }
+    return had;
+#else
+    return ERR;
+#endif
 }

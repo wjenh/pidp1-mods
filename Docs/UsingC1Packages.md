@@ -6,8 +6,8 @@ definition wins when two define the same name, and how to write and install a pa
 
 *UsingC1.md* describes the compiler, and its *Packages* section is the short form of this document.
 
-This is version 1.3 and covers c1 version 1.3.\
-Edit date 20-Dec-2026
+This is version 1.4 and covers c1 version 1.4.\
+Edit date 22-Dec-2026
 
 ## What is a package?
 
@@ -26,8 +26,10 @@ A package is just source that **c1** adds to the compilation when the program as
 As with C's library, only what the program actually uses is placed in the program.
 A package the program names but never calls adds nothing.
 
-**c1** comes with three packages that together make up its curses library, with `bsd`, which providdes
+**c1** comes with three packages that together make up its curses library, with `bsd`, which provides
 compatibility shims for BSD programs, and with `unixv1`, which reads and writes Unix V1's file system on the IBM 1301 disk.
+**c1** also comes with `terminfo`, which has the terminfo calls for the console's VT100, and also with `type30`,
+which supports the light pen on the Type 30 display.
 
 *The packages that come with c1* describes them.
 
@@ -174,8 +176,11 @@ c1's curses is three packages:
 
 `<curses.h>` names `curses`, or `curses340` when `CURSES_340` is defined, and each of those
 names `cursescore`.
+`<curses.h>` also names `terminfo`, the package that holds the terminfo calls for the console's VT100.
+The `bsd` package's `<term.h>` also names `terminfo`, so a BSD program can use the terminfo calls without curses.
 `CURSES_340` must be seen by every file that includes `<curses.h>`, so give it on the command line.
-This is rogue's line from its Makefile in *FunStuff/C1Games/Rogue*, shortened here, where `nested.c` comes first and every other source follows it:
+This is rogue's line from its Makefile in *FunStuff/C1Games/Rogue*, shortened here, where `nested.c`
+comes first and every other source follows it:
 
 ```
 c1 -console dcs -DCURSES_340 -DCURSES340_POOL=2500 -o rogue340 nested.c hit.c ... zap.c
@@ -253,14 +258,15 @@ A text file written on the host then fails to read, with `EIO`.
 | `<stdio.h>` | `fgetln` |
 | `<stdlib.h>` | `random`, `srandom`, `srandomdev`, `arc4random`, `arc4random_uniform`, `getopt`, `strtonum`, `getprogname`, and a `getenv` with values |
 | `<string.h>`, `<strings.h>` | `bcopy`, `bzero`, `bcmp`, `index`, `rindex`, `strdup`, `strlcpy`, `strlcat`, `strcasecmp`, `strncasecmp`, `strsep`, `strcasestr`, `strnstr`, `memccpy` and `ffs` |
-| `<unistd.h>` | `usleep`, `sleep`, `getopt`, the user and group ids, `getpid`, `getlogin` and `_exit` |
+| `<unistd.h>` | `usleep`, `sleep`, `getopt`, the user and group ids, `getpid`, `getlogin`, `_exit` and `unlink` |
 | `<signal.h>` | `sig_t`, `SIGCONT`, `SIGTTIN`, `SIGTTOU`, `sigset_t` and its calls, `sigprocmask` and `kill` |
 | `<errno.h>` | `EPERM`, `EINTR` and `ENAMETOOLONG` |
 | `<err.h>` | `err`, `errx`, `errc`, `warn`, `warnx`, `warnc` and their `v` forms |
 | `<time.h>` | `struct timespec` and `clock_gettime` |
 | `<poll.h>` | `poll` and `ppoll` |
 | `<termios.h>` | `OXTABS` |
-| `<termcap.h>`, `<term.h>` | `tgetent`, `tgetstr`, `tgetflag`, `tgetnum`, `tgoto` and `tputs`, and `<term.h>` also brings `<termios.h>` |
+| `<termcap.h>` | `tgetent`, `tgetstr`, `tgetflag`, `tgetnum`, `tgoto` and `tputs` |
+| `<term.h>` | the termcap calls and `<termios.h>`, and terminfo's `TERMINAL`, `cur_term`, `setupterm`, `restartterm`, `set_curterm`, `del_curterm`, `tigetflag`, `tigetnum`, `tigetstr`, `tparm`, `tiparm`, `tiparm_s`, `tiscan_s`, `putp`, and every capability name, such as `cursor_address` and `clear_screen` |
 | `<pwd.h>` | `getpwuid`, `getpwnam`, `getpwent`, `setpwent` and `endpwent` |
 
 The `err` family names the program as `argv[0]` has it, and `getprogname` returns that name.
@@ -280,6 +286,33 @@ The `err` family names the program as `argv[0]` has it, and `getprogname` return
   The termcap calls find its entry for any terminal name, and `TIOCGWINSZ` on the console gives 24 rows
   and 80 columns.
   `OXTABS` is accepted in `c_oflag`, and tabs are sent unchanged.
+- **Terminfo.**
+  The terminfo calls use the same VT100 entry under terminfo's names, so `tigetstr` and `tgetstr` give
+  the same strings.
+  The entry has no padding, no `bel`, no keys and no `acsc`.
+  `setupterm` takes any terminal name and succeeds.
+  Each capability name in `<term.h>` is a constant that holds the VT100's value, even before `setupterm`
+  is called.
+  A flag is 1 or 0, a number is -1 when the VT100 has none, and a string is `NULL` when the VT100 has
+  none.
+  `tigetflag`, `tigetnum` and `tigetstr` give the same values by the short name.
+  A name that the VT100 has as another kind gives -1, -2 or `(char *)-1`, as ncurses does.
+  Any other name reads as a capability that the VT100 lacks.
+  `restartterm` returns 0 even when no curses screen is open, where ncurses returns `ERR`.
+- **Parameters in a string.**
+  `tparm` and `tiparm` put their parameters into a string by terminfo's `%` language.
+  Each parameter is an `int`.
+  A string that prints a parameter as a string, by `%s` or `%l`, gives `NULL`, as ncurses 6.6 does for a
+  string that is none of the terminal's capabilities.
+  `tiparm_s` passes string parameters.
+  In `%:+d` the `+` is the sign flag, as terminfo(5) describes, where ncurses 6.6 takes it as the
+  operator.
+  The variables `a` to `z` are cleared at each call, and `A` to `Z` keep their values from one call to
+  the next.
+  `putp` sends a string with its `$<..>` delays left out, since nothing needs padding.
+- **`<term.h>` and `<curses.h>`.**
+  `<term.h>` does not bring in the names of `<curses.h>`, and neither does ncurses' `<term.h>`.
+  Some BSD programs that include `<term.h>` define names that `<curses.h>` also has.
 - **Waiting for input.**
   `poll` and `ppoll` show the console ready to read when a key is waiting, and always ready to write.
   Only a DCS2 console has a key waiting, so on the typewriter a console read is never ready.
@@ -309,6 +342,7 @@ The `err` family names the program as `argv[0]` has it, and `getprogname` return
   `fstat` of the console gives a character device.
   `chmod` succeeds for a file it opens and changes nothing, `mkdir` fails with `EACCES`, and `umask`
   keeps a mask that nothing uses.
+  `unlink` is `remove`, since a c1 file has one name and no other links.
 - **Numbers.**
   There is no 64-bit type, and a variable of `u_int64_t` is an error at its declaration.
   `strtonum` takes `long` bounds, 36 bits.
@@ -362,6 +396,24 @@ int main(void)
   Give either on the command line, as in `-DUNIXV1_NFILE=12`, so the package's files see it.
 
 `<unixv1.h>` describes each call.
+
+### `type30`, the light pen on the Type 30
+
+`type30` finds and tracks the light pen on the Type 30 display.
+`#include <type30/type30utils.h>` names the package.
+Every coordinate is the Type 30's, with 0, 0 at the center of the screen.
+
+- `findPen` sweeps rows of dots down the screen until the pen sees one and then returns that dot's coordinates.
+  It sets the pen's aperture to `PEN_APERTURE200`.
+- `trackPen` draws an invisible square of nine dots around the given coordinates.
+  When the pen sees a dot, `trackPen` changes the coordinates to that dot's position and returns 1.
+  It returns 0 if the pen sees nothing.
+- `trackingParameters` sets the pen's aperture and the spacing of the dots for `trackPen`.
+  A value of 0 keeps the current setting.
+- `targetCross` draws a cross at the given coordinates with the Type 33 symbol generator, as a visible
+  target for the pen.
+
+`<type30/type30utils.h>` declares each call.
 
 ## Writing a package
 

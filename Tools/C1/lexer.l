@@ -50,6 +50,7 @@ static int lexString(const char *textP);
 static int lexRawString(const char *textP);
 static int lexIdentifier(const char *textP);
 static void lexPragma(const char *textP);
+static void lexBanksPragma(const char *pP);
 %}
 
 D       [0-9]
@@ -263,7 +264,7 @@ const char *qP;
 // Passes a #pragma line to the file that handles it, or warns that it is
 // ignored.
 // Notes:
-// - bank(n) and bank(auto) are handled here.
+// - bank(n), bank(auto) and banks(n) are handled here.
 // - window, overlay, endoverlay, drumreserve, drumtext, resident and nested
 //   go to overlays.c, device, tmpdir and formats to devices.c, and interrupt,
 //   stack, heap, args, atstart and env to callgraph.c.
@@ -279,6 +280,12 @@ long bank;
     if( ovlPragma(yylloc, pP) || devPragma(yylloc, pP) || devTmpdirPragma(yylloc, pP) || devFormatsPragma(yylloc, pP)
         || progPragma(yylloc, pP) || pkgPragma(yylloc, pP) || checkComplementPragma(yylloc, pP) || stdcPragma(pP) )
     {
+        return;
+    }
+    // banks is tested first, since bank is its prefix.
+    if( (strncmp(pP, "banks", 5) == 0) && ((pP[5] == '(') || (pP[5] == ' ') || (pP[5] == '\t') || (pP[5] == '\n') || (pP[5] == '\0')) )
+    {
+        lexBanksPragma(pP + 5);
         return;
     }
     if( (strncmp(pP, "bank", 4) != 0) || ((pP[4] != '(') && (pP[4] != ' ') && (pP[4] != '\t') && (pP[4] != '\n') && (pP[4] != '\0')) )
@@ -325,6 +332,48 @@ long bank;
         return;
     }
     bankPragma(yylloc, (int)bank);
+}
+
+// Reads #pragma banks(n) at pP, just past "banks", and passes its count to
+// banks.c, or reports what is wrong with it.
+// n is decimal, 1 to 16, the banks a PDP-1 can have.
+static void
+lexBanksPragma(const char *pP)
+{
+static const char needText[] = "#pragma banks needs a count of banks in parentheses, 1 to 16";
+long count;
+
+    pP = skipBlanks(pP);
+    if( *pP != '(' )
+    {
+        diagError(yylloc, needText);
+        return;
+    }
+    pP = skipBlanks(pP + 1);
+    if( (*pP < '0') || (*pP > '9') )
+    {
+        diagError(yylloc, needText);
+        return;
+    }
+    count = strtol(pP, (char **)&pP, 10);
+    if( (count < 1) || (count > MAX_BANKS) )
+    {
+        diagError(yylloc, "#pragma banks(%ld): a PDP-1 has 1 to 16 banks", count);
+        return;
+    }
+    pP = skipBlanks(pP);
+    if( *pP != ')' )
+    {
+        diagError(yylloc, needText);
+        return;
+    }
+    pP = skipBlanks(pP + 1);
+    if( (*pP != '\n') && (*pP != '\0') )
+    {
+        diagError(yylloc, "unexpected text after #pragma banks(...)");
+        return;
+    }
+    bankCountPragma(yylloc, (int)count);
 }
 
 // Returns the token for an identifier, TYPE_NAME for a typedef name.

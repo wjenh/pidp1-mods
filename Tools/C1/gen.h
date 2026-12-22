@@ -1055,7 +1055,9 @@ void genRotateCalls(Node *itemsP);
 // banks.c
 // The banks of the emulator's 64K words, the most -banks allows.
 #define MAX_BANKS 16
-extern int gBankCount;      // -banks, the banks the program may use
+extern int gBankCount;      // the banks the program can use, the smaller
+                            // of -banks and #pragma banks
+extern int gBankOption;     // -banks' count, 0 when it is not given
 extern int gBankSpread;     // -spread, every function in a separate bank
 extern int gBankMap;        // -map, reporting each bank's contents
 extern int gBankFill;       // bank 0's free room filled, cleared by
@@ -1063,6 +1065,10 @@ extern int gBankFill;       // bank 0's free room filled, cleared by
 extern int gBankFillGroups; // the fill moving a group of functions that
                             // gain together, cleared by -fno-fill-groups
 void bankPragma(SrcLoc loc, int bank);
+void bankCountPragma(SrcLoc loc, int count);
+void bankCountJoin(void);
+const char *bankCountSource(void);
+const char *bankCountSetting(void);
 int bankForced(void);
 int bankPinned(FuncInfo *fnP);
 int bankPlace(int bytesWords, int fsWords, int fcvWords, int zeroHighest);

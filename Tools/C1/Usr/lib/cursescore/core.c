@@ -45,6 +45,8 @@
 // 07-Dec-2026 wje - edited for release
 // 16-Dec-2026 claude - comments cleaned for the release.
 // 19-Dec-2026 claude - comments cleaned for the release.
+// 21-Dec-2026 claude - the cell mask, the timed wait, nl kept, the accessors.
+// 22-Dec-2026 claude - comments cleaned for the release.
 
 #include "cursescore.h"
 #include <stdio.h>
@@ -79,6 +81,9 @@ static unsigned char *gRows[LINES];     // the image's rows, stdscr's
 static int gFirst[LINES];       // NO_RANGE when the row has no change
 static int gLast[LINES];
 static Screen gScreen;
+#ifdef __C1_CURS_NL
+static int gNonl;               // nonl was called after nl, for is_nl
+#endif
 
 // Stdscr and curscr, both on the screen's rows.
 // Initscr sets their fields that a run changes.
@@ -276,7 +281,7 @@ int last;
 // Store a cell at the window's cursor and move the cursor on, wrapping at
 // the window's right margin.
 // Returns ERR at its bottom-right corner, where the cell is stored and the
-// cursor stays, since nothing scrolls.
+// cursor stays, since waddch never scrolls.
 static int
 putCell(WINDOW *win, unsigned cell)
 {
@@ -481,15 +486,23 @@ noecho(void)
 
 // nl and nonl are accepted and change nothing, since telnet's Return
 // arrives as LF.
+// Under __C1_CURS_NL, which c1 defines for a program that names is_nl, they
+// record which was called last.
 int
 nl(void)
 {
+#ifdef __C1_CURS_NL
+    gNonl = 0;
+#endif
     return OK;
 }
 
 int
 nonl(void)
 {
+#ifdef __C1_CURS_NL
+    gNonl = 1;
+#endif
     return OK;
 }
 
@@ -502,10 +515,15 @@ keypad(WINDOW *win, bool bf)
 }
 
 // Turn on or off wgetch's returning ERR when no key waits.
+// Under __C1_CURS_TIMEOUT, which c1 defines for a program that names wtimeout
+// or halfdelay, it also ends a delay that wtimeout set.
 int
 nodelay(WINDOW *win, bool bf)
 {
     win->_flags = ( bf?(win->_flags | _CURS_NODELAY):(win->_flags & ~(unsigned)_CURS_NODELAY) );
+#ifdef __C1_CURS_TIMEOUT
+    win->_flags = (win->_flags & ~(unsigned)_CURS_TIMED);
+#endif
     return OK;
 }
 
@@ -547,7 +565,7 @@ unsigned attrs;
 int status;
 
     c = (ch & A_CHARTEXT);
-    attrs = ((ch & A_ATTRIBUTES) | win->_attrs);
+    attrs = ((ch & CELL_ATTRS) | win->_attrs);
     if( c == '\b' )
     {
         if( win->_curx > 0 )
@@ -680,7 +698,7 @@ int last;
     cellP = &win->_rows[win->_cury][x];
     while( (n != 0) && (x < end) && (*chstr != 0) )
     {
-        cell = (*chstr & (A_CHARTEXT | A_ATTRIBUTES));
+        cell = (*chstr & (A_CHARTEXT | CELL_ATTRS));
         if( *cellP != cell )
         {
             *cellP = cell;
@@ -993,10 +1011,18 @@ int c3;
         gScreen.backCount--;
         return gScreen.back[gScreen.backCount];
     }
+    // A key can still arrive within wtimeout's or halfdelay's delay.
+#ifdef __C1_CURS_TIMEOUT
+    if( !console_ready() && (__curs_keywait(win) == ERR) )
+    {
+        return ERR;
+    }
+#else
     if( (win->_flags & _CURS_NODELAY) && !console_ready() )
     {
         return ERR;
     }
+#endif
     __curs_wait();
     c = console_getc();
     if( c == EOF )
@@ -1070,7 +1096,7 @@ wattrset(WINDOW *win, int attrs)
 {
     // The int is masked as an int, so its result is known not to be
     // negative and its conversion to attr_t costs nothing.
-    win->_attrs = (attr_t)(attrs & (int)A_ATTRIBUTES);
+    win->_attrs = (attr_t)(attrs & (int)CELL_ATTRS);
     return OK;
 }
 
@@ -1078,7 +1104,7 @@ wattrset(WINDOW *win, int attrs)
 int
 wattr_on(WINDOW *win, attr_t attrs, void *optsP)
 {
-    win->_attrs |= (attrs & A_ATTRIBUTES);
+    win->_attrs |= (attrs & CELL_ATTRS);
     return OK;
 }
 
@@ -1086,7 +1112,7 @@ wattr_on(WINDOW *win, attr_t attrs, void *optsP)
 int
 wattr_off(WINDOW *win, attr_t attrs, void *optsP)
 {
-    win->_attrs &= ~(attrs & A_ATTRIBUTES);
+    win->_attrs &= ~(attrs & CELL_ATTRS);
     return OK;
 }
 
@@ -1138,4 +1164,79 @@ int left;
         ms -= n;
     }
     return OK;
+}
+
+// Returns the modes as MODE_ bits, for the calls beyond the core.
+int
+__curs_modes(void)
+{
+int modes;
+
+    modes = 0;
+    if( gScreen.echoKeys )
+    {
+        modes |= MODE_ECHO;
+    }
+    if( gScreen.rawKeys )
+    {
+        modes |= MODE_RAW;
+    }
+    if( gScreen.cbreakKeys )
+    {
+        modes |= (MODE_CBREAK | MODE_CBKEYS);
+    }
+    if( gScreen.rawKeys )
+    {
+        modes |= MODE_CBREAK;
+    }
+    if( gScreen.tioOut )
+    {
+        modes |= MODE_ENDWIN;
+    }
+    if( gScreen.clearNext )
+    {
+        modes |= MODE_CLEAR;
+    }
+    if( stdscr != NULL )
+    {
+        modes |= MODE_STARTED;
+    }
+#ifdef __C1_CURS_NL
+    if( !gNonl )
+    {
+        modes |= MODE_NL;
+    }
+#endif
+    return modes;
+}
+
+// Keeps c to be read before any new key and before a key already kept.
+// Returns ERR when two are already kept, else OK.
+int
+__curs_unget(int c)
+{
+    if( gScreen.backCount >= 2 )
+    {
+        return ERR;
+    }
+    // Back is read from its end, so the last key kept is read first.
+    gScreen.back[gScreen.backCount] = c;
+    gScreen.backCount++;
+    return OK;
+}
+
+// Discards the keys kept to be read again.
+void
+__curs_forget(void)
+{
+    gScreen.backCount = 0;
+}
+
+// Returns the console's settings that endwin puts back, and marks them saved.
+// The caller can then change them, and initscr leaves them as they are.
+struct termios *
+__curs_shell(void)
+{
+    gScreen.tioSaved = 1;
+    return &gScreen.tioShell;
 }

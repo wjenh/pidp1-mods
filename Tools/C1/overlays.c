@@ -873,8 +873,8 @@ Resident *rP;
         }
         else if( wP->bank >= gBankCount )
         {
-            diagError(wP->loc, "#pragma window(%s): bank %d, but the program has banks 0 to %d (-banks)", wP->nameP, wP->bank,
-                      (gBankCount - 1));
+            diagError(wP->loc, "#pragma window(%s): bank %d, but the program has banks 0 to %d (%s)", wP->nameP, wP->bank,
+                      (gBankCount - 1), bankCountSource());
         }
         for( xP = gWindowsP; xP != wP; xP = xP->nextP )
         {
@@ -1121,12 +1121,22 @@ codeWords(FuncInfo *fnP)
     return ( (fnP->words - layoutFrameWords(fnP)) + fnP->poolBound );
 }
 
-// Returns nonzero for a function the partition places, one defined in C
-// and reached.
+// Returns nonzero for a function the partition places, one defined in C,
+// reached, and with its code in the program.
+// Notes:
+// - A function dropped because no written code names it (inlineDrop) is not
+//   placed, since its call edges are calls never written.
+//   As an automatic root it would make an overlay of the header alone, which
+//   ad1 refuses, and its loops would be checked though they never run.
+// - A function dropped because it is inlined at every call is placed.
+//   Its body is in its callers, and its edges stand for them in the loop and
+//   nesting checks.
+//   Nothing is inlined in a program with automatic overlays, so this occurs
+//   only with declared overlays.
 static int
 placeable(FuncInfo *fnP)
 {
-    return ( fnP->defP && fnP->reachable );
+    return ( fnP->defP && fnP->reachable && !(fnP->dropped && (fnP->inlinedSites == 0)) );
 }
 
 // Forgets the last partition and its windows.
@@ -1530,7 +1540,7 @@ int i;
         {
             setP[eP->calleeP->ovlP->index] = 1;
         }
-        else if( eP->calleeP->defP && !eP->calleeP->copied )
+        else if( placeable(eP->calleeP) && !eP->calleeP->copied )
         {
             subP = loadsOf(eP->calleeP);
             for( i = 0; i < gOvlCount; i++ )

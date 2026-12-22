@@ -2,6 +2,6 @@
 #define C1_H
 // This only defines the current version number
 
-#define C1VERSION "c1 version 1.3 20-Dec-2026"
+#define C1VERSION "c1 version 1.4 22-Dec-2026"
 
 #endif

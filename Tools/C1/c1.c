@@ -176,6 +176,14 @@
 // 18-Dec-2026 claude -  -opt-counts' "cma-canceled", and -opt-rounds described here.
 // 18-Dec-2026 claude - -w, no warning written, and -size, Unix size's form.
 // 19-Dec-2026 wje - #pragma drumtext, general release cleanup
+// 21-Dec-2026 claude - devices.c defines the curses' __C1_CURS_ names for the calls that need them.
+// 21-Dec-2026 claude - a console read called only in dropped code, or a run-time entry whose address
+//   only data holds, no longer leaves am1 an undefined symbol.
+// 21-Dec-2026 claude - a function no written code names makes no automatic overlay of the
+//   header alone, which ad1 refused.
+// 21-Dec-2026 claude - #pragma banks(n), the program's bank limit, in banks.c and lexer.l.
+// 22-Dec-2026 claude - comments cleaned for the release.
+// 22-Dec-2026 wje - updates for release
 
 #include <dirent.h>
 #include <fcntl.h>
@@ -1980,7 +1988,7 @@ int inChild;
         removeTrialDir();
         if( fs >= 0 )
         {
-            fprintf(stderr, "c1: #pragma device(fs) needs a bank besides bank 0 for the file system's library (%d words), and -banks 1 has none\n", fs);
+            fprintf(stderr, "c1: #pragma device(fs) needs a bank besides bank 0 for the file system's library (%d words), and %s has none\n", fs, bankCountSetting());
         }
         return 1;
     }
@@ -2043,7 +2051,7 @@ int inChild;
             snprintf(errText, sizeof(errText), "%s/am1.err", trialDir());
             showFile(errText);
             // am1's line above says why, no room or another error.
-            fprintf(stderr, "c1: the program did not assemble in bank 0, the only bank -banks 1 allows\n");
+            fprintf(stderr, "c1: the program did not assemble in bank 0, the only bank %s allows\n", bankCountSetting());
             removeTrialDir();
             // The bank 0 text written for the trial is no program, and a
             // refused compile leaves no output.
@@ -3470,12 +3478,13 @@ int i;
                 usage();
             }
             i++;
-            gBankCount = atoi(argv[i]);
-            if( (gBankCount < 1) || (gBankCount > 16) )
+            gBankOption = atoi(argv[i]);
+            if( (gBankOption < 1) || (gBankOption > 16) )
             {
                 fprintf(stderr, "c1: -banks takes 1 to 16, not %s\n", argv[i]);
                 usage();
             }
+            gBankCount = gBankOption;
         }
         else if( strcmp(argv[i], "-map") == 0 )
         {
@@ -3594,6 +3603,10 @@ int i;
         checkDrumTextUnit(gUnitP);
         progAddUnit(gUnitP, (i + 1), 0);
     }
+    // Every file that can give #pragma banks is read, so the banks the
+    // program can use are known from here on.
+    // A package's pragma is refused after this.
+    bankCountJoin();
     checkDrumText();
     for( i = 0; dumpTree && (i < fileCount); i++ )
     {

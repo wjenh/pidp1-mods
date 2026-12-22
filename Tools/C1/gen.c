@@ -13458,7 +13458,8 @@ int i;
 
 // Returns nonzero when the function labelP is reached.
 // With the sections on, a run-time entry, having no definition, is reached
-// only when code read for the sections names it.
+// only when code read for the sections names it, or when its address is
+// taken.
 static int
 rtNamed(const char *labelP)
 {
@@ -13483,6 +13484,14 @@ Insn *iP;
         return 0;
     }
     if( fnP->defP )
+    {
+        return 1;
+    }
+    // When the entry's address is taken, in code or in a data initializer,
+    // its pointer entry (genWritePtrEntries) names it and its parameter
+    // words.
+    // This scan does not read the pointer entry.
+    if( fnP->addrTaken )
     {
         return 1;
     }
@@ -13559,7 +13568,12 @@ DataInfo *dP;
         // the start, so every other program's tape stays as it was.
         // console_ready and console_getc read sense switch 3 as
         // __c1_getc does.
-        if( genReaches("c___c1_getc") || genReaches("c_console_ready") || genReaches("c_console_getc") )
+        // Each is tested by rtNamed, as are the read halves they call, so a
+        // call left only in dropped code links none of them.
+        // devio.am1's __c1_ttyget calls __c1_getc, which the written code
+        // need not name, so __c1_ttyget is tested also, as for C1_CONGETC.
+        if( rtNamed("c___c1_getc") || rtNamed("c___c1_ttyget") || rtNamed("c_console_ready")
+            || rtNamed("c_console_getc") )
         {
             fprintf(outP, "#define C1_GETC\n");
             // The read waits test the alarm (signal.am1's __c1_alwait).
@@ -13580,11 +13594,15 @@ DataInfo *dP;
             }
         }
         // dcs.am1's public entries, each linked only when reached.
-        if( genReaches("c_console_ready") )
+        // console_getc calls __dcsget, whose C1_DCSGET is tested by rtNamed,
+        // so these are tested the same way.
+        // Otherwise a call left only in dropped code would link console_getc
+        // without __dcsget.
+        if( rtNamed("c_console_ready") )
         {
             fprintf(outP, "#define C1_CONSRDY\n");
         }
-        if( genReaches("c_console_getc") )
+        if( rtNamed("c_console_getc") )
         {
             fprintf(outP, "#define C1_CONSGETC\n");
         }

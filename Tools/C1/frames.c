@@ -53,6 +53,7 @@ long gFramesSteps = 200000;
 int gFramesNoEscapeRange = 0;
 int gFramesByteShared = 0;
 int gFramesNoCallEdges = 0;
+int gFramesNoTailReturn = 0;
 int gFramesRunSplit = 0;
 int gFramesCycleNoEdges = 0;
 int gFramesBreakMain = 0;
@@ -134,6 +135,7 @@ enum { FR_CALL_NONE, FR_CALL_DIRECT, FR_CALL_PTR };
 typedef struct FrCall
 {
     FuncInfo *calleeP;          // NULL through a pointer
+    int tail;                   // a tail call
     FrSet *ownP;
     FrSet *refP;
     struct FrCall *nextP;
@@ -898,13 +900,15 @@ FuncInfo *fnP;
 
 // Keeps a call of calleeP, NULL through a pointer, with the words live
 // after it.
+// tail is nonzero for a tail call.
 static void
-keepCall(FrInfo *infoP, FuncInfo *calleeP, const FrSet *ownP, const FrSet *refP)
+keepCall(FrInfo *infoP, FuncInfo *calleeP, int tail, const FrSet *ownP, const FrSet *refP)
 {
 FrCall *cP;
 
     cP = frAlloc(sizeof(FrCall));
     cP->calleeP = calleeP;
+    cP->tail = tail;
     cP->ownP = frCopy(ownP, infoP->graph.words);
     cP->refP = frCopy(refP, infoP->refWords);
     cP->nextP = infoP->callsP;
@@ -1080,7 +1084,7 @@ int k;
                 {
                     // A call surely writes no frame word, so what is in the
                     // set is live after it.
-                    keepCall(infoP, calleeP, setP, refSetP);
+                    keepCall(infoP, calleeP, (sP->insnP->flags & INSN_TAIL), setP, refSetP);
                 }
                 for( k = 0; k < lw; k++ )
                 {
@@ -3566,6 +3570,40 @@ int t;
     return best;
 }
 
+// Makes the return word live after each tail call that will be written as an
+// overlay call.
+// The jump that a tail call is reads the return word and is done with it.
+// An overlay's call comes back, to a jmp i through that word, which nothing
+// the overlay reaches may then have used.
+// Which calls those are is known only once the overlays are made, after each
+// function's own search.
+// A function in an overlay calls another by its stub, whose word is its own.
+static void
+frTailReturns(void)
+{
+FuncInfo *fnP;
+FrInfo *infoP;
+FrCall *cP;
+int i;
+
+    for( i = 0; i < gFrFnCount; i++ )
+    {
+        fnP = gFrFnsPP[i];
+        infoP = frInfo(fnP);
+        if( !infoP || fnP->ovlP || fnP->copied || gFramesNoTailReturn )
+        {
+            continue;
+        }
+        for( cP = infoP->callsP; cP; cP = cP->nextP )
+        {
+            if( cP->tail && cP->calleeP && cP->calleeP->ovlP && cP->calleeP->ovlP->automatic )
+            {
+                frAdd(cP->ownP, 0);
+            }
+        }
+    }
+}
+
 // Finds what each function can reach, gFrReachP, and the targets of its
 // calls through pointers, gFrPtrP.
 // The call graph's edges, with each frame's calls, are closed.
@@ -4428,6 +4466,7 @@ int i;
         }
     }
     frReach();
+    frTailReturns();
     for( b = 0; b < bankCount; b++ )
     {
         shareBank(b, single);

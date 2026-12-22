@@ -166,24 +166,18 @@
 // 07-Dec-2026 wje - first release
 // 08-Dec-2026 claude - a program over banks whose bank 0 does not fit is refused by c1 itself
 // 11-Dec-2026 claude - -include file for the program's files, and __C1_PROG_NAME for a package
-// 11-Dec-2026 claude -  a signal handler reaches the functions a call
-//   through a pointer can call, a const table's by its initializer, rather than refusing it.
-// 13-Dec-2026 claude -  am1 files on the command line, one unit
-//   placed with the code whose __asm names its labels.
+// 13-Dec-2026 claude -  am1 files on the command line
 // 16-Dec-2026 claude -  #pragma complement(bits) and its warning,
-//   the program's files all preprocessed before the first is checked.
 // 16-Dec-2026 wje - release cleanup, version number support
 // 18-Dec-2026 claude -  -opt-counts' "cma-canceled", and -opt-rounds described here.
 // 18-Dec-2026 claude - -w, no warning written, and -size, Unix size's form.
 // 19-Dec-2026 wje - #pragma drumtext, general release cleanup
 // 21-Dec-2026 claude - devices.c defines the curses' __C1_CURS_ names for the calls that need them.
-// 21-Dec-2026 claude - a console read called only in dropped code, or a run-time entry whose address
-//   only data holds, no longer leaves am1 an undefined symbol.
-// 21-Dec-2026 claude - a function no written code names makes no automatic overlay of the
-//   header alone, which ad1 refused.
+// 21-Dec-2026 claude - fix two cases of incorrect labels being generated
+// 21-Dec-2026 claude - a function not used creates no overlay
 // 21-Dec-2026 claude - #pragma banks(n), the program's bank limit, in banks.c and lexer.l.
 // 22-Dec-2026 claude - comments cleaned for the release.
-// 22-Dec-2026 wje - updates for release
+// 22-Dec-2026 wje - reconcile changes make here with some made on the test machine
 
 #include <dirent.h>
 #include <fcntl.h>
@@ -3151,6 +3145,10 @@ int i;
     else if( strcmp(argv[i], "-fcontrol-share-no-call-edges") == 0 )
     {
         gFramesNoCallEdges = 1;
+    }
+    else if( strcmp(argv[i], "-fcontrol-share-no-tail-return") == 0 )
+    {
+        gFramesNoTailReturn = 1;
     }
     else if( strcmp(argv[i], "-fcontrol-share-run-split") == 0 )
     {

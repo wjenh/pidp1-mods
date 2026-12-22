@@ -34,7 +34,10 @@ extern int gFramesByteShared;
 // - -fcontrol-share-cycle-no-edges, no edge at a call within the caller's
 //   cycle.
 // - -fcontrol-share-break-main, the break level's words placed as main's.
+// - -fcontrol-share-no-tail-return, the return word not live after a tail
+//   call written as an overlay call.
 extern int gFramesNoCallEdges;
+extern int gFramesNoTailReturn;
 extern int gFramesRunSplit;
 extern int gFramesCycleNoEdges;
 extern int gFramesBreakMain;

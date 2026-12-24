@@ -52,8 +52,6 @@ taValueBits(TaKind kind)
     {
     case TA_S18:
         return 17;
-    case TA_U17:
-        return 17;
     case TA_U18:
         return 18;
     case TA_S9:
@@ -114,7 +112,7 @@ long long max;
 }
 
 // Returns the value a pattern holds, -0 being 0.
-// A __word reads as unsigned.
+// A __word or a pointer reads as unsigned.
 long long
 taToValue(TaKind kind, TaBits bits)
 {
@@ -198,7 +196,7 @@ TaBits result;
 int toWidth;
 
     toWidth = taWidth(toKind);
-    // To and from __word, the bits.
+    // To and from __word or a pointer, the bits.
     if( fromKind == TA_W18 )
     {
         bits = (bits & MASK(18));
@@ -209,10 +207,6 @@ int toWidth;
         if( (toKind == TA_S9) || (toKind == TA_U9) )
         {
             return ( bits & MASK(9) );
-        }
-        if( toKind == TA_U17 )
-        {
-            return ( bits & MASK(17) );
         }
         return bits;
     }

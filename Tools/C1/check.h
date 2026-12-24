@@ -169,7 +169,7 @@ Node *stmtCompound(Node *itemsP, SrcLoc loc);
 Node *stmtExpr(Node *exprP, SrcLoc loc);
 Node *stmtNull(SrcLoc loc);
 Node *stmtAsm(StrLit *strP, SrcLoc loc);
-Node *asmAtFileScope(SrcLoc loc);
+Node *asmAtFileScope(StrLit *strP, SrcLoc loc);
 Node *stmtIf(Node *condP, Node *thenP, Node *elseP, SrcLoc loc);
 void loopBegin(void);
 Node *stmtWhile(Node *condP, Node *bodyP, SrcLoc loc);

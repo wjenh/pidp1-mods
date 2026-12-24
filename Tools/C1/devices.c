@@ -28,6 +28,13 @@
 // A program with no #pragma device has the console's names, tty, and DCS2
 // line 0 (__C1_DEV_DCS0) when its console may be DCS2.
 //
+// #pragma console(none), in any of the program's files, says the program
+// has no console.
+// The library and the packages are then compiled with __C1_NO_CONSOLE, so
+// descriptors 0, 1 and 2 are not open and a read or a write links neither
+// console.am1 nor dcs.am1.
+// callgraph.c refuses a program with the pragma that reaches the console.
+//
 // The stream layer (__C1_STREAMS) is compiled into the library's shared
 // functions, fgets and the formatter, only when the program names a
 // function of it, so a program using only the console carries none of it.
@@ -172,6 +179,9 @@ static int gUfsBuffered = 0;    // ufs(buffered) was named
 static int gUfsBinary = 0;      // ufs(binary) was named
 static char gTmpDir[TMPDIR_MAX + 1];    // #pragma tmpdir's path, "" when none
 static int gFormatsAll = 0;     // a #pragma formats(all) was read
+static int gNoConsole = 0;      // a #pragma console(none) was read
+static int gConsoleClosed = 0;  // the program's files are read, so a later
+                                // #pragma console is a package's
 
 // Skip blanks.
 static const char *
@@ -528,6 +538,63 @@ devFormatsAll(void)
     return gFormatsAll;
 }
 
+// Reads a #pragma console(none) from textP, a #pragma line's text after
+// "pragma", reporting errors at loc.
+// Returns nonzero when it is a #pragma console, zero for any other.
+// Notes:
+// - A package's file is refused, since only the program knows whether it
+//   has a console.
+// - -console with it is an error, whichever console it names.
+int
+devConsolePragma(SrcLoc loc, const char *textP)
+{
+const char *pP;
+
+    if( (strncmp(textP, "console", 7) != 0) || ((textP[7] != '(') && (textP[7] != ' ') && (textP[7] != '\t') && (textP[7] != '\n') && (textP[7] != '\0')) )
+    {
+        return 0;
+    }
+    pP = skipBlanks(textP + 7);
+    if( *pP == '(' )
+    {
+        pP = skipBlanks(pP + 1);
+        if( strncmp(pP, "none", 4) == 0 )
+        {
+            pP = skipBlanks(pP + 4);
+            if( *pP == ')' )
+            {
+                pP = skipBlanks(pP + 1);
+                if( (*pP != '\n') && (*pP != '\0') )
+                {
+                    diagError(loc, "unexpected text after #pragma console(none)");
+                }
+                else if( gConsoleClosed )
+                {
+                    diagError(loc, "#pragma console(none): only the program's own files say it has no console, not a package's");
+                }
+                else if( gGenConsoleGiven )
+                {
+                    diagError(loc, "#pragma console(none) and -console: a program with no console starts on none");
+                }
+                else
+                {
+                    gNoConsole = 1;
+                }
+                return 1;
+            }
+        }
+    }
+    diagError(loc, "#pragma console takes (none) alone");
+    return 1;
+}
+
+// Returns nonzero when the program has a #pragma console(none).
+int
+devNoConsole(void)
+{
+    return gNoConsole;
+}
+
 // Nonzero when the program has a #pragma device.
 int
 devAny(void)
@@ -537,9 +604,25 @@ devAny(void)
 
 // Check the union of the program's #pragma device lines, once all its
 // files are read; fs needs a device to be on.
+// #pragma console is closed to the files read later, and #pragma args,
+// which reads the console, is refused with it.
 void
 devCheck(void)
 {
+const char *promptP;
+SrcLoc loc;
+
+    gConsoleClosed = 1;
+    if( gNoConsole )
+    {
+        if( progArgsPragma(&promptP, &loc) )
+        {
+            diagError(loc, "#pragma args reads the console, and #pragma console(none) says the program has none");
+        }
+        // #pragma device(tty) borrows console.am1's code, and the punch is
+        // the console that brings in no more of it.
+        gGenConsole = CONS_PUNCH;
+    }
     if( (gDevMask & DEV_FS) && !(gDevMask & (DEV_DRUM | DEV_MICROTAPE | DEV_DISK)) )
     {
         diagError(gFsLoc, "#pragma device: fs needs drum, microtape or disk named too");
@@ -607,11 +690,16 @@ devFsDefines(FILE *outP)
 
 // Gives the preprocessor, through addArg, the names the packages' files are
 // compiled with, which the library's files then see too.
-// They are __C1_ALARM, for the alarm's waits, and the __C1_CURS_ names, for
-// the parts of the curses that only some calls need.
+// They are __C1_ALARM, for the alarm's waits, the __C1_CURS_ names, for the
+// parts of the curses that only some calls need, and __C1_NO_CONSOLE, for a
+// program with #pragma console(none).
 void
 devPackageDefines(void (*addArg)(const char *argP))
 {
+    if( gNoConsole )
+    {
+        addArg("-D__C1_NO_CONSOLE=1");
+    }
     if( progOwnNamesAny(gAlarmNames) )
     {
         addArg("-D__C1_ALARM=1");
@@ -673,11 +761,13 @@ int i;
     {
         addArg("-D__C1_SIGNAL=1");
     }
-    if( progNamesAny(gTermiosNames) )
+    // A program with no console has no console settings, even where a package
+    // names a call that changes them.
+    if( !gNoConsole && progNamesAny(gTermiosNames) )
     {
         addArg("-D__C1_TERMIOS=1");
     }
-    if( progOwnNamesAny(gTermiosAllNames) )
+    if( !gNoConsole && progOwnNamesAny(gTermiosAllNames) )
     {
         addArg("-D__C1_TERMIOS_ALL=1");
     }
@@ -717,7 +807,11 @@ int i;
     }
     if( !gDevAny )
     {
-        // The console's names.
+        // The console's names, which a program with no console lacks.
+        if( gNoConsole )
+        {
+            return;
+        }
         addArg("-D__C1_DEV_TTY=1");
         if( (gGenConsole == CONS_AUTO) || (gGenConsole == CONS_DCS) )
         {

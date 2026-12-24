@@ -39,6 +39,7 @@
 // 06-Dec-2026 claude - comments cleaned for the release.
 // 16-Dec-2026 claude - comments cleaned for the release.
 // 18-Dec-2026 claude - the floating codes 3, 4 and 5 listed.
+// 23-Dec-2026 claude - the home bank, the address of a data word written with its bank.
 
 #ifdef C1_HEAPFAULT
 // void __c1_heapfault(unsigned at) -- stops with fault 7.
@@ -131,14 +132,22 @@ __fault,
     lsm                         // no break while the program ends
 #endif
     dac __fltcode
+#ifdef C1_HOMEBANK
+    lac [__fltmsg:.]
+#else
     law __fltmsg
+#endif
     dac __fltsp
     jsp __fltstr
     lac __fltcode
     add ['0']
     dac __fltc
     jsp __fltch
+#ifdef C1_HOMEBANK
+    lac [__fltat:.]
+#else
     law __fltat
+#endif
     dac __fltsp
     jsp __fltstr
 
@@ -188,7 +197,7 @@ __fltstop,
     jmp __fltstop
 
 // __fltstr -- prints the string of one character a word, zero-ended, at the
-// bank-0 address in __fltsp.
+// full address in __fltsp.
 // AC and IO are not preserved.
 // Called via jsp.
 __fltstr,

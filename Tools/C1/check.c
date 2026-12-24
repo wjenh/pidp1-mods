@@ -23,6 +23,7 @@
 #include "check.h"
 #include "fiodec.h"
 #include "gen.h"
+#include "placed.h"
 #include "t340lit.h"
 
 #define MAX_SPEC_DEPTH 256
@@ -3221,6 +3222,7 @@ checkUnitEnd(Node *itemsP)
 Node *nP;
 Symbol *symP;
 
+    placedNone();
     itemsP = treeAppend(itemsP, checkTakePending(NULL));
     for( nP = itemsP; nP; nP = nP->nextP )
     {
@@ -3447,10 +3449,10 @@ int i;
 }
 
 // Returns the node of __asm("..."), am1 lines emitted where the statement
-// stands.
+// stands, or NULL when its text is wrong, reported.
 // Each line is checked here, so the generator writes only good text.
-Node *
-stmtAsm(StrLit *strP, SrcLoc loc)
+static Node *
+asmNode(StrLit *strP, SrcLoc loc)
 {
 char *textP;
 char *nameP;
@@ -3551,7 +3553,7 @@ int inComment;
     }
     if( bad )
     {
-        return stmtNull(loc);
+        return NULL;
     }
     nP = treeNew(N_ASM, loc);
     nP->strP = strP;
@@ -3560,13 +3562,27 @@ int inComment;
     return nP;
 }
 
-// Refuses __asm outside a function, since c1 places a function's code and
-// its data by measuring them, and has no place for other words.
+// Returns the node of the statement __asm("..."), or a null statement's when
+// its text is wrong.
 Node *
-asmAtFileScope(SrcLoc loc)
+stmtAsm(StrLit *strP, SrcLoc loc)
 {
-    diagError(loc, "__asm is allowed only in a function");
-    return NULL;
+Node *nP;
+
+    nP = asmNode(strP, loc);
+    return ( nP?nP:stmtNull(loc) );
+}
+
+// Returns the node of an __asm outside a function, placed at the address the
+// #pragma address before it gives, or NULL when it is wrong, reported.
+Node *
+asmAtFileScope(StrLit *strP, SrcLoc loc)
+{
+Node *nP;
+
+    nP = asmNode(strP, loc);
+    placedTake(loc, nP);
+    return nP;
 }
 
 static Node *rvalue(Node *nP);
@@ -4118,20 +4134,17 @@ int toByte;
     return CV_PTR;
 }
 
-// Returns a constant's pattern under a pointer conversion.
-// A byte address is twice the word address.
+// Returns a constant integer's pattern as a pointer, its word as gen.c's
+// CV_INT2PTR leaves it.
+// That is a long's low word, and for a signed type a -0 made null.
 static TaBits
-convFoldPointer(ConvKind kind, TaBits bits)
+convFoldInt2Ptr(Type *fromP, TaBits bits)
 {
-    if( kind == CV_BYTE2WORD )
-    {
-        return ( bits >> 1 );
-    }
-    if( kind == CV_WORD2BYTE )
-    {
-        return ( (bits << 1) & 0377777 );
-    }
-    return bits;
+TaKind kind;
+
+    kind = typeTaKind(fromP);
+    bits = taConvert(kind, bits, TA_W18);
+    return ( taIsSigned(kind)?taNormalize(TA_S18, bits):bits );
 }
 
 // Reports a floating error condition met while folding, as an error under
@@ -4440,7 +4453,12 @@ Node *convP;
         kind = CV_INT;
         if( nP->kind == N_CONST )
         {
-            return treeConst(nP->loc, toP, taConvert(typeTaKind(fromP), nP->bits, typeTaKind(toP)));
+            convP = treeConst(nP->loc, toP, taConvert(typeTaKind(fromP), nP->bits, typeTaKind(toP)));
+            if( ((toP->kind == TY_UINT) || (toP->kind == TY_ULONG)) && taIsSigned(typeTaKind(fromP)) && (taToValue(typeTaKind(fromP), nP->bits) < 0) )
+            {
+                convP->op = CONST_NEG;
+            }
+            return convP;
         }
     }
     else if( (typeIsFloating(fromP) && typeIsArithmetic(toP)) || (typeIsArithmetic(fromP) && typeIsFloating(toP)) )
@@ -4469,7 +4487,7 @@ Node *convP;
         kind = pointerConv(fromP, toP);
         if( nP->kind == N_CONST )
         {
-            return treeConst(nP->loc, toP, convFoldPointer(kind, nP->bits));
+            return treeConst(nP->loc, toP, layoutPtrConvBits(kind, nP->bits));
         }
         if( (kind == CV_PTR) && typeCompatible(fromP, toP) && !isCast )
         {
@@ -4479,9 +4497,15 @@ Node *convP;
     else if( typeIsInteger(fromP) && typeIsPointer(toP) )
     {
         kind = CV_INT2PTR;
+        if( fromP->kind == TY_SCHAR )
+        {
+            // Its nine bits are widened by their sign first.
+            nP = convertTo(nP, typeBasic(TY_INT), 0);
+            fromP = nP->typeP;
+        }
         if( nP->kind == N_CONST )
         {
-            return treeConst(nP->loc, toP, taConvert(typeTaKind(fromP), nP->bits, TA_U17));
+            return treeConst(nP->loc, toP, convFoldInt2Ptr(fromP, nP->bits));
         }
     }
     else if( typeIsPointer(fromP) && typeIsInteger(toP) )
@@ -4489,7 +4513,7 @@ Node *convP;
         kind = CV_PTR2INT;
         if( nP->kind == N_CONST )
         {
-            return treeConst(nP->loc, toP, taConvert(TA_U17, nP->bits, typeTaKind(toP)));
+            return treeConst(nP->loc, toP, taConvert(typeTaKind(fromP), nP->bits, typeTaKind(toP)));
         }
     }
     else
@@ -6237,6 +6261,8 @@ long long count;
 static Node *
 makeCompare(NodeKind kind, Type *typeP, Node *aP, Node *bP, SrcLoc loc)
 {
+TaBits a;
+TaBits b;
 int cmp;
 int result;
 
@@ -6244,7 +6270,11 @@ int result;
     {
         if( typeIsPointer(typeP) )
         {
-            cmp = (aP->bits < bP->bits)?-1:((aP->bits > bP->bits)?1:0);
+            // In the order of gen.c's difference, whose sign is the
+            // compare's, so a word with its top bit set is the lower.
+            a = (aP->bits ^ 0400000);
+            b = (bP->bits ^ 0400000);
+            cmp = (a < b)?-1:((a > b)?1:0);
         }
         else if( typeIsFloating(typeP) )
         {
@@ -6343,6 +6373,57 @@ int result;
         return treeConst(loc, typeBasic(TY_INT), (TaBits)result);
     }
     return makeBinary(kind, typeBasic(TY_INT), aP, bP, loc);
+}
+
+// Warns when kind, == or != in the unsigned type typeP, compares a signed
+// value with a constant whose top bit is set.
+// Notes:
+// - C converts the signed value by its value, so a negative one becomes its
+//   bits plus 1. An int set from 0707070 is then not equal to 0707070.
+// - A cast to unsigned is that same conversion, so it is looked through.
+// - (unsigned)-1 is meant by its value and compares as intended, so a
+//   constant converted from a negative one is not warned of.
+static void
+warnSignedCompare(NodeKind kind, Type *typeP, Node *aP, Node *bP, SrcLoc loc)
+{
+Node *constP;
+Node *valueP;
+Type *signedP;
+Type *fromP;
+TaBits topBit;
+
+    if( !gProgramFile || ((typeP->kind != TY_UINT) && (typeP->kind != TY_ULONG)) )
+    {
+        return;
+    }
+    constP = (bP->kind == N_CONST)?bP:aP;
+    valueP = (bP->kind == N_CONST)?aP:bP;
+    if( (constP->kind != N_CONST) || (constP->op == CONST_NEG) || (valueP->kind == N_CONST) )
+    {
+        return;
+    }
+    // A signed constant is converted as the value is, so the two still match.
+    if( taIsSigned(typeTaKind(typeUnqualified(constP->typeP))) )
+    {
+        return;
+    }
+    // A narrower unsigned is compared by a value with no top bit to match.
+    // A long cast to unsigned is cut to its low word on purpose, and a
+    // positive one's may well match.
+    if( ((valueP->kind == N_CAST) || (valueP->kind == N_CONV)) && (valueP->op == CV_INT) && (typeTaKind(typeUnqualified(valueP->typeP)) == typeTaKind(typeP))
+        && (typeSize(valueP->aP->typeP) <= typeSize(typeP)) )
+    {
+        valueP = valueP->aP;
+    }
+    fromP = typeUnqualified(valueP->typeP);
+    topBit = ((TaBits)1 << (taWidth(typeTaKind(typeP)) - 1));
+    if( !taIsSigned(typeTaKind(fromP)) || !(constP->bits & topBit) )
+    {
+        return;
+    }
+    signedP = typeBasic((typeP->kind == TY_ULONG)?TY_LONG:TY_INT);
+    diagWarning(loc, "a negative '%s' is converted to '%s' by its value (its bits plus 1), with or without a cast, so '%s' may not match this constant; cast the constant to '%s' or declare the other operand unsigned",
+        typeName(fromP), typeName(typeP), (kind == N_EQ)?"==":"!=", typeName(signedP));
 }
 
 // Returns a binary operator other than assignment and comma.
@@ -6465,6 +6546,7 @@ Type *typeP;
         if( (typeIsInteger(taP) && typeIsInteger(tbP)) || (typeIsArithmetic(taP) && typeIsArithmetic(tbP)) )
         {
             typeP = typeUsualArith(taP, tbP);
+            warnSignedCompare(kind, typeP, aP, bP, loc);
             return makeCompare(kind, typeP, convertTo(aP, typeP, 0), convertTo(bP, typeP, 0), loc);
         }
         if( typeIsPointer(taP) || typeIsPointer(tbP) )

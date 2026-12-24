@@ -83,6 +83,7 @@
 // 16-Dec-2026 claude - comments cleaned for the release.
 // 18-Dec-2026 claude - __fltof's header says which values c1 gives it.
 // 19-Dec-2026 claude - comments cleaned for the release.
+// 23-Dec-2026 claude - the home bank, the address of a data word written with its bank.
 
 // The operation entries' names, defined once though the break level
 // pastes a second copy of this file.
@@ -1014,7 +1015,7 @@ __fmkr1,
     dac __fmkB
     lac __fmkC
 __fmkr2,
-    add [__flm]
+    add [__flm:.]
     dac __fmkt
     lac i __fmkt
     ior __fmkO
@@ -1031,7 +1032,7 @@ __fxsr, dap __fxsrx
     lac __fxR
     sza i                   // skip unless zero
     jmp __fxsrx
-    add [__flm]
+    add [__flm:.]
     dac __fxsrp
     lac i __fxsrp
     and __fx0

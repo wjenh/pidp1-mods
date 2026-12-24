@@ -126,6 +126,13 @@ inlineAllow(int on)
     gAllowed = on;
 }
 
+// Returns nonzero when this compile's switches let a call be inlined.
+int
+inlineCan(void)
+{
+    return ( gInline && (gGenOpt != OPT_O0) );
+}
+
 // Returns nonzero while inlining is allowed.
 int
 inlineAllowed(void)

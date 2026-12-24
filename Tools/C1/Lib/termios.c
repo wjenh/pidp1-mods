@@ -14,6 +14,7 @@
 //
 // 14-Dec-2026 claude - initial version
 // 16-Dec-2026 claude - comments cleaned for the release.
+// 23-Dec-2026 claude - #pragma console(none), under __C1_NO_CONSOLE.
 
 #include <termios.h>
 #include <errno.h>
@@ -131,10 +132,12 @@ tcsetattr(int fd, int when, const struct termios *tP)
         errno = EINVAL;
         return -1;
     }
+#ifndef __C1_NO_CONSOLE
     if( when == TCSAFLUSH )
     {
         __c1_conflush();
     }
+#endif
 #if defined(__C1_TERMIOS) && !defined(_C1_CONTROL_TCSETATTR_NOTHING)
     tioXor((unsigned *)&__c1_tio, (const unsigned *)tP);
     __c1_tiointr = ( !(tP->c_lflag & ISIG) || (tP->c_cc[VINTR] != __C1_TIO_INTR) );
@@ -167,10 +170,12 @@ tcflush(int fd, int queue)
         errno = EINVAL;
         return -1;
     }
+#ifndef __C1_NO_CONSOLE
     if( queue != TCOFLUSH )
     {
         __c1_conflush();
     }
+#endif
     return 0;
 }
 

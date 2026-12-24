@@ -1348,7 +1348,7 @@ int count;
     return total;
 }
 
-// Writes the list as am1 text.
+// Writes the list as am1 text, for code in bank 0.
 void
 emitWriteCode(FILE *outP, Insn *firstP)
 {
@@ -1374,7 +1374,7 @@ Insn *iP;
         }
         else if( iP->argP )
         {
-            fprintf(outP, "    %s %s\n", iP->opP, iP->argP);
+            fprintf(outP, "    %s %s\n", iP->opP, irConstOperand(iP->opP, iP->argP, 0));
         }
         else
         {

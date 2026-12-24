@@ -1193,6 +1193,66 @@ const char *labelP;
     return 0;
 }
 
+// Returns a pointer constant's word under a conversion between pointer
+// types, as the code's sal 1s or sar 1s leaves it.
+// A byte address is twice the word address.
+TaBits
+layoutPtrConvBits(ConvKind kind, TaBits bits)
+{
+    if( kind == CV_BYTE2WORD )
+    {
+        return taShift(TA_SHR, TA_S18, bits, 1);
+    }
+    if( kind == CV_WORD2BYTE )
+    {
+        return taShift(TA_SHL, TA_S18, bits, 1);
+    }
+    return bits;
+}
+
+// Works out a pointer expression made of constants alone, as its code
+// would, in *bitsP.
+// am1's own arithmetic on the text is not the machine's once a word's top
+// bit is set.
+// Returns 1 when nP is one, 0 when it is not.
+static int
+pointerBits(Node *nP, TaBits *bitsP)
+{
+TaBits step;
+TaStatus status;
+long long offset;
+
+    if( nP->kind == N_CONST )
+    {
+        *bitsP = taNormalize(typeTaKind(nP->typeP), nP->bits);
+        return 1;
+    }
+    if( !typeIsPointer(nP->typeP) )
+    {
+        return 0;
+    }
+    if( (nP->kind == N_CONV) || (nP->kind == N_CAST) )
+    {
+        if( ((nP->op != CV_NONE) && (nP->op != CV_PTR) && (nP->op != CV_WORD2BYTE) && (nP->op != CV_BYTE2WORD)) || !pointerBits(nP->aP, bitsP) )
+        {
+            return 0;
+        }
+        *bitsP = layoutPtrConvBits(nP->op, *bitsP);
+        return 1;
+    }
+    if( ((nP->kind != N_ADD) && (nP->kind != N_SUB)) || (nP->bP->kind != N_CONST) || !pointerBits(nP->aP, bitsP) )
+    {
+        return 0;
+    }
+    offset = taToValue(typeTaKind(nP->bP->typeP), nP->bP->bits) * pointerScale(nP->typeP);
+    if( offset != 0 )
+    {
+        step = (TaBits)((offset < 0)?~(-offset):offset);
+        *bitsP = taBinary((nP->kind == N_ADD)?TA_ADD:TA_SUB, TA_S18, *bitsP, step, &status);
+    }
+    return 1;
+}
+
 // Writes the address constant pointer expression nP is as am1 text, for the
 // code of fnP, or for a data initializer of file fileIndex when fnP is NULL.
 // Returns 1 when it is one, 0 when it is not.
@@ -1201,12 +1261,15 @@ layoutAddrConst(FuncInfo *fnP, int fileIndex, Node *nP, char *textP, size_t size
 {
 char inner[256];
 long long offset;
+TaBits bits;
 
+    if( pointerBits(nP, &bits) )
+    {
+        snprintf(textP, size, "0%llo", (bits & 0777777));
+        return 1;
+    }
     switch( nP->kind )
     {
-    case N_CONST:
-        snprintf(textP, size, "0%llo", (taNormalize(TA_S18, nP->bits) & 0777777));
-        return 1;
     case N_FIODEC:
         snprintf(textP, size, "%s", layoutFiodec(nP->strP));
         return 1;
@@ -1934,7 +1997,7 @@ int i;
     }
     for( i = 0; i < dP->wordCount; i++ )
     {
-        fprintf(outP, "    %s\n", dP->wordsPP[i]);
+        fprintf(outP, "    %s\n", bankHomeWord(dP->wordsPP[i]));
     }
 }
 

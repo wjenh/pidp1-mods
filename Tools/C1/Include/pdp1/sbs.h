@@ -7,7 +7,8 @@
        sbs_clear()           Drops every request not yet taken, by cbs.
        sbs_request()         Asks for a break, by isb.
 
-   Each function is one inline instruction, no call.
+   Each function is one inline instruction, not a call.
+   sbs_on() in a program with a home bank is a call, as described below.
    A program has one handler, on the one channel of the machine's
    standard break system, SBS256.
    Every device's break calls it, so it tests its devices' flags itself.
@@ -21,6 +22,11 @@
    dropped, turns them on itself once its devices are armed, and has them
    off again at every end, main returning, exit and a fault.
    sbs_on() in a program with no handler is refused.
+
+   In a program with a home bank (#pragma homebank), sbs_on() first writes
+   the words a break uses in bank 0, location 3 and 07751 to 07754.
+   A program that loads another over bank 0 calls sbs_on() again before it
+   needs breaks.
 
    The handler can call any function main calls.
    c1 gives each function reached from both a separate copy for the
@@ -42,6 +48,8 @@
    a flag the handler sets is seen by main's next read.
    01-Dec-2026 claude - comments cleaned for the release.
    16-Dec-2026 claude - comments cleaned for the release.
+   23-Dec-2026 claude - sbs_on() in a program with a home bank.
+   24-Dec-2026 claude - comments cleaned for the release.
 */
 
 #ifndef _C1_PDP1_SBS_H

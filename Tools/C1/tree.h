@@ -124,6 +124,13 @@ typedef enum NodeKind
 // A constant folded from it again loses the mark.
 #define CONST_COMPL 1
 
+// The op of an N_CONST of an unsigned type converted from a negative one,
+// as (unsigned)-1.
+// It is meant by its value, so comparing a signed value with it draws no
+// warning.
+// A constant folded from it again loses the mark.
+#define CONST_NEG 2
+
 // Conversion kinds, for N_CONV and N_CAST.
 typedef enum ConvKind
 {

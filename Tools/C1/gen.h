@@ -651,6 +651,8 @@ int devPragma(SrcLoc loc, const char *textP);
 int devTmpdirPragma(SrcLoc loc, const char *textP);
 int devFormatsPragma(SrcLoc loc, const char *textP);
 int devFormatsAll(void);
+int devConsolePragma(SrcLoc loc, const char *textP);
+int devNoConsole(void);
 int devAny(void);
 void devCheck(void);
 void devPackageDefines(void (*addArg)(const char *argP));
@@ -708,6 +710,7 @@ int layoutStringsSaved(int *tailsP);
 int layoutTailText(const char *textP, char *outP, size_t size, const char **badPP);
 void layoutStringsEnterData(void);
 void layoutStringsTailData(int rewrite);
+TaBits layoutPtrConvBits(ConvKind kind, TaBits bits);
 int layoutAddrConst(FuncInfo *fnP, int fileIndex, Node *nP, char *textP, size_t size);
 int layoutObjectAddr(FuncInfo *fnP, int fileIndex, Node *nP, int byte, char *textP, size_t size);
 void layoutInitItems(InitItems *itemsP, Type *typeP, Node *initP, int offset);
@@ -774,6 +777,12 @@ extern int gGenFcvCopyBank0;    // a test fault, the break level's copy of
                                 // the decimal conversions pasted with its
                                 // two addresses bank 0's, in whatever bank
                                 // it is in
+extern int gGenHomeBank0;   // a test fault, the run-time of a program with a
+                            // home bank pasted with its own addresses bank
+                            // 0's
+extern int gGenHomeNoExchange;  // a test fault, the home bank's addresses
+                                // written in bank 0 for the code of another
+                                // bank
 extern int gGenNoSigSave;   // a test fault, a signal handler's call pushing
                             // only signal.am1's words
 extern int gGenNoTagPops;   // a test fault, longjmp setting __stp back
@@ -877,6 +886,11 @@ extern int gGenLongSign;    // -fno-long-sign, a signed long against 0
                             // calling __lcmp above -O0 also
 extern int gGenLongWideMul; // -fno-long-widemul, a long product of two
                             // widened ints calling __lmul above -O0 also
+extern int gGenLongMulPow2; // -fno-long-mul-pow2, a long's or an unsigned
+                            // long's product by a constant power of two
+                            // calling __lmul or __lumul above -O0 also
+extern int gGenLongMulPow2Zero; // a test fault, a long's product by 2^k
+                                // leaving a -0 operand -0
 extern int gGenRtSect;      // -fno-rt-sect, the console's, DCS2's, the
                             // typewriter's, float.am1's and fconv.am1's
                             // parts linked whole above -O0 also, and the
@@ -991,9 +1005,11 @@ enum
     CONS_DCS
 };
 extern int gGenConsole;
+extern int gGenConsoleGiven;    // -console was given
 void genFunction(FuncInfo *fnP);
 int genAll(void);
 int genAgainForBanks(void);
+int genAgainForZero(void);
 void genNoteStaticPtr(void);
 void genJdaEntries(void);
 void genParkLate(void);
@@ -1026,6 +1042,7 @@ extern int gInline;         // -fno-inline clears it
 extern long gInlineLimit;   // -inline-limit, the words no caller grows past
 void inlineReset(void);
 void inlineAllow(int on);
+int inlineCan(void);
 int inlineAllowed(void);
 int inlineMade(void);
 int inlineChoose(FuncInfo *fnP);
@@ -1051,6 +1068,8 @@ void pfRedirectPutchar(void);
 
 // gen.c: a rotate by a count not constant made a call
 void genRotateCalls(Node *itemsP);
+// gen.c: a line of an __asm outside a function
+const char *genAsmText(const char *codeP, size_t len, const char *blockP, Node **identPP, AsmUse **usesPP, int fileIndex, SrcLoc loc);
 
 // banks.c
 // The banks of the emulator's 64K words, the most -banks allows.
@@ -1059,6 +1078,9 @@ extern int gBankCount;      // the banks the program can use, the smaller
                             // of -banks and #pragma banks
 extern int gBankOption;     // -banks' count, 0 when it is not given
 extern int gBankSpread;     // -spread, every function in a separate bank
+extern int gHomeBank;       // the bank, 1 or more, the program starts in,
+                            // 0 without a home bank, when it starts in
+                            // bank 0
 extern int gBankMap;        // -map, reporting each bank's contents
 extern int gBankFill;       // bank 0's free room filled, cleared by
                             // -fno-bank0-fill
@@ -1069,8 +1091,24 @@ void bankCountPragma(SrcLoc loc, int count);
 void bankCountJoin(void);
 const char *bankCountSource(void);
 const char *bankCountSetting(void);
+void bankHomeOption(int bank);
+void bankHomePragma(SrcLoc loc, int bank);
+int bankHomeJoin(void);
+void bankHomeCheck(void);
+int bankInProgram(long bank);
+int bankLasting(long bank);
+const char *bankRange(long bank);
+int bankNumber(int bank);
+int bankMayTake(int bank);
+int bankOthers(void);
+const char *bankHomeText(const char *labelP);
+void bankWriteHomeCode(FILE *outP, Insn *firstP);
+const char *bankHomeWord(const char *textP);
+int bankFilesRead(void);
 int bankForced(void);
 int bankPinned(FuncInfo *fnP);
+int bankPlan(void);
+int bankPlanCheck(void);
 int bankPlace(int bytesWords, int fsWords, int fcvWords, int zeroHighest);
 int bankWrite(FILE *outP, const char *titleP, const char *runtimeDirP);
 int bankFillMay(void);
@@ -1091,6 +1129,7 @@ int bankDrumText(void);
 int bankDrumTextWindow(int *bankP, int *firstP, int *lastP);
 void bankDrumTextZero(void);
 int bankZeroEnd(void);
+int bankZeroWords(void);
 void bankWriteDrumTextZero(FILE *outP);
 void bankWriteZeroTableDefines(FILE *outP);
 void bankDrumTextZeroMap(void);

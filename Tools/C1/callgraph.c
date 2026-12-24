@@ -46,6 +46,7 @@
 #include "check.h"
 #include "gen.h"
 #include "opt.h"
+#include "placed.h"
 
 #define MAX_PATH_DEPTH 1024
 
@@ -171,6 +172,31 @@ static const char *const gOpenNames[] =
     "open", "fopen", "freopen", NULL
 };
 
+// The library's calls that use the console whichever way they are compiled,
+// each with the name the program wrote.
+// The console's own entries, console.am1's and dcs.am1's, and the calls that
+// end in one, such as fiodec_puts, are found by following the calls.
+// termios.c's are found by their file.
+static const struct
+{
+    const char *nameP;
+    const char *shownP;
+} gConsoleNames[] =
+{
+    { "printf", "printf" },
+    { "vprintf", "vprintf" },
+    { "__pf_con", "printf" },           // a split printf's first call
+    { "puts", "puts" },
+    { "putchar", "putchar" },
+    { "__c1_sputchar", "putchar" },     // putchar in a program naming freopen
+    { "getchar", "getchar" },
+    { "gets", "gets" },
+    { "scanf", "scanf" },
+    { "vscanf", "vscanf" },
+    { "console_intr", "console_intr" },
+    { NULL, NULL }
+};
+
 // These have nothing to open, so with no #pragma device there is no file
 // system for them and they always fail.
 // A call to one is warned of with a separate message.
@@ -218,6 +244,14 @@ static SrcLoc gBreakCallLocs[MAX_PATH_DEPTH];
 static SrcLoc gBreakCallLoc;
 static FuncInfo *gBreakRefusedP = NULL;
 
+// The call being followed from the program's own files, its place and the
+// name called, for a console's use refused under #pragma console(none).
+// gOwnNameP is NULL while a root the start-up code calls is walked.
+// gConsoleRefused is set once one is reported, since the first is enough.
+static SrcLoc gOwnLoc;
+static const char *gOwnNameP = NULL;
+static int gConsoleRefused = 0;
+
 // #pragma stack(words[, bank][, signals]) and where it is.
 // gStackWords is 0 for none.
 static long gStackWords = 0;
@@ -234,6 +268,15 @@ static long gHeapBank = -1;
 static SrcLoc gHeapLoc;
 
 static void heapLink(void);
+
+// Returns the bank a #pragma stack or heap names as banks.c keeps it, by
+// bankNumber.
+// -1, for none named, is itself.
+static int
+bankNamed(long bank)
+{
+    return ( (bank < 0)?-1:bankNumber((int)bank) );
+}
 
 // #pragma args or args("prompt") and where it is.
 // gArgsPromptP is the prompt's string literal as written, quotes and
@@ -379,6 +422,7 @@ AtStart *aP;
             aP->fileIndex = fileIndex;
         }
     }
+    placedInFile(fileIndex);
     uP = treeAlloc(sizeof(Unit));
     uP->itemsP = unitP;
     uP->fileIndex = fileIndex;
@@ -1612,6 +1656,85 @@ size_t size;
     return cP;
 }
 
+// Returns the name to report for a call of fnP, made in the file fileIndex,
+// that uses the console, or NULL when it is not known to use it.
+// Notes:
+// - A program's or a package's own function of one of the names is not the
+//   library's.
+// - The names count only in the program's and the packages' files.
+//   In the library only a call of the run-time's console does, since
+//   vsnprintf calls __pf_con to clear the counts alone.
+static const char *
+consoleName(FuncInfo *fnP, int fileIndex)
+{
+int i;
+
+    if( fnP->runtimeFileP )
+    {
+        if( (strcmp(fnP->runtimeFileP, "console.am1") == 0) || (strcmp(fnP->runtimeFileP, "dcs.am1") == 0) )
+        {
+            return fnP->nameP;
+        }
+        return NULL;
+    }
+    if( !fnP->defP || !isCLibraryFile(fnP->fileIndex) || isCLibraryFile(fileIndex) )
+    {
+        return NULL;
+    }
+    for( i = 0; gConsoleNames[i].nameP; i++ )
+    {
+        if( strcmp(gConsoleNames[i].nameP, fnP->nameP) == 0 )
+        {
+            return gConsoleNames[i].shownP;
+        }
+    }
+    if( fnP->defP->loc.fileP && (strcmp(baseName(fnP->defP->loc.fileP), "termios.c") == 0) )
+    {
+        return fnP->nameP;
+    }
+    return NULL;
+}
+
+// Under #pragma console(none), notes a call or an address of calleeP in the
+// file fileIndex at loc, and refuses the first that uses the console.
+// Notes:
+// - One in a package or the library is reported at the program's own call
+//   that led there.
+static void
+noteConsoleUse(FuncInfo *calleeP, int fileIndex, SrcLoc loc)
+{
+static const char saysText[] = "#pragma console(none) says the program has none";
+const char *usedP;
+
+    if( !devNoConsole() || gConsoleRefused )
+    {
+        return;
+    }
+    usedP = consoleName(calleeP, fileIndex);
+    if( !isLibraryFile(fileIndex) )
+    {
+        gOwnLoc = loc;
+        gOwnNameP = ( usedP?usedP:calleeP->nameP );
+    }
+    if( !usedP )
+    {
+        return;
+    }
+    gConsoleRefused = 1;
+    if( !gOwnNameP )
+    {
+        diagError(loc, "'%s' uses the console, and %s", usedP, saysText);
+    }
+    else if( progPackageOf(fileIndex) )
+    {
+        diagError(gOwnLoc, "'%s' reaches '%s', which uses the console, and %s", gOwnNameP, usedP, saysText);
+    }
+    else
+    {
+        diagError(gOwnLoc, "'%s' uses the console, and %s", gOwnNameP, saysText);
+    }
+}
+
 // Takes the address of a function named other than as a call's function,
 // so it gets its pointer entry, and it is reached.
 static void
@@ -1635,6 +1758,7 @@ FuncInfo *fnP;
             fnP->addrLoc = loc;
         }
         fnP->addrTaken = 1;
+        noteConsoleUse(fnP, fileIndex, loc);
         reach(fnP);
     }
 }
@@ -1822,7 +1946,7 @@ PtrCall *pP;
                 {
                     if( nameIn(calleeP->nameP, gOpenNames) )
                     {
-                        diagWarning(nP->loc, "'%s' with no #pragma device: only the console's own names can open",
+                        diagWarning(nP->loc, ( devNoConsole()?"'%s' with no #pragma device and no console: no name can open, so it always fails":"'%s' with no #pragma device: only the console's own names can open" ),
                                     calleeP->nameP);
                     }
                     else if( nameIn(calleeP->nameP, gNoFsNames) )
@@ -1836,6 +1960,7 @@ PtrCall *pP;
                     noteSignalNumber(nP->bP);
                 }
                 addEdge(fnP, calleeP, nP->loc);
+                noteConsoleUse(calleeP, fnP->fileIndex, nP->loc);
                 reach(calleeP);
             }
             // A function named as the call's function is not taken.
@@ -1862,6 +1987,8 @@ static void
 reach(FuncInfo *fnP)
 {
 Node *loopP;
+SrcLoc ownLoc;
+const char *ownNameP;
 
     if( fnP->reachable )
     {
@@ -1880,11 +2007,16 @@ Node *loopP;
             gBreakCallLocs[gBreakDepth] = gBreakCallLoc;
             gBreakDepth++;
         }
-        // Its loops are not those of the caller being walked.
+        // Its loops are not those of the caller being walked, and the
+        // program's call that led here is the caller's again after it.
         loopP = gLoopP;
+        ownLoc = gOwnLoc;
+        ownNameP = gOwnNameP;
         gLoopP = NULL;
         walk(fnP, fnP->defP->aP);
         gLoopP = loopP;
+        gOwnLoc = ownLoc;
+        gOwnNameP = ownNameP;
         if( gBreakWalk )
         {
             gBreakDepth--;
@@ -4058,6 +4190,23 @@ int i;
     return 0;
 }
 
+// Reaches each object an __asm outside a function names, at main's level.
+// The block is always in the program, though nothing in C names it.
+static void
+linkPlaced(void)
+{
+Placed *pP;
+Node *nP;
+
+    for( pP = placedList(); pP; pP = pP->nextP )
+    {
+        for( nP = pP->nodeP->aP; nP; nP = nP->nextP )
+        {
+            reachData(dataOf(nP->symP, pP->fileIndex, nP->loc), pP->fileIndex, nP->loc);
+        }
+    }
+}
+
 // Joins the files into one program, from main.
 void
 progLink(void)
@@ -4096,6 +4245,7 @@ SrcLoc noLoc;
         genRotateCalls(uP->itemsP);
     }
     reach(gProgram.mainP);
+    gOwnNameP = NULL;
     // A main given its command line is called by the library's
     // __c1_argsmain, which the start-up code calls in its place, so it
     // stays in the root.
@@ -4154,6 +4304,7 @@ SrcLoc noLoc;
     // They run at main's level, so they are linked before the handler, as
     // main is.
     linkAtStart();
+    linkPlaced();
     // The handler last, once everything main reaches is known, so a
     // function both reach is known to need its break-level copy.
     if( gHandlerNameP )
@@ -4193,7 +4344,7 @@ SrcLoc noLoc;
     }
     moveFrameAddresses();
     gProgram.stackWords = (int)gStackWords;
-    gProgram.stackBank = (int)gStackBank;
+    gProgram.stackBank = bankNamed(gStackBank);
     gProgram.stackSignals = gStackSignals;
     gProgram.stackLoc = gStackLoc;
     gProgram.stackFirst = -1;
@@ -4202,10 +4353,9 @@ SrcLoc noLoc;
     {
         diagWarning(gStackLoc, "#pragma stack, but no function is recursive: the stack is unused");
     }
-    if( gProgram.recursive && (gStackBank >= gBankCount) )
+    if( gProgram.recursive && (gStackBank >= 0) && !bankLasting(gStackBank) )
     {
-        diagError(gStackLoc, "#pragma stack(%ld, %ld): the program has banks 0 to %d (%s)", gStackWords, gStackBank,
-                  (gBankCount - 1), bankCountSource());
+        diagError(gStackLoc, "#pragma stack(%ld, %ld): %s", gStackWords, gStackBank, bankRange(gStackBank));
     }
     // Under -stackcheck an overflow stops the program through stack.am1's
     // call of __fault, code 2.
@@ -4410,7 +4560,7 @@ char what[32];
 
     gProgram.heapWords = (int)gHeapWords;
     gProgram.heapAll = gHeapAll;
-    gProgram.heapBank = (int)gHeapBank;
+    gProgram.heapBank = bankNamed(gHeapBank);
     gProgram.heapLoc = gHeapLoc;
     if( !gHeapNamed )
     {
@@ -4433,9 +4583,9 @@ char what[32];
     {
         snprintf(what, sizeof(what), "%ld, %ld", gHeapWords, gHeapBank);
     }
-    if( gHeapBank >= gBankCount )
+    if( !bankLasting(gHeapBank) )
     {
-        diagError(gHeapLoc, "#pragma heap(%s): the program has banks 0 to %d (%s)", what, (gBankCount - 1), bankCountSource());
+        diagError(gHeapLoc, "#pragma heap(%s): %s", what, bankRange(gHeapBank));
         return;
     }
     for( wP = ovlWindows(); wP; wP = wP->nextP )

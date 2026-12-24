@@ -26,7 +26,7 @@
 // - a conversion format would write out as it stands
 // - an argument of the wrong kind for its conversion
 //
-// Whether a program's calls are split at all is main.c's choice.
+// Whether a program's calls are split at all is c1.c's choice (pfChoose).
 // It is never at -O0 or under -fno-printf-split, always under -O, and at
 // the default and -Os when trial builds show the program's words do not
 // grow.

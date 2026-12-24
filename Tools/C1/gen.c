@@ -88,6 +88,7 @@
 #include "gen.h"
 #include "loops.h"
 #include "opt.h"
+#include "placed.h"
 #include "types.h"
 
 int gGenSwapSub = 0;
@@ -110,6 +111,8 @@ int gGenJda = 1;
 int gGenJdaFirstEarly = 0;
 int gGenJdaPtrNoStore = 0;
 int gGenFcvCopyBank0 = 0;
+int gGenHomeBank0 = 0;
+int gGenHomeNoExchange = 0;
 int gGenNoSigSave = 0;
 int gGenNoTagPops = 0;
 int gGenNoOvActive = 0;
@@ -155,11 +158,14 @@ int gGenLongIo = 1;
 int gGenFloatFb = 1;
 int gGenLongSign = 1;
 int gGenLongWideMul = 1;
+int gGenLongMulPow2 = 1;
+int gGenLongMulPow2Zero = 0;
 int gGenRtSect = 1;
 int gGenDropUnnamed = 1;
 int gGenShortTurn = 1;
 int gGenOpt = OPT_DEFAULT;
 int gGenConsole = CONS_AUTO;
+int gGenConsoleGiven = 0;
 
 // The kinds of scalar value.
 // Each is one word, but for the two-word long and unsigned long.
@@ -297,6 +303,8 @@ static int gNoteOff = 0;
 // With none, the code is the same for several banks, so genAgainForBanks
 // keeps it.
 static int gStaticPtrs = 0;
+// Whether inlining was allowed when genAll last ran, for genAgainForBanks.
+static int gGenAllowed = 1;
 
 static void genExpr(Node *nP, int want);
 static void genCond(Node *nP, const char *labelP, int when);
@@ -1713,10 +1721,10 @@ const char *doneP;
         }
         return;
     }
-    // Narrowing keeps the low word, its bits for an int, a signed char or a
-    // __word, its value modulo 2^18 for an unsigned, modulo 2^17 for a char
-    // or a pointer.
-    // A negative long -k gives 2^18 - (k mod 2^18) or 2^17 - (k mod 2^17).
+    // Narrowing keeps the low word, its bits for an int, a signed char, a
+    // __word or a pointer, its value modulo 2^18 for an unsigned, modulo 2^9
+    // for a char.
+    // A negative long -k gives 2^18 - (k mod 2^18) or 2^9 - (k mod 2^9).
     switch( to )
     {
     case VC_INT:
@@ -1726,6 +1734,14 @@ const char *doneP;
     case VC_SCHAR:
         emitOp("lai", NULL);
         emitOp("and", "[0777]");
+        break;
+    case VC_PTR:
+        // A long's low word is an int's, whose -0 is null.
+        emitOp("lai", NULL);
+        if( from == VC_LONG )
+        {
+            emitOp("add", "[0]");
+        }
         break;
     default:
         if( from == VC_LONG )
@@ -2979,6 +2995,7 @@ int isUnsigned;
     gProgram.needLong = 1;
 }
 
+static int pow2Of(Node *bP, int maxK);
 static int genLongModPow2(Type *typeP, Node *aP, Node *bP);
 static int ldivShared(int isMod, int isUns, Node *aP, Node *bP);
 static void ldivRecord(int isMod, int isUns, Node *aP, Node *bP, Insn *callP, Insn *afterP);
@@ -3085,6 +3102,46 @@ long long kb;
     return 1;
 }
 
+// Sets AC and IO to a * b for a long or an unsigned long when either is a
+// constant 2^k, by the shift a << k is written as.
+// Returns nonzero when written, or 0, writing nothing, for any other
+// product, at -O0 and under -fno-long-mul-pow2.
+static int
+genLongMulPow2(int isUnsigned, Node *aP, Node *bP)
+{
+int maxK;
+int k;
+
+    if( !gGenLongMulPow2 || (gGenOpt == OPT_O0) )
+    {
+        return 0;
+    }
+    maxK = isUnsigned?35:34;
+    if( (k = pow2Of(bP, maxK)) < 0 )
+    {
+        if( (k = pow2Of(aP, maxK)) < 0 )
+        {
+            return 0;
+        }
+        aP = bP;
+    }
+    genLong(aP, 1);
+    if( isUnsigned )
+    {
+        shiftULongBy(N_SHL, k);
+        return 1;
+    }
+    // The shift keeps a -0, and a product is taken as never -0 (opMay), so
+    // an operand that may be one is made +0 first.
+    // The control switch's deliberate fault leaves it.
+    if( may(aP) && !gGenLongMulPow2Zero )
+    {
+        longUnary("__lnz");
+    }
+    shiftPairBy("scl", k);
+    return 1;
+}
+
 // Sets AC and IO to a op b, the operator of a binary node or of a compound
 // assignment, in the two-word type typeP, an unsigned long's modulo 2^36.
 // A / or % shares the call of the other on the same operands (ldivShared).
@@ -3112,6 +3169,10 @@ Insn *callP;
         break;
     case N_MUL:
         if( !isUnsigned && genLongMulWide(aP, bP) )
+        {
+            break;
+        }
+        if( genLongMulPow2(isUnsigned, aP, bP) )
         {
             break;
         }
@@ -4430,7 +4491,6 @@ typedef struct DivShare
 
 static DivShare gDivShare;
 
-static int pow2Of(Node *bP, int maxK);
 
 // Returns nonzero when nP, stripped, is a local scalar no pointer reaches,
 // since code between two divisions can store through a pointer.
@@ -9296,6 +9356,12 @@ char text[256];
             // <pdp1/sbs.h>'s sbs_on, sbs_off, sbs_clear and sbs_request.
             static const char *const opsPP[] = { "esm", "lsm", "cbs", "isb" };
 
+            // With a home bank the break's words in bank 0 are written at
+            // each sbs_on, since the program may have loaded another there.
+            if( (gHomeBank > 0) && ((nP->op & 03) == 0) )
+            {
+                emitOp("jsp", "__sbbrg");
+            }
             emitOp(opsPP[nP->op & 03], NULL);
         }
         break;
@@ -10471,7 +10537,7 @@ char *p0P;
 // the symbol of the next object in *identPP, which moves on.
 // Each object is added to *usesPP.
 static const char *
-asmLineText(const char *codeP, size_t len, Node **identPP, AsmUse **usesPP, SrcLoc loc)
+asmLineText(FuncInfo *fnP, int fileIndex, const char *codeP, size_t len, Node **identPP, AsmUse **usesPP, SrcLoc loc)
 {
 char addr[256];
 char *outP;
@@ -10496,7 +10562,7 @@ AsmUse *uP;
             outP[used++] = codeP[i];
             continue;
         }
-        if( !*identPP || !layoutObjectAddr(gFnP, gSrcP->fileIndex, *identPP, 0, addr, sizeof(addr)) )
+        if( !*identPP || !layoutObjectAddr(fnP, fileIndex, *identPP, 0, addr, sizeof(addr)) )
         {
             unsupported(loc, "this __asm name is");
             free(outP);
@@ -10621,6 +10687,20 @@ size_t j;
     return usesP;
 }
 
+// Returns the am1 text of one line's code of blockP, the text of a placed
+// block in the file fileIndex, as genAsm writes a line in a function.
+// Returns NULL, reported, when a name in it cannot be written.
+// What it names is added to *usesPP, and *identPP moves past its objects.
+const char *
+genAsmText(const char *codeP, size_t len, const char *blockP, Node **identPP, AsmUse **usesPP, int fileIndex, SrcLoc loc)
+{
+const char *textP;
+
+    textP = asmLineText(NULL, fileIndex, codeP, len, identPP, usesPP, loc);
+    *usesPP = asmUnitUses(codeP, len, blockP, *usesPP, loc);
+    return textP;
+}
+
 // Generates __asm("..."), its lines as they stand, each %name its object's
 // symbol and each statement on a separate line.
 // check.c made each ';' a line's end.
@@ -10682,7 +10762,7 @@ int any;
         if( line.codeLen > 0 )
         {
             usesP = NULL;
-            textP = asmLineText(line.codeP, line.codeLen, &identP, &usesP, nP->loc);
+            textP = asmLineText(gFnP, gSrcP->fileIndex, line.codeP, line.codeLen, &identP, &usesP, nP->loc);
             if( !textP )
             {
                 return;
@@ -11851,6 +11931,7 @@ genPasteRuntime(FILE *outP, const char *dirP, const char *fileP)
 {
 char pathText[4096];
 char line[1024];
+char *cutP;
 FILE *inP;
 
     snprintf(pathText, sizeof(pathText), "%s/%s", dirP, fileP);
@@ -11863,6 +11944,12 @@ FILE *inP;
     fprintf(outP, "\n// run-time: %s\n", fileP);
     while( fgets(line, sizeof(line), inP) )
     {
+        // The control switch -fcontrol-home-bank0 writes [NAME:.] as [NAME],
+        // whose value is an address in bank 0.
+        while( gGenHomeBank0 && (cutP = strstr(line, ":.]")) )
+        {
+            memmove(cutP, (cutP + 2), (strlen(cutP + 2) + 1));
+        }
         fputs(line, outP);
     }
     fclose(inP);
@@ -12221,7 +12308,7 @@ FILE *inP;
     // are.
     if( gBreakFiles[index].bit == BRK_FCONV )
     {
-        fprintf(outP, "#undef C1_FCVBANK\n#define C1_FCVBANK 0%o\n", gFcvBreakBank);
+        fprintf(outP, "#undef C1_FCVBANK\n#define C1_FCVBANK 0%o\n", bankNumber(gFcvBreakBank));
     }
     while( fgets(line, sizeof(line), inP) )
     {
@@ -12241,7 +12328,7 @@ FILE *inP;
     }
     if( gBreakFiles[index].bit == BRK_FCONV )
     {
-        fprintf(outP, "#undef C1_FCVBANK\n#define C1_FCVBANK 0%o\n", gFcvBank);
+        fprintf(outP, "#undef C1_FCVBANK\n#define C1_FCVBANK 0%o\n", bankNumber(gFcvBank));
     }
     if( gProgram.needSignal )
     {
@@ -12273,10 +12360,12 @@ int i;
 // program has a handler.
 // The break keeps AC, the PC and IO in 0 to 2 and runs 3, which goes to
 // sbs.am1's __brk.
+// A program with a home bank puts nothing of its tape in bank 0, and
+// sbs_on writes the way to __brk there (sbs.am1's __sbbrg).
 void
 genWriteBreakVector(FILE *outP)
 {
-    if( !gProgram.handlerP )
+    if( !gProgram.handlerP || (gHomeBank > 0) )
     {
         return;
     }
@@ -12426,6 +12515,27 @@ int r;
     optCountsSet("(strings)", OPT_STRING_TAILS, tails);
 }
 
+// Forgets every function's code, before genAll generates it again.
+// Each then names the same frame words as the first time, in the same
+// order.
+static void
+genForget(void)
+{
+FuncInfo *fnP;
+
+    for( fnP = gProgram.funcsP; fnP; fnP = fnP->nextP )
+    {
+        if( fnP->reachable && fnP->defP )
+        {
+            layoutResetFunction(fnP);
+            fnP->labelCount = 0;
+            fnP->codeP = NULL;
+            fnP->tablesP = NULL;
+            fnP->tablesTailP = NULL;
+        }
+    }
+}
+
 // Generates every reachable function, its code in the order of the list,
 // which fixes its literals' and static locals' labels.
 // The passes run callees first, then the warnings.
@@ -12453,6 +12563,19 @@ int i;
             count++;
         }
     }
+    // The passes take nearly all of a compile's time, so a program its
+    // words show too big for bank 0 is made for several banks before them.
+    if( bankPlan() )
+    {
+        gProgram.multiBank = 1;
+        if( gStaticPtrs > 0 )
+        {
+            // Code that goes through a static word serves bank 0 alone.
+            genForget();
+            return genAll();
+        }
+    }
+    gGenAllowed = inlineAllowed();
     orderP = treeAlloc((size_t)(count + 1) * sizeof(PassAt));
     i = 0;
     for( fnP = gProgram.funcsP; fnP; fnP = fnP->nextP )
@@ -12518,41 +12641,42 @@ genNoteStaticPtr(void)
     gStaticPtrs++;
 }
 
-// Generates every reachable function again, for several banks, where no
-// static word is gone through by an indirect (pointerWordOf).
-// Each names the same frame words as its first generation, in the same
-// order.
+// Leaves the program generated for several banks, where no static word is
+// gone through by an indirect (pointerWordOf).
+// Every reachable function is generated again, unless doing so would only
+// make the same code.
+// Returns nonzero on an error.
 int
 genAgainForBanks(void)
 {
-FuncInfo *fnP;
+int same;
 
-    // The generation for bank 0 is kept when it went through no static
-    // word, since it is then the same code.
+    // A generation made for several banks serves as it is, and so does one
+    // for bank 0 that went through no static word.
     // The caller kept it unwritten, as the write's passes change it.
     // Its literals are named as that generation found them, before their
     // tails were merged, which may differ from a generation made with the
     // merges known by a word or so either way.
-    // It is not the same when it inlined calls and inlining is off for
-    // this generation, as bankPlace sets for a program its inlined code
-    // cannot fit.
-    if( !gProgram.multiBank && (gStaticPtrs == 0) && !(inlineMade() && !inlineAllowed()) )
+    // It is not the same when inlining has been turned on or off since, as
+    // bankPlace does, unless it is now off and nothing was inlined.
+    same = ( (gGenAllowed == inlineAllowed()) || (!inlineAllowed() && !inlineMade()) );
+    if( same && (gProgram.multiBank || (gStaticPtrs == 0)) )
     {
         gProgram.multiBank = 1;
         return 0;
     }
     gProgram.multiBank = 1;
-    for( fnP = gProgram.funcsP; fnP; fnP = fnP->nextP )
-    {
-        if( fnP->reachable && fnP->defP )
-        {
-            layoutResetFunction(fnP);
-            fnP->labelCount = 0;
-            fnP->codeP = NULL;
-            fnP->tablesP = NULL;
-            fnP->tablesTailP = NULL;
-        }
-    }
+    genForget();
+    return genAll();
+}
+
+// Generates every reachable function again, for bank 0 alone, after a
+// generation for several banks that bank 0 may hold after all.
+int
+genAgainForZero(void)
+{
+    gProgram.multiBank = 0;
+    genForget();
     return genAll();
 }
 
@@ -13130,9 +13254,27 @@ DataInfo *dP;
     return NULL;
 }
 
+// Returns a label of bank bank as a value written in bank 0, or in the home
+// bank, its full address.
+// A bank 0 label is itself.
+static const char *
+fullText(const char *labelP, int bank)
+{
+char *textP;
+size_t size;
+
+    if( !gProgram.multiBank || (bank == 0) )
+    {
+        return bankHomeText(labelP);
+    }
+    size = strlen(labelP) + 16;
+    textP = treeAlloc(size);
+    snprintf(textP, size, "%s:%o", labelP, bankNumber(bank));
+    return textP;
+}
+
 // Writes #define NAME as the reached data word's address, by its full
-// address when the program is over several banks and the word is outside
-// bank 0.
+// address when the word is outside bank 0.
 // It writes nothing when the word is not reached.
 static void
 genWriteDataDefine(FILE *outP, const char *nameP, const char *labelP)
@@ -13144,14 +13286,7 @@ DataInfo *dP;
     {
         return;
     }
-    if( gProgram.multiBank && (dP->bank != 0) )
-    {
-        fprintf(outP, "#define %s %s:%o\n", nameP, dP->labelP, dP->bank);
-    }
-    else
-    {
-        fprintf(outP, "#define %s %s\n", nameP, dP->labelP);
-    }
+    fprintf(outP, "#define %s %s\n", nameP, fullText(dP->labelP, dP->bank));
 }
 
 // A run-time entry and the name of the section that holds it.
@@ -13542,6 +13677,10 @@ DataInfo *dP;
     // am1 takes the first line as the program's title.
     fprintf(outP, "%s\n", titleP);
     fprintf(outP, "// Generated by c1, the C cross compiler for the PDP-1.\n");
+    if( gHomeBank > 0 )
+    {
+        fprintf(outP, "#define C1_HOMEBANK 0%o\n", gHomeBank);
+    }
     if( gProgram.needConsole )
     {
         static const char *const startNames[] = { "AUTO", "PUNCH", "TTY", "DCS" };
@@ -13661,7 +13800,8 @@ DataInfo *dP;
         }
         else
         {
-            fprintf(outP, "#define C1_STFIRST __stack\n#define C1_STEND 0%o\n", bankZeroEnd());
+            fprintf(outP, "#define C1_STFIRST %s\n#define C1_STEND 0%o\n", bankHomeText("__stack"),
+                    ((gHomeBank << 12) + bankZeroEnd()));
         }
         if( gGenStackCheck )
         {
@@ -13728,7 +13868,7 @@ DataInfo *dP;
         // fconv.am1's bank, which its two addresses used as values carry.
         if( gProgram.needFloat & FL_CONV )
         {
-            fprintf(outP, "#define C1_FCVBANK 0%o\n", gFcvBank);
+            fprintf(outP, "#define C1_FCVBANK 0%o\n", bankNumber(gFcvBank));
             genFconvDefines(outP);
         }
         // -fpcheck's stops, C1_FPJ for their code and C1_FPCHECK for each
@@ -13750,14 +13890,7 @@ DataInfo *dP;
         dP = genReachedData("c___c1_fexc");
         if( dP && (!gGenFpCheck || gProgram.needSignal) )
         {
-            if( gProgram.multiBank && (dP->bank != 0) )
-            {
-                fprintf(outP, "#define C1_FENV %s:%o\n", dP->labelP, dP->bank);
-            }
-            else
-            {
-                fprintf(outP, "#define C1_FENV %s\n", dP->labelP);
-            }
+            fprintf(outP, "#define C1_FENV %s\n", fullText(dP->labelP, dP->bank));
         }
     }
     if( gProgram.needExit )
@@ -13770,14 +13903,7 @@ DataInfo *dP;
     dP = genReachedData("c_errno");
     if( dP )
     {
-        if( gProgram.multiBank && (dP->bank != 0) )
-        {
-            fprintf(outP, "#define C1_ERRNO %s:%o\n", dP->labelP, dP->bank);
-        }
-        else
-        {
-            fprintf(outP, "#define C1_ERRNO %s\n", dP->labelP);
-        }
+        fprintf(outP, "#define C1_ERRNO %s\n", fullText(dP->labelP, dP->bank));
     }
     // stdout and stderr by their full addresses, in a program that reaches
     // freopen, the one call that moves them, so the start-up code sets their
@@ -13806,13 +13932,9 @@ DataInfo *dP;
     {
         fprintf(outP, "#define C1_SIGNAL\n");
         dP = genReachedData("c___c1_sigdisp");
-        if( dP && gProgram.multiBank && (dP->bank != 0) )
+        if( dP )
         {
-            fprintf(outP, "#define C1_SIGDISP %s:%o\n", dP->labelP, dP->bank);
-        }
-        else if( dP )
-        {
-            fprintf(outP, "#define C1_SIGDISP %s\n", dP->labelP);
+            fprintf(outP, "#define C1_SIGDISP %s\n", fullText(dP->labelP, dP->bank));
         }
     }
     if( gProgram.needSigDie )
@@ -13862,7 +13984,7 @@ DataInfo *dP;
     {
         if( gProgram.multiBank && (fnP->bank != 0) )
         {
-            fprintf(outP, "#define C1_FARATEXIT\n#define C1_ATEXIT %s:%o\n", fnP->labelP, fnP->bank);
+            fprintf(outP, "#define C1_FARATEXIT\n#define C1_ATEXIT %s:%o\n", fnP->labelP, bankNumber(fnP->bank));
         }
         else
         {
@@ -13877,7 +13999,7 @@ DataInfo *dP;
     {
         if( gProgram.multiBank && (fnP->bank != 0) )
         {
-            fprintf(outP, "#define C1_FARARGS\n#define C1_ARGS %s:%o\n", fnP->labelP, fnP->bank);
+            fprintf(outP, "#define C1_FARARGS\n#define C1_ARGS %s:%o\n", fnP->labelP, bankNumber(fnP->bank));
         }
         else
         {
@@ -13896,7 +14018,7 @@ DataInfo *dP;
     {
         if( gProgram.multiBank && (fnP->bank != 0) )
         {
-            fprintf(outP, "#define C1_FARCLOCK\n#define C1_CLOCK %s:%o\n", fnP->labelP, fnP->bank);
+            fprintf(outP, "#define C1_FARCLOCK\n#define C1_CLOCK %s:%o\n", fnP->labelP, bankNumber(fnP->bank));
         }
         else
         {
@@ -13953,7 +14075,7 @@ DataInfo *dP;
         if( gProgram.multiBank && (gProgram.handlerP->bank != 0) )
         {
             fprintf(outP, "#define C1_FARHANDLER\n#define C1_HANDLER %s:%o\n", gProgram.handlerP->labelP,
-                    gProgram.handlerP->bank);
+                    bankNumber(gProgram.handlerP->bank));
         }
         else
         {
@@ -14025,7 +14147,7 @@ int i;
     {
         if( gProgram.multiBank && (fnP->bank != 0) )
         {
-            fprintf(outP, "#define C1_FARCLOSE\n#define C1_CLOSEALL %s:%o\n", fnP->labelP, fnP->bank);
+            fprintf(outP, "#define C1_FARCLOSE\n#define C1_CLOSEALL %s:%o\n", fnP->labelP, bankNumber(fnP->bank));
         }
         else
         {
@@ -14041,7 +14163,8 @@ int i;
         if( gProgram.multiBank && (fnP->bank != 0) )
         {
             fprintf(outP, "#define C1_FARDKFS\n#define C1_DKFS %s:%o\n#define C1_DKFSP1 %s:%o\n#define C1_DKFSP2 %s:%o\n",
-                    fnP->labelP, fnP->bank, layoutParam(fnP, 1), fnP->bank, layoutParam(fnP, 2), fnP->bank);
+                    fnP->labelP, bankNumber(fnP->bank), layoutParam(fnP, 1), bankNumber(fnP->bank), layoutParam(fnP, 2),
+                    bankNumber(fnP->bank));
         }
         else
         {
@@ -14060,24 +14183,6 @@ typedef struct SigRun
     const char *firstP;
     int words;
 } SigRun;
-
-// Returns labelP of bank bank, by its full address when the program has
-// banks.
-static const char *
-sigFull(const char *labelP, int bank)
-{
-char *textP;
-size_t size;
-
-    if( !gProgram.multiBank || (bank == 0) )
-    {
-        return labelP;
-    }
-    size = strlen(labelP) + 16;
-    textP = treeAlloc(size);
-    snprintf(textP, size, "%s:%o", labelP, bank);
-    return textP;
-}
 
 // Notes a run, into runsP when it is not NULL.
 static void
@@ -14120,7 +14225,7 @@ int k;
         {
             labelP = treeAlloc(32);
             snprintf(labelP, 32, "F%df", fnP->number);
-            sigAdd(runsP, &count, wordsP, sigFull(labelP, fnP->bank), layoutFrameWords(fnP));
+            sigAdd(runsP, &count, wordsP, fullText(labelP, fnP->bank), layoutFrameWords(fnP));
         }
     }
     // FA and FB, and __fi to the three words __fret raises from
@@ -14146,7 +14251,7 @@ int k;
         {
             for( k = 1; k <= fnP->paramCount; k++ )
             {
-                sigAdd(runsP, &count, wordsP, sigFull(layoutParam(fnP, k), fnP->bank), 1);
+                sigAdd(runsP, &count, wordsP, fullText(layoutParam(fnP, k), fnP->bank), 1);
             }
         }
     }
@@ -14251,21 +14356,25 @@ FuncInfo *fnP;
 }
 
 // Returns labelP as bank's code names it.
-// A bank 0 label written in another bank gets :0, since each bank has
-// separate symbols and sigFull leaves bank 0's bare.
+// A label with no bank is bank 0's, which fullText leaves bare, and in
+// another bank it gets its bank, since each bank has separate symbols.
 static const char *
 sigInBank(const char *labelP, int bank)
 {
 char *textP;
 size_t size;
 
-    if( (bank == 0) || strchr(labelP, ':') )
+    if( strchr(labelP, ':') )
     {
         return labelP;
     }
+    if( bank == 0 )
+    {
+        return bankHomeText(labelP);
+    }
     size = strlen(labelP) + 4;
     textP = treeAlloc(size);
-    snprintf(textP, size, "%s:0", labelP);
+    snprintf(textP, size, "%s:%o", labelP, gHomeBank);
     return textP;
 }
 
@@ -14349,13 +14458,13 @@ int words;
     // extend mode on as every frame word is.
     if( gSgtBank == 0 )
     {
-        snprintf(firstText, sizeof(firstText), "__sgtab");
-        snprintf(lastText, sizeof(lastText), "%s", (count > 1)?"__sgtbl":"__sgtab");
+        snprintf(firstText, sizeof(firstText), "%s", bankHomeText("__sgtab"));
+        snprintf(lastText, sizeof(lastText), "%s", bankHomeText((count > 1)?"__sgtbl":"__sgtab"));
     }
     else
     {
-        snprintf(firstText, sizeof(firstText), "__sgtab:%o", gSgtBank);
-        snprintf(lastText, sizeof(lastText), "%s:%o", (count > 1)?"__sgtbl":"__sgtab", gSgtBank);
+        snprintf(firstText, sizeof(firstText), "__sgtab:%o", bankNumber(gSgtBank));
+        snprintf(lastText, sizeof(lastText), "%s:%o", (count > 1)?"__sgtbl":"__sgtab", bankNumber(gSgtBank));
     }
     fprintf(outP, "\n// c1's: the walkers over the save table of the words a signal handler may change\n");
     sigWriteWalker(outP, "__sgpush", "__push", 1, count, firstText);
@@ -14532,7 +14641,7 @@ int i;
         fnP = gProgram.atStartPP[i];
         if( gProgram.multiBank && (fnP->bank != 0) )
         {
-            fprintf(outP, "    jsp i [%s:%o]\n", fnP->labelP, fnP->bank);
+            fprintf(outP, "    jsp i [%s:%o]\n", fnP->labelP, bankNumber(fnP->bank));
         }
         else
         {
@@ -14543,7 +14652,7 @@ int i;
 }
 
 // Writes the program, already generated by genAll, as one am1 file in
-// bank 0.
+// bank 0, or in the home bank.
 // Returns nonzero on any error, which is reported.
 int
 genProgram(FILE *outP, const char *titleP, const char *runtimeDirP)
@@ -14575,6 +14684,10 @@ int failed;
     genWriteHeader(outP, titleP);
     bankWriteZeroTableDefines(outP);
     genWriteBreakVector(outP);
+    if( gHomeBank > 0 )
+    {
+        fprintf(outP, "bank %o\n", gHomeBank);
+    }
     fprintf(outP, "100/\n");
     failed = genPasteRuntime(outP, runtimeDirP, "crt0.am1");
     // Each function is followed by its frame, unless the frames share one
@@ -14584,7 +14697,14 @@ int failed;
         if( fnP->reachable && fnP->defP && !fnP->dropped )
         {
             fprintf(outP, "\n// %s\n", fnP->nameP);
-            emitWriteCode(outP, fnP->codeP);
+            if( gHomeBank > 0 )
+            {
+                bankWriteHomeCode(outP, fnP->codeP);
+            }
+            else
+            {
+                emitWriteCode(outP, fnP->codeP);
+            }
             if( !framesInArea(fnP) )
             {
                 layoutWriteFrame(outP, fnP);
@@ -14618,6 +14738,7 @@ int failed;
     fprintf(outP, "    constants\n");
     bankWriteDrumTextZero(outP);
     bankWriteZeroTail(outP);
-    fprintf(outP, "start __start\n");
+    placedWrite(outP);
+    fprintf(outP, "start %s\n", bankHomeText("__start"));
     return ( failed || (gErrorCount > 0) );
 }

@@ -6,6 +6,7 @@
 //
 // 07-Dec-2026 claude - function definitions and locals laid out to the standard.
 // 16-Dec-2026 claude - comments cleaned for the release.
+// 23-Dec-2026 claude - #pragma console(none), under __C1_NO_CONSOLE.
 
 #include <pdp1/console.h>
 #include <pdp1/fiodec.h>
@@ -179,6 +180,9 @@ int c;
             {
                 return count;
             }
+            // Only fiodec_puts writes the console, and c1 refuses it in a
+            // program with none, which may still unpack a block.
+#ifndef __C1_NO_CONSOLE
             if( how == FW_TTY )
             {
                 __c1_tyocode(code);
@@ -187,7 +191,9 @@ int c;
             {
                 putchar(code);
             }
-            else if( code == FIODEC_LOWER )
+            else
+#endif
+            if( code == FIODEC_LOWER )
             {
                 upper = 0;
             }
@@ -197,11 +203,14 @@ int c;
             }
             else if( (c = gFioF2A[code + upper]) != 0 )
             {
+#ifndef __C1_NO_CONSOLE
                 if( how == FW_ASCII )
                 {
                     putchar(c);
                 }
-                else if( count < (size - 1) )
+                else
+#endif
+                if( count < (size - 1) )
                 {
                     dst[count] = c;
                 }

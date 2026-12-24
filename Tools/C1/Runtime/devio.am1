@@ -21,6 +21,7 @@
 // 16-Dec-2026 claude - comments cleaned for the release.
 // 18-Dec-2026 claude - FS_DEVDISK taken from fs.ah alone.
 // 19-Dec-2026 claude - comments cleaned for the release.
+// 23-Dec-2026 claude - the home bank, the address of a data word written with its bank.
 
 #include <DCS/dcs2defs.ah>
 
@@ -605,7 +606,11 @@ ____c1_dtfetch_p1,
     jsp __dtpos
     law 2
     dac ____c1_drio_p4
+#ifdef C1_HOMEBANK
+    lac [__dthdr:.]
+#else
     law __dthdr
+#endif
     dac ____c1_drio_p5
     jsp __dtread
     lac __dthdr
@@ -658,7 +663,11 @@ __dtbad,
     law i 1
     dac __dtchk
 __dtnone,
+#ifdef C1_HOMEBANK
+    lac [__dtnul:.]
+#else
     law __dtnul
+#endif
     ral 1s                      // the byte address
     jmp i __dtrtn
 
@@ -748,11 +757,11 @@ ____c1_mtio_p1,
     lac ____c1_mtio_p1
     sza i                       // skip for a write
     jmp __mtrd
-    lac [__mtpb]
+    lac [__mtpb:.]
     jda mtbWrite
     jmp __mtend
 __mtrd,
-    lac [__mtpb]
+    lac [__mtpb:.]
     jda mtbRead
 __mtend,
     szo                         // clears the flag, skips if it was clear
@@ -1000,10 +1009,10 @@ __dfset,
     law FS_DEVDISK
     dac i __dfp
     idx __dfp
-    lac [__dfrd]
+    lac [__dfrd:.]
     dac i __dfp                 // FS_HBREAD
     idx __dfp
-    lac [__dfwr]
+    lac [__dfwr:.]
     dac i __dfp                 // FS_HBWRITE
     idx __dfp
     lac __fspb
@@ -1183,7 +1192,7 @@ ____c1_dkio_p1,
     dac __dkn
     lac [S_DCT]
     dac __dkiot
-    lio [__dkm8]
+    lio [__dkm8:.]
     jsp __dkc
 __dkok,
     cla

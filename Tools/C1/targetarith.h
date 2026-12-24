@@ -10,13 +10,12 @@
 typedef enum TaKind
 {
     TA_S18,     // int, short and enum, 18-bit ones' complement
-    TA_U17,     // a pointer, a byte address of 17 bits
     TA_U18,     // unsigned int and unsigned short, one word of 18 value bits
     TA_S9,      // signed char, 9-bit ones' complement
     TA_U9,      // char and unsigned char, 9 bits
     TA_S36,     // long, 36-bit ones' complement
     TA_U36,     // unsigned long, two words of 36 value bits
-    TA_W18,     // __word, 18 raw bits with no arithmetic meaning
+    TA_W18,     // __word and a pointer, 18 raw bits with no arithmetic meaning
     TA_F35,     // double and long double, three words of 35 significant bits
     TA_F27      // float, two words of 27 significant bits, folded as a double
 } TaKind;

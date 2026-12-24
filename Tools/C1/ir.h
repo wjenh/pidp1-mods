@@ -161,6 +161,9 @@ struct DfFunc;
 extern int gIrNoRecognize;
 // Control: no edge from a call to a setjmp's return.
 extern int gIrNoSetjmpEdges;
+// Control: an operand at a constant address written as it stands, whatever
+// bank it is in.
+extern int gIrAbsDirect;
 // While set, during loops.c's region trials, the block holding each of
 // these entries, or the first block after one that is in none, is an entry
 // as the list's start is.
@@ -187,6 +190,7 @@ int irLoadForm(unsigned long bits, const char **opPP, char *argP, size_t size);
 void irNoteOffset(const char *textP, const char *baseP, int words);
 void irNoteIndirect(const char *textP, const char *wordP);
 void irDecode(struct Insn *iP);
+const char *irConstOperand(const char *opP, const char *argP, int bank);
 const Operand *irRenamed(const Operand *oP, const char *textP, const char *baseP);
 const char *irKindName(OperandKind kind);
 Flow *irBuildFlow(const char *nameP, int fn, struct Insn *firstP);

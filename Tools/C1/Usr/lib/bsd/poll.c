@@ -1,10 +1,13 @@
 // poll() and ppoll() for the BSD compatibility package.
 // The console is ready to read when console_ready() says so, DCS2 only.
 // Every other open descriptor is always ready, as a file is.
+// In a program with #pragma console(none) descriptors 0, 1 and 2 are not
+// open, so they give POLLNVAL.
 // The wait reads clock(), so a program calling either has c1's start-up
 // code enable that clock.
 //
 // 16-Dec-2026 claude - comments cleaned for the release.
+// 23-Dec-2026 claude - #pragma console(none), under __C1_NO_CONSOLE.
 
 #include <poll.h>
 #include <fcntl.h>
@@ -30,6 +33,7 @@ short got;
         got = 0;
         if( fdsP[i].fd >= 0 )
         {
+#ifndef __C1_NO_CONSOLE
             if( fdsP[i].fd <= 2 )
             {
                 if( (fdsP[i].events & (POLLIN | POLLRDNORM)) && console_ready() )
@@ -38,7 +42,9 @@ short got;
                 }
                 got = (got | (fdsP[i].events & POLLOUT));
             }
-            else if( fcntl(fdsP[i].fd, F_GETFL) < 0 )
+            else
+#endif
+            if( fcntl(fdsP[i].fd, F_GETFL) < 0 )
             {
                 got = POLLNVAL;
             }

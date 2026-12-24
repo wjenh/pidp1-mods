@@ -35,6 +35,7 @@
 //
 // 16-Dec-2026 claude - comments cleaned for the release.
 // 19-Dec-2026 claude - comments cleaned for the release.
+// 23-Dec-2026 claude - the home bank, the address of a data word written with its bank.
 
 #ifdef C1_SIGNAL
 // __sigfpe -- raises SIGFPE, for __fdiv and __fret.
@@ -603,7 +604,7 @@ __agrd,
     jmp __agdue
 __agword,
     lac ____c1_alget_p1
-    add [__alsec]
+    add [__alsec:.]
     dac __agp
     lac i __agp
     jmp i __agrtn

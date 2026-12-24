@@ -5,9 +5,9 @@ It is not a guide to C: it covers what is specific to C on the PDP-1, the comman
 compiler differs from C99, what its data types mean on an 18-bit 1's complement machine, and how a
 program uses the emulated devices.
 
-This is version 1.4 and covers c1 v1.5\
+This is version 1.5 and covers c1 v1.6\
 It is updated as needed, it is valid for later c1 versions.\
-Edit date 22-Dec-2026
+Edit date 24-Dec-2026
 
 ## What is **c1**?
 
@@ -78,8 +78,8 @@ The compiled-in locations can also be overridden when c1 runs by environment var
 c1 [-o prog] [-I dir] [-D name[=value]] [-U name] [-include file] [-S]
    [-L dir] [-l name] [-v] [-w]
    [-O0 | -O | -Os] [-restartable] [-console auto|punch|tty|dcs]
-   [-banks n] [-map] [-size] [-stackcheck] [-fpcheck] [-heapcheck]
-   [-fsyntax-only] file.c ... [file.am1 ...]
+   [-banks n] [-homebank n] [-map] [-size] [-stackcheck] [-fpcheck]
+   [-heapcheck] [-fsyntax-only] file.c ... [file.am1 ...]
 ```
 
 c1 with no arguments prints this and exits.
@@ -130,9 +130,13 @@ The options:
   `#pragma atstart` names, see *Functions called at every start*.
 - **-console auto|punch|tty|dcs** sets the console when compiling, see *The console*.
   `auto`, the default, lets sense switch 6 choose between the typewriter and a telnet port when the program starts.
+  A program with `#pragma console(none)` cannot be given this.
 - **-banks n** is how many 4K banks the PDP-1 has, 1 to 16, default 16.
   c1 places the program within them and gives an error for one that doesn't fit.
   With `#pragma banks(n)` also given, the smaller count is used, see *Banks*.
+- **-homebank n** starts the program in bank n and keeps it out of bank 0, see *A program in a bank of its own*.
+  0 is the same as not giving it.
+  With `#pragma homebank(n)` also given, the command line's bank is used, 0 included.
 - **-map** prints where everything was placed on stdout, see *The map*.
 - **-size** prints the program's size on stdout in words as Unix `size` prints it, see *The map*.
   It works with `-S` also, but not with `-fsyntax-only`.
@@ -164,7 +168,7 @@ A program sees c1's `<stdio.h>`, never Linux's.
 c1 defines `__PDP1__`, `__c1__` and `__CHAR_BIT__` (9), and the usual `__FILE__`, `__LINE__`, `__DATE__`
 and `__TIME__`.
 
-A release build of c1 has the 22 options above.
+A release build of c1 has the 23 options above.
 
 A developer build (`make DEVELOPER=1`) also has switches to turn off each optimizer pass, produce dumps of the
 compiler's tree and intermediate code, and enable an interpreter that runs a program on the host.
@@ -173,7 +177,8 @@ They are for compiler development and are not described here.
 ## Running a program
 
 Load the `.rim` like any other tape, with *pdp1central*, *fastload*, or the reader.
-It starts at 0100.
+It starts at 0100, or at 0100 of the home bank in a program that specified one,
+see *A program in a bank of its own*.
 
 A program with overlays needs its `.ovl` file written to the drum, as for any am1 program with overlays.
 Any of *pdp1central*, *ovlload*, *fastload*, or *ad1*'s `load` will do so.
@@ -294,6 +299,9 @@ What this means for a program:
   operation on large values takes a few instructions more.
   On values known to be below 2^17 it is as fast as an `int` operation.
   An octal or hex constant from 0400000 to 0777777 is an `unsigned`, a decimal one is a `long`.
+  An `int` compared with such a constant can give an unexpected result,
+  see *Comparing a signed value with an octal constant*.
+  However, this behavior is as the C standard requires.
 - **`long`** is two words, high word first, 1's complement over 36 bits.
   Its loads, stores, and bitwise operators are inline but its arithmetic, comparisons and shifts are
   runtime calls.
@@ -313,7 +321,11 @@ What this means for a program:
   0 to 0177777.
   A `char *`, `_Bool *` or `void *` is a byte address, twice the word address plus 1 for the low half.
   Converting between the two kinds shifts the value, so `(int)p` gives different numbers for an `int *`
-  and a `char *` made from it, and a `char *` to an odd char converted to `int *` loses the other half.
+  and a `char *`, and a `char *` to an odd char converted to `int *` loses the other half.
+  An `int` cast to a pointer keeps its value and `(int)` gives the save value back,
+  so `(char *)-1` can be used as a marker.
+  A `long` cast to a pointer gives its low word.
+  `<` and `>` take a pointer made from a negative number as less than any address.
   `malloc` always returns an even byte address which is valid for any type.
 - **Floating point** is done in software.
   Every operation is a call into a runtime package included only when the program uses a floating type.
@@ -341,6 +353,75 @@ What this means for a program:
   It takes the bitwise operators, `<<` and `>>` as logical shifts, `==`, `!=`, a truth test and assignment,
   and converts to and from the integer types.
   An arithmetic operator on it is an error.
+
+### Comparing a signed value with an octal constant
+
+This program prints `not equal`, although both numbers print as 707070.
+
+```
+#include <stdio.h>
+
+#define FLAG 0707070
+
+int
+main(void)
+{
+int i;
+
+    i = FLAG;
+    printf("i %o, flag %o\n", i, FLAG);
+    if( i == FLAG )
+    {
+        printf("equal\n");
+    }
+    else
+    {
+        printf("not equal\n");
+    }
+    return 0;
+}
+```
+
+c1 follows the C standard, and the result comes from these steps.
+
+1. 0707070 is larger than an `int` can hold, so C makes the constant an `unsigned`.
+2. `i = FLAG` keeps the bits.
+   As an `int` those bits are the negative number -070707.
+3. `i == FLAG` compares an `int` with an `unsigned`, so C converts `i` to `unsigned`.
+4. C converts the *number*, not the bits.
+   The standard requires adding 2^18, 01000000 in octal, to a negative number.
+   -070707 becomes 0707071, which is not equal to 0707070.
+
+As a 1's complement machine, the PDP-1 stores a negative number as 0777777 minus its magnitude,
+one less than C's 01000000 minus its magnitude.
+A negative `int` converted to `unsigned` is therefore always its bits plus 1.
+On a 2's complement machine the bits do not change, so the same program prints `equal`.
+
+A cast to `unsigned` does not help, because the cast is the same conversion.
+Casting doesn't simply mean just take the bits as they are, it is always a conversion as just noted.
+
+| Comparison, after `i = FLAG` | Result | Reason |
+|---|---|---|
+| `i == FLAG` | false | C converts `i` to 0707071 |
+| `(unsigned)i == FLAG` | false | the cast converts `i` to 0707071 |
+| `i == (int)FLAG` | true | a conversion to `int` keeps the bits |
+| `(__word)i == FLAG` | true | a `__word` is compared by its bits |
+| `u == FLAG`, with `unsigned u = FLAG` | true | nothing is converted |
+
+Declare a variable that holds flags or a bit pattern `unsigned`.
+When the variable must be an `int`, cast the constant to `int`, or cast the variable to `__word`.
+
+c1 warns at an `==` or `!=` that compares a signed value with an unsigned constant of 0400000 or more, with
+or without a cast of the value to `unsigned`.
+A `long` compared with an `unsigned long` constant of 2^35 or more behaves the same way and also gives the
+warning.
+Cast that constant to `long`.
+
+Assignment to an `unsigned` and the operators `<`, `>`, `<=`, `>=`, `&`, `|` and `^`
+convert a signed value the same way, with no warning.
+
+After `u = i` the value of `u` is 0707071, and `i ^ FLAG` is 1, not 0.
+`(unsigned)-1` is 0777777, the largest `unsigned`, as C programs expect.
 
 ## Binary data and how it maps to host files
 
@@ -512,6 +593,7 @@ C89, with these from C99:
 Note that the prefix is two underscores.
 - `__word`, the raw 18-bit type, see *The data types*.
 - `__asm("...")`, am1 lines inside a function, see *am1 inside a function*.
+- `#pragma address(bank, address)`, an `__asm` outside a function, see *am1 at a given address*.
 - am1 files on the command line whose routines an `__asm` block calls, see *Routines in an am1 file*.
 - `__fiodec("...")`, a FIODEC string for the typewriter and `<pdp1/fiodec.h>`, see *FIODEC*.
 - `__dpy(x, y)` and `__dpyi(x, y)`, the Type 30 display, see *The displays*.
@@ -538,12 +620,15 @@ c1 uses pragmas to add information specific to the PDP-1 and its environment:
 |---|---|
 | `#pragma device(name, ...)` | names the device drivers the program needs, see *The devices as files* |
 | `#pragma library(name)` | links the package *name*, see *Packages* |
+| `#pragma console(none)` | declares that the program uses no console, so none is linked, see *A program with no console* |
 | `#pragma tmpdir "PATH"` | where `tmpfile` and `tmpnam` put their files on the host |
 | `#pragma env("NAME", "value")` | gives `getenv` the value for NAME, see *Values for getenv* |
 | `#pragma args` or `args("prompt")` | reads a command line for `main` at every start |
 | `#pragma atstart(f, ...)` | calls the named functions at every start, before `main`, see *Functions called at every start* |
 | `#pragma bank(n)`, `bank(auto)` | puts the functions and data defined after it in bank n, or back to c1's choice |
 | `#pragma banks(n)` | limits the program to banks 0 to n-1, see *Banks* |
+| `#pragma homebank(n)` | starts the program in bank n and keeps it out of bank 0, see *A program in a bank of its own* |
+| `#pragma address(bank, address)` | puts the `__asm` on the next line at that address, see *am1 at a given address* |
 | `#pragma stack(N)`, `stack(N, B)`, either with `, signals` | the recursion stack's words, its bank, and whether the signal handlers' saved words are in them |
 | `#pragma heap(N)`, `heap(N, B)`, `heap(all)` | the heap's words, the bank it starts in, or every free word |
 | `#pragma interrupt(f)` | makes `void f(void)` the sequence-break handler |
@@ -631,6 +716,105 @@ Every pointer is a full address, valid from any bank.
 A call or a variable in another bank costs a word and an indirect cycle, 5 microseconds more.
 
 Keep in mind for any direct assembler code you add that c1 enables extended memory access via *eem*.
+
+### A program in a bank of its own
+
+A program that loads other programs into bank 0 or otherwise wants to reserve bank 0  has to run in another bank.
+`#pragma homebank(n)` or `-homebank n` puts the start-up code and the runtime in bank n, the home bank.
+The program's functions and data also go there when they fit.
+Its rim tape loads nothing into bank 0, bank 0 is not used unless the program turns on
+sequence breaks or puts data there explicitly itself.
+
+```c
+#pragma homebank(n)
+```
+
+- The program starts at 0100 of its home bank.
+  To start it again from the panel, set the extension switches to the home bank and the address switches to
+  0100, then press Start.
+  The EXTEND switch can be on or off.
+- A program that doesn't fit in its home bank is spread over the other banks, from bank 1 up, never bank 0.
+  `#pragma bank(m)` puts functions and data in bank m, as in any other program.
+  Overlays, the `fs` driver and `-spread` need a bank in addition to the home bank and bank 0.
+- The heap, the recursion stack and the text `#pragma drumtext` keeps on the drum can also be in other banks.
+  A `heap(all)` heap takes every free word of every bank but bank 0.
+  A program that loads others over more than bank 0 has to keep those banks clear itself.
+  To do this, limit the program with `#pragma banks(n)`, or name the heap's bank with `#pragma heap(N, B)`.
+- c1 refuses a `stack`, `heap` or `window` pragma that names bank 0, a `window` pragma that names the home
+  bank, and any bank that `-banks` or `#pragma banks` does not allow.
+- The pragma can be repeated with the same bank.
+  A different bank, or the pragma in a package's file, is an error.
+- A restart works as it does in bank 0.
+  The initialized statics keep the values the program last gave them unless the program is built with
+  `-restartable`.
+- 0 is accepted and changes nothing.
+
+A pointer can access every bank, the program can read and write the bank it loads into through one:
+
+```c
+read(drum, (void *)(unsigned *)0, 8192);        // an entire drum track in bank 0
+read(drum, (void *)(unsigned *)010000, 8192);   // the same in bank 1
+```
+
+The `(unsigned *)` cast is required for any address but 0.
+A `void *` is a byte address, two to a word, and c1 uses an integer cast directly to one as that byte address.
+`(void *)010000` is word 04000 of bank 0, not the start of bank 1, and c1 gives no warning.
+Casting the integer to `unsigned *` first makes it a word address.
+The cast to `void *` then converts the word address to the correct byte address.
+
+#### Putting something in bank 0
+
+`#pragma bank(0)` puts the functions and data that follow it in bank 0 until `#pragma bank(auto)`, and
+`#pragma address(0, n)` puts an `__asm` there.
+c1 adds only what those functions need in the same bank, their local variables, constants and byte
+routines.
+
+```c
+#pragma homebank(5)
+
+#pragma bank(0)
+static int buffer[4000];
+#pragma bank(auto)
+```
+
+- This will overwrite anything in those locations in bank 0.
+- They are on the tape or cleared when the program starts, as in any bank.
+  With `-restartable` the copy of their initial values is in bank 0 also, so loading over it loses the copy.
+- With a sequence break handler, c1 keeps data out of locations 0 to 3 and 07751 to 07754, see *Sequence
+  breaks in a home bank*.
+
+#### Entering the loaded program
+
+c1's code runs with extend mode on, but a bank 0 program usually expects it off,
+as Start leaves it with EXTEND off.
+Only an instruction in bank 0 can turn extend mode off and stay in bank 0, turn it off explicitly:
+
+```c
+*(unsigned *)07775 = 0720074;           // lem
+*(unsigned *)07776 = 0617777;           // jmp i 7777
+*(unsigned *)07777 = start;             // where the program starts
+__asm("jmp i [7775]");
+```
+
+A program that expects extend mode on is entered directly by `__asm("jmp i %start")` with `start` its full
+address.
+
+#### Sequence breaks in a home bank
+
+The PDP-1 always takes breaks in bank 0 so the handler is called from there.
+The handler can call functions in other banks.
+If one of them is in bank 0, load nothing into bank 0 while breaks are on.
+`sbs_on()` writes five words into bank 0 for it, location 3 and 07751 to 07754.
+A break also stores into locations 0 to 2.
+
+- Call `sbs_on()` again after loading into bank 0, before the next break.
+  Until then a break runs whatever was loaded.
+- A loaded program that uses those words, or sequence breaks of its own, can't run while the home bank's breaks
+  are on.
+- The handler can change the interrupt return address by storing a different address in location 1, the
+  interrupted program counter.
+  The break then returns to that address.
+  Add 0200000 to the address to return with extend mode on, which c1's code needs.
 
 ### Recursion and the stack
 
@@ -829,25 +1013,36 @@ how many strings went to the drum and how many stayed in memory, with their size
 
 `-map` prints on stdout each bank's functions, data, and strings with their addresses and word count, bank
 0's free words, the overlays and their windows, the recursion stack, the heap and the am1 files on the
-command line, then the runtime, each package and library part linked, its word count, and the first line
-of the program that accessed it.
+command line, then the runtime.
+The runtime has a line for each runtime file, C library file, library part and package linked, with its
+word count and the first line of the program that uses it:
 
-`-size` prints one line under a heading, as Unix `size` does, counted in words:
+```
+  devio.am1        68 words  reached by main (rotate.c:129), a device, through open
+  fd.c            680 words  reached by main (rotate.c:129), through open
+  time.c          241 words  reached by main (rotate.c:193), through clock
+  the program's own: 546 words, of 2074
+```
+
+A library function that the optimizer inlined is counted with the program function that calls it.
+**the program's own** is the program's functions and all the data, including library data.
+
+`-size` prints one line under a heading, similar to the  Unix `size` command, counted in words:
 
 ```
    text    data     bss  overlays    dec    oct  filename
   24526   10174   25815     16706  77221 226645  rogue
 ```
 
-- **text** is the code of the program, the library, the runtime and the am1 files.
+- **text** is the code of the program, the library, the runtime, and the am1 files.
 - **data** is the initialized statics, the strings, the constants am1 places after the code, and the
   copy `-restartable` keeps.
 - **bss** is the uninitialized statics, the functions' local words, the recursion stack, the heap and the
   overlay windows.
-- **overlays** is the overlays' words on the drum, both code and data.
+- **overlays** is the total overlay words on the drum, both code and data.
 - **dec** and **oct** give the total in decimal and in octal, the words in memory plus the overlays.
   The words in memory are text, data and bss.
-- **filename** is the program's name, as `-o` gives it.
+- **filename** is the program's name as `-o` gave it.
 
 ## The console
 `printf`, `puts`, `putchar`, `getchar`, `gets`, `fgets`, `scanf`, and the other `stdin`, `stdout` and
@@ -959,6 +1154,34 @@ There is no redirection.
 Without the pragma, `main` gets `argc` 1 and the program's name.
 On the punch nothing is read and `argc` is 1.
 
+### A program with no console
+
+A program that calls `read` or `write` links the console even when it never uses it, since descriptors
+0, 1 and 2 are the console and c1 cannot tell which descriptor a call is given.
+Use this pragma in a program that uses no console:
+
+```
+#pragma console(none)
+```
+
+This saves about 750 words in a program that reads a device and has no use of the console.
+The pragma goes in any of the program's files, but not in a package's files.
+
+- Descriptors 0, 1 and 2 are not open.
+  `read`, `write` and `close` of one return -1 with `errno` set to `EBADF`.
+  The first file opened is still descriptor 3.
+- A use of the console is an error at the first call that uses it from `main`.
+  This covers `printf`, `puts`, `putchar`, `getchar`, `gets`, `scanf`, `<pdp1/console.h>`,
+  `<termios.h>`, `#pragma args` and the curses packages.
+  It also covers `fgets` in a program that opens no file, it could read only the console.
+- Output to `stdout` or `stderr` by a stream call, such as `fprintf(stderr, ...)`, `perror` and the text
+  of a false `assert`, compiles but fails when it runs, with `errno` set to `EBADF`.
+  `freopen` can put `stdout` or `stderr` on a device, and `fprintf` to it then works.
+  `printf` and `puts` are still errors.
+- `dcs` and `dcs:2030` are the console's port, so opening either fails with `ENODEV`.
+  Other DCS2 ports work, and so does `tty` when `#pragma device` names it explictly.
+- A runtime error's message goes to the punch, see *Runtime errors*.
+
 ## The devices as files
 
 Include `<stdio.h>`, `<fcntl.h>`, and `<unistd.h>` as needed.\
@@ -1002,7 +1225,11 @@ The names are:
   flags held `O_BINARY`.
   It is for a program whose sources cannot be changed to ask for binary mode, such as a BSD program,
   see *UsingC1Packages.md*.
-  The options combine in any order, as in `ufs(2, buffered, binary)`.
+  The options combine in any order, e.g. `ufs(2, buffered, binary)`.\
+  `read` of a host file can return fewer chars than was requested before the end of the file when it reaches
+  the end of the buffer.
+  Call `read` again for the rest.
+  Only a return of 0 means the end of the file.
 
 Only the named drivers are compiled in and a program using only the console includes none of them.
 An `open` of a name whose driver is not named fails with `ENODEV`.
@@ -1035,6 +1262,7 @@ With `ufs` named as a device, any name that is not qualified by a device is a ho
 the same as `"ufs:results.txt"`, a host file called `ptr` must be written `ufs:ptr`.
 
 Descriptors 0, 1 and 2 are the console, whichever one is chosen.
+In a program with `#pragma console(none)` they are not open.
 At most `FOPEN_MAX` (8) descriptors are open at once, the console's three included.
 Every descriptor the program opens is closed at every end, `main` returning, `exit`, and a fault.
 
@@ -1637,6 +1865,7 @@ A `longjmp` in the handler stops the program with fault 9.
 Declare `volatile` the variables the handler and the main program share.
 
 Breaks are off when the program starts and are turned off at its end.
+In a program with a home bank, `sbs_on()` also writes words into bank 0, see *Sequence breaks in a home bank*.
 
 ## Signals, `setjmp` and `longjmp`
 
@@ -1703,6 +1932,7 @@ and out of a signal handler.
 
 A runtime error prints `fault N at AAAAAA` on the console, the code and the octal address of the
 failing instruction or call, and halts.
+A program that links no console punches the message instead.
 It closes the program's files and ports first, but runs no `atexit` function.
 At the halt, AC holds the code N and IO holds `errno`, or 0 in a program that never uses `errno`.
 
@@ -1723,12 +1953,12 @@ A false `assert` first prints `Assertion failed: EXPR, file F, line N`.
 ## am1 inside a function: `__asm`
 
 `__asm("...")` inserts am1 lines into a function where it is used.
-Outside a function it is refused.
+Outside a function it needs an address, see *am1 at a given address*.
 Its argument is one string, or several across multiple lines which C joins into one.
 If you use concatenated strings, be sure to end each am1 statement with a `;` or a `\n`.
 
 This example reads the emulator's microsecond clock, IOT 2232, an extension for timing, not a real PDP-1
-device, before and after code to time:
+device, before and after code for timing:
 ```
 #include <stdio.h>
 #include <stdlib.h>
@@ -1739,7 +1969,7 @@ static unsigned int a, b;
 static int i;
 
     __asm("iot 2232; dac %a");      // the clock's low 18 bits
-    // the work to time
+    // the code to time
     for( i = 0; i < 100; ++i )
     {
         i += 3;
@@ -1908,6 +2138,89 @@ The rules for a block apply to the call.
   temporaries.
   c1 warns at the break handler's block.
 
+### am1 at a given address
+
+`#pragma address(bank, address)` puts an `__asm` that is outside a function at a fixed address.
+Use it for a second start address, for code the program copies to another bank, or for code another program
+expects at a known place.
+
+This program in home bank 2 has a second start address, 070:
+```c
+#pragma homebank(2)
+
+int mode = 1;
+
+#pragma address(2, 070)
+__asm("lac [2]\n"
+      "dac %mode\n"
+      "jmp 0100");
+```
+A start at 070 sets `mode` to 2 and continues at 0100, where the program starts as usual, and `main` tests `mode`.
+Give the variable an initial value other than 0.
+The start-up code sets every other static to 0, but leaves an initialized one as-is unless the program is built
+with `-restartable`.
+`mode` keeps the 2 until `main` sets it back to 1.
+
+The pragma is on a line of its own, and the `__asm` is the next thing in the file.
+The bank is 0 to 15 and the address is 0 to 07777, each written as any C number.
+The block is part of the rim tape and stays in the program even when nothing in C uses it.
+
+**What the block holds.**\
+The rules in *am1 inside a function* apply, with these differences.
+- A constant in brackets becomes a word right after the block's last statement.
+  The block is then complete in itself, the program can copy all of it to another bank.
+  `-map` gives the number of words.
+- `.` cannot be used inside the brackets, and one constant cannot refer to another.
+- A `%name` is a variable defined earlier in the file, outside a function.
+  c1 puts the variable in the block's bank.
+  If `#pragma bank` puts it in another bank, c1 refuses the block.
+- A block can call a routine of an am1 file, and c1 then puts the am1 files in the block's bank.
+- A block cannot name a C function.
+  To start the program again, set a variable that `main` tests and jump to 0100, as the example does.
+
+**Where it can go.**\
+A block can use any words the program does not need.
+c1 puts everything else around it.
+- In the bank the program starts in, the program's words fill the bank from 0100 up, so put the block near the
+  top, below 07751, or below 0100.
+  The words above the block are not used for anything else, so a block in the middle leaves less room for the
+  program, its stack and its heap.
+- In any other bank c1 uses the largest free part of the bank, so put the block at one end.
+
+c1 refuses a block that is
+- in a bank the program cannot use
+- past the end of its bank
+- oover the program's words in the bank it starts in.
+  The message gives the address where those words end.
+- on the read-in loader's area, 07751 to 07774 of the bank the program starts in
+- on words 0 to 3 of bank 0 when the program has a sequence-break handler
+- in an overlay window declared by `#pragma window`
+- on another block
+- in a package's file
+
+**Using it from C.**\
+C accesses the words by their full address, the bank times 010000 plus the address in the bank.
+This copies a routine from bank 1 to the same place in bank 0:
+```c
+#pragma address(1, 07700)
+__asm("dap back\n"
+      "iot 32\n"
+      "back, jmp .");
+
+void copyRoutine(void)
+{
+int i;
+
+    for( i = 0; i < 3; i++ )
+    {
+        ((unsigned *)07700)[i] = ((unsigned *)017700)[i];
+    }
+}
+```
+The addresses in the routine are the 12-bit ones of the location it is assembled at,
+so copy it to the same place in the other bank, the PDP-1 does not have relative addessing so
+code is not position-independent.
+
 ## Optimization
 
 The optimizer works on the program as a whole, library code included.
@@ -2014,7 +2327,8 @@ What is done, by kind:\
   - `/` and `%` by a power of two become shifts or masks.
   - `/` by another constant becomes a multiply when that is no more words, under `-O`, wherever it is faster.
   - a `/` and a `%` of the same operands share one `div`, and a `long`'s `/` and `%` one call.
-  - A `long`'s `%` by a power of two is inlined.
+  - A `long` `*` by a power of two becomes a shift.
+  - A `long` `%` by a power of two is inlined.
 - *Shifts by a variable count* are a tight `isp` loop with the value in IO.
 - *Small rewrites.*\
   An `add`'s operands are swapped to save a store, two constant `and`s become one, a

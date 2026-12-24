@@ -1,9 +1,10 @@
 // rtmap.c - -map's run-time section.
 // It lists each run-time package and each optional part of the library the
-// program links, and each package of the Usr tree's (-l), with the words am1
-// assembled for it and the first place in the program's own files that
-// reached it.
-// A Usr package's words are its functions' regions, not those inlined.
+// program links, each C file of the library, and each package of the Usr
+// tree's (-l), with the words am1 assembled for it and the first place in the
+// program's own files that reached it.
+// A library file's or Usr package's words are its functions' regions, not
+// those inlined.
 //
 // It is read once the program is written, from its .am1 and from the
 // listing (.lst) and origin map (.map) that a second assembly with am1 -l
@@ -48,14 +49,17 @@
 #define LABEL_BUCKETS 4096
 #define LINE_MAX_TEXT 4096
 #define BREAK_SUFFIX ", the break level's copy"
+#define SIGNAL_TABLE "c___c1_sigdisp"
 
-// A region of the .am1, an optional part of the library, or a package of
-// the Usr tree's (-l), whose functions' regions are its words.
+// A region of the .am1, an optional part of the library, or a group, a C file
+// of the library or a package of the Usr tree's (-l), whose functions'
+// regions are its words.
 enum
 {
     RN_PACKAGE,
     RN_PART,
     RN_FUNC,
+    RN_FILE,
     RN_LIB
 };
 
@@ -74,10 +78,10 @@ typedef struct RtNode
                                 // function's C name
     FuncInfo *fnP;              // RN_FUNC
     int own;                    // RN_FUNC in one of the program's own files
-    int lib;                    // RN_FUNC in a package: its RN_LIB node,
-                                // else -1
-    int bit;                    // a package's or part's bit in reach, or -1
-    unsigned long long reach;   // the packages and parts it reaches
+    int group;                  // the RN_FILE or RN_LIB node of an RN_FUNC
+                                // in the library or a package, else -1
+    int bit;                    // its bit in reach, or -1, for RN_FUNC too
+    unsigned long long reach;   // the packages, parts and groups it reaches
     long words;
 } RtNode;
 
@@ -221,7 +225,7 @@ unsigned h;
 }
 
 // Makes a new node and returns its index.
-// A package or part gets a bit in the reach sets while there are bits.
+// All but a function get a bit in the reach sets while there are bits.
 static int
 nodeAdd(RtMap *mP, int kind, const char *nameP)
 {
@@ -240,7 +244,7 @@ RtNode *nP;
     memset(nP, 0, sizeof(RtNode));
     nP->kind = kind;
     nP->nameP = treeStrdup(nameP);
-    nP->lib = -1;
+    nP->group = -1;
     nP->bit = -1;
     if( (kind != RN_FUNC) && (mP->bitCount < 64) )
     {
@@ -268,32 +272,32 @@ int i;
     return nodeAdd(mP, RN_PACKAGE, nameP);
 }
 
-// Returns the node of the package of the Usr tree named nameP, made on
-// first sight.
+// Returns the node of the library's C file or the Usr package named nameP, by
+// kind, RN_FILE or RN_LIB, made on first sight.
 static int
-libNode(RtMap *mP, const char *nameP)
+groupNode(RtMap *mP, int kind, const char *nameP)
 {
 char nameText[256];
 int i;
 
-    snprintf(nameText, sizeof(nameText), "package %s", nameP);
+    snprintf(nameText, sizeof(nameText), "%s%s", ( (kind == RN_LIB)?"package ":"" ), nameP);
     for( i = 0; i < mP->nodeCount; i++ )
     {
-        if( (mP->nodesP[i].kind == RN_LIB) && (strcmp(mP->nodesP[i].nameP, nameText) == 0) )
+        if( (mP->nodesP[i].kind == kind) && (strcmp(mP->nodesP[i].nameP, nameText) == 0) )
         {
             return i;
         }
     }
-    return nodeAdd(mP, RN_LIB, nameText);
+    return nodeAdd(mP, kind, nameText);
 }
 
-// Returns the function node of fnP, made on first sight, with its
-// package's node when a package defines it.
+// Returns the function node of fnP, made on first sight, with its group's
+// node when the library or a package defines it.
 static int
 funcNode(RtMap *mP, FuncInfo *fnP, int own)
 {
 const char *packageP;
-int lib;
+int group;
 int i;
 int node;
 
@@ -305,11 +309,19 @@ int node;
         }
     }
     packageP = ( fnP->defP?progPackageOf(fnP->fileIndex):NULL );
-    lib = ( packageP?libNode(mP, packageP):-1 );
+    group = -1;
+    if( packageP )
+    {
+        group = groupNode(mP, RN_LIB, packageP);
+    }
+    else if( fnP->defP && fnP->defP->loc.fileP && progIsLibraryFile(fnP->fileIndex) )
+    {
+        group = groupNode(mP, RN_FILE, baseName(fnP->defP->loc.fileP));
+    }
     node = nodeAdd(mP, RN_FUNC, fnP->nameP);
     mP->nodesP[node].fnP = fnP;
     mP->nodesP[node].own = own;
-    mP->nodesP[node].lib = lib;
+    mP->nodesP[node].group = group;
     return node;
 }
 
@@ -671,7 +683,8 @@ RtInclude *iP;
 
 // Marks a table's words, from a listing line's text after its "N:".
 // am1 lists "table N" as "AAAAAA 000000     . = .+N", N octal, and the
-// origin map has no line for these words, so bank 0's count takes them here.
+// origin map has no line for these words, so the count of bank 0, or the
+// home bank, takes them here.
 static void
 readReserved(RtMap *mP, const char *pP)
 {
@@ -690,6 +703,11 @@ long i;
         return;
     }
     words = strtol(pP + 6, NULL, 8);
+    if( (addr >> 12) != gHomeBank )
+    {
+        return;
+    }
+    addr &= (BANK0_LIMIT - 1);
     for( i = addr; (i >= 0) && (i < (addr + words)) && (i < BANK0_LIMIT); i++ )
     {
         mP->reservedP[i] = 1;
@@ -1073,7 +1091,8 @@ size_t len;
                 mP->lineViaPP[k] = functionAt(curBaseP, lineNo, 1);
             }
             // A package's file is never the library's, whatever its name.
-            if( curBaseP && (mP->nodesP[region].lib < 0) )
+            node = mP->nodesP[region].group;
+            if( curBaseP && ((node < 0) || (mP->nodesP[node].kind != RN_LIB)) )
             {
                 // The line's part holds until the next source comment.
                 mP->linePartP[k] = partOf(mP, curBaseP, lineNo);
@@ -1093,6 +1112,32 @@ size_t len;
         }
     }
     return 0;
+}
+
+// Returns nonzero when node is the run-time package named nameP, or the break
+// level's copy of it.
+static int
+isPackage(const RtMap *mP, int node, const char *nameP)
+{
+    return ( (mP->nodesP[node].kind == RN_PACKAGE) && (strncmp(mP->nodesP[node].nameP, nameP, strlen(nameP)) == 0) );
+}
+
+// Gives signal.am1 the library's table of handlers as a label.
+// signal stores there and names nothing in signal.am1, which c1 links for
+// the table's sake, and the table, being data, is in no region.
+static void
+readSignalTable(RtMap *mP)
+{
+int i;
+
+    for( i = 0; i < mP->nodeCount; i++ )
+    {
+        if( isPackage(mP, i, "signal.am1") )
+        {
+            labelAdd(mP, SIGNAL_TABLE, i);
+            return;
+        }
+    }
 }
 
 // Enters the references, each name a region's assembled lines use that
@@ -1171,7 +1216,23 @@ size_t n;
     }
 }
 
-// Computes each node's reach, the packages and parts it names, and theirs.
+// Returns nonzero when the reference is no reason for what it names, since
+// the package making it names the other only when something else links it.
+// These are all that crt0.am1 and fault.am1 name, to start the program and
+// to end it, and a package's names in signal.am1.
+// crt0.am1 also calls main and holds exit, so without this a call of exit
+// would seem to need all that the program does.
+static int
+namesLinked(const RtMap *mP, const RtEdge *eP)
+{
+    if( isPackage(mP, eP->from, "crt0.am1") || isPackage(mP, eP->from, "fault.am1") )
+    {
+        return 1;
+    }
+    return ( (mP->nodesP[eP->from].kind == RN_PACKAGE) && isPackage(mP, eP->to, "signal.am1") );
+}
+
+// Computes each node's reach, the packages and parts it needs, and theirs.
 static void
 readReach(RtMap *mP)
 {
@@ -1179,16 +1240,16 @@ RtEdge *eP;
 RtNode *toP;
 unsigned long long add;
 int changed;
-int lib;
+int group;
 int i;
 
-    // A package's function reaches its package.
+    // A function reaches its group.
     for( i = 0; i < mP->nodeCount; i++ )
     {
-        lib = mP->nodesP[i].lib;
-        if( (lib >= 0) && (mP->nodesP[lib].bit >= 0) )
+        group = mP->nodesP[i].group;
+        if( (group >= 0) && (mP->nodesP[group].bit >= 0) )
         {
-            mP->nodesP[i].reach |= (1ULL << mP->nodesP[lib].bit);
+            mP->nodesP[i].reach |= (1ULL << mP->nodesP[group].bit);
         }
     }
     do
@@ -1197,6 +1258,10 @@ int i;
         for( i = 0; i < mP->edgeCount; i++ )
         {
             eP = &mP->edgesP[i];
+            if( namesLinked(mP, eP) )
+            {
+                continue;
+            }
             toP = &mP->nodesP[eP->to];
             add = toP->reach;
             if( toP->bit >= 0 )
@@ -1213,7 +1278,8 @@ int i;
 }
 
 // Counts the origin map's words, each address by its last W line, for that
-// line's part or package, else the program's own, and bank 0's W and P words.
+// line's part, package or group, else the program's own, and bank 0's W and P
+// words, or the home bank's.
 // Returns nonzero when the map cannot be read.
 static int
 readWords(RtMap *mP, const char *mapP)
@@ -1264,9 +1330,9 @@ int i;
         if( (line[0] == 'P') && (line[1] == ' ') && (sscanf(line + 2, "%63s", addrText) == 1) )
         {
             addr = strtol(addrText, NULL, 8);
-            if( (addr >= 0) && (addr < BANK0_LIMIT) )
+            if( (addr >= 0) && ((addr >> 12) == gHomeBank) )
             {
-                bank0P[addr] = 1;
+                bank0P[addr & (BANK0_LIMIT - 1)] = 1;
             }
             continue;
         }
@@ -1280,9 +1346,9 @@ int i;
         {
             continue;
         }
-        if( (addr < BANK0_LIMIT) )
+        if( (addr >> 12) == gHomeBank )
         {
-            bank0P[addr] = 1;
+            bank0P[addr & (BANK0_LIMIT - 1)] = 1;
         }
         // A word of an included file is its #include line's.
         if( (file > 0) && (file < fileCap) && filesPP[file] )
@@ -1300,9 +1366,9 @@ int i;
             {
                 owner = mP->lineNodeP[lineNo];
             }
-            else if( (mP->lineNodeP[lineNo] >= 0) && (mP->nodesP[mP->lineNodeP[lineNo]].lib >= 0) )
+            else if( (mP->lineNodeP[lineNo] >= 0) && (mP->nodesP[mP->lineNodeP[lineNo]].group >= 0) )
             {
-                owner = mP->nodesP[mP->lineNodeP[lineNo]].lib;
+                owner = mP->nodesP[mP->lineNodeP[lineNo]].group;
             }
         }
         ownerP[addr] = owner;
@@ -1349,6 +1415,7 @@ RtMap *mP;
     {
         return NULL;
     }
+    readSignalTable(mP);
     readReferences(mP);
     readReach(mP);
     if( readWords(mP, mapP) )
@@ -1358,7 +1425,7 @@ RtMap *mP;
     return mP;
 }
 
-// Returns bank 0's words, what am1 placed there, the constant pool's
+// Returns bank 0's words, or the home bank's, what am1 placed there, the constant pool's
 // included, and what its tables reserve.
 int
 rtmapBank0Words(const RtMap *mP)
@@ -1446,7 +1513,8 @@ int i;
 
 // Returns what a package or part is for, by its name, or NULL.
 // direct is set when the place names it, not another region, and narrow when
-// it names long.am1's unsigned __lu or float.am1's float __ff and __frnd.
+// it names long.am1's unsigned __lu, float.am1's float __ff and __frnd, or
+// the table signal stores a handler in.
 static const char *
 feature(const char *nameP, int direct, int narrow)
 {
@@ -1460,7 +1528,6 @@ static const struct
     { "dcs.am1", "DCS2" },
     { "devio.am1", "a device" },
     { "fault.am1", "a run-time check" },
-    { "signal.am1", "raise" },
     { "setjmp.am1", "setjmp" },
     { "sbs.am1", "#pragma interrupt" },
     { "bytes.am1", "a char through a pointer" },
@@ -1481,6 +1548,10 @@ int i;
             return "floating point";
         }
         return ( narrow?"float":"double" );
+    }
+    if( strncmp(nameP, "signal.am1", 10) == 0 )
+    {
+        return ( narrow?"signal":"raise" );
     }
     // setjmp and a signal handler use the stack without any recursion.
     if( strncmp(nameP, "stack.am1", 9) == 0 )
@@ -1523,7 +1594,7 @@ int other;
 int i;
 
     pP = &mP->nodesP[p];
-    if( strcmp(pP->nameP, "crt0.am1") == 0 )
+    if( isPackage(mP, p, "crt0.am1") )
     {
         fprintf(outP, "always");
         return;
@@ -1545,7 +1616,7 @@ int i;
                 bestP = eP;
             }
         }
-        else if( (other < 0) && (eP->from != p) )
+        else if( (other < 0) && (eP->from != p) && (mP->nodesP[eP->from].group != p) )
         {
             other = eP->from;
         }
@@ -1573,7 +1644,7 @@ int i;
         eP = &mP->edgesP[i];
         if( (eP->to == p) && (eP->from == bestP->from) && (eP->fileIndex == bestP->fileIndex) && (eP->line == bestP->line)
             && eP->labelP && ((strncmp(eP->labelP, "__lu", 4) == 0) || (strncmp(eP->labelP, "__ff", 4) == 0)
-                              || (strcmp(eP->labelP, "__frnd") == 0)) )
+                              || (strcmp(eP->labelP, "__frnd") == 0) || (strcmp(eP->labelP, SIGNAL_TABLE) == 0)) )
         {
             narrow = 1;
         }
@@ -1603,12 +1674,12 @@ int i;
 }
 
 // Writes -map's run-time section, a line for each run-time package in paste
-// order, each library part and Usr package with words, then the program's
-// own words and the total.
+// order, each library file, library part and Usr package with words, then the
+// program's own words and the total.
 void
 rtmapWrite(FILE *outP, const RtMap *mP)
 {
-static const int kinds[3] = { RN_PACKAGE, RN_PART, RN_LIB };
+static const int kinds[] = { RN_PACKAGE, RN_FILE, RN_PART, RN_LIB };
 char wordsText[32];
 long rest;
 int width;
@@ -1628,7 +1699,7 @@ int len;
         }
     }
     fprintf(outP, "run-time, in words assembled (constant pools left out):\n");
-    for( pass = 0; pass < 3; pass++ )
+    for( pass = 0; pass < (int)(sizeof(kinds) / sizeof(kinds[0])); pass++ )
     {
         for( i = 0; i < mP->nodeCount; i++ )
         {

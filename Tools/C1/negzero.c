@@ -46,6 +46,7 @@
 
 #include "gen.h"
 #include "opt.h"
+#include "placed.h"
 #include "types.h"
 
 // The kinds of DataInfo's nzOwn.
@@ -629,6 +630,7 @@ findOwn(void)
 {
 DataInfo *dP;
 FuncInfo *fnP;
+Placed *pP;
 
     for( dP = gProgram.dataP; dP; dP = dP->nextP )
     {
@@ -644,6 +646,10 @@ FuncInfo *fnP;
         {
             scanUses(fnP->defP->aP, fnP->fileIndex);
         }
+    }
+    for( pP = placedList(); pP; pP = pP->nextP )
+    {
+        scanUses(pP->nodeP, pP->fileIndex);
     }
     if( !gNzOwn || (gGenOpt == OPT_O0) )
     {
@@ -1186,6 +1192,7 @@ findMemberEscapes(void)
 {
 DataInfo *dP;
 FuncInfo *fnP;
+Placed *pP;
 
     if( !memberByType() )
     {
@@ -1208,6 +1215,10 @@ FuncInfo *fnP;
         {
             scanMembers(fnP, fnP->defP->aP);
         }
+    }
+    for( pP = placedList(); pP; pP = pP->nextP )
+    {
+        scanMemberOne(NULL, pP->nodeP);
     }
 }
 
@@ -2188,12 +2199,13 @@ int i;
     }
 }
 
-// Marks a variable an __asm line in fnP names, its flags, and memory's when
+// Marks a variable an __asm line in fnP names, or a placed block's when fnP
+// is NULL, in the file fileIndex, its flags, and memory's when
 // a pointer or a member read may reach its words.
 // A local scalar or parameter whose address is never taken is read only by
 // its name, so its flag is enough, as for iot.c's and time.c's IOT results.
 static void
-markAsmNamed(FuncInfo *fnP, Symbol *symP)
+markAsmNamed(FuncInfo *fnP, int fileIndex, Symbol *symP)
 {
 DataInfo *dP;
 unsigned char *flagP;
@@ -2214,7 +2226,7 @@ int own;
     }
     else if( progIsStatic(symP) )
     {
-        dP = progDataOf(symP, fnP->fileIndex);
+        dP = progDataOf(symP, fileIndex);
         if( dP )
         {
             setFlag(&dP->mayNegZero);
@@ -2343,7 +2355,7 @@ Node *eP;
             {
                 if( (eP->kind == N_IDENT) && (eP->symP->kind == SYM_VAR) )
                 {
-                    markAsmNamed(fnP, eP->symP);
+                    markAsmNamed(fnP, fnP->fileIndex, eP->symP);
                 }
             }
             continue;
@@ -2402,6 +2414,8 @@ nzAnalyze(void)
 {
 FuncInfo *fnP;
 DataInfo *dP;
+Placed *pP;
+Node *nP;
 long owns;
 
     findOwn();
@@ -2442,6 +2456,15 @@ long owns;
         if( dP->initP && ((dP->initP->kind == N_INITLIST) || (dP->symP && dP->symP->isComplit)) && initMay(NULL, dP->symP->typeP, dP->initP) )
         {
             gProgram.memMayNegZero = 1;
+        }
+    }
+    // A placed block's code can run at any time, so what it may leave in the
+    // objects it names holds from the start.
+    for( pP = placedList(); pP; pP = pP->nextP )
+    {
+        for( nP = pP->nodeP->aP; nP; nP = nP->nextP )
+        {
+            markAsmNamed(NULL, pP->fileIndex, nP->symP);
         }
     }
     do

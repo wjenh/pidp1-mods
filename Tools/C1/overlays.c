@@ -866,15 +866,16 @@ Resident *rP;
     }
     for( wP = gWindowsP; wP; wP = wP->nextP )
     {
-        if( wP->bank == 0 )
+        // A window's bank is the machine's and c1's alike, since it is
+        // neither the home bank nor bank 0, the two bankNumber exchanges.
+        if( wP->bank == gHomeBank )
         {
-            diagError(wP->loc, "#pragma window(%s): bank 0 holds the start-up code and the run-time; a window goes in bank 1 or above",
-                      wP->nameP);
+            diagError(wP->loc, "#pragma window(%s): bank %d holds the start-up code and the run-time; a window goes in %s",
+                      wP->nameP, gHomeBank, (gHomeBank > 0)?"another bank from 1 up":"bank 1 or above");
         }
-        else if( wP->bank >= gBankCount )
+        else if( !bankLasting(wP->bank) )
         {
-            diagError(wP->loc, "#pragma window(%s): bank %d, but the program has banks 0 to %d (%s)", wP->nameP, wP->bank,
-                      (gBankCount - 1), bankCountSource());
+            diagError(wP->loc, "#pragma window(%s): bank %d, but %s", wP->nameP, wP->bank, bankRange(wP->bank));
         }
         for( xP = gWindowsP; xP != wP; xP = xP->nextP )
         {

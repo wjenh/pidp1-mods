@@ -24,6 +24,7 @@
 
 int gIrNoRecognize = 0;
 int gIrNoSetjmpEdges = 0;
+int gIrAbsDirect = 0;
 struct Insn *const *gIrEntriesPP = NULL;
 int gIrEntries = 0;
 int gIrDump = 0;
@@ -932,6 +933,62 @@ size_t len;
     }
 }
 
+// Returns the operand text for an instruction written in the given bank that
+// reads or writes the word at a constant address, a number or a sum of them.
+// Any other operand comes back as argP.
+// Notes:
+// - An instruction's own 12 bits reach only its bank, and more bits than
+//   that would change the instruction itself.
+//   So an address in another bank goes through a pool word, "i [N]", and one
+//   in this bank keeps its low 12 bits alone.
+// - Bank -1 stands for a bank not known yet, which no address is in.
+// - An indirect already goes through its word, so one through a word in
+//   another bank cannot be written.
+//   No pass makes one, since each copies such a pointer to the frame first.
+const char *
+irConstOperand(const char *opP, const char *argP, int bank)
+{
+const OpInfo *infoP;
+const char *wordP;
+Linear lin;
+char text[32];
+unsigned addr;
+int indirect;
+
+    if( gIrAbsDirect || !argP )
+    {
+        return argP;
+    }
+    indirect = ( (argP[0] == 'i') && (argP[1] == ' ') );
+    wordP = argP + (indirect?2:0);
+    // Nearly every operand starts with a name or a bracket.
+    if( (wordP[0] < '0') || (wordP[0] > '7') )
+    {
+        return argP;
+    }
+    infoP = irOpInfo(opP);
+    if( !infoP || (infoP->role != ROLE_MEM) || !parseLinear(wordP, &lin) || (lin.coef != 0) )
+    {
+        return argP;
+    }
+    addr = (unsigned)(wordBits(lin.konst) & 0177777);
+    if( (int)(addr >> 12) == bank )
+    {
+        if( lin.konst == (long)(addr & 07777) )
+        {
+            return argP;
+        }
+        snprintf(text, sizeof(text), "%s0%o", (indirect?"i ":""), (addr & 07777));
+        return treeStrdup(text);
+    }
+    if( indirect || (infoP->flags & OPF_INDIRECT) )
+    {
+        diagFatal("internal error: %s %s goes through a word in another bank", opP, argP);
+    }
+    snprintf(text, sizeof(text), "i [0%o]", addr);
+    return treeStrdup(text);
+}
+
 // Recognizes a transfer's target, a label of the function, a function's
 // entry, or a run-time routine.
 static void
@@ -1299,9 +1356,9 @@ static int
 unitMayLongjmp(const Unit *uP)
 {
 // Not a call of setjmp itself, nor of the routines that call nothing
-// and raise nothing, the bytes', the stack's and the block copy's,
-// each by its name or its break-level copy's.
-static const char *const quietPP[] = { "__ldb", "__stb", "__push", "__pop", "__popx", "__schk", "__stag", "__mcpy", "__mclr", NULL };
+// and raise nothing, the bytes', the stack's, the block copy's and the
+// break bridge's, each by its name or its break-level copy's.
+static const char *const quietPP[] = { "__ldb", "__stb", "__push", "__pop", "__popx", "__schk", "__stag", "__mcpy", "__mclr", "__sbbrg", NULL };
 char name[16];
 int k;
 

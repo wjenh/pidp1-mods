@@ -1,41 +1,39 @@
-// c1.c - c1, a C cross compiler for the PDP-1, its command line and
-// build driver.
+// c1.c - c1, a C cross compiler for the PDP-1, its command line, and the build driver.
 //
 // Usage: c1 [-o prog] [-I dir] [-D name[=value]] [-U name] [-include file] [-S]
 //           [-L dir] [-l name] [-v] [-w]
 //           [-O0 | -O | -Os] [-restartable] [-console auto|punch|tty|dcs]
-//           [-banks n] [-map] [-size] [-stackcheck] [-fpcheck] [-heapcheck]
-//           [-fsyntax-only] file.c ... [file.am1 ...]
+//           [-banks n] [-homebank n] [-map] [-size] [-stackcheck] [-fpcheck]
+//           [-heapcheck] [-fsyntax-only] file.c ... [file.am1 ...]
 //
-// Built with C1_DEVELOPER (the Makefile's DEVELOPER=1), it also takes the
+// Built with C1_DEVELOPER (the Makefile's DEVELOPER=1), it also has the
 // developer options usage() lists, which devOption reads.
 // They are each pass's -fno- switch, -share-steps, -factor-steps,
 // -inline-limit, -opt-counts, -spread, -dump-tree, -dump-ir, -interp,
 // -interp-steps and the -fcontrol- test controls.
 // A release build leaves them out.
 //
-// Each file is run through the host's preprocessor (gcc -E) with only -I's
+// Each file is run through the host's preprocessor, gcc -E, with only -I's
 // directories, then the compiler's Include directory, then the Usr tree's
-// include on the include path, so a program sees c1's includes, not the gcc
-// includes.
+// include on the include path, so a program sees c1's includes, not the gcc includes.
 // -include file is read ahead of each of the program's files, as if
 // included on its first line, looked for first in the current directory.
-// A package's and the library's files do not see it.
+// Package and the library files do not see it.
 // The preprocessed text is read through a pipe, parsed, and checked.
 // The files are then a single program which c1 writes as prog.am1 and runs am1
 // on, creating prog.rim and, if needed, prog.ovl.
 // prog is what -o specifies without any .am1 or .rim, otherwise it is the first file's name
 // without .c, placed in the current directory.
-// -S stops at the .am1 generation, not running am1,
-// and -fsyntax-only stops after only syntax checking.
+// -S stops at the .am1 generation and does not run am1.
+// -fsyntax-only stops after only syntax checking.
 //
 // A file named .am1 is an am1 file, assembled with the program.
 // All of them are one unit, in command-line order, written as an #include
 // of each, so a file's includes and #defines stay its own.
-// c1 measures the unit alone and learns its global labels from am1's
+// c1 measures the unit alone and finds its global labels from am1's
 // symbol table.
-// An __asm block names those labels bare, and the unit goes in the bank of
-// the first function placed whose __asm names one (am1unit.c).
+// An __asm block names those labels as normally done in am1 and the unit goes in the bank of
+// the first function placed whose __asm names one.
 //
 // A package is a library in addition to the standard C library,
 // a directory of .c files under the Usr tree's lib directory,
@@ -103,6 +101,7 @@
 // the typewriter if it is on, else DCS2.
 // auto is used so a script that otherwise forces a console can ask for the
 // default.
+// It is an error for a program with #pragma console(none), which has none.
 //
 // A program is first written in bank 0 and assembled, as a trial, in
 // a private directory.
@@ -169,21 +168,31 @@
 // 13-Dec-2026 claude -  am1 files on the command line
 // 16-Dec-2026 claude -  #pragma complement(bits) and its warning,
 // 16-Dec-2026 wje - release cleanup, version number support
-// 18-Dec-2026 claude -  -opt-counts' "cma-canceled", and -opt-rounds described here.
-// 18-Dec-2026 claude - -w, no warning written, and -size, Unix size's form.
+// 18-Dec-2026 claude -  -opt-counts' "cma-canceled", -opt-rounds description added,
+//     -w, no warnings, and -size, Unix style size summary added.
 // 19-Dec-2026 wje - #pragma drumtext, general release cleanup
-// 21-Dec-2026 claude - devices.c defines the curses' __C1_CURS_ names for the calls that need them.
-// 21-Dec-2026 claude - fix two cases of incorrect labels being generated
-// 21-Dec-2026 claude - a function not used creates no overlay
-// 21-Dec-2026 claude - #pragma banks(n), the program's bank limit, in banks.c and lexer.l.
-// 22-Dec-2026 claude - comments cleaned for the release.
+// 21-Dec-2026 claude - define curses __C1_CURS_ names,
+//    fix two cases of incorrect labels being generated,
+//    a function not used creates no overlay,
+//    add #pragma banks(n), the program's bank usage limit.
+// 22-Dec-2026 claude - optimizer optimizations, some signed vs unsigned compares now give warnings,
+//    fix a bank 0 overflow.
 // 22-Dec-2026 wje - reconcile changes make here with some made on the test machine
+// 23-Dec-2026 claude - fix a constant address in another bank reached through a pool word,
+//    add #pragma homebank(n) and -homebank,
+//    add #pragma address(bank, address), allow __asm outside a function at a given address,
+//    add #pragma console(none), a program with no console,
+//    a long times a constant power of two is a shift,
+//    -map now has a line for each of the C library's files,
+//    an integer cast to a pointer keeps all 18 bits.
+// 24-Dec-2026 wje - v1.6 release rework
 
 #include <dirent.h>
 #include <fcntl.h>
 #include <stdio.h>
 #include <stdlib.h>
 #include <string.h>
+#include <sys/stat.h>
 #include <sys/types.h>
 #include <sys/wait.h>
 #include <unistd.h>
@@ -200,6 +209,7 @@
 #include "interp.h"
 #include "loops.h"
 #include "opt.h"
+#include "placed.h"
 #include "sizes.h"
 #include "symbols.h"
 #include "tree.h"
@@ -308,8 +318,8 @@ usage(void)
         "usage: c1 [-o prog] [-I dir] [-D name[=value]] [-U name] [-include file] [-S]\n"
         "          [-L dir] [-l name] [-v] [-w]\n"
         "          [-O0 | -O | -Os] [-restartable] [-console auto|punch|tty|dcs]\n"
-        "          [-banks n] [-map] [-size] [-stackcheck] [-fpcheck] [-heapcheck]\n"
-        "          [-fsyntax-only] file.c ... [file.am1 ...]\n");
+        "          [-banks n] [-homebank n] [-map] [-size] [-stackcheck] [-fpcheck]\n"
+        "          [-heapcheck] [-fsyntax-only] file.c ... [file.am1 ...]\n");
 #ifdef C1_DEVELOPER
     fprintf(stderr,
         "developer options:\n"
@@ -340,7 +350,7 @@ usage(void)
         "          [-fno-range-sar] [-fno-void-exit] [-fno-jda-group]\n"
         "          [-fno-long-sect] [-fno-long-io] [-fno-float-fb]\n"
         "          [-fno-long-sign] [-fno-long-widemul] [-fno-rt-sect]\n"
-        "          [-fno-drop-unnamed]\n"
+        "          [-fno-drop-unnamed] [-fno-long-mul-pow2]\n"
         "          [-dump-tree] [-dump-ir] [-interp] [-interp-steps n]\n");
 #endif
     exit(1);
@@ -1124,32 +1134,39 @@ trialDir(void)
     return gTrialDir;
 }
 
-// Removes the trial directory and its files, when one was made.
+// Removes a directory and the files in it.
 static void
-removeTrialDir(void)
+removeDir(const char *pathP)
 {
 struct dirent *eP;
 char pathText[4096];
 DIR *dirP;
 
-    if( gTrialDir[0] == '\0' )
-    {
-        return;
-    }
-    dirP = opendir(gTrialDir);
+    dirP = opendir(pathP);
     if( dirP )
     {
         while( (eP = readdir(dirP)) )
         {
-            if( eP->d_name[0] != '.' )
+            if( (strcmp(eP->d_name, ".") != 0) && (strcmp(eP->d_name, "..") != 0) )
             {
-                snprintf(pathText, sizeof(pathText), "%s/%s", gTrialDir, eP->d_name);
+                snprintf(pathText, sizeof(pathText), "%s/%s", pathP, eP->d_name);
                 remove(pathText);
             }
         }
         closedir(dirP);
     }
-    rmdir(gTrialDir);
+    rmdir(pathP);
+}
+
+// Removes the trial directory and its files, when one was made.
+static void
+removeTrialDir(void)
+{
+    if( gTrialDir[0] == '\0' )
+    {
+        return;
+    }
+    removeDir(gTrialDir);
     gTrialDir[0] = '\0';
 }
 
@@ -1191,9 +1208,9 @@ int failed;
     return failed;
 }
 
-// Copy a file's text to stderr.
+// Copy a file's text to outP.
 static void
-showFile(const char *pathP)
+copyText(const char *pathP, FILE *outP)
 {
 char buffer[8192];
 FILE *inP;
@@ -1206,9 +1223,16 @@ size_t n;
     }
     while( (n = fread(buffer, 1, sizeof(buffer), inP)) > 0 )
     {
-        fwrite(buffer, 1, n, stderr);
+        fwrite(buffer, 1, n, outP);
     }
     fclose(inP);
+}
+
+// Copy a file's text to stderr.
+static void
+showFile(const char *pathP)
+{
+    copyText(pathP, stderr);
 }
 
 // Assemble a copy of the program's .am1 as nameP in the trial directory,
@@ -1263,6 +1287,7 @@ int n;
         return -1;
     }
     // am1 names the place on the line after its message.
+    // The second text is that of an assert banks.c writes.
     room = 0;
     at = -1;
     while( fgets(line, sizeof(line), fP) )
@@ -1273,7 +1298,7 @@ int n;
         {
             at = n;
         }
-        room = ( (strstr(line, "would go past the memory bank size") != NULL)
+        room = ( (strstr(line, "memory bank size of 4096 words") != NULL)
                  || (strstr(line, "runs into the read-in loader") != NULL) );
     }
     fclose(fP);
@@ -1287,8 +1312,8 @@ int n;
     {
         return -1;
     }
-    // The program starts in bank 0.
-    // c1 writes each bank's part after a line "bank N", N in octal.
+    // Without a home bank the program starts in bank 0, by no line.
+    // c1 writes each other part after a line "bank N", N in octal.
     bank = 0;
     lineNo = 0;
     while( (lineNo < at) && fgets(line, sizeof(line), fP) )
@@ -1303,7 +1328,8 @@ int n;
     return bank;
 }
 
-// Checks by a trial assembly that the written program's bank 0 fits.
+// Checks by a trial assembly that what the written program has in bank 0, or
+// in the home bank, fits.
 // Returns nonzero, reported, when it does not fit.
 // Notes:
 // - The placement counts only what it places there, not the start-up code,
@@ -1316,14 +1342,15 @@ char errText[4096];
 int funcs;
 int code;
 
-    if( (trialAssemble(basePathP, "check.am1", NULL) == 0) || (amRoomBank("check.am1") != 0) )
+    if( (trialAssemble(basePathP, "check.am1", NULL) == 0) || (amRoomBank("check.am1") != gHomeBank) )
     {
         // Another failure is am1's to report at the program's assembly.
         return 0;
     }
     snprintf(errText, sizeof(errText), "%s/am1.err", trialDir());
     showFile(errText);
-    fprintf(stderr, "c1: bank 0 has no room for the start-up code, the run-time and c1's tables, which a program over banks keeps there\n");
+    fprintf(stderr, "c1: bank %d has no room for the start-up code, the run-time and c1's tables, which a program over banks keeps there\n",
+            gHomeBank);
     // The signal handlers' save table, when no bank above had room for it.
     code = genSigTableZero(&funcs);
     if( code > 0 )
@@ -1377,6 +1404,8 @@ RtMap *mP;
     }
 }
 
+static int banksHighest(const char *basePathP, int *highestP);
+
 // Writes -size's line for the program written at basePathP.am1, named nameP,
 // measured by a trial assembly with am1 -S -l (sizes.c).
 // Returns 0, or nonzero, reported, when the program cannot be measured.
@@ -1429,10 +1458,15 @@ int failed;
         removeTrialDir();
         return 1;
     }
+    // The heap starts after the program's own words, not a placed block's.
+    if( placedCount() > 0 )
+    {
+        banksHighest(basePathP, counts.highest);
+    }
     stack = 0;
     if( gProgram.recursive )
     {
-        stack = ( (counts.stackAt >= 0)?(bankZeroEnd() - counts.stackAt):gProgram.stackSize );
+        stack = ( (counts.stackAt >= 0)?(bankZeroEnd() - (counts.stackAt & 07777)):gProgram.stackSize );
     }
     sizeWrite(stdout, &counts, stack, bankHeapWords(counts.highest), nameP);
     removeTrialDir();
@@ -1693,12 +1727,61 @@ int failed;
     return failed;
 }
 
+// Copies the program at fromP to toP without its placed __asm blocks and the
+// checks c1 writes for them, so a measure gives where the program's own words
+// end.
+// Returns nonzero when it cannot.
+static int
+copyUnplaced(const char *fromP, const char *toP)
+{
+char line[4096];
+FILE *inP;
+FILE *outP;
+int inside;
+int failed;
+
+    inP = fopen(fromP, "r");
+    if( !inP )
+    {
+        return 1;
+    }
+    outP = fopen(toP, "w");
+    if( !outP )
+    {
+        fclose(inP);
+        return 1;
+    }
+    // The program can run on past a block's address here, so c1's checks of
+    // it, each a line of its own, are left out too.
+    inside = 0;
+    while( fgets(line, sizeof(line), inP) )
+    {
+        if( strncmp(line, PLACED_MARK_END, strlen(PLACED_MARK_END)) == 0 )
+        {
+            inside = 0;
+        }
+        else if( strncmp(line, PLACED_MARK, strlen(PLACED_MARK)) == 0 )
+        {
+            inside = 1;
+        }
+        else if( !inside && (strncmp(line, "    assert ", 11) != 0) )
+        {
+            fputs(line, outP);
+        }
+    }
+    failed = ferror(outP);
+    fclose(inP);
+    return ( (fclose(outP) != 0) || failed );
+}
+
 // Stores each bank's highest address in base.am1 in highestP[0] to
 // highestP[MAX_BANKS - 1], from am1 -S on a copy in the trial directory, -1
 // for a bank am1 does not list or lists as holding none.
 // Notes:
 // - Returns nonzero when it does not assemble, which the program's assembly
 //   then reports.
+// - The placed __asm blocks are left out, since every reader wants where the
+//   other words end.
 static int
 banksHighest(const char *basePathP, int *highestP)
 {
@@ -1720,7 +1803,7 @@ int b;
     snprintf(fromText, sizeof(fromText), "%s.am1", basePathP);
     snprintf(toText, sizeof(toText), "%s/zero.am1", trialDir());
     snprintf(outText, sizeof(outText), "%s/zero.out", trialDir());
-    if( copyFile(fromText, toText) )
+    if( (placedCount() > 0)?copyUnplaced(fromText, toText):copyFile(fromText, toText) )
     {
         diagFatal("cannot copy %s for the trial assembly", fromText);
     }
@@ -1756,8 +1839,8 @@ int b;
     return failed;
 }
 
-// Returns bank 0's highest address in base.am1, as banksHighest measures it,
-// or -1 when it does not assemble.
+// Returns the highest address in base.am1 of bank 0, or of the home bank, as
+// banksHighest measures it, or -1 when it does not assemble.
 static int
 zeroHighest(const char *basePathP)
 {
@@ -1767,7 +1850,40 @@ int highest[MAX_BANKS];
     {
         return -1;
     }
-    return highest[0];
+    return highest[gHomeBank];
+}
+
+// Refuses the lowest placed __asm above the start-up code when the program's
+// own words, in the bank it starts in, reach it.
+// Returns nonzero when they do, reported at its pragma.
+static int
+ceilingRefused(const char *basePathP)
+{
+int highest[MAX_BANKS];
+Placed *pP;
+int after;
+
+    pP = placedCeiling();
+    if( !pP || banksHighest(basePathP, highest) )
+    {
+        return 0;
+    }
+    after = bankZeroWords();
+    if( (highest[gHomeBank] + after) < pP->first )
+    {
+        return 0;
+    }
+    if( after > 0 )
+    {
+        diagError(pP->loc, "the __asm at 0%o is inside the program's own words in bank %d, which end at 0%o with %d more after them for its stack, heap or drum text",
+                  placedAddress(pP, pP->first), gHomeBank, placedAddress(pP, highest[gHomeBank]), after);
+    }
+    else
+    {
+        diagError(pP->loc, "the __asm at 0%o is inside the program's own words in bank %d, which end at 0%o",
+                  placedAddress(pP, pP->first), gHomeBank, placedAddress(pP, highest[gHomeBank]));
+    }
+    return 1;
 }
 
 // Measures the written program's heap under #pragma heap(all), whose runs
@@ -1884,10 +2000,10 @@ int kept;
             return 1;
         }
     }
-    // The decimal conversions go in a bank by themselves, except under
-    // -banks 1.
+    // The decimal conversions go in a bank by themselves, when there is one
+    // besides bank 0 to take.
     fcv = 0;
-    if( (gProgram.needFloat & FL_CONV) && (gBankCount > 1) )
+    if( (gProgram.needFloat & FL_CONV) && (bankOthers() > 0) )
     {
         fcv = fcvWords(runtimeDirP);
         if( fcv < 0 )
@@ -1942,6 +2058,10 @@ int kept;
     {
         writeQuiet(bankWrite, titleP, runtimeDirP);
     }
+    if( !failed && ceilingRefused(basePathP) )
+    {
+        failed = 1;
+    }
     if( !failed && gBank0Check )
     {
         failed = zeroFits(basePathP);
@@ -1974,26 +2094,33 @@ int failed;
 int fs;
 int inChild;
 
-    if( (gProgram.needDevio & RT_FSIO) && (gBankCount == 1) )
+    if( (gProgram.needDevio & RT_FSIO) && (bankOthers() == 0) )
     {
-        // The library is called by farjda outside bank 0, which -banks 1
-        // does not have.
+        // The library is called by farjda in a bank besides the start-up
+        // code's, which -banks 1 does not have.
+        // With a home bank, bank 0 is not one it can take.
         fs = fsWords();
         removeTrialDir();
         if( fs >= 0 )
         {
-            fprintf(stderr, "c1: #pragma device(fs) needs a bank besides bank 0 for the file system's library (%d words), and %s has none\n", fs, bankCountSetting());
+            fprintf(stderr, "c1: #pragma device(fs) needs a bank besides bank %d%s for the file system's library (%d words), and %s has none\n",
+                    gHomeBank, (gHomeBank > 0)?" and bank 0":"", fs, bankCountSetting());
         }
         return 1;
     }
-    if( !bankForced() )
+    if( bankPlanCheck() )
+    {
+        return 1;
+    }
+    // A program already generated for several banks is too big for bank 0.
+    if( !bankForced() && !gProgram.multiBank )
     {
         // When banks can follow, the trial is written by a child, so this
         // process keeps the code unwritten for the placement over banks,
         // which keeps it when it is the same (genAgainForBanks).
         // When the trial fits, it is written here again, quietly, for -map
         // and the counts.
-        inChild = ( gBankCount > 1 );
+        inChild = ( bankOthers() > 0 );
         if( writeProgram(basePathP, inChild, &titleP) )
         {
             return 1;
@@ -2009,14 +2136,15 @@ int inChild;
             if( gBankMap )
             {
                 mP = mapRead("trial.am1");
-                printf("c1 bank map: the whole program is in bank 0\n");
+                printf("c1 bank map: the whole program is in bank %d\n", gHomeBank);
                 if( mP )
                 {
-                    printf("bank 0: %d of 4096 words\n", rtmapBank0Words(mP));
+                    printf("bank %d: %d of 4096 words\n", gHomeBank, rtmapBank0Words(mP));
                 }
                 if( gProgram.recursive )
                 {
-                    printf("  the recursion stack: from __stack to 0%o, at least %d words\n", (bankZeroEnd() - 1),
+                    printf("  the recursion stack: from __stack to 0%o, at least %d words\n",
+                           ((gHomeBank << 12) + bankZeroEnd() - 1),
                            genStackNeed(gProgram.stackWords?gProgram.stackWords:0400));
                 }
                 if( genSigTableWords() > 0 )
@@ -2029,6 +2157,7 @@ int inChild;
                 }
                 framesMapLine(stdout, 0);
                 bankDrumTextZeroMap();
+                placedMap(stdout);
                 bankHeapMap(stdout);
                 if( mP )
                 {
@@ -2037,15 +2166,19 @@ int inChild;
             }
             heapFloorCheck(basePathP);
             removeTrialDir();
-            unitWarnUnnamed(0);
+            unitWarnUnnamed(gHomeBank);
             return ( stopAtAsm?0:assemble(basePathP) );
         }
-        if( gBankCount == 1 )
+        if( bankOthers() == 0 )
         {
             snprintf(errText, sizeof(errText), "%s/am1.err", trialDir());
-            showFile(errText);
-            // am1's line above says why, no room or another error.
-            fprintf(stderr, "c1: the program did not assemble in bank 0, the only bank %s allows\n", bankCountSetting());
+            if( !ceilingRefused(basePathP) )
+            {
+                showFile(errText);
+                // am1's line above says why, no room or another error.
+                fprintf(stderr, "c1: the program did not assemble in bank %d, the only bank %s allows%s\n", gHomeBank, bankCountSetting(),
+                        (gHomeBank > 0)?" besides bank 0, which is for what the program loads":"");
+            }
             removeTrialDir();
             // The bank 0 text written for the trial is no program, and a
             // refused compile leaves no output.
@@ -2064,7 +2197,7 @@ int inChild;
     {
         return 1;
     }
-    unitWarnUnnamed(bankUnitBank());
+    unitWarnUnnamed(bankNumber(bankUnitBank()));
     return ( stopAtAsm?0:assemble(basePathP) );
 }
 
@@ -2126,6 +2259,7 @@ int nextIndex;
     {
         return 1;
     }
+    bankHomeCheck();
     progLink();
     if( gErrorCount > 0 )
     {
@@ -2134,6 +2268,7 @@ int nextIndex;
     ovlCheck();
     progAtStartCheck();
     progEnvCheck();
+    placedCheck();
     if( gErrorCount > 0 )
     {
         return 1;
@@ -2208,79 +2343,148 @@ FILE *fP;
     return words;
 }
 
-// In a child process, the words of the program built with its printf calls
-// split or not, its output discarded; -1 when that build fails.
-static long
-childWords(int fileCount, int split)
+// Builds the checked program at basePathP, from the packages and the library
+// to its assembly, and writes what -size, the dumps and -opt-counts ask for.
+// sizeNameP is the name in -size's line.
+// Returns the exit status, 0 or nonzero, reported.
+static int
+buildAll(int fileCount, const char *basePathP, const char *sizeNameP, int stopAtAsm)
 {
-char dirText[64];
-char baseText[128];
-char pathText[160];
-struct dirent *eP;
-DIR *dirP;
-long words;
-int nullFd;
+int status;
 
-    nullFd = open("/dev/null", O_WRONLY);
-    if( nullFd >= 0 )
-    {
-        dup2(nullFd, 1);
-        dup2(nullFd, 2);
-    }
-    gPfSplit = split;
-    gIrDump = 0;
-    gOptCounts = 0;
-    gBankMap = 0;
     if( backEnd(fileCount) )
     {
-        return -1;
+        return 1;
     }
-    strcpy(dirText, "/tmp/c1w.XXXXXX");
-    if( !mkdtemp(dirText) )
+    unitCheckLevels();
+    status = buildProgram(basePathP, stopAtAsm);
+    // -size acts under -S too, since the trial assembly measures the .am1
+    // written.
+    if( (status == 0) && gSizeWanted )
     {
-        return -1;
+        status = sizeProgram(basePathP, sizeNameP);
     }
-    snprintf(baseText, sizeof(baseText), "%s/w", dirText);
+    if( gIrDump )
+    {
+        // After the build, which generates again for several banks.
+        irDumpWrite(stdout);
+        framesDumpWrite(stdout);
+        progSummaryDumpWrite(stdout);
+        inlineDumpWrite(stdout);
+    }
+    if( gOptCounts )
+    {
+        optCountsWrite(stderr);
+    }
+    return status;
+}
+
+// What a printf trial's child sends back.
+typedef struct TrialResult
+{
+    long words;                 // the program's, -1 when the build failed
+    int status;                 // the build's exit status
+} TrialResult;
+
+// A printf trial, a whole build of the program in a child process, in a
+// directory of its own with the build's stdout and stderr beside it, so the
+// one chosen is kept and not built again.
+typedef struct Trial
+{
+    pid_t pid;
+    int fd;                     // the pipe its result comes back on
+    char dirText[64];           // holds stdout, stderr and prog
+    char progText[80];          // prog, where the program is built
+    char *basePathP;            // the program's path in prog
+    TrialResult result;
+} Trial;
+
+// Makes a trial's directory for a program to be written at basePathP.
+// Notes:
+// - The program keeps its name, which is in its title and its strings.
+// - An empty .am1 is left there, so trialKeep can tell a build that never
+//   reached its .am1 from one that wrote it and removed it.
+static void
+trialMake(Trial *tP, const char *basePathP)
+{
+const char *nameP;
+char *pathP;
+FILE *fP;
+
+    strcpy(tP->dirText, "/tmp/c1w.XXXXXX");
+    if( !mkdtemp(tP->dirText) )
+    {
+        diagFatal("cannot make a directory for the printf trial");
+    }
+    snprintf(tP->progText, sizeof(tP->progText), "%s/prog", tP->dirText);
+    nameP = strrchr(basePathP, '/');
+    nameP = nameP?(nameP + 1):basePathP;
+    tP->basePathP = treeAlloc(strlen(tP->progText) + strlen(nameP) + 2);
+    sprintf(tP->basePathP, "%s/%s", tP->progText, nameP);
+    pathP = treeAlloc(strlen(tP->basePathP) + 8);
+    sprintf(pathP, "%s.am1", tP->basePathP);
+    fP = NULL;
+    if( mkdir(tP->progText, 0777) == 0 )
+    {
+        fP = fopen(pathP, "w");
+    }
+    if( !fP )
+    {
+        diagFatal("cannot write %s", pathP);
+    }
+    fclose(fP);
+}
+
+// Removes a trial's directory and all that is in it.
+static void
+trialRemove(Trial *tP)
+{
+    removeDir(tP->progText);
+    removeDir(tP->dirText);
+}
+
+// Sends stream fd, 1 or 2, to the trial's file nameP.
+static void
+trialStream(Trial *tP, int fd, const char *nameP)
+{
+char pathText[128];
+int fileFd;
+
+    snprintf(pathText, sizeof(pathText), "%s/%s", tP->dirText, nameP);
+    fileFd = open(pathText, (O_WRONLY | O_CREAT | O_TRUNC), 0600);
+    if( fileFd < 0 )
+    {
+        diagFatal("cannot write %s", pathText);
+    }
+    dup2(fileFd, fd);
+    close(fileFd);
+}
+
+// Returns the words of the program at basePathP.am1, by am1 -l on a copy, or
+// -1 when it does not assemble.
+static long
+programWords(const char *basePathP)
+{
+char mapText[4096];
+long words;
+
     words = -1;
-    if( (buildProgram(baseText, 1) == 0) && (runAm1(dirText, "w.am1", "-l", -1, -1) == 0) )
+    if( trialAssemble(basePathP, "words.am1", "-l") == 0 )
     {
-        snprintf(pathText, sizeof(pathText), "%s/w.map", dirText);
-        words = mapWords(pathText);
+        snprintf(mapText, sizeof(mapText), "%s/words.map", trialDir());
+        words = mapWords(mapText);
     }
-    dirP = opendir(dirText);
-    if( dirP )
-    {
-        while( (eP = readdir(dirP)) )
-        {
-            if( eP->d_name[0] != '.' )
-            {
-                snprintf(pathText, sizeof(pathText), "%s/%s", dirText, eP->d_name);
-                remove(pathText);
-            }
-        }
-        closedir(dirP);
-    }
-    rmdir(dirText);
     removeTrialDir();
     return words;
 }
 
-// A printf trial running in a child process, its pid and the pipe its words
-// come back on.
-typedef struct Trial
-{
-    pid_t pid;
-    int fd;
-} Trial;
-
-// Start counting the words of the program built with its printf calls
-// split or not, in a child process, so this one's state stays as the front
-// end left it; trialWords reads the count.
+// Starts building the program with its printf calls split or not, in a child
+// process, so this one's state stays as the front end left it.
+// trialWait reads the result.
 static void
-trialStart(Trial *tP, int fileCount, int split)
+trialStart(Trial *tP, int split, int fileCount, const char *sizeNameP, int stopAtAsm)
 {
 int fds[2];
-long words;
 
     fflush(stdout);
     fflush(stderr);
@@ -2296,8 +2500,14 @@ long words;
     if( tP->pid == 0 )
     {
         close(fds[0]);
-        words = childWords(fileCount, split);
-        if( write(fds[1], &words, sizeof(words)) != (ssize_t)sizeof(words) )
+        trialStream(tP, 1, "stdout");
+        trialStream(tP, 2, "stderr");
+        gPfSplit = split;
+        tP->result.status = buildAll(fileCount, tP->basePathP, sizeNameP, stopAtAsm);
+        tP->result.words = ( (tP->result.status == 0)?programWords(tP->basePathP):-1 );
+        fflush(stdout);
+        fflush(stderr);
+        if( write(fds[1], &tP->result, sizeof(tP->result)) != (ssize_t)sizeof(tP->result) )
         {
             _exit(1);
         }
@@ -2307,52 +2517,145 @@ long words;
     tP->fd = fds[0];
 }
 
-// The words trialStart's child counted, once it is done; -1 when its build
-// failed.
-static long
-trialWords(Trial *tP)
+// Waits for the trial's child and takes its result, a failed build when it
+// ended without sending one.
+static void
+trialWait(Trial *tP)
 {
-long words;
 int status;
 
-    if( read(tP->fd, &words, sizeof(words)) != (ssize_t)sizeof(words) )
+    if( read(tP->fd, &tP->result, sizeof(tP->result)) != (ssize_t)sizeof(tP->result) )
     {
-        words = -1;
+        tP->result.words = -1;
+        tP->result.status = 1;
     }
     close(tP->fd);
     waitpid(tP->pid, &status, 0);
-    return words;
 }
 
-// Whether to split the program's literal-format printf calls, never at -O0,
-// under -fno-printf-split or with no such call, always under -O, else when
-// the split build's words are no more than the whole one's or only it builds.
+// Copies the trial's file nameP beside basePathP, where the program goes.
+// Returns nonzero, *failedPP the path, when it cannot be written.
 static int
-pfChoose(int fileCount)
+trialCopy(Trial *tP, const char *nameP, const char *basePathP, char **failedPP)
 {
-Trial splitTrial;
-Trial wholeTrial;
-long split;
-long whole;
+char fromText[4096];
+const char *slashP;
+char *toP;
+int dirLen;
 
+    slashP = strrchr(basePathP, '/');
+    dirLen = ( slashP?(int)(slashP + 1 - basePathP):0 );
+    toP = treeAlloc(dirLen + strlen(nameP) + 1);
+    sprintf(toP, "%.*s%s", dirLen, basePathP, nameP);
+    snprintf(fromText, sizeof(fromText), "%s/%s", tP->progText, nameP);
+    if( copyFile(fromText, toP) )
+    {
+        *failedPP = toP;
+        return 1;
+    }
+    return 0;
+}
+
+// Leaves the trial's build at basePathP as if it had been made there, its
+// diagnostics and output written and its files copied.
+// Returns NULL, or the path of a file that cannot be written.
+static char *
+trialKeep(Trial *tP, const char *basePathP, int stopAtAsm)
+{
+struct stat info;
+struct dirent *eP;
+const char *am1NameP;
+char *failedP;
+char pathText[4096];
+DIR *dirP;
+
+    snprintf(pathText, sizeof(pathText), "%s/stderr", tP->dirText);
+    showFile(pathText);
+    snprintf(pathText, sizeof(pathText), "%s/stdout", tP->dirText);
+    copyText(pathText, stdout);
+    snprintf(pathText, sizeof(pathText), "%s.am1", tP->basePathP);
+    if( stat(pathText, &info) != 0 )
+    {
+        // A refused compile leaves no output.
+        snprintf(pathText, sizeof(pathText), "%s.am1", basePathP);
+        remove(pathText);
+        return NULL;
+    }
+    if( info.st_size == 0 )
+    {
+        return NULL;
+    }
+    // The .am1 goes first, so the tape is the newer, as make expects.
+    failedP = NULL;
+    am1NameP = (strrchr(pathText, '/') + 1);
+    if( trialCopy(tP, am1NameP, basePathP, &failedP) || stopAtAsm )
+    {
+        return failedP;
+    }
+    am1NameP = treeStrdup(am1NameP);
+    // An earlier build's tape and overlays go, as runAm1Flags has it.
+    snprintf(pathText, sizeof(pathText), "%s.ovl", basePathP);
+    remove(pathText);
+    snprintf(pathText, sizeof(pathText), "%s.rim", basePathP);
+    remove(pathText);
+    dirP = opendir(tP->progText);
+    while( dirP && !failedP && (eP = readdir(dirP)) )
+    {
+        if( (strcmp(eP->d_name, ".") != 0) && (strcmp(eP->d_name, "..") != 0) && (strcmp(eP->d_name, am1NameP) != 0) )
+        {
+            trialCopy(tP, eP->d_name, basePathP, &failedP);
+        }
+    }
+    if( dirP )
+    {
+        closedir(dirP);
+    }
+    return failedP;
+}
+
+// Returns whether to split the program's literal-format printf calls, 0 at
+// -O0, under -fno-printf-split or with no such call, 1 under -O, and -1
+// when trials are to decide.
+static int
+pfChoose(void)
+{
     if( !gPfSplitAllowed || (gGenOpt == OPT_O0) || (pfSplitCandidates() == 0) )
     {
         return 0;
     }
-    if( gGenOpt == OPT_SPEED )
+    return ( (gGenOpt == OPT_SPEED)?1:-1 );
+}
+
+// Builds the program at basePathP both with its printf calls split and with
+// them whole, at once, and sets gPfSplit to the one chosen, the split when
+// its words are no more than the whole one's or only it builds.
+// The build chosen is the program, unless keep is clear, when both are
+// discarded.
+// Returns the exit status of the build chosen.
+static int
+pfTrials(int fileCount, const char *basePathP, const char *sizeNameP, int stopAtAsm, int keep)
+{
+Trial split;
+Trial whole;
+Trial *bestP;
+char *failedP;
+
+    trialMake(&split, basePathP);
+    trialMake(&whole, basePathP);
+    trialStart(&split, 1, fileCount, sizeNameP, stopAtAsm);
+    trialStart(&whole, 0, fileCount, sizeNameP, stopAtAsm);
+    trialWait(&split);
+    trialWait(&whole);
+    gPfSplit = ( (split.result.words >= 0) && ((whole.result.words < 0) || (split.result.words <= whole.result.words)) );
+    bestP = ( gPfSplit?&split:&whole );
+    failedP = ( keep?trialKeep(bestP, basePathP, stopAtAsm):NULL );
+    trialRemove(&split);
+    trialRemove(&whole);
+    if( failedP )
     {
-        return 1;
+        diagFatal("cannot write %s", failedP);
     }
-    // The two builds run at once.
-    trialStart(&splitTrial, fileCount, 1);
-    trialStart(&wholeTrial, fileCount, 0);
-    split = trialWords(&splitTrial);
-    whole = trialWords(&wholeTrial);
-    if( split < 0 )
-    {
-        return 0;
-    }
-    return ( (whole < 0) || (split <= whole) );
+    return bestP->result.status;
 }
 
 // Run the assembled program under -interp, placing the IR by the listing and
@@ -2467,6 +2770,14 @@ int i;
     {
         gGenFcvCopyBank0 = 1;
     }
+    else if( strcmp(argv[i], "-fcontrol-home-bank0") == 0 )
+    {
+        gGenHomeBank0 = 1;
+    }
+    else if( strcmp(argv[i], "-fcontrol-home-noexchange") == 0 )
+    {
+        gGenHomeNoExchange = 1;
+    }
     else if( strcmp(argv[i], "-fcontrol-no-sigsave") == 0 )
     {
         gGenNoSigSave = 1;
@@ -2478,6 +2789,10 @@ int i;
     else if( strcmp(argv[i], "-fcontrol-no-setjmp-edges") == 0 )
     {
         gIrNoSetjmpEdges = 1;
+    }
+    else if( strcmp(argv[i], "-fcontrol-absdirect") == 0 )
+    {
+        gIrAbsDirect = 1;
     }
     else if( strcmp(argv[i], "-fcontrol-no-tag-pops") == 0 )
     {
@@ -3038,6 +3353,14 @@ int i;
     {
         gGenLongWideMul = 0;
     }
+    else if( strcmp(argv[i], "-fno-long-mul-pow2") == 0 )
+    {
+        gGenLongMulPow2 = 0;
+    }
+    else if( strcmp(argv[i], "-fcontrol-long-mul-pow2-zero") == 0 )
+    {
+        gGenLongMulPow2Zero = 1;
+    }
     else if( strcmp(argv[i], "-fno-rt-sect") == 0 )
     {
         gGenRtSect = 0;
@@ -3370,7 +3693,10 @@ const char *files[MAX_FILES];
 Node *units[MAX_FILES];
 const char *outP;
 const char *textP;
+const char *sizeNameP;
 char *basePathP;
+char *endP;
+long home;
 int letter;
 int fileCount;
 int syntaxOnly;
@@ -3425,6 +3751,7 @@ int i;
                 usage();
             }
             i++;
+            gGenConsoleGiven = 1;
             if( strcmp(argv[i], "auto") == 0 )
             {
                 gGenConsole = CONS_AUTO;
@@ -3483,6 +3810,21 @@ int i;
                 usage();
             }
             gBankCount = gBankOption;
+        }
+        else if( strcmp(argv[i], "-homebank") == 0 )
+        {
+            if( (i + 1) >= argc )
+            {
+                usage();
+            }
+            i++;
+            home = strtol(argv[i], &endP, 10);
+            if( (endP == argv[i]) || (*endP != '\0') || (home < 0) || (home >= MAX_BANKS) )
+            {
+                fprintf(stderr, "c1: -homebank takes 0 to 15, not %s\n", argv[i]);
+                usage();
+            }
+            bankHomeOption((int)home);
         }
         else if( strcmp(argv[i], "-map") == 0 )
         {
@@ -3605,6 +3947,10 @@ int i;
     // program can use are known from here on.
     // A package's pragma is refused after this.
     bankCountJoin();
+    if( bankHomeJoin() )
+    {
+        return 1;
+    }
     checkDrumText();
     for( i = 0; dumpTree && (i < fileCount); i++ )
     {
@@ -3635,34 +3981,22 @@ int i;
     }
     // argv[0] for the library, before any build compiles it.
     gArgsNameP = argsName(outP, files[0]);
+    basePathP = baseName(outP, files[0]);
+    sizeNameP = ( outP?outP:basePathP );
     // Whether the printf calls are split decides how the library is
     // compiled, so it comes first.
-    gPfSplit = pfChoose(fileCount);
-    if( backEnd(fileCount) )
+    gPfSplit = pfChoose();
+    if( gPfSplit < 0 )
     {
-        return 1;
+        // -interp runs from the tables of the process that built the
+        // program, so under it the trials only choose.
+        status = pfTrials(fileCount, basePathP, sizeNameP, stopAtAsm, !interp);
+        if( !interp )
+        {
+            return status;
+        }
     }
-    unitCheckLevels();
-    basePathP = baseName(outP, files[0]);
-    status = buildProgram(basePathP, stopAtAsm);
-    // -size acts under -S too, since the trial assembly measures the .am1
-    // written.
-    if( (status == 0) && gSizeWanted )
-    {
-        status = sizeProgram(basePathP, outP?outP:baseName(NULL, files[0]));
-    }
-    if( gIrDump )
-    {
-        // After the build, which generates again for several banks.
-        irDumpWrite(stdout);
-        framesDumpWrite(stdout);
-        progSummaryDumpWrite(stdout);
-        inlineDumpWrite(stdout);
-    }
-    if( gOptCounts )
-    {
-        optCountsWrite(stderr);
-    }
+    status = buildAll(fileCount, basePathP, sizeNameP, stopAtAsm);
     if( (status == 0) && interp )
     {
         status = interpProgram(basePathP);

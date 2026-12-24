@@ -41,7 +41,7 @@
 //       Their descriptors, 1 and 2, are set at every start.
 //   C1_RUNS  a program over several banks (banks.c).
 //       The data is in runs in several banks, from tables c1 writes in bank
-//       0, every address a full 16-bit one.
+//       0 or the home bank, every address a full 16-bit one.
 //       __zruns holds each run's first word and the word after it, then 0.
 //       Under C1_RESTART __rruns holds each run's copy's address, its first
 //       word and the word after it, then 0.
@@ -96,6 +96,7 @@
 // 06-Dec-2026 claude - comments cleaned for the release.
 // 16-Dec-2026 claude - comments cleaned for the release.
 // 19-Dec-2026 claude - comments cleaned for the release.
+// 23-Dec-2026 claude - the home bank, the address of a data word written with its bank.
 
 // __start -- starts the program, at 0100.
 // Never returns.
@@ -184,7 +185,11 @@ __start,
 #endif
 #ifdef C1_RUNS
 #ifdef C1_RESTART
+#ifdef C1_HOMEBANK
+    lac [__rruns:.]
+#else
     law __rruns
+#endif
     dac __rtp
 __rrrun,
     lac i __rtp                 // the copy's address, 0 at the table's end
@@ -209,7 +214,11 @@ __rrword,
     jmp __rrword
 __rrdone,
 #endif
+#ifdef C1_HOMEBANK
+    lac [__zruns:.]
+#else
     law __zruns
+#endif
     dac __rtp
 __zrrun,
     lac i __rtp                 // the run's first word, 0 at the table's end
@@ -230,11 +239,11 @@ __zrword,
 __zrdone,
 #else
 #ifdef C1_RESTART
-    lac [__icopy]
+    lac [__icopy:.]
     dac __rfrom
-    lac [__idata]
+    lac [__idata:.]
 __rloop,
-    sad [__eidata]              // skip until the end of the run
+    sad [__eidata:.]            // skip until the end of the run
     jmp __rdone
     dac __zptr
     lac i __rfrom
@@ -245,9 +254,9 @@ __rloop,
     jmp __rloop
 __rdone,
 #endif
-    lac [__bss]
+    lac [__bss:.]
 __zloop,
-    sad [__ebss]                // skip until the end of the run
+    sad [__ebss:.]              // skip until the end of the run
     jmp __zdone
     dac __zptr
     dzm i __zptr

@@ -27,6 +27,7 @@
 
 #include "check.h"
 #include "diag.h"
+#include "placed.h"
 #include "tree.h"
 
 int yylex(void);
@@ -155,10 +156,10 @@ translation_unit
     ;
 
 external_declaration
-    : function_definition               { specClear(); $$ = $1; }
-    | declaration                       { specClear(); $$ = $1; }
+    : function_definition               { specClear(); placedNone(); $$ = $1; }
+    | declaration                       { specClear(); placedNone(); $$ = $1; }
     | ';'                               { $$ = NULL; }
-    | ASM '(' string_literal ')' ';'    { $$ = asmAtFileScope(@1); }
+    | ASM '(' string_literal ')' ';'    { $$ = asmAtFileScope($3, @1); }
     | error ';'                         { specClear(); yyerrok; $$ = NULL; }
     | error '}'                         { specClear(); yyerrok; $$ = NULL; }
     ;

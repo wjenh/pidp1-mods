@@ -27,6 +27,7 @@
 //
 // 06-Dec-2026 claude - comments cleaned for the release.
 // 16-Dec-2026 claude - comments cleaned for the release.
+// 23-Dec-2026 claude - the home bank, the address of a data word written with its bank.
 
 #ifdef C1_PENAP
 // void pen_aperture(int diameter) -- sets the pen's aperture by the Type
@@ -70,7 +71,7 @@ __t340_start_p1,
 c_t340_stop,
 __t340end,
     dac __t3rtn
-    lio [__t3halt]
+    lio [__t3halt:.]
     iot 015
     jmp i __t3rtn
 
@@ -365,7 +366,7 @@ __t33ch,
     jmp i __t33cr
     lac __t33c
     ral 1s
-    add [t33ascchrs - 0100]
+    add [t33ascchrs:. - 0100]
     dac __t33g
     lio i __t33g
     iot 02027 i

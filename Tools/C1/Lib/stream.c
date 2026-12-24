@@ -24,10 +24,13 @@
 //   putchar and getchar then follow.
 // freopen keeps the stream and gives it the new descriptor, or for the
 // name "console" the standard stream's descriptor.
+// Under __C1_NO_CONSOLE the standard streams' descriptors are not open, so a
+// call on one fails with EBADF, and "console" is no name freopen knows.
 //
 // 07-Dec-2026 claude - function definitions and locals laid out to the standard.
 // 16-Dec-2026 claude - comments cleaned for the release.
 // 18-Dec-2026 claude - fgetc's locals and fflush's ?: laid out to the standard.
+// 23-Dec-2026 claude - #pragma console(none), under __C1_NO_CONSOLE.
 
 #include <errno.h>
 #include <fcntl.h>
@@ -305,11 +308,13 @@ char ch;
     // holds them.
     // freopen gives a redirected stream another descriptor.
     // The console has no window, no buffer and no failure to flag.
+#ifndef __C1_NO_CONSOLE
     if( (unsigned)streamP->__fd < 3 )
     {
         putchar(ch);
         return ch;
     }
+#endif
 #ifdef C1_WFAST
 #ifdef C1_MODEFLUSH
     if( gBufMode[streamP->__fd] != _IOFBF )
@@ -384,7 +389,7 @@ const char *endP;
 int mode;
 #endif
 
-#ifdef __C1_OPT_SPEED
+#if defined(__C1_OPT_SPEED) && !defined(__C1_NO_CONSOLE)
     // At -O the console's three descriptors take s by the run-time's
     // block write, as fputc sends their chars to putchar, with no scan for
     // its end.
@@ -698,7 +703,9 @@ FILE *
 freopen(const char *nameP, const char *modeP, FILE *streamP)
 {
 FILE *newP;
+#ifndef __C1_NO_CONSOLE
 int std;
+#endif
 
     // A NULL name, which C99 gives to change the mode alone, is refused
     // with EINVAL, and the stream is left open.
@@ -709,6 +716,7 @@ int std;
         errno = EINVAL;
         return NULL;
     }
+#ifndef __C1_NO_CONSOLE
     std = -1;
     if( streamP == stdin )
     {
@@ -722,7 +730,9 @@ int std;
     {
         std = 2;
     }
+#endif
     fclose(streamP);
+#ifndef __C1_NO_CONSOLE
     if( strcmp(nameP, "console") == 0 )
     {
         if( std < 0 )
@@ -733,6 +743,7 @@ int std;
         streamP->__fd = std;
         return streamP;
     }
+#endif
     newP = fopen(nameP, modeP);
     if( !newP )
     {

@@ -6,9 +6,9 @@ definition wins when two define the same name, and how to write and install a pa
 
 *UsingC1.md* describes the compiler, and its *Packages* section is the short form of this document.
 
-This is version 1.4 and covers c1 version 1.5\
+This is version 1.5 and covers c1 version 1.6\
 It is updated as needed, it is valid for later c1 versions.\
-Edit date 22-Dec-2026
+Edit date 24-Dec-2026
 
 ## What is a package?
 
@@ -260,6 +260,7 @@ A text file written on the host then fails to read, with `EIO`.
 | `<stdlib.h>` | `random`, `srandom`, `srandomdev`, `arc4random`, `arc4random_uniform`, `getopt`, `strtonum`, `getprogname`, and a `getenv` with values |
 | `<string.h>`, `<strings.h>` | `bcopy`, `bzero`, `bcmp`, `index`, `rindex`, `strdup`, `strlcpy`, `strlcat`, `strcasecmp`, `strncasecmp`, `strsep`, `strcasestr`, `strnstr`, `memccpy` and `ffs` |
 | `<unistd.h>` | `usleep`, `sleep`, `getopt`, the user and group ids, `getpid`, `getlogin`, `_exit` and `unlink` |
+| `<fcntl.h>` | `creat` |
 | `<signal.h>` | `sig_t`, `SIGCONT`, `SIGTTIN`, `SIGTTOU`, `sigset_t` and its calls, `sigprocmask` and `kill` |
 | `<errno.h>` | `EPERM`, `EINTR` and `ENAMETOOLONG` |
 | `<err.h>` | `err`, `errx`, `errc`, `warn`, `warnx`, `warnc` and their `v` forms |
@@ -344,8 +345,10 @@ The `err` family names the program as `argv[0]` has it, and `getprogname` return
   `chmod` succeeds for a file it opens and changes nothing, `mkdir` fails with `EACCES`, and `umask`
   keeps a mask that nothing uses.
   `unlink` is `remove`, since a c1 file has one name and no other links.
+  `creat` is `open` with `O_WRONLY`, `O_CREAT` and `O_TRUNC`.
+  A host file that `creat` opens is a text file unless the program has `#pragma ufs(binary)`.
 - **Numbers.**
-  There is no 64-bit type, and a variable of `u_int64_t` is an error at its declaration.
+  There is no 64-bit type, a variable of `u_int64_t` is an error at its declaration.
   `strtonum` takes `long` bounds, 36 bits.
   `random` is `rand`, so the two share one sequence of values from 0 to 0377777.
   `arc4random` gives 34 bits.

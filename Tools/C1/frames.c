@@ -4470,7 +4470,7 @@ int i;
     for( b = 0; b < bankCount; b++ )
     {
         shareBank(b, single);
-        snprintf(name, sizeof(name), "frames of bank %d", b);
+        snprintf(name, sizeof(name), "frames of bank %d", bankNumber(b));
         optCountsSet(name, OPT_SHARE_SAVED, gFrBanksP[b].shared?(long)(gFrBanksP[b].start - gFrBanksP[b].size):0L);
         optCountsSet(name, OPT_SHARE_GAP, (gFrBanksP[b].shared && !gFrBanksP[b].proved)?(long)(gFrBanksP[b].size - gFrBanksP[b].bound):0L);
     }
@@ -4735,7 +4735,7 @@ int i;
     bkP->size += width;
     // The slots are not the fewest the search found.
     bkP->proved = 0;
-    snprintf(name, sizeof(name), "frames of bank %d", (int)(bkP - gFrBanksP));
+    snprintf(name, sizeof(name), "frames of bank %d", bankNumber((int)(bkP - gFrBanksP)));
     optCountsSet(name, OPT_SHARE_SAVED, (long)(bkP->start - bkP->size));
     optCountsSet(name, OPT_SHARE_GAP, (long)(bkP->size - bkP->bound));
     return s;
@@ -5000,7 +5000,7 @@ FuncInfo *fnP;
     // The heading's __frames<b> names the area in the output.
     fprintf(outP, "\n// __frames%d\n", b);
     sizeMark(outP, SIZE_BSS);
-    fprintf(outP, "// the frames of bank %d, shared: %d slots for %d words\n", b, bkP->size, bkP->unshared);
+    fprintf(outP, "// the frames of bank %d, shared: %d slots for %d words\n", bankNumber(b), bkP->size, bkP->unshared);
     layoutWriteSlots(outP, bkP->slotsP, bkP->slotCount, bkP->size, bkP->movedP);
     for( fnP = gProgram.funcsP; fnP; fnP = fnP->nextP )
     {

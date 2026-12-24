@@ -491,6 +491,8 @@ wordKey(const Operand *oP, const char **basePP, long *offsetP)
 // the range facts.
 // Returns nonzero when found, or zero for a type that bounds nothing.
 // An 18-bit unsigned bounds nothing, since 0777777 is one of its values.
+// A pointer holds any word, since an integer cast to one keeps its bits.
+// Its 0777777 is not counted as a -0, the same as in negzero.c.
 static int
 typeBound(Type *typeP, long *loP, long *hiP, int *mzP)
 {
@@ -500,7 +502,7 @@ typeBound(Type *typeP, long *loP, long *hiP, int *mzP)
     }
     if( typeIsPointer(typeP) )
     {
-        *loP = 0;
+        *loP = -DF_RANGE_MAX;
         *hiP = DF_RANGE_MAX;
         *mzP = 0;
         return 1;

@@ -1,10 +1,10 @@
 // am1unit.c - the am1 files given on c1's command line.
 // They are assembled and placed as one unit, in command-line order, and an
-// __asm block names the unit's global labels bare.
+// __asm block names the unit's global labels.
 // c1 never pastes a file's text into the program.
 // It writes an #include of each file by its absolute path, then constants,
 // then an #uninclude of each.
-// am1 then finds a file's includes next to it, the file's #defines end with
+// am1 then finds a file's includes, the file's #defines end with
 // it, and its constants stay within its words.
 // main.c adds the files, has them scanned, measures the unit alone and
 // hands its .sym here.
@@ -20,6 +20,7 @@
 #include "diag.h"
 #include "emit.h"
 #include "gen.h"
+#include "placed.h"
 #include "tree.h"
 
 #define UNIT_MAX_FILES 64
@@ -555,12 +556,24 @@ int
 unitNamed(void)
 {
 FuncInfo *fnP;
+Placed *pP;
+AsmUse *uP;
 
     for( fnP = gProgram.funcsP; fnP; fnP = fnP->nextP )
     {
         if( written(fnP) && unitNamedBy(fnP) )
         {
             return 1;
+        }
+    }
+    for( pP = placedList(); pP; pP = pP->nextP )
+    {
+        for( uP = pP->usesP; uP; uP = uP->nextP )
+        {
+            if( uP->unit )
+            {
+                return 1;
+            }
         }
     }
     return 0;

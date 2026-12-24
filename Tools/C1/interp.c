@@ -228,17 +228,17 @@ ISym *firstP;
 }
 
 // Finds the address of a name seen from a bank, the bank's copy, else the
-// one definition, else bank 0's.
+// one definition, else that of the bank the program starts in.
 // Returns 0 when the name is undefined or ambiguous, 1 with *addrP set
 // otherwise.
 static int
 symFind(const char *nameP, size_t len, int bank, unsigned *addrP)
 {
 ISym *sP;
-ISym *zeroP;
+ISym *startP;
 int count;
 
-    zeroP = NULL;
+    startP = NULL;
     count = 0;
     for( sP = symFirst(gSymHashPP, nameP, len); sP; sP = sP->sameP )
     {
@@ -247,9 +247,9 @@ int count;
             *addrP = sP->addr;
             return 1;
         }
-        if( (sP->addr >> 12) == 0 )
+        if( (int)(sP->addr >> 12) == gHomeBank )
         {
-            zeroP = sP;
+            startP = sP;
         }
         *addrP = sP->addr;
         count++;
@@ -258,20 +258,21 @@ int count;
     {
         return 1;
     }
-    if( zeroP )
+    if( startP )
     {
-        *addrP = zeroP->addr;
+        *addrP = startP->addr;
         return 1;
     }
     return 0;
 }
 
-// Finds the address of a run-time or start-up word by name, bank 0's.
+// Finds the address of a run-time or start-up word by name, in bank 0 or the
+// home bank.
 // Returns 1 with *addrP set, or 0 with a report when it is missing.
 static int
 wordOf(const char *nameP, unsigned *addrP)
 {
-    if( symFind(nameP, strlen(nameP), 0, addrP) )
+    if( symFind(nameP, strlen(nameP), gHomeBank, addrP) )
     {
         return 1;
     }
@@ -824,6 +825,12 @@ int i;
     {
         return 0;
     }
+    if( !xP->ind && xP->iP->operandP && (xP->iP->operandP->kind == OPND_ABS) && (((unsigned long)xP->val ^ xP->addr) & 0170000) )
+    {
+        // A direct word reaches only its own bank, and this address is in
+        // another.
+        return 0;
+    }
     return ( (word & 07777) == ((unsigned long)xP->val & 07777) );
 }
 
@@ -891,6 +898,12 @@ FILE *fP;
             continue;
         }
         if( (pP[13] != ' ') && (pP[13] != '\n') && (pP[13] != '\0') && (pP[13] != '\r') )
+        {
+            continue;
+        }
+        // The listing gives an endloc a word, but it assembles none, and
+        // one after a placed __asm is at a word of the block.
+        if( strncmp(pP + 13, " endloc", 7) == 0 )
         {
             continue;
         }
@@ -1360,7 +1373,7 @@ Insn *lastP;
     }
     if( firstP )
     {
-        mapList(firstP, fnP, fnP->bank);
+        mapList(firstP, fnP, bankNumber(fnP->bank));
     }
 }
 
@@ -1411,7 +1424,7 @@ int k;
     // A routine with a jda entry is entered after its parameter's word.
     snprintf(line, sizeof(line), "jmp %s%s", fnP->labelP, fnP->jdaEntry?"+01":"");
     appendText(&firstP, &lastP, line);
-    if( symFind(entryP, strlen(entryP), 0, &addr) )
+    if( symFind(entryP, strlen(entryP), gHomeBank, &addr) )
     {
         mapList(firstP, fnP, (int)(addr >> 12));
     }
@@ -1482,7 +1495,7 @@ ISym *sP;
             }
             continue;
         }
-        mapList(fnP->codeP, fnP, fnP->bank);
+        mapList(fnP->codeP, fnP, bankNumber(fnP->bank));
         mapTables(fnP);
     }
     handlerAt("__ldb", 1, H_LDB);
@@ -1845,7 +1858,7 @@ unsigned statusAddr;
 unsigned long status;
 
     status = 0;
-    if( symFind("__status", 8, 0, &statusAddr) )
+    if( symFind("__status", 8, gHomeBank, &statusAddr) )
     {
         status = gMem[statusAddr];
     }
@@ -1886,7 +1899,7 @@ clearWord(const char *nameP)
 {
 unsigned a;
 
-    if( symFind(nameP, strlen(nameP), 0, &a) )
+    if( symFind(nameP, strlen(nameP), gHomeBank, &a) )
     {
         gMem[a] = 0;
     }
@@ -2106,7 +2119,7 @@ unsigned a;
         return OUT_STOPPED;
     }
     gAC = returnWord(a);
-    if( !symFind(fnP->labelP, strlen(fnP->labelP), fnP->bank, &a) )
+    if( !symFind(fnP->labelP, strlen(fnP->labelP), bankNumber(fnP->bank), &a) )
     {
         fprintf(stderr, "c1: -interp: internal error: the symbol %s is not in am1's table\n", fnP->labelP);
         return OUT_STOPPED;
@@ -2161,7 +2174,7 @@ finishEnd(void)
 {
 unsigned a;
 
-    if( defineOf("C1_DCS") && symFind("__dcsst", 7, 0, &a) && gMem[a] )
+    if( defineOf("C1_DCS") && symFind("__dcsst", 7, gHomeBank, &a) && gMem[a] )
     {
         return notModeled("__dcsend (dcs.am1), a DCS2 line open at the end");
     }

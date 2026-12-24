@@ -43,6 +43,7 @@
 // library's runs (__c1_conrun).
 // 16-Dec-2026 claude - comments cleaned for the release.
 // 19-Dec-2026 claude - comments cleaned for the release.
+// 23-Dec-2026 claude - the home bank, the address of a data word written with its bank.
 
 // int putchar(int c) -- writes c on the console.
 // Entry: c in __putchar_p1.
@@ -93,7 +94,7 @@ __pctyp,
     dac __pcch
     rar 1s
     and [077]
-    add [__fiotab]
+    add [__fiotab:.]
     dac __pcptr
     lac i __pcptr
     dac __pcwd
@@ -226,7 +227,7 @@ __gclook,
     dac __gcch
     rar 1s
     and [077]
-    add [__tyitab]
+    add [__tyitab:.]
     dac __pcptr
     lac i __pcptr
     dac __pcwd

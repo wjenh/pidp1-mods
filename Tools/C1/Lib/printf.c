@@ -99,9 +99,12 @@
 // That is __C1_PF_BOUND, compiled when the program names either.
 // In a program that names freopen, __C1_FREOPEN, the console sink is
 // stdout, wherever it was reopened.
+// Under __C1_NO_CONSOLE there is no console sink, so sprintf and fprintf
+// link no console, and c1 refuses a program that reaches printf.
 //
 // 07-Dec-2026 claude - function definitions and locals laid out to the standard.
 // 16-Dec-2026 claude - comments cleaned for the release.
+// 23-Dec-2026 claude - #pragma console(none), under __C1_NO_CONSOLE.
 
 #include <stdio.h>
 #include <stdarg.h>
@@ -170,6 +173,7 @@ emit(int c)
         }
     }
 #endif
+#ifndef __C1_NO_CONSOLE
     else
     {
 #ifdef __C1_FREOPEN
@@ -178,6 +182,7 @@ emit(int c)
         putchar(c);
 #endif
     }
+#endif
     gCount++;
 }
 
@@ -228,8 +233,9 @@ unsigned room;
         gCount = (gCount + i);
         return i;
     }
-#ifdef __C1_FREOPEN
+#if defined(__C1_FREOPEN) || defined(__C1_NO_CONSOLE)
     // stdout may be a file, so its chars go as emit sends them.
+    // With no console the sink left is a stream, which emit also sends to.
     while( (i != n) && ((c = sP[i]) != '\0') )
     {
         emit(c);

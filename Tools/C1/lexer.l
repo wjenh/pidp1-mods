@@ -32,6 +32,7 @@
 #include "check.h"
 #include "diag.h"
 #include "gen.h"
+#include "placed.h"
 #include "symbols.h"
 #include "tree.h"
 #include "y.tab.h"
@@ -51,6 +52,7 @@ static int lexRawString(const char *textP);
 static int lexIdentifier(const char *textP);
 static void lexPragma(const char *textP);
 static void lexBanksPragma(const char *pP);
+static void lexHomebankPragma(const char *pP);
 %}
 
 D       [0-9]
@@ -264,11 +266,11 @@ const char *qP;
 // Passes a #pragma line to the file that handles it, or warns that it is
 // ignored.
 // Notes:
-// - bank(n), bank(auto) and banks(n) are handled here.
+// - bank(n), bank(auto), banks(n) and homebank(n) are handled here.
 // - window, overlay, endoverlay, drumreserve, drumtext, resident and nested
-//   go to overlays.c, device, tmpdir and formats to devices.c, and interrupt,
-//   stack, heap, args, atstart and env to callgraph.c.
-// - library goes to c1.c and complement to check.c.
+//   go to overlays.c, device, tmpdir, formats and console to devices.c, and
+//   interrupt, stack, heap, args, atstart and env to callgraph.c.
+// - library goes to c1.c, complement to check.c and address to placed.c.
 // - C99's STDC pragmas are accepted.
 static void
 lexPragma(const char *textP)
@@ -278,7 +280,9 @@ long bank;
 
     pP = skipBlanks(strstr(textP, "pragma") + 6);
     if( ovlPragma(yylloc, pP) || devPragma(yylloc, pP) || devTmpdirPragma(yylloc, pP) || devFormatsPragma(yylloc, pP)
-        || progPragma(yylloc, pP) || pkgPragma(yylloc, pP) || checkComplementPragma(yylloc, pP) || stdcPragma(pP) )
+        || devConsolePragma(yylloc, pP)
+        || progPragma(yylloc, pP) || pkgPragma(yylloc, pP) || checkComplementPragma(yylloc, pP) || placedPragma(yylloc, pP)
+        || stdcPragma(pP) )
     {
         return;
     }
@@ -286,6 +290,11 @@ long bank;
     if( (strncmp(pP, "banks", 5) == 0) && ((pP[5] == '(') || (pP[5] == ' ') || (pP[5] == '\t') || (pP[5] == '\n') || (pP[5] == '\0')) )
     {
         lexBanksPragma(pP + 5);
+        return;
+    }
+    if( (strncmp(pP, "homebank", 8) == 0) && ((pP[8] == '(') || (pP[8] == ' ') || (pP[8] == '\t') || (pP[8] == '\n') || (pP[8] == '\0')) )
+    {
+        lexHomebankPragma(pP + 8);
         return;
     }
     if( (strncmp(pP, "bank", 4) != 0) || ((pP[4] != '(') && (pP[4] != ' ') && (pP[4] != '\t') && (pP[4] != '\n') && (pP[4] != '\0')) )
@@ -374,6 +383,48 @@ long count;
         return;
     }
     bankCountPragma(yylloc, (int)count);
+}
+
+// Reads #pragma homebank(n) at pP, just past "homebank", and passes its bank
+// to banks.c, or reports what is wrong with it.
+// n is decimal, 0 to 15.
+static void
+lexHomebankPragma(const char *pP)
+{
+static const char needText[] = "#pragma homebank needs a bank in parentheses, 0 to 15";
+long bank;
+
+    pP = skipBlanks(pP);
+    if( *pP != '(' )
+    {
+        diagError(yylloc, needText);
+        return;
+    }
+    pP = skipBlanks(pP + 1);
+    if( (*pP < '0') || (*pP > '9') )
+    {
+        diagError(yylloc, needText);
+        return;
+    }
+    bank = strtol(pP, (char **)&pP, 10);
+    if( bank >= MAX_BANKS )
+    {
+        diagError(yylloc, "#pragma homebank(%ld): banks are 0 to 15", bank);
+        return;
+    }
+    pP = skipBlanks(pP);
+    if( *pP != ')' )
+    {
+        diagError(yylloc, needText);
+        return;
+    }
+    pP = skipBlanks(pP + 1);
+    if( (*pP != '\n') && (*pP != '\0') )
+    {
+        diagError(yylloc, "unexpected text after #pragma homebank(...)");
+        return;
+    }
+    bankHomePragma(yylloc, (int)bank);
 }
 
 // Returns the token for an identifier, TYPE_NAME for a typedef name.

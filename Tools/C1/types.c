@@ -383,8 +383,8 @@ typeBits(Type *typeP)
 }
 
 // Returns the representation of an integer or pointer type's values.
-// A pointer folds as a 17-bit unsigned value, which holds every byte
-// address, and unsigned int has all 18 bits.
+// A pointer folds as its word, all 18 bits, since an integer cast to one
+// keeps its bits, and unsigned int has all 18 bits.
 TaKind
 typeTaKind(Type *typeP)
 {
@@ -400,7 +400,7 @@ typeTaKind(Type *typeP)
     case TY_UINT:
         return TA_U18;
     case TY_POINTER:
-        return TA_U17;
+        return TA_W18;
     case TY_LONG:
         return TA_S36;
     case TY_ULONG:

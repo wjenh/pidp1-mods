@@ -28,14 +28,27 @@
 // The one channel cannot be broken in on, so __ljbrk is simply cleared
 // after.
 //
+// Under C1_HOMEBANK the program is in a bank other than 0, and its tape
+// has no word for bank 0.
+// The break still stores and runs in bank 0, and only a jmp i 1 run there
+// ends it, so __sbbrg writes a bridge there, from 3 to __brk and back.
+//
 // 16-Dec-2026 claude - comments cleaned for the release.
+// 23-Dec-2026 claude - the home bank, with a bridge to __brk in bank 0.
+
+#ifdef C1_HOMEBANK
+// The bridge's first word in bank 0, over the read-in loader's words, which
+// are free once a program is in core.
+#define __SBBRG 07751
+#endif
 
 // __brk -- runs the handler for a sequence break.
-// Entry: by jmp __brk from location 3, with the interrupted AC in 0, its
-//        PC word in 1 and its IO in 2.
-// Exit:  jmp i 1, back to the interrupted code.
+// Entry: by jmp __brk from location 3, or by the bridge under C1_HOMEBANK,
+//        with the interrupted AC in 0, its PC word in 1 and its IO in 2.
+// Exit:  jmp i 1, back to the interrupted code, by the bridge's last word
+//        under C1_HOMEBANK.
 // AC and IO are preserved for the interrupted code, restored from 0 and 2.
-// Lives in bank 0.
+// Lives in bank 0, or in the home bank.
 __brk,
     eem                         // the compiled code runs with extend mode on
     szo                         // and overflow clear, as szo leaves it
@@ -62,9 +75,46 @@ __brk,
 #ifdef C1_LONGJMP
     dzm __ljbrk
 #endif
+#ifdef C1_HOMEBANK
+    lio i [2]
+    lac i [0]
+    jmp i [__SBBRG + 3]         // the bridge's jmp i 1
+#else
     lio 2
     lac 0
     jmp i 1                     // restores the PC, extend mode and the flag
+#endif
 #ifdef C1_SIGNAL
 __brksg, 0                      // __sigact as the break found it
+#endif
+
+#ifdef C1_HOMEBANK
+// __sbbrg -- writes the break's bridge in bank 0, for sbs_on.
+//   3               jmp to the bridge
+//   __SBBRG         eem
+//   __SBBRG + 1     jmp i the next word
+//   __SBBRG + 2     __brk's full address
+//   __SBBRG + 3     jmp i 1, where __brk leaves
+// Exit:  breaks are off, and the caller turns them on.
+// AC is not preserved, IO is preserved.
+// Called via jsp.
+// It turns breaks off before it stores its return address, so a handler can
+// call it as well.
+// It writes the words at every call, since the program may have loaded
+// another over bank 0.
+__sbbrg,
+    lsm
+    dac __sbbrr
+    lac [jmp __SBBRG]
+    dac i [3]
+    lac [eem]
+    dac i [__SBBRG]
+    lac [jmp i __SBBRG + 2]
+    dac i [__SBBRG + 1]
+    lac [__brk:.]
+    dac i [__SBBRG + 2]
+    lac [jmp i 1]
+    dac i [__SBBRG + 3]
+    jmp i __sbbrr
+__sbbrr, 0
 #endif

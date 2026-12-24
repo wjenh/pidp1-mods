@@ -1,5 +1,7 @@
 // fd.c - c1's descriptors, FOPEN_MAX of them.
 // Descriptors 0, 1 and 2 are the current console.
+// In a program with #pragma console(none), under __C1_NO_CONSOLE, they are
+// not open, and neither "dcs" nor "dcs:2030", the console's line, opens.
 // The rest are opened by name on the drivers the program's #pragma device
 // names.
 // Each driver is compiled only when named, since devices.c gives the
@@ -88,6 +90,8 @@
 // 07-Dec-2026 claude - function definitions and locals laid out to the standard.
 // 16-Dec-2026 claude - comments cleaned for the release.
 // 18-Dec-2026 claude - __c1_fdputs laid out to the standard.
+// 23-Dec-2026 claude - the raw drum's and tape's seek works in ints, so it links no long.am1.
+// 23-Dec-2026 claude - #pragma console(none), under __C1_NO_CONSOLE.
 
 #include <errno.h>
 #include <fcntl.h>
@@ -99,6 +103,9 @@
 
 #if defined(__C1_DEV_DCS) || defined(__C1_DEV_DCS0)
 #define C1_ANY_DCS 1
+#endif
+#if defined(C1_ANY_DCS) && !defined(__C1_NO_CONSOLE)
+#define C1_LINE0 1          // the console's line can be a stream
 #endif
 #if defined(__C1_DEV_DRUM) || defined(__C1_DEV_MICROTAPE)
 #define C1_ANY_RAW 1
@@ -458,7 +465,7 @@ static void winBack(int fd);
 
 // Returns the open descriptor fd, or NULL with errno EBADF when fd is not
 // one.
-// The console's three are always open.
+// The console's three are always open in a program that has one.
 static Desc *
 descOf(int fd)
 {
@@ -470,10 +477,12 @@ Desc *dP;
         return NULL;
     }
     dP = &gDesc[fd];
+#ifndef __C1_NO_CONSOLE
     if( fd < 3 )
     {
         dP->drv = DRV_CONSOLE;
     }
+#endif
     if( !dP->drv )
     {
         errno = EBADF;
@@ -499,10 +508,12 @@ __c1_fdopen(int fd)
 static int
 dcsState(Desc *dP)
 {
+#ifdef C1_LINE0
     if( dP->unit == 0 )
     {
         return __c1_dcs0st();
     }
+#endif
     return dP->state;
 }
 
@@ -510,11 +521,13 @@ dcsState(Desc *dP)
 static void
 dcsSetState(Desc *dP, int state)
 {
+#ifdef C1_LINE0
     if( dP->unit == 0 )
     {
         __c1_dcs0set(state);
     }
     else
+#endif
     {
         dP->state = state;
     }
@@ -544,12 +557,14 @@ int status;
         {
             return -1;
         }
+#ifdef C1_LINE0
         if( state == DS_CLOSED )
         {
             // only line 0, closed by the console's end
             __c1_dcs0open();
             continue;
         }
+#endif
         status = __c1_dcsstat(dP->unit);
         if( state == DS_LISTEN )
         {
@@ -586,6 +601,7 @@ int c;
 
     // On line 0 a char that a console write took and held while looking
     // for a ^C comes first.
+#ifdef C1_LINE0
     if( dP->unit == 0 )
     {
         c = __c1_dcs0held();
@@ -594,6 +610,7 @@ int c;
             return c;
         }
     }
+#endif
     for( ;; )
     {
         // A char already waiting on a connected channel is taken before
@@ -802,6 +819,11 @@ int i;
     }
     if( port == CONSOLE_PORT )
     {
+#ifndef C1_LINE0
+        // There is no console, so its line does not open.
+        errno = ENODEV;
+        return -1;
+#else
         // the console's line 0, whose settings are the console's
         if( mode != DM_TELNET )
         {
@@ -811,6 +833,7 @@ int i;
         __c1_dcs0open();
         dP->unit = 0;
         return 0;
+#endif
     }
 #ifdef __C1_DEV_DCS
     // Finds the lowest channel from 1 that no other descriptor holds.
@@ -1265,11 +1288,16 @@ int m;
 // Seeks the raw device to offset chars from whence, as lseek does.
 // Returns the new position in chars, or -1 with errno EINVAL for an odd
 // offset or a position outside the device, leaving the position unchanged.
+// Notes:
+// - It works in blocks and words, each an int. Dividing or multiplying a
+//   long, or comparing two, would link long.am1 into every program with a
+//   raw device.
 static off_t
 rawSeek(Desc *dP, off_t offset, int whence)
 {
-long pos;
-long end;
+long blocks;
+int blk;
+int wd;
 
     // Not offset & 1, since in ones' complement a negative even number's
     // low bit is set.
@@ -1279,32 +1307,58 @@ long end;
         errno = EINVAL;
         return -1;
     }
-    // In words, a block being 0400 of them.
-    end = ((long)dP->blocks << 8);
     switch( whence )
     {
     case SEEK_SET:
-        pos = 0;
+        blk = 0;
+        wd = 0;
         break;
     case SEEK_CUR:
-        pos = (((long)dP->blk << 8) + dP->wd);
+        blk = dP->blk;
+        wd = dP->wd;
         break;
     case SEEK_END:
-        pos = end;
+        blk = dP->blocks;
+        wd = 0;
         break;
     default:
         errno = EINVAL;
         return -1;
     }
-    pos += (offset / 2);
-    if( (pos < 0) || (pos > end) )
+    // No device has 4096 blocks, so an offset of that many or more is
+    // outside any of them.
+    // A smaller one fits an int with room for the sum below.
+    // The shifted count always fits an int, since a long has 35 bits and a
+    // sign.
+    blocks = (offset >> 9);
+    if( (int)(blocks >> 12) != 0 )
     {
         errno = EINVAL;
         return -1;
     }
-    dP->blk = (int)(pos >> 8);
-    dP->wd = ((int)pos & (BLOCK_WORDS - 1));
-    return (pos * 2);
+    // In ones' complement >> and % both truncate toward 0, so a negative
+    // offset gives blocks and words that are both 0 or less.
+    // One carry or borrow is then enough.
+    blk += (int)blocks;
+    wd += (int)((offset % 512) >> 1);
+    if( wd < 0 )
+    {
+        wd += BLOCK_WORDS;
+        blk--;
+    }
+    else if( wd >= BLOCK_WORDS )
+    {
+        wd -= BLOCK_WORDS;
+        blk++;
+    }
+    if( (blk < 0) || (blk > dP->blocks) || ((blk == dP->blocks) && (wd != 0)) )
+    {
+        errno = EINVAL;
+        return -1;
+    }
+    dP->blk = blk;
+    dP->wd = wd;
+    return (((long)blk << 9) | (long)(wd << 1));
 }
 
 #ifdef __C1_DEV_FS
@@ -5273,6 +5327,7 @@ int c;
     // when they have come, so a read returns what is waiting.
     switch( dP->drv )
     {
+#ifndef __C1_NO_CONSOLE
     case DRV_CONSOLE:
 #ifdef __C1_TERMIOS_ALL
         // A line VEOF ended has no newline, so the read ends with it.
@@ -5286,6 +5341,7 @@ int c;
         return __c1_congetc();
 #else
         return getchar();
+#endif
 #endif
 #ifdef __C1_DEV_TTY
     case DRV_TTY:
@@ -5351,9 +5407,11 @@ putOne(Desc *dP, int c)
 {
     switch( dP->drv )
     {
+#ifndef __C1_NO_CONSOLE
     case DRV_CONSOLE:
         putchar(c);
         return 0;
+#endif
 #ifdef __C1_DEV_TTY
     case DRV_TTY:
         __c1_ttyput(c);
@@ -5909,7 +5967,7 @@ int count;
 #endif
 
 // Closes fd.
-// The console's three descriptors stay open.
+// The console's three descriptors stay open where there is a console.
 // Returns 0, or -1 with errno set, EBADF for a descriptor not open.
 int
 close(int fd)
@@ -5926,10 +5984,12 @@ int failed;
     {
         return -1;
     }
+#ifndef __C1_NO_CONSOLE
     if( fd < 3 )
     {
         return 0;
     }
+#endif
 #ifdef C1_FAST
     winBack(fd);
 #endif

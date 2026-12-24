@@ -322,7 +322,7 @@ What this means for a program:
   A `char *`, `_Bool *` or `void *` is a byte address, twice the word address plus 1 for the low half.
   Converting between the two kinds shifts the value, so `(int)p` gives different numbers for an `int *`
   and a `char *`, and a `char *` to an odd char converted to `int *` loses the other half.
-  An `int` cast to a pointer keeps its value and `(int)` gives the save value back,
+  An `int` cast to a pointer keeps its value and `(int)` gives the saved value back,
   so `(char *)-1` can be used as a marker.
   A `long` cast to a pointer gives its low word.
   `<` and `>` take a pointer made from a negative number as less than any address.
@@ -719,7 +719,7 @@ Keep in mind for any direct assembler code you add that c1 enables extended memo
 
 ### A program in a bank of its own
 
-A program that loads other programs into bank 0 or otherwise wants to reserve bank 0  has to run in another bank.
+A program that loads other programs into bank 0 or otherwise wants to reserve bank 0 has to run in another bank.
 `#pragma homebank(n)` or `-homebank n` puts the start-up code and the runtime in bank n, the home bank.
 The program's functions and data also go there when they fit.
 Its rim tape loads nothing into bank 0, bank 0 is not used unless the program turns on
@@ -1179,7 +1179,7 @@ The pragma goes in any of the program's files, but not in a package's files.
   `freopen` can put `stdout` or `stderr` on a device, and `fprintf` to it then works.
   `printf` and `puts` are still errors.
 - `dcs` and `dcs:2030` are the console's port, so opening either fails with `ENODEV`.
-  Other DCS2 ports work, and so does `tty` when `#pragma device` names it explictly.
+  Other DCS2 ports work, and so does `tty` when `#pragma device` names it explicitly.
 - A runtime error's message goes to the punch, see *Runtime errors*.
 
 ## The devices as files
@@ -2190,7 +2190,7 @@ c1 puts everything else around it.
 c1 refuses a block that is
 - in a bank the program cannot use
 - past the end of its bank
-- oover the program's words in the bank it starts in.
+- over the program's words in the bank it starts in.
   The message gives the address where those words end.
 - on the read-in loader's area, 07751 to 07774 of the bank the program starts in
 - on words 0 to 3 of bank 0 when the program has a sequence-break handler
@@ -2218,7 +2218,7 @@ int i;
 }
 ```
 The addresses in the routine are the 12-bit ones of the location it is assembled at,
-so copy it to the same place in the other bank, the PDP-1 does not have relative addessing so
+so copy it to the same place in the other bank, the PDP-1 does not have relative addressing so
 code is not position-independent.
 
 ## Optimization

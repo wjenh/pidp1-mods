@@ -1,37 +1,43 @@
 # Using the IBM 1301 disk
 
-This is version 1.1\
-Edit date 7-Dec-2026\
-Fix some typos.
+This is version 1.2\
+Edit date 23-Dec-2026\
+Add the devices shared with the Philco READ displays.
 
-The Stanford PDP-1 accessed an IBM 1301 disk through an IBM 7631 file controlller shared with an IBM 7090.
+The Stanford PDP-1 accessed an IBM 1301 disk through an IBM 7631 file controller shared with an IBM 7090.
 This IOT recreates what the PDP-1's programs saw, the disk adapter's IOTs, the 131D
-data channel, the 7631's orders and status word, and a two-module 1301 that spins and seeks in
-real program time.
-The 7090 is not recreated, file control always belongs to the PDP-1.
+data channel, the 7631's commands and status word, and a two-module 1301 that spins and seeks in
+authentic program time.
+The IBM 7090 is not recreated, this is a PDP-1 project, file control always belongs to the PDP-1.
 
-The IOT names and codes are the Stanford values.
-What each does follows IBM's 7631 manual A22-6725 with the choices it leaves open made as below.
-The am1 definitions are in `Am1Includes/IBM1301/ibm1301defs.ah`.
-Every name there has the prefix `S_`.
+The IOT names and codes are the original Stanford values.\
+What each does follows IBM's 7631 manual A22-6725 with the choices it leaves open made as below.\
+The am1 definitions are in `Am1Includes/IBM1301/ibm1301defs.ah`.\
+All definitions have the prefix `S_`.
 
 ## The devices
 
-A program talks to two things.
+A program talks to two things:
 - **The disk adapter, IOT 10**, has six IOT commands that start the 7631's commands, answer its
   signals, and reset it.
 - **The 131D data channel, IOTs 46 and 36**, has an address, a word count, and a location counter.
-  Every character the 7631 sends or receives, orders and status as well as data, moves
+  Every character the 7631 sends or receives, commands and status as well as data, moves
   between core and the 7631 through this channel via high-speed channel 2.
 
-The IOTS are `IOT_10` with `IOT_36` and `IOT_46` as its aliases.
+The IOTs are `IOT_10` with `IOT_36` and `IOT_46` as aliases to it.
+
+Devices 36 and 46 are shared with the Philco READ display system, as they were at Stanford.
+READ adds the IOTs 720036, 720346 and 725546.
+The added IOTs do nothing when `philcoread=off` is set in `pidp1.config`.
+They have a separate channel, they do not change the disk's address or word count.
+`UsingPhilcoREAD.md` describes READ.
 
 ### The adapter's IOTs
 
 | Name | Code | What it does |
 |---|---|---|
 | S_DRS | 720010 | Resets the adapter and the 7631 |
-| S_DEN | 720110 | Answers whicever of end, unusual end, and attention is active |
+| S_DEN | 720110 | Answers whichever of end, unusual end, and attention is active |
 | S_DSN | 720410 | Sense, sending the ten status characters to core |
 | S_DRD | 720510 | Read, sending data to core |
 | S_DWR | 720610 | Write, format write or write check, taking data from core |
@@ -96,16 +102,16 @@ A sense is 4 words, the last holding character 9 and two 0 characters.
 
 **End** means the command succeeded, **unusual end** that it failed and the status word says why,
 and **attention** that an access completed.
-Each stays up until S_DEN answers it.
+Each remains asserted until S_DEN answers it.
 A program checks them in three ways.
 - In IO, after any IOT 10.
 - In `cks`, as one bit, 1 while any of the three is up.
 It is bit 10, 000200 (S_CKS), unless `ibm1301cks` changes it.
-- By a sequence break on channel `ibm1301sbs`, 6 by default with the 16-channel system, each
+- By a sequence break on channel `ibm1301sbs`, 2 by default with the 16-channel system, each
   time one is signaled.
   The break routine gives S_DEN and looks at IO.
 
-A signal that occurs while the pdp-1 is halted stays up, and its break comes when if runs again.
+A signal that occurs while the pdp-1 is halted remains asserted and its break comes when the pdp-1 runs again.
 
 ## The orders
 
@@ -294,7 +300,7 @@ These settings are in `pidp1.config`, read at start and again at a reload.
 | ibm1301modules | Modules installed, 1-10 | 2 | when no command is busy |
 | ibm1301file | Each module's image file, `%d` for its number | `/opt/pidp1-mods/ibm1301m%d` | when no command is busy |
 | ibm1301format | The format key-lock switches at WRITE, allowing DWRF | off | at once |
-| ibm1301sbs | The sequence break channel, 0-15 | 6 | at once |
+| ibm1301sbs | The sequence break channel, 0-15 | 2 | at once |
 | ibm1301cks | The `cks` bit of end, unusual end or attention, 0-17 | 10 | at once |
 
 ## An example

@@ -19,6 +19,7 @@
  * break channels.
  *
  * 21-Dec-2026 wje - updates for release.
+ * 25-Dec-2026 wje - philcoread is enabled by default now
  *
  */
 
@@ -422,7 +423,7 @@ configure(Read *rdP)
 ConfigurationP configP;
 ConfigurationSettingP settingP;
 
-    rdP->wantEnabled = false;
+    rdP->wantEnabled = true;                    // enabled by default now
     rdP->wantPort = DEF_PORT;
     if( !(configP = getConfiguration()) )
     {

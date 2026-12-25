@@ -39,10 +39,17 @@
 // The next highest 18 bits are in IO.
 // The value will wrap around approximately every 1145 minutes.
 //
+// IOT 32 with bits 7, 10, and 11 set is a nonstandard extension, read simtime, IOT 2332:
+// It allows enabling, disabling, and queying the sbs system mode, 1 channel or 16 channels.
+// If AC's bit 17 is 1, sbs16 is enabled, else disabled.
+// IO will be 0 if the mode was sbs before the change, 1 if the mode was sbs16.
+// It completes immediately, don't use i or C.
+//
 // 04-Oct-2026 Claude power clear stops the clock and the countdown and clears CKS 020.
 // 22-Nov-2026 Claude an IOT's own completion no longer waits for one an earlier IOT still has pending.
 // 24-Nov-2026 wje add simtime debugging 'clock'
 // 14-Dec-2026 wje clean up the comments and code
+// 25-Dec-2026 wje add new 2332 sbs control
 
 #include "iotHandler.h"
 
@@ -169,6 +176,11 @@ int deferred;       // this IOT's completion comes later, from iotDeadline()
     {
         AC(pdp1P) = (pdp1P->simtime / 1000) & 0777777;
         IO(pdp1P) = ((pdp1P->simtime / 1000) >> 18) & 0777777;
+    }
+    else if( (MB(pdp1P) & 03700) == 02300 )     // IOT 2332, sbs control
+    {
+        IO(pdp1P) = pdp1P->sbs16;               // return the current mode in IO
+        pdp1P->sbs16 = AC(pdp1P) & 01l;         // enable or disable sbs16
     }
     else
     {

@@ -2,9 +2,9 @@
 
 This document describes /opt/pidp1-mods/pidp1.config and how to use it.
 
-This is version 1.9; it will be updated as needed.\
-Edit date 19-Dec-2026\
-Add PDP-1D memory crosspoint control
+This is version 1.10; it will be updated as needed.\
+Edit date 23-Dec-2026\
+Add the Philco READ display settings
 
 ## What is the configuration file?
 
@@ -58,7 +58,7 @@ The emulator then re-reads its settings and each loaded
 IOT that has an update function re-reads its own settings.
 The exceptions:
 - sdb, dpyshift, twoscreens and lightpen, and aperture for the Type 30, are read by their IOTs
-  each time the machine goes to run (START or CONTINUE), so a change applies at the first run
+  each time the pdp-1 goes into run state, START or CONTINUE; a change applies at the first run
   after the reload.
 - ad1port, ad1remoteport, fasttyo, lptType64, lptLineSpacing, lptLines and lptNoFF are read
   once, so a change needs the emulator restarted, as does displaytiming for the Type 30's
@@ -169,6 +169,17 @@ The first two take effect once no disk command is busy.
 | ibm1301format | IOT_10 | The modules' format key-lock switches at WRITE allowing DWRF, off by default |
 | ibm1301sbs | IOT_10 | The sequence break channel, 0 to 15, 2 by default |
 | ibm1301cks | IOT_10 | The cks bit of end, unusual end, or attention, 0 to 17, 10 by default |
+
+### The Philco READ displays
+
+Read Docs/UsingPhilcoREAD.md before changing these.
+Each is read when the IOT loads and again at a reload.
+A change takes effect the next time run state is entered.
+
+| Setting | Reader | What it does |
+|---|---|---|
+| philcoread | IOT_10 | Turns on the Philco READ display consoles, on by default |
+| philcoport | IOT_10 | The TCP port the display clients connect to, 3420 by default |
 
 ### The hardware panel
 

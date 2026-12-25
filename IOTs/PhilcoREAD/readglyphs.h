@@ -1,6 +1,6 @@
 // The Philco READ character generator's strokes, and its size tables.
-// Shared by the READ plugin, which needs the strokes to know the current display coordinateswent for the light
-// pen, and by the display client which draws them.
+// Shared by the READ plugin, which needs the strokes to know the current display coordinates for
+// the light pen, and by the display client which draws them.
 //
 // READ draws a character as at most 24 strokes, three for each of the eight states of its
 // segment counter, each a seven-bit word read from wired memories +X, 2X, -X, +Y, 2Y, -Y and Z
@@ -130,7 +130,7 @@ static const unsigned char readGlyphs[2][64][READ_GLYPH_MAX + 1] =
         { 0114, 0154, 0114, 0061, 0021, 0023, 0007, 0103, 0141, 0101, 0006, 0061, 0061, 0012 },  // 02 subset
         { 0014, 0014, 0014, 0141, 0101, 0103, 0007, 0007, 0023, 0061, 0021, 0012 },  // 03 superset
         { 0114, 0031, 0111, 0022, 0141, 0141, 0030, 0103, 0023, 0012 },  // 04 double arrow
-        { 0114, 0154, 0114, 0067, 0063, 0147, 0143, 0012 },  // 05 less than
+        { 0114, 0154, 0114, 0061, 0021, 0023, 0007, 0007, 0103, 0141, 0101, 0012 },  // 05 inclusion (STSS memo 39 p140, table 5-1 has less than)
         { 0014, 0114, 0014, 0103, 0003, 0103, 0023, 0003, 0023, 0012 },  // 06 right brace
         { 0140, 0015, 0015, 0015, 0066, 0155, 0147, 0012 },  // 07 up arrow
         { 0154, 0154, 0027, 0027, 0021, 0031, 0015, 0111, 0101, 0107, 0107, 0012 },  // 10 alpha

@@ -32,6 +32,7 @@
  * 18-Dec-2026 wje - change HSC channel to 2, matches the Stanford specs.
  * 18-Dec-2026 Claude - the Philco READ display system on devices 36, 37 and 46 behind philcoread.
  * 21-Dec-2026 wje - updates for release.
+ * 25-Dec-2026 wje - now uses high speed channel 2
  */
 
 #include <errno.h>
@@ -68,7 +69,7 @@
 // The defaults for the configuration settings.
 #define DEF_MODULES 2
 #define DEF_FILE "/opt/pidp1-mods/ibm1301m%d"
-#define DEF_SBS 6
+#define DEF_SBS 2
 #define DEF_CKS 10
 
 // Rotation and character times, ns.

@@ -310,7 +310,8 @@ panelrealtime=false
 #ibm1301format=off
 
 # The sequence break channel for end, unusual end, and attention, 0 to 15.
-#ibm1301sbs=6
+# STSS requires channel 2.
+#ibm1301sbs=2
 
 # The cks bit that is 1 while end, unusual end, or attention is up, 0 to 17.
 #ibm1301cks=10

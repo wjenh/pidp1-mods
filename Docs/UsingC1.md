@@ -7,7 +7,7 @@ program uses the emulated devices.
 
 This is version 1.5 and covers c1 v1.6\
 It is updated as needed, it is valid for later c1 versions.\
-Edit date 24-Dec-2026
+Edit date 25-Dec-2026
 
 ## What is **c1**?
 
@@ -38,7 +38,7 @@ Features supported include:
   ChronoLog clocks.
 - Packages in addition to C's library, including a curses library for full-screen programs on a telnet terminal or the
   Type 340.
-- Sequence breaks and interrupt routines.
+- Sequence breaks and interrupt routines using the standard one-channel system or the 16-channel system.
 - am1 assembler inside a C function, `__asm`.
 - An optimizer with levels for speed and for space.
 
@@ -632,6 +632,8 @@ c1 uses pragmas to add information specific to the PDP-1 and its environment:
 | `#pragma stack(N)`, `stack(N, B)`, either with `, signals` | the recursion stack's words, its bank, and whether the signal handlers' saved words are in them |
 | `#pragma heap(N)`, `heap(N, B)`, `heap(all)` | the heap's words, the bank it starts in, or every free word |
 | `#pragma interrupt(f)` | makes `void f(void)` the sequence-break handler |
+| `#pragma sbs16` | enables the 16-channel break system, see *The 16-channel break system* |
+| `#pragma interrupt(f, n)` | makes `void f(void)` the handler for channel n of the 16-channel break system |
 | `#pragma window(name, bank, first, last)` | declares an overlay window |
 | `#pragma overlay(name, window)` ... `#pragma endoverlay` | puts the functions between into an overlay |
 | `#pragma drumreserve(...)` | keeps drum tracks from being used by overlays, as am1's `%%drumreserve` does |
@@ -780,7 +782,7 @@ static int buffer[4000];
 - This will overwrite anything in those locations in bank 0.
 - They are on the tape or cleared when the program starts, as in any bank.
   With `-restartable` the copy of their initial values is in bank 0 also, so loading over it loses the copy.
-- With a sequence break handler, c1 keeps data out of locations 0 to 3 and 07751 to 07754, see *Sequence
+- With a sequence break handler, c1 keeps data out of the bank 0 locations that breaks use, see *Sequence
   breaks in a home bank*.
 
 #### Entering the loaded program
@@ -801,7 +803,7 @@ address.
 
 #### Sequence breaks in a home bank
 
-The PDP-1 always takes breaks in bank 0 so the handler is called from there.
+The PDP-1 always processes breaks in bank 0 so a handler is called from it.
 The handler can call functions in other banks.
 If one of them is in bank 0, load nothing into bank 0 while breaks are on.
 `sbs_on()` writes five words into bank 0 for it, location 3 and 07751 to 07754.
@@ -809,12 +811,20 @@ A break also stores into locations 0 to 2.
 
 - Call `sbs_on()` again after loading into bank 0, before the next break.
   Until then a break runs whatever was loaded.
-- A loaded program that uses those words, or sequence breaks of its own, can't run while the home bank's breaks
-  are on.
+- A loaded program that uses those locations,or uses sequence breaks of its own
+  can't run while the home bank's breaks are on.
 - The handler can change the interrupt return address by storing a different address in location 1, the
   interrupted program counter.
   The break then returns to that address.
   Add 0200000 to the address to return with extend mode on, which c1's code needs.
+
+With `#pragma sbs16` each channel that has a handler uses its own interrupt locations.
+- A break on channel n stores into locations 4n to 4n + 2 and the interrupted program counter is in 4n + 1.
+- `sbs_on()` writes location 4n + 3 for each of these channels.
+  It also writes 07751 to 07753 and one more location after 07753 for each of these channels.
+  A program with two handlers uses 07751 to 07755.
+- `sbs_on()` in the main program also turns SBS16 on again in case a loaded program turned it off.
+  It enables the program's channels except any that `sbs_disable()` disabled and disables all of the others.
 
 ### Recursion and the stack
 
@@ -1846,7 +1856,7 @@ The `bsd` package's `<term.h>` has the rest of terminfo, see *UsingC1Packages.md
 
 `#pragma interrupt(f)` makes `void f(void)` the program's one sequence-break handler.
 The handler must determine the break cause itself and must expect a break it doesn't directly handle.
-`<pdp1/sbs.h>` has `sbs_on()`, `sbs_off()`, `sbs_clear()` and `sbs_request()`.
+    `<pdp1/sbs.h>` contains `sbs_on()`, `sbs_off()`, `sbs_clear()`, and `sbs_request()`.
 
 c1 saves and restores the break state itself.
 A function called both from the handler and from the main program is compiled twice so a break inside
@@ -1860,12 +1870,117 @@ Inside the handler c1 refuses:
  - a function in an overlay
  - heap operations
  - library data the main program also uses
+ - `sbs_clear()`, because the same break could then interrupt the handler
 
 A `longjmp` in the handler stops the program with fault 9.
 Declare `volatile` the variables the handler and the main program share.
 
 Breaks are off when the program starts and are turned off at its end.
+`sbs_off()` in the handler leaves breaks off after the handler returns.
+`sbs_on()` later in the same handler cancels the `sbs_off()`.
 In a program with a home bank, `sbs_on()` also writes words into bank 0, see *Sequence breaks in a home bank*.
+
+### The 16-channel break system
+
+The 16-channel break system, SBS16, has channels 0 to 15 and each channel can have a handler.
+`#pragma sbs16` lets the program use SBS16 and `#pragma interrupt(f, n)` makes `void f(void)` the handler
+for channel n.
+
+This program counts the clock's 32 ms breaks on channel 3 and the breaks it requests on channel 0:
+```c
+#include <stdio.h>
+#include <pdp1/clock.h>
+#include <pdp1/sbs.h>
+
+#pragma sbs16
+#pragma interrupt(request, 0)
+#pragma interrupt(tick, 3)
+
+volatile int requests;
+volatile int ticks;
+
+void request(void)
+{
+    requests++;
+}
+
+void tick(void)
+{
+    ticks++;
+}
+
+int main(void)
+{
+    sbs_on();
+    __asm("law 2403\n"         // cls, the 32 ms break on channel 3
+          "iot 2032");
+    clk_delay(1000);
+    sbs_request_on(0);
+    __asm("cla\n"              // cls, the clock's breaks off
+          "iot 2032");
+    sbs_off();
+    printf("%d ticks, %d requests\n", ticks, requests);
+    return 0;
+}
+```
+
+`<pdp1/sbs.h>` has these calls for a channel:
+
+| Call | What it does |
+|---|---|
+| `sbs_enable(n)` | Enables breaks on channel n |
+| `sbs_disable(n)` | Disables breaks on channel n, a device's request on it is then lost |
+| `sbs_request_on(n)` | Requests a forced break on channel n, even when the channel is disabled |
+| `sbs_request()` | Requests a forced break on channel 0 |
+
+The channel is a constant and it must have a handler.\
+With `#pragma sbs16` every `#pragma interrupt` must give a channel.\
+Without `#pragma sbs16` a channel is an error.\
+One function can be the handler for several channels.
+
+- When the program starts, c1 enables SBS16 in the emulator and enables each channel that has a handler.
+  The program still calls `sbs_on()` to turn breaks on.
+- When the program ends, c1 restores the SBS16 setting it found at the start.
+- c1 uses the clock's IOT 2332 to turn SBS16 on and off, see `UsingTimesharingClock.md`.
+  The emulator needs the clock device, `IOT_32.so`, dated 25-Dec-2026 or later.
+  With an older `IOT_32.so` SBS16 stays off and this is not reported.
+- Reloading `pidp1.config` while the program runs changes SBS16 to the setting in the file.
+- Channel 0 has the highest priority.
+  When several channels are waiting, the lowest channel number is serviced first.
+- No channel can interrupt a running handler, not even a channel with a higher priority.
+  A waiting break is taken when the handler returns.
+- Everything c1 refuses inside a handler is refused in every channel's handler.
+- A raw drum, microtape, or IBM 1301 transfer requests a break on the device's channel when the transfer ends.
+  Breaks that arrive on other channels during the transfer are held.
+- The file system's calls drop every waiting break, on all channels.
+
+These devices use the following channels:
+
+| Device | Channel |
+|---|---|
+| Type 340 display | 0 |
+| microtape | 2, or `microtapesbs` in `pidp1.config` |
+| drum | 5 |
+| IBM 1301 disk | 2, or `ibm1301sbs` in `pidp1.config` |
+| plotter | `plottersbs` in `pidp1.config`, off by default |
+
+A program sets the clock's channels with the clock's `cls` IOT, as the example does.
+
+#### When SBS16 is already on
+
+A program without `#pragma sbs16` expects SBS16 to be off.
+When SBS16 is on, a device's break on a channel that is not enabled is lost and nothing reports the loss.
+A program that turns SBS16 on and does not turn it off leaves it on for the next program, even with
+`sbs16=off` in `pidp1.config`.
+A power cycle or a reload of `pidp1.config` restores the setting in the file.
+
+To make a one-channel program work whatever the setting is, put one of these before `sbs_on()`:
+```c
+__asm("cla; iot 2332");     // turns SBS16 off, for breaks from every device
+```
+```c
+__asm("cac; asc");          // leaves SBS16 on, for breaks on channel 0 only
+```
 
 ## Signals, `setjmp` and `longjmp`
 
@@ -2193,7 +2308,9 @@ c1 refuses a block that is
 - over the program's words in the bank it starts in.
   The message gives the address where those words end.
 - on the read-in loader's area, 07751 to 07774 of the bank the program starts in
-- on words 0 to 3 of bank 0 when the program has a sequence-break handler
+- on words 0 to 3 of bank 0 when the program has a sequence-break handler, or with `#pragma sbs16` on words 4n
+  to 4n + 3 for each channel n that has a handler
+- on the words from 07751 of bank 0 that a home bank's breaks use, see *Sequence breaks in a home bank*
 - in an overlay window declared by `#pragma window`
 - on another block
 - in a package's file

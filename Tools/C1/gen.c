@@ -7712,12 +7712,12 @@ ValClass cls;
     {
         return 0;
     }
-    if( (fnP == gProgram.mainP) || (fnP == gProgram.handlerP) || (fnP == gProgram.closeP) || (fnP == gProgram.dkfsP)
+    if( (fnP == gProgram.mainP) || progIsHandler(fnP) || (fnP == gProgram.closeP) || (fnP == gProgram.dkfsP)
         || (fnP->paramCount < 1) )
     {
         return 0;
     }
-    if( gProgram.handlerP && (fnP->twinP == gProgram.handlerP) )
+    if( progIsHandler(fnP->twinP) )
     {
         return 0;
     }
@@ -7730,9 +7730,11 @@ ValClass cls;
     return ( (cls != VC_NONE) && !isPairClass(cls) );
 }
 
-// Load argument i into AC and store it, once the arguments with calls are
-// computed (genCall's last loop), from its temporary when it has one, a
-// struct with a constant address copied straight into its parameter block.
+// Loads argument i into AC and stores it, once genCall's last loop has the
+// arguments with calls computed.
+// The value comes from the argument's temporary when it has one.
+// A struct with a constant address is copied straight into its parameter
+// block.
 static void
 storeLater(CallTo *toP, Node **argsPP, const char **tempsPP, int i, const char *varP, const int *slotP)
 {
@@ -7804,7 +7806,7 @@ typedef struct InlineSyms
     int cap;
 } InlineSyms;
 
-// Add symP to sP, once.
+// Adds symP to sP, once.
 static void
 inlineSymAdd(InlineSyms *sP, Symbol *symP)
 {
@@ -7832,7 +7834,7 @@ int i;
     sP->count++;
 }
 
-// Collect the variables of a callee's tree below nP, nP's followers
+// Collects the variables of a callee's tree below nP, nP's followers
 // included, that an inlined body names afresh, its parameters and
 // automatics, and its static locals too under -fcontrol-inline-static-copy.
 static void
@@ -7857,9 +7859,10 @@ Symbol *symP;
     }
 }
 
-// A call of calleeP inlined, its arguments already stored in wordsPP's
-// words (genCall), the callee's checked tree walked again inside the
-// current function, the result in AC as a jsp leaves it.
+// Generates a call of calleeP inlined, by walking the callee's checked tree
+// again inside the current function.
+// genCall has already stored the arguments in wordsPP's words.
+// The result is in AC, as a jsp leaves it.
 static void
 genInlineBody(FuncInfo *calleeP, const char **wordsPP, SrcLoc loc)
 {
@@ -7971,9 +7974,9 @@ int i;
     free(syms.savedPP);
 }
 
-// A return in an inlined body (genInlineBody), the result into AC as the
-// callee's return leaves it, a struct's words copied to the block whose
-// address the call stored, then a jump past the body.
+// Generates a return in an inlined body, then a jump past the body.
+// The result goes into AC, as the callee's return leaves it.
+// A struct's words are copied to the block whose address the call stored.
 static void
 genInlineReturn(Node *nP)
 {
@@ -9103,6 +9106,76 @@ isLongKind(int kind)
 static void genExprCode(Node *nP, int want);
 static void runNames(GenRun *rP, const Node *nP);
 
+// Returns nonzero when the program keeps, in a word __sbd<n> for each channel
+// with a handler, whether it has disabled the channel.
+// With a home bank sbs_on enables the channels again, and leaves those out.
+static int
+channelsKept(void)
+{
+    return ( gProgram.sbsDisables && (gHomeBank > 0) );
+}
+
+// Writes one of <pdp1/sbs.h>'s operations.
+// Under gProgram.breakOff a handler's sbs_off sets sbs.am1's __sboff, which
+// holds breaks off, and sbs_on and sbs_clear are calls that allow for it.
+// Notes:
+// - Under sbs16 a handler runs with breaks held off, so its sbs_on writes no
+//   esm, which would let a higher channel in.
+// - A store that tells sbs_on of a channel comes before the asc or dsc, which
+//   the passes take to read every word, so none of them drops it.
+static void
+genSbs(const Node *nP)
+{
+// In the order of tree.h's SBS_ON.
+static const char *const opsPP[] = { "esm", "lsm", "cbs", "isb", "asc", "dsc" };
+char field[16];
+int kind;
+int channel;
+
+    kind = SBS_KIND(nP->op);
+    // With a home bank the break's words in bank 0 are written at each
+    // sbs_on, since the program may have loaded another there.
+    // A handler under sbs16 was run by those words, so its sbs_on needs none.
+    if( (gHomeBank > 0) && (kind == SBS_ON) && !(gFnP->atBreak && gProgram.sbs16) )
+    {
+        emitOp("jsp", "__sbbrg");
+    }
+    if( gFnP->atBreak )
+    {
+        if( kind == SBS_OFF )
+        {
+            emitOp("jsp", "__sbbof");
+            return;
+        }
+        if( (kind == SBS_ON) && gProgram.breakOff )
+        {
+            emitOp("jsp", "__sbbon");
+        }
+        if( (kind == SBS_ON) && gProgram.sbs16 )
+        {
+            return;
+        }
+    }
+    else if( gProgram.breakOff && ((kind == SBS_ON) || (kind == SBS_CLEAR)) )
+    {
+        emitOp("jsp", (kind == SBS_ON)?"__sbon":"__sbclr");
+        return;
+    }
+    channel = SBS_CHANNEL(nP->op);
+    if( channelsKept() && ((kind == SBS_ENABLE) || (kind == SBS_DISABLE)) )
+    {
+        snprintf(field, sizeof(field), "__sbd%d", channel);
+        if( kind == SBS_DISABLE )
+        {
+            emitOp("law", "1");
+        }
+        emitOp((kind == SBS_DISABLE)?"dac":"dzm", treeStrdup(field));
+    }
+    // The channel goes in the instruction's bits 01700.
+    snprintf(field, sizeof(field), "0%o", (unsigned)(channel << 6));
+    emitOp(opsPP[kind], (channel > 0)?treeStrdup(field):NULL);
+}
+
 // Generates an expression, leaving its value in AC when want is set.
 // A long's value is left in AC and IO, a floating value in FA, and a
 // struct's address in AC.
@@ -9352,18 +9425,7 @@ char text[256];
         genDpy(nP, want);
         break;
     case N_SBS:
-        {
-            // <pdp1/sbs.h>'s sbs_on, sbs_off, sbs_clear and sbs_request.
-            static const char *const opsPP[] = { "esm", "lsm", "cbs", "isb" };
-
-            // With a home bank the break's words in bank 0 are written at
-            // each sbs_on, since the program may have loaded another there.
-            if( (gHomeBank > 0) && ((nP->op & 03) == 0) )
-            {
-                emitOp("jsp", "__sbbrg");
-            }
-            emitOp(opsPP[nP->op & 03], NULL);
-        }
+        genSbs(nP);
         break;
     case N_ROTL:
     case N_ROTR:
@@ -12360,13 +12422,32 @@ int i;
 // program has a handler.
 // The break keeps AC, the PC and IO in 0 to 2 and runs 3, which goes to
 // sbs.am1's __brk.
+// Under sbs16 each channel with a handler has four such words, from 4 times
+// its number, and goes to its routine (genWriteChannels).
 // A program with a home bank puts nothing of its tape in bank 0, and
 // sbs_on writes the way to __brk there (sbs.am1's __sbbrg).
 void
 genWriteBreakVector(FILE *outP)
 {
+int channel;
+
     if( !gProgram.handlerP || (gHomeBank > 0) )
     {
+        return;
+    }
+    if( gProgram.sbs16 )
+    {
+        for( channel = 0; channel < SBS_CHANNELS; channel++ )
+        {
+            if( gProgram.channelsPP[channel] )
+            {
+                fprintf(outP, "%o/\n", (4 * channel));
+                fprintf(outP, "    0                           // AC at channel %d's break\n", channel);
+                fprintf(outP, "    0                           // the PC, extend mode and the overflow flag\n");
+                fprintf(outP, "    0                           // IO at the break\n");
+                fprintf(outP, "    jmp __brc%d\n", channel);
+            }
+        }
         return;
     }
     fprintf(outP, "0/\n");
@@ -12374,6 +12455,179 @@ genWriteBreakVector(FILE *outP)
     fprintf(outP, "    0                           // the PC, extend mode and the overflow flag\n");
     fprintf(outP, "    0                           // IO at the break\n");
     fprintf(outP, "    jmp __brk\n");
+}
+
+// Writes, for each channel with a handler, one line of a run-time routine,
+// formatP with the channel's number.
+static void
+writeEachChannel(FILE *outP, const char *formatP)
+{
+int channel;
+
+    for( channel = 0; channel < SBS_CHANNELS; channel++ )
+    {
+        if( gProgram.channelsPP[channel] )
+        {
+            fprintf(outP, formatP, channel);
+        }
+    }
+}
+
+// Writes the parts of a home bank's bridge under sbs16 that differ by
+// channel.
+// They are __brk, where the bridge comes for every channel, and __sbchs, which
+// __sbbrg calls.
+// Notes:
+// - __brk stores nothing, since a higher channel can break in on it.
+// - __sbchs never disables a channel the program has enabled, even for a
+//   moment, since a device's request made then would be lost.
+static void
+writeHomeChannels(FILE *outP)
+{
+int channel;
+int left;
+int leave;
+
+    left = 0;
+    for( channel = 0; channel < SBS_CHANNELS; channel++ )
+    {
+        left += ( gProgram.channelsPP[channel] != NULL );
+    }
+    fprintf(outP, "\n// goes to the channel's routine, by the return address its jsp left in AC\n__brk,\n");
+    if( left > 1 )
+    {
+        fprintf(outP, "    and [0177]\n");
+    }
+    for( channel = 0; channel < SBS_CHANNELS; channel++ )
+    {
+        if( gProgram.channelsPP[channel] )
+        {
+            left--;
+            if( left > 0 )
+            {
+                fprintf(outP, "    sad [0%o]\n", ((4 * channel) + 4));
+            }
+            fprintf(outP, "    jmp __brc%d\n", channel);
+        }
+    }
+    fprintf(outP, "\n// writes each channel's words in bank 0, and enables the channels the program\n");
+    fprintf(outP, "// has enabled and no other, called via jsp with breaks off\n__sbchs,\n    dac __sbasr\n");
+    fprintf(outP, "    lac [jsp __SBBRG]\n");
+    for( channel = 0; channel < SBS_CHANNELS; channel++ )
+    {
+        if( gProgram.channelsPP[channel] )
+        {
+            fprintf(outP, "    dac i [0%o]\n", ((4 * channel) + 3));
+        }
+    }
+    leave = 3;
+    for( channel = 0; channel < SBS_CHANNELS; channel++ )
+    {
+        if( gProgram.channelsPP[channel] )
+        {
+            fprintf(outP, "    lac [jmp i 0%o]\n    dac i [__SBBRG + 0%o]\n", ((4 * channel) + 1), leave);
+            leave++;
+        }
+    }
+    for( channel = 0; channel < SBS_CHANNELS; channel++ )
+    {
+        if( !gProgram.channelsPP[channel] )
+        {
+            fprintf(outP, "    dsc 0%o\n", (unsigned)(channel << 6));
+        }
+        else if( channelsKept() )
+        {
+            fprintf(outP, "    lac __sbd%d\n    sza                         // skip if it is enabled\n    dsc 0%o\n", channel,
+                    (unsigned)(channel << 6));
+            fprintf(outP, "    sza i                       // skip if it is disabled\n    asc 0%o\n", (unsigned)(channel << 6));
+        }
+        else
+        {
+            fprintf(outP, "    asc 0%o\n", (unsigned)(channel << 6));
+        }
+    }
+    fprintf(outP, "    jmp i __sbasr\n");
+}
+
+// Writes sbs.am1's channel routines under sbs16, after that file.
+// They are each channel's __brc<n>, as sbs.am1's header has it, and the
+// routines with a line for each channel, __sbasc, __sbagn and __sbfgt, and
+// with a home bank __brk and __sbchs.
+static void
+genWriteChannels(FILE *outP)
+{
+FuncInfo *fnP;
+int channel;
+int leave;
+
+    leave = 3;
+    for( channel = 0; channel < SBS_CHANNELS; channel++ )
+    {
+        fnP = gProgram.channelsPP[channel];
+        if( !fnP )
+        {
+            continue;
+        }
+        fprintf(outP, "\n// channel %d's breaks, by %s\n", channel, fnP->nameP);
+        if( gProgram.breakOff )
+        {
+            fprintf(outP, "    isb 0%o\n__brh%d, nop\n", (unsigned)(channel << 6), channel);
+        }
+        fprintf(outP, "__brc%d,\n    lsm\n    jsp __brkin\n", channel);
+        if( gProgram.multiBank && (fnP->bank != 0) )
+        {
+            fprintf(outP, "    jsp i [%s:%o]\n", fnP->labelP, bankNumber(fnP->bank));
+        }
+        else
+        {
+            fprintf(outP, "    jsp %s\n", fnP->labelP);
+        }
+        fprintf(outP, "#if defined(C1_SIGNAL) || defined(C1_LONGJMP)\n    jsp __brkout\n#endif\n");
+        if( gHomeBank > 0 )
+        {
+            // The channels leave by the bridge's last words, in order.
+            fprintf(outP, "    lio i [0%o]\n    lac i [0%o]\n    esm\n    jmp i [__SBBRG + 0%o]\n", ((4 * channel) + 2),
+                    (4 * channel), leave);
+            leave++;
+        }
+        else
+        {
+            fprintf(outP, "    lio 0%o\n    lac 0%o\n    esm\n    jmp i 0%o\n", ((4 * channel) + 2), (4 * channel),
+                    ((4 * channel) + 1));
+        }
+    }
+    fprintf(outP, "\n// enables each channel with a handler, called via jsp\n__sbasc,\n    dac __sbasr\n");
+    for( channel = 0; channel < SBS_CHANNELS; channel++ )
+    {
+        if( gProgram.channelsPP[channel] )
+        {
+            fprintf(outP, "    asc 0%o\n", (unsigned)(channel << 6));
+        }
+    }
+    if( channelsKept() )
+    {
+        writeEachChannel(outP, "    dzm __sbd%d\n");
+    }
+    fprintf(outP, "    jmp i __sbasr\n__sbasr, 0\n");
+    if( channelsKept() )
+    {
+        writeEachChannel(outP, "__sbd%d, 0                       // not 0 while the program has it disabled\n");
+    }
+    if( gHomeBank > 0 )
+    {
+        writeHomeChannels(outP);
+    }
+    if( gProgram.breakOff )
+    {
+        fprintf(outP, "\n// asks again for each break noted, and forgets it, called via jsp with breaks off\n");
+        fprintf(outP, "__sbagn,\n    dac __sbfgr\n");
+        writeEachChannel(outP, "    xct __brh%d\n");
+        fprintf(outP, "    jmp __sbfg1\n");
+        fprintf(outP, "\n// forgets each break noted, called via jsp\n");
+        fprintf(outP, "__sbfgt,\n    dac __sbfgr\n__sbfg1,\n    lac [nop]\n");
+        writeEachChannel(outP, "    dac __brh%d\n");
+        fprintf(outP, "    jmp i __sbfgr\n__sbfgr, 0\n");
+    }
 }
 
 // The order genAll runs the passes in, by component, which Tarjan's search
@@ -14072,7 +14326,16 @@ DataInfo *dP;
     if( gProgram.handlerP )
     {
         fprintf(outP, "#define C1_BREAK\n");
-        if( gProgram.multiBank && (gProgram.handlerP->bank != 0) )
+        if( gProgram.breakOff )
+        {
+            fprintf(outP, "#define C1_BRKOFF\n");
+        }
+        // Under sbs16 genWriteChannels writes each handler's call.
+        if( gProgram.sbs16 )
+        {
+            fprintf(outP, "#define C1_SBS16\n");
+        }
+        else if( gProgram.multiBank && (gProgram.handlerP->bank != 0) )
         {
             fprintf(outP, "#define C1_FARHANDLER\n#define C1_HANDLER %s:%o\n", gProgram.handlerP->labelP,
                     bankNumber(gProgram.handlerP->bank));
@@ -14543,6 +14806,10 @@ int failed;
         int i;
 
         failed |= genPasteRuntime(outP, runtimeDirP, "sbs.am1");
+        if( gProgram.sbs16 )
+        {
+            genWriteChannels(outP);
+        }
         for( i = 0; gBreakFiles[i].fileP; i++ )
         {
             if( (gBreakFiles[i].bit == BRK_FCONV) && (gFcvBreakBank != 0) )

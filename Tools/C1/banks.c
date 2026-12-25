@@ -1654,12 +1654,9 @@ roomIn(int b)
 static void
 rootRegions(void)
 {
-static const struct
-{
-    int first;
-    int last;
-} breakWords[] = { { 0, PLACED_BREAK_LAST }, { PLACED_BRIDGE_FIRST, PLACED_BRIDGE_LAST } };
 Window *wP;
+int breakFirst;
+int breakLast;
 int i;
 int start;
 int end;
@@ -1694,12 +1691,12 @@ int after;
                     next = wP->last + 1;
                 }
             }
-            for( i = 0; (b == gHomeBank) && gProgram.handlerP && (i < 2); i++ )
+            for( i = 0; (b == gHomeBank) && (i < PLACED_BREAK_RUNS); i++ )
             {
-                if( (breakWords[i].last >= start) && (breakWords[i].first < end) )
+                if( placedBreakRun(i, &breakFirst, &breakLast) && (breakLast >= start) && (breakFirst < end) )
                 {
-                    end = (breakWords[i].first > start)?breakWords[i].first:start;
-                    next = breakWords[i].last + 1;
+                    end = (breakFirst > start)?breakFirst:start;
+                    next = breakLast + 1;
                 }
             }
             if( placedHole(b, start, end, &first, &after) )
@@ -4152,7 +4149,7 @@ int k;
     {
         fnP = gOrderP[k];
         fnP->pin = pinOf(fnP->defP->loc);
-        if( (gHomeBank > 0) && (fnP->pin < 0) && (fnP == gProgram.handlerP) )
+        if( (gHomeBank > 0) && (fnP->pin < 0) && progIsHandler(fnP) )
         {
             // The break handler stays with the run-time's __brk in the home
             // bank.

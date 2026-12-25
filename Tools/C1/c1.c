@@ -171,10 +171,8 @@
 // 18-Dec-2026 claude -  -opt-counts' "cma-canceled", -opt-rounds description added,
 //     -w, no warnings, and -size, Unix style size summary added.
 // 19-Dec-2026 wje - #pragma drumtext, general release cleanup
-// 21-Dec-2026 claude - define curses __C1_CURS_ names,
-//    fix two cases of incorrect labels being generated,
-//    a function not used creates no overlay,
-//    add #pragma banks(n), the program's bank usage limit.
+// 21-Dec-2026 claude - define curses __C1_CURS_ names, fix two cases of incorrect labels being generated,
+//    a function not used creates no overlay, add #pragma banks(n), the program's bank usage limit.
 // 22-Dec-2026 claude - optimizer optimizations, some signed vs unsigned compares now give warnings,
 //    fix a bank 0 overflow.
 // 22-Dec-2026 wje - reconcile changes make here with some made on the test machine
@@ -186,6 +184,9 @@
 //    -map now has a line for each of the C library's files,
 //    an integer cast to a pointer keeps all 18 bits.
 // 24-Dec-2026 wje - v1.6 release rework
+// 24-Dec-2026 claude - #pragma sbs16, #pragma interrupt(f, n) and the channel operations,
+//    sbs_off() in a break handler leaves breaks off after it.
+// 25-Dec-2026 wje - v1.7 update, change to use the new sbs16 control IOT, update libs
 
 #include <dirent.h>
 #include <fcntl.h>
@@ -285,7 +286,7 @@ static const char *gArgsNameP = NULL;
 typedef struct Package
 {
     const char *nameP;
-    SrcLoc loc;                 // the pragma's; fileP NULL for -l
+    SrcLoc loc;                 // the pragma's, fileP NULL for -l
     const char *dirP;           // NULL until found
 } Package;
 
@@ -296,7 +297,7 @@ static int gPackageCount = 0;
 static const char *gLibDirs[MAX_LIB_DIRS];
 static int gLibDirCount = 0;
 
-// Add one argument to the preprocessor's command line.
+// Adds one argument to the preprocessor's command line.
 static void
 cppArg(const char *argP)
 {
@@ -310,7 +311,7 @@ cppArg(const char *argP)
     gCppArgCount++;
 }
 
-// Write the usage message and exit with status 1.
+// Writes the usage message and exits with status 1.
 static void
 usage(void)
 {
@@ -356,7 +357,7 @@ usage(void)
     exit(1);
 }
 
-// Set the optimization level from -O0, -O or -Os.
+// Sets the optimization level from -O0, -O or -Os.
 // -O0 applies no optimizer rule, the default and -Os every rule no worse in
 // time or in words, and -O those and the rules that buy time with words.
 static void
@@ -374,8 +375,8 @@ optLevel(const char *argP)
     gEmitJumps = 1;
 }
 
-// A setting from the environment, or its compiled-in default when the
-// variable is unset or empty.
+// Returns a setting from the environment, or its compiled-in default when
+// the variable is unset or empty.
 static const char *
 setting(const char *envP, const char *defaultP)
 {
@@ -385,7 +386,7 @@ const char *valueP;
     return ( valueP && valueP[0] )?valueP:defaultP;
 }
 
-// The Usr tree's subdirectory subP, under C1_USR or its built-in root.
+// Returns the Usr tree's subdirectory subP, under C1_USR or its built-in root.
 static char *
 usrPath(const char *subP)
 {
@@ -552,16 +553,17 @@ CppText text;
     return checkText(fileP, &text, dumpTree, programFile);
 }
 
-// qsort's order for the library's file names.
+// Compares two of the library's file names, for qsort.
 static int
 compareNames(const void *aP, const void *bP)
 {
     return strcmp(*(char *const *)aP, *(char *const *)bP);
 }
 
-// Compile each .c file of the directory dirP as a unit numbered on from
-// *nextIndexP, in name order so the output does not depend on the
-// directory's, *nextIndexP left past the last.
+// Compiles each .c file of the directory dirP as a unit numbered on from
+// *nextIndexP, and leaves *nextIndexP past the last.
+// The files go in name order, so the output does not depend on the
+// directory's order.
 // packageP names the package the directory is, or is "" for the library.
 // Returns nonzero when the preprocessor failed on one of them.
 static int
@@ -614,8 +616,9 @@ int i;
     return failed;
 }
 
-// Name the package nameP, from a -l switch (loc's fileP NULL) or a #pragma
-// library at loc; a package named again is passed over.
+// Names the package nameP, from a #pragma library at loc or from a -l
+// switch, where loc's fileP is NULL.
+// A package named again is passed over.
 static void
 packageName(const char *nameP, SrcLoc loc)
 {
@@ -638,7 +641,7 @@ int i;
     gPackageCount++;
 }
 
-// Nonzero when textP is a package's name, 1 to MAX_PACKAGE_NAME letters,
+// Returns nonzero when textP is a package's name, 1 to MAX_PACKAGE_NAME letters,
 // digits and underscores, as a directory under lib takes it.
 static int
 packageNameValid(const char *textP, size_t len)
@@ -660,7 +663,7 @@ size_t i;
     return 1;
 }
 
-// Take a #pragma line's text after "pragma" when it is library(NAME),
+// Takes a #pragma line's text after "pragma" when it is library(NAME),
 // naming the package NAME.
 // Returns 1 when the pragma is library, its errors reported, else 0.
 int
@@ -722,8 +725,9 @@ size_t len;
     return 1;
 }
 
-// The directory of the package nameP, in the first -L directory holding one
-// of that name, else in the Usr tree's lib; NULL when none has it.
+// Returns the directory of the package nameP, in the first -L directory
+// holding one of that name, else in the Usr tree's lib.
+// Returns NULL when none has it.
 static const char *
 packageFind(const char *nameP)
 {
@@ -747,8 +751,8 @@ int i;
     return NULL;
 }
 
-// Find each package named and not yet looked for, reporting each found
-// nowhere, at its pragma or as its -l switch.
+// Finds each package named and not yet looked for, and reports each one not
+// found, at its pragma or as its -l switch.
 static void
 packagesFind(void)
 {
@@ -782,9 +786,9 @@ int i;
     }
 }
 
-// Compile every file of each package named, in the order first named, as
-// units numbered on from *nextIndexP, *nextIndexP left past the last; a
-// package one of their files names is compiled after them.
+// Compiles every file of each package named, in the order first named, as
+// units numbered on from *nextIndexP, and leaves *nextIndexP past the last.
+// A package that one of their files names is compiled after them.
 // Returns nonzero when the preprocessor failed on one of them.
 static int
 compilePackages(int *nextIndexP)
@@ -804,7 +808,7 @@ int i;
     return failed;
 }
 
-// The program's base name, its path less .am1 or .rim, which is -o's when
+// Returns the program's base name, its path less .am1 or .rim, which is -o's when
 // given, else the first file's name less .c, in the current directory.
 static char *
 baseName(const char *outP, const char *firstFileP)
@@ -834,7 +838,7 @@ size_t len;
     return baseP;
 }
 
-// The program's name, its argv[0], which is -o's base name without its
+// Returns the program's name, its argv[0], which is -o's base name without its
 // directory and extension, else the first file's base name less .c.
 static char *
 argsName(const char *outP, const char *firstFileP)
@@ -857,8 +861,8 @@ const char *slashP;
     return nameP;
 }
 
-// Under #pragma args, warn at the pragma of a main that takes no
-// parameters, since the line read at start is then dropped.
+// Warns, at #pragma args, of a main that takes no parameters, since the line
+// read at start is then dropped.
 static void
 argsCheck(void)
 {
@@ -897,7 +901,7 @@ char *tP;
     cppArg(textP);
 }
 
-// Define the library's names for main's command line (Lib/args.c) when the
+// Defines the library's names for main's command line (Lib/args.c) when the
 // program names #pragma args or main takes (int, char **).
 // A program with neither gets none, and args.c compiles to nothing.
 static void
@@ -972,8 +976,8 @@ int argc;
     {
         strcpy(rimP + len - 4, ".ovl");
         // An old build's overlays beside a new tape would be written to the
-        // drum when the tape is loaded; am1 writes a .ovl only when the
-        // program has overlays.
+        // drum when the tape is loaded.
+        // am1 writes a .ovl only when the program has overlays.
         remove(rimP);
         strcpy(rimP + len - 4, ".rim");
     }
@@ -1042,7 +1046,7 @@ runAm1(const char *dirP, const char *fileP, const char *flagP, int outFd, int er
 static const char *trialDir(void);
 static void removeTrialDir(void);
 
-// Run am1 -S on a program with overlays under -map, and add to the bank map
+// Runs am1 -S on a program with overlays under -map, and adds to the bank map
 // am1's drum layout, since am1 chooses the overlays' tracks.
 // Returns nonzero when am1 fails.
 static int
@@ -1084,7 +1088,7 @@ int on;
     return failed;
 }
 
-// Run am1 on the program's .am1, in the program's directory.
+// Runs am1 on the program's .am1, in the program's directory.
 // Returns nonzero when am1 fails.
 static int
 assemble(const char *basePathP)
@@ -1115,8 +1119,8 @@ char *am1NameP;
     return assembleWithDrumMap(dirP, am1NameP);
 }
 
-// A private directory for trial assemblies, made on first use; removed
-// with its files by removeTrialDir.
+// A private directory for trial assemblies, made on first use.
+// removeTrialDir removes it with its files.
 static char gTrialDir[64] = "";
 
 // Returns the trial directory, made on first use.
@@ -1170,7 +1174,7 @@ removeTrialDir(void)
     gTrialDir[0] = '\0';
 }
 
-// Copy a file.
+// Copies a file.
 // Returns nonzero when it cannot.
 static int
 copyFile(const char *fromP, const char *toP)
@@ -1208,7 +1212,7 @@ int failed;
     return failed;
 }
 
-// Copy a file's text to outP.
+// Copies a file's text to outP.
 static void
 copyText(const char *pathP, FILE *outP)
 {
@@ -1228,15 +1232,15 @@ size_t n;
     fclose(inP);
 }
 
-// Copy a file's text to stderr.
+// Copies a file's text to stderr.
 static void
 showFile(const char *pathP)
 {
     copyText(pathP, stderr);
 }
 
-// Assemble a copy of the program's .am1 as nameP in the trial directory,
-// with am1's switch flagP (or NULL), its messages kept there in am1.err.
+// Assembles a copy of the program's .am1 as nameP in the trial directory,
+// with am1's switch flagP, NULL for none, its messages kept there in am1.err.
 // Returns nonzero when it fails, which in bank 0 means it does not fit.
 static int
 trialAssemble(const char *basePathP, const char *nameP, const char *flagP)
@@ -1361,8 +1365,8 @@ int code;
     return 1;
 }
 
-// -map's run-time section, read from the trial directory's nameP (an
-// .am1) and the listing and origin map am1 -l wrote beside it.
+// Returns -map's run-time section, read from the trial directory's nameP, an
+// .am1, and the listing and origin map am1 -l wrote next to it.
 // Returns NULL when they cannot be read.
 static RtMap *
 mapRead(const char *nameP)
@@ -1384,7 +1388,7 @@ size_t len;
                      setting("C1_LIB", C1_LIBRARY_DIR));
 }
 
-// Write -map's report for a program over several banks, with bank 0's words
+// Writes -map's report for a program over several banks, with bank 0's words
 // and the run-time section measured by a trial assembly with -l.
 // When that trial fails, the banks are reported unmeasured.
 static void
@@ -1473,7 +1477,7 @@ int failed;
     return 0;
 }
 
-// Open the trial directory's baseP.am1 for a measure in bank 1, a program of
+// Opens the trial directory's baseP.am1 for a measure in bank 1, a program of
 // one word in bank 0 and then bank 1 from 0.
 // The caller writes what is measured and closes it with measureBank1.
 static FILE *
@@ -1492,7 +1496,7 @@ FILE *fP;
     return fP;
 }
 
-// Close fP, which measureOpen opened, and assemble it by am1 -S.
+// Closes fP, which measureOpen opened, and assembles it by am1 -S.
 // Returns the words bank 1 holds, what was written there and its constants,
 // or -1, reported, when it cannot be measured.
 static int
@@ -1539,7 +1543,7 @@ int highest;
     return ( highest + 1 );
 }
 
-// The words a copy of bytes.am1 takes alone in a bank, its constants
+// Returns the words a copy of bytes.am1 takes alone in a bank, its constants
 // included, measured by am1 -S.
 // Returns -1, reported, when it cannot be.
 static int
@@ -1553,8 +1557,8 @@ FILE *fP;
     return measureBank1(fP, "bytes", "the run-time's bytes.am1");
 }
 
-// The words the file system's library (devices.c's devFsLibrary) takes
-// alone in a bank, its constants included, measured as bytesWords does.
+// Returns the words the file system's library, devices.c's devFsLibrary,
+// takes alone in a bank, its constants included, measured as bytesWords does.
 // Returns -1, reported, when it cannot be.
 static int
 fsWords(void)
@@ -1566,8 +1570,8 @@ FILE *fP;
     return measureBank1(fP, "fslib", "the file system's library");
 }
 
-// The words the decimal conversions, fconv.am1, take alone in a bank, their
-// constants included, measured as bytesWords does.
+// Returns the words the decimal conversions, fconv.am1, take alone in a bank,
+// their constants included, measured as bytesWords does.
 // Only the halves the program reaches are measured, as the program
 // assembles them.
 // Returns -1, reported, when they cannot be.
@@ -1666,8 +1670,8 @@ int at;
     return failed;
 }
 
-// Open base.am1 for writing, its path left in *pathPP and the program's
-// title in *titlePP.
+// Opens base.am1 for writing, and leaves its path in *pathPP and the
+// program's title in *titlePP.
 static FILE *
 openProgram(const char *basePathP, char **pathPP, char **titlePP)
 {
@@ -1695,8 +1699,9 @@ typedef int (*ProgramWriter)(FILE *outP, const char *titleP, const char *runtime
 
 static int writeInChild(ProgramWriter writeP, FILE *outP, const char *titleP, const char *runtimeDirP);
 
-// Write the generated program into base.am1 in bank 0 alone, the title left
-// in *titlePP, in a child process when inChild so this one keeps the code.
+// Writes the generated program into base.am1 in bank 0 alone, and leaves the
+// title in *titlePP.
+// A child process does it when inChild is set, so this one keeps the code.
 // Returns nonzero on failure, the file then removed.
 static int
 writeProgram(const char *basePathP, int inChild, char **titlePP)
@@ -1904,7 +1909,7 @@ int highest[MAX_BANKS];
     }
 }
 
-// Write the program into outP in a child process, since the writer's passes
+// Writes the program into outP in a child process, since the writer's passes
 // change the code and the next placement over banks is made on it as it is.
 // Returns the writer's status, nonzero too when the child cannot run.
 static int
@@ -1940,9 +1945,10 @@ int failed;
     return ( !WIFEXITED(status) || (WEXITSTATUS(status) != 0) );
 }
 
-// Run the writer in this process on the code a child wrote, its text and
-// its diagnostics discarded (the child's were shown), so this process's
-// state and counts are the written program's when nothing more is placed.
+// Runs the writer in this process on the code a child wrote, so this
+// process's state and counts are the written program's when nothing more is
+// placed.
+// Its text and its diagnostics are discarded, since the child's were shown.
 static void
 writeQuiet(ProgramWriter writeP, const char *titleP, const char *runtimeDirP)
 {
@@ -1967,7 +1973,7 @@ int nullFd;
     close(savedFd);
 }
 
-// Generate the program again over several banks and write it into base.am1.
+// Generates the program again over several banks and writes it into base.am1.
 // Returns nonzero on failure, reported, the file then removed.
 static int
 writeBankProgram(const char *basePathP)
@@ -2080,7 +2086,7 @@ int kept;
     return failed;
 }
 
-// Write and assemble the program, in bank 0 when it fits there and nothing
+// Writes and assembles the program, in bank 0 when it fits there and nothing
 // asks for banks, else over several banks.
 // Returns nonzero on failure, reported.
 static int
@@ -2201,9 +2207,9 @@ int inChild;
     return ( stopAtAsm?0:assemble(basePathP) );
 }
 
-// Compile the packages the program names, then the library for the drivers
+// Compiles the packages the program names, then the library for the drivers
 // the program and its packages name, with the printf split's entries only
-// when gPfSplit is set, then link and generate the code.
+// when gPfSplit is set, then links and generates the code.
 // The packages are compiled before the library's defines are added, which
 // they do not see except the program's name, -O's, the alarm's and
 // getenv's values, and before the library, whose definitions theirs
@@ -2268,6 +2274,7 @@ int nextIndex;
     ovlCheck();
     progAtStartCheck();
     progEnvCheck();
+    progSbs16Check();
     placedCheck();
     if( gErrorCount > 0 )
     {
@@ -2278,15 +2285,15 @@ int nextIndex;
     return genAll();
 }
 
-// qsort's order for the origin map's addresses.
+// Compares two of the origin map's addresses, for qsort.
 static int
 compareTexts(const void *aP, const void *bP)
 {
     return strcmp(*(char *const *)aP, *(char *const *)bP);
 }
 
-// A program's words, the distinct addresses of the W lines of the origin
-// map am1 -l wrote at mapP; -1 when it cannot be read.
+// Returns a program's words, the distinct addresses of the W lines of the
+// origin map am1 -l wrote at mapP, or -1 when it cannot be read.
 static long
 mapWords(const char *mapP)
 {
@@ -2658,7 +2665,7 @@ char *failedP;
     return bestP->result.status;
 }
 
-// Run the assembled program under -interp, placing the IR by the listing and
+// Runs the assembled program under -interp, placing the IR by the listing and
 // symbol table of a copy assembled again with am1 -d in the trial directory.
 // Returns interpRun's status, or INTERP_STOPPED when that assembly fails.
 static int
@@ -2701,7 +2708,7 @@ int status;
 }
 
 #ifdef C1_DEVELOPER
-// Take a developer's option at argv[*iP], a pass's -fno- switch, a test
+// Takes a developer's option at argv[*iP], a pass's -fno- switch, a test
 // control, a dump or the interpreter, all left out of a release build.
 // Returns 1 when argv[*iP] was one of them, else 0.
 static int
@@ -3657,8 +3664,8 @@ int i;
 }
 #endif
 
-// Take -L dir (letter 'L'), a directory searched for packages before the
-// Usr tree's lib, or -l name, a package named.
+// Takes -L dir, where letter is 'L', a directory searched for packages
+// before the Usr tree's lib, or -l name, a package named.
 static void
 optionLibrary(int letter, const char *textP)
 {
@@ -3684,8 +3691,8 @@ SrcLoc loc;
     packageName(textP, loc);
 }
 
-// Read the command line, check each file, then link, generate and
-// assemble the program.
+// Reads the command line, checks each file, then links, generates and
+// assembles the program.
 int
 main(int argc, char **argv)
 {

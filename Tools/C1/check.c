@@ -5335,35 +5335,62 @@ int i;
     return nP;
 }
 
-// Returns __sbs(k), the sequence break system's instruction k, a constant 0
-// to 3, one of esm, lsm, cbs or isb, of type void.
+// Returns __sbs(k) or __sbs(k, n), the sequence break system's instruction
+// k, SBS_ON to SBS_DISABLE, on channel n, of type void.
 // Notes:
-// - These are <pdp1/sbs.h>'s sbs_on, sbs_off, sbs_clear and sbs_request.
-// - callgraph.c refuses turning breaks on in a program with no handler
-//   later, once every #pragma interrupt is known.
+// - These are <pdp1/sbs.h>'s operations, and an error in a channel names the
+//   one the program wrote.
+// - callgraph.c checks each against the program's handlers later, once every
+//   #pragma interrupt is known.
 Node *
 exprSbs(Node *argsP, SrcLoc loc)
 {
+static const char *const namesPP[] = { "sbs_on", "sbs_off", "sbs_clear", "sbs_request_on", "sbs_enable", "sbs_disable" };
 Node *nP;
+Node *channelP;
 long long k;
+long long channel;
 
-    if( !argsP || argsP->nextP )
+    if( !argsP || (argsP->nextP && argsP->nextP->nextP) )
     {
-        diagError(loc, "'__sbs' takes one argument");
+        diagError(loc, "'__sbs' takes one or two arguments");
         return errNode(loc);
     }
-    if( isErr(argsP) )
+    channelP = argsP->nextP;
+    argsP->nextP = NULL;
+    if( isErr(argsP) || (channelP && isErr(channelP)) )
     {
         return errNode(loc);
     }
     argsP = rvalue(argsP);
-    if( !typeIsInteger(argsP->typeP) || !exprIntConstant(argsP, &k) || (k < 0) || (k > 3) )
+    if( !typeIsInteger(argsP->typeP) || !exprIntConstant(argsP, &k) || (k < SBS_ON) || (k > SBS_DISABLE) )
     {
-        diagError(argsP->loc, "the argument of '__sbs' must be a constant from 0 to 3");
+        diagError(argsP->loc, "the argument of '__sbs' must be a constant from 0 to 5");
         return errNode(loc);
     }
+    if( channelP && (k < SBS_REQUEST) )
+    {
+        diagError(channelP->loc, "'__sbs(%d)' takes no channel", (int)k);
+        return errNode(loc);
+    }
+    if( !channelP && (k > SBS_REQUEST) )
+    {
+        diagError(loc, "'__sbs(%d)' needs a channel", (int)k);
+        return errNode(loc);
+    }
+    channel = -1;
+    if( channelP )
+    {
+        channelP = rvalue(channelP);
+        if( !typeIsInteger(channelP->typeP) || !exprIntConstant(channelP, &channel) || (channel < 0)
+            || (channel >= SBS_CHANNELS) )
+        {
+            diagError(channelP->loc, "the channel of %s() must be a constant from 0 to 15", namesPP[k]);
+            return errNode(loc);
+        }
+    }
     nP = treeNew(N_SBS, loc);
-    nP->op = (int)k;
+    nP->op = SBS_OP((int)k, (int)channel);
     nP->typeP = typeBasic(TY_VOID);
     return nP;
 }
@@ -6379,7 +6406,8 @@ int result;
 // value with a constant whose top bit is set.
 // Notes:
 // - C converts the signed value by its value, so a negative one becomes its
-//   bits plus 1. An int set from 0707070 is then not equal to 0707070.
+//   bits plus 1.
+//   An int set from 0707070 is then not equal to 0707070.
 // - A cast to unsigned is that same conversion, so it is looked through.
 // - (unsigned)-1 is meant by its value and compares as intended, so a
 //   constant converted from a negative one is not warned of.

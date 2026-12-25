@@ -129,7 +129,9 @@ static const OpInfo gOps[] =
     { "esm",      1,  -1,  LOC_ALL,   LOC_ALL,   OPF_IOT,              ROLE_NONE },
     { "lsm",      1,  -1,  LOC_ALL,   LOC_ALL,   OPF_IOT,              ROLE_NONE },
     { "cbs",      1,  -1,  LOC_ALL,   LOC_ALL,   OPF_IOT,              ROLE_NONE },
-    { "isb",      1,  -1,  LOC_ALL,   LOC_ALL,   OPF_IOT,              ROLE_NONE },
+    { "isb",      1,  -1,  LOC_ALL,   LOC_ALL,   OPF_IOT,              ROLE_FIELD },
+    { "asc",      1,  -1,  LOC_ALL,   LOC_ALL,   OPF_IOT,              ROLE_FIELD },
+    { "dsc",      1,  -1,  LOC_ALL,   LOC_ALL,   OPF_IOT,              ROLE_FIELD },
     { "dpy",      1,  -1,  LOC_ALL,   LOC_ALL,   OPF_IOT,              ROLE_FIELD },
     { "dpy-i",    1,  -1,  LOC_ALL,   LOC_ALL,   OPF_IOT,              ROLE_FIELD },
     { NULL,       0,   0,  0,         0,         0,                    ROLE_NONE }
@@ -1357,8 +1359,9 @@ unitMayLongjmp(const Unit *uP)
 {
 // Not a call of setjmp itself, nor of the routines that call nothing
 // and raise nothing, the bytes', the stack's, the block copy's and the
-// break bridge's, each by its name or its break-level copy's.
-static const char *const quietPP[] = { "__ldb", "__stb", "__push", "__pop", "__popx", "__schk", "__stag", "__mcpy", "__mclr", "__sbbrg", NULL };
+// break system's, each by its name or its break-level copy's.
+static const char *const quietPP[] = { "__ldb", "__stb", "__push", "__pop", "__popx", "__schk", "__stag", "__mcpy", "__mclr", "__sbbrg",
+                                       "__sbon", "__sbclr", "__sbbon", "__sbbof", NULL };
 char name[16];
 int k;
 

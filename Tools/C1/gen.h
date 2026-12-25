@@ -460,8 +460,17 @@ typedef struct Program
     FuncInfo **atStartPP;       // the functions #pragma atstart names, which
     int atStartCount;           // the start-up code calls in this order
                                 // before main, through gen.c's __atstrt
-    FuncInfo *handlerP;       // the break handler's break-level copy, or
-                                // NULL (#pragma interrupt)
+    FuncInfo *handlerP;         // the break handler's break-level copy, or
+                                // NULL (#pragma interrupt).
+                                // Under sbs16 it is the lowest channel's.
+    int sbs16;                  // nonzero under #pragma sbs16, for the
+                                // sixteen-channel break system
+    FuncInfo *channelsPP[SBS_CHANNELS]; // under sbs16, each channel's
+                                // handler as handlerP is, or NULL
+    int sbsDisables;            // the program reaches sbs_disable()
+    int breakOff;               // the break level reaches sbs_off(), so
+                                // breaks can be held off by sbs.am1's
+                                // __sboff
     int breakCopies;            // gen.c: the run-time sources both levels
                                 // use, each renamed at break level (BRK_)
     // Recursion:
@@ -606,6 +615,8 @@ int lexPragmaLiteral(const char *pP, unsigned short *outP, const char **endPP);
 void progAtStartCheck(void);
 int progIsAtStart(const FuncInfo *fnP);
 int progHasHandler(void);
+int progIsHandler(const FuncInfo *fnP);
+void progSbs16Check(void);
 FuncInfo *progCalleeAt(Node *callP, FuncInfo *callerP);
 int progNoReturnLabel(const char *labelP);
 // While gProgNoReturn is set, the functions that never return are found.

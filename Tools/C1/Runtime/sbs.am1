@@ -19,22 +19,61 @@
 // Needs C1_HANDLER, the handler's label, by its full address with
 // C1_FARHANDLER when it is outside bank 0.
 //
+// Under C1_BRKOFF a handler calls sbs_off(), which leaves breaks off after
+// the handler returns.
+// The return needs breaks on, or the break never ends, so sbs_off() in a
+// handler only sets __sboff.
+// While __sboff is set a break is noted and returns immediately, and its
+// handler is not run.
+// The program's sbs_on() asks again for each break noted.
+//
+// Under C1_SBS16, #pragma sbs16, the program is for the sixteen-channel
+// break system.
+// Channel n stores AC, the PC word and IO from location 4n and runs 4n + 3.
+// c1 writes there a jmp to the channel's routine, __brc<n>, which it writes
+// after this file.
+//   __brc<n>   lsm
+//              jsp __brkin
+//              jsp the handler
+//              jsp __brkout, under C1_SIGNAL or C1_LONGJMP
+//              lio 4n + 2
+//              lac 4n
+//              esm
+//              jmp i 4n + 1
+// The handler runs with breaks held off, so no other channel breaks in on it.
+// A higher channel can still break in before the lsm, and between the esm
+// and the jmp i.
+// Neither does harm, since the words the channels share are used only after
+// the lsm and before the esm.
+// Under C1_BRKOFF two words come before __brc<n>, isb for the channel and
+// __brh<n>, which holds that isb while a break is noted, else nop.
+//
 // Under C1_SIGNAL (signal.am1) a fault at break level takes its default
 // action, as without signals.
 // __sigact is set while the handler runs, as it is while a signal's
 // handler runs, and put back after.
 // Under C1_LONGJMP (setjmp.am1) __ljbrk is set while the handler runs, so
 // a longjmp there stops with fault 9.
-// The one channel cannot be broken in on, so __ljbrk is simply cleared
-// after.
+// Nothing breaks in on a handler, so __ljbrk is simply cleared after.
 //
 // Under C1_HOMEBANK the program is in a bank other than 0, and its tape
 // has no word for bank 0.
 // The break still stores and runs in bank 0, and only a jmp i 1 run there
 // ends it, so __sbbrg writes a bridge there, from 3 to __brk and back.
+// Under C1_SBS16 one bridge serves every channel with a handler.
+// Location 4n + 3 comes to it by a jsp, whose return address in AC gives the
+// channel, and __brk goes by that to __brc<n>.
+// c1 writes __brk then, after __brc<n>.
+// Nothing is stored before the lsm in __brc<n>, so a higher channel that
+// breaks in on the bridge or on __brk does no harm.
+// Each channel leaves by a separate jmp i 4n + 1 in the bridge.
 //
 // 16-Dec-2026 claude - comments cleaned for the release.
 // 23-Dec-2026 claude - the home bank, with a bridge to __brk in bank 0.
+// 24-Dec-2026 claude - sbs_off() in a handler, and #pragma sbs16, with a
+// home bank too.
+// 25-Dec-2026 claude - the sixteen-channel system by the clock's setSbsMode.
+// 25-Dec-2026 claude - comments cleaned for the release.
 
 #ifdef C1_HOMEBANK
 // The bridge's first word in bank 0, over the read-in loader's words, which
@@ -42,6 +81,7 @@
 #define __SBBRG 07751
 #endif
 
+#ifndef C1_SBS16
 // __brk -- runs the handler for a sequence break.
 // Entry: by jmp __brk from location 3, or by the bridge under C1_HOMEBANK,
 //        with the interrupted AC in 0, its PC word in 1 and its IO in 2.
@@ -53,6 +93,15 @@ __brk,
     eem                         // the compiled code runs with extend mode on
     szo                         // and overflow clear, as szo leaves it
     nop
+#ifdef C1_BRKOFF
+    lac __sboff
+    sza i                       // skip if breaks are to stay off
+    jmp __brkgo
+    lac [isb]
+    dac __sbheld
+    jmp __brkret
+__brkgo,
+#endif
 #ifdef C1_SIGNAL
     lac __sigact
     dac __brksg
@@ -75,6 +124,9 @@ __brk,
 #ifdef C1_LONGJMP
     dzm __ljbrk
 #endif
+#ifdef C1_BRKOFF
+__brkret,
+#endif
 #ifdef C1_HOMEBANK
     lio i [2]
     lac i [0]
@@ -88,6 +140,171 @@ __brk,
 __brksg, 0                      // __sigact as the break found it
 #endif
 
+#ifdef C1_BRKOFF
+// __sbagn -- asks again for a break noted, and forgets it.
+// AC is not preserved, IO is preserved.
+// Called via jsp, with breaks off.
+__sbagn,
+    dac __sbfgr
+    xct __sbheld
+    jmp __sbfg1
+
+// __sbfgt -- forgets a break noted.
+// AC is not preserved, IO is preserved.
+// Called via jsp.
+__sbfgt,
+    dac __sbfgr
+__sbfg1,
+    lac [nop]
+    dac __sbheld
+    jmp i __sbfgr
+__sbfgr, 0
+__sbheld, nop                   // isb while a break is noted
+#endif
+#endif
+
+#ifdef C1_SBS16
+// The clock's setSbsMode turns the sixteen-channel system on with AC 1 and off
+// with 0, and gives the setting it found in IO, 1 or 0.
+// The clock itself is not changed.
+#include <CLOCK/sbscontrol.ah>
+
+// __sb16on -- turns the sixteen-channel system on for the program, keeping
+// the setting found, and enables the channels with a handler.
+// AC and IO are not preserved.
+// Called via jsp, with breaks off.
+__sb16on,
+    dac __sb16r
+    cac
+    law 1
+    setSbsMode
+    dio __sb16w
+    jsp __sbasc
+    jmp i __sb16r
+
+// __sb16off -- disables every channel and puts the setting back as __sb16on
+// found it.
+// AC and IO are not preserved.
+// Called via jsp, at the program's end.
+__sb16off,
+    dac __sb16r
+    lsm
+    cac
+    lac __sb16w
+    setSbsMode
+    jmp i __sb16r
+__sb16r, 0
+__sb16w, 0
+
+// __brkin -- readies the machine for a channel's handler.
+// Under C1_BRKOFF, while breaks are to stay off, it notes the break and
+// returns past the handler instead, to the channel's lio.
+// AC and IO are not preserved.
+// Called via jsp from __brc<n>, with breaks off and extend mode off.
+__brkin,
+    dac __brkr
+    eem                         // the compiled code runs with extend mode on
+    szo                         // and overflow clear, as szo leaves it
+    nop
+#ifdef C1_BRKOFF
+    lac __sboff
+    sza i                       // skip if breaks are to stay off
+    jmp __brkgo
+    // The return address is the third word of __brc<n>, and may hold the
+    // overflow flag.
+    lac __brkr
+    and [0177777]
+    dac __brkr
+    sub [4]
+    dac __brkp
+    lio i __brkp                // the channel's isb
+    idx __brkp
+    dio i __brkp                // __brh<n>
+    idx __brkr
+#if defined(C1_SIGNAL) || defined(C1_LONGJMP)
+    idx __brkr
+#endif
+    jmp i __brkr
+__brkgo,
+#endif
+#ifdef C1_SIGNAL
+    lac __sigact
+    dac __brksg
+    law 1
+    dac __sigact
+#endif
+#ifdef C1_LONGJMP
+    law 1
+    dac __ljbrk
+#endif
+    jmp i __brkr
+
+#if defined(C1_SIGNAL) || defined(C1_LONGJMP)
+// __brkout -- ends what __brkin began for a channel's handler.
+// AC is not preserved, IO is preserved.
+// Called via jsp from __brc<n>.
+__brkout,
+    dac __brkr
+#ifdef C1_SIGNAL
+    lac __brksg
+    dac __sigact
+#endif
+#ifdef C1_LONGJMP
+    dzm __ljbrk
+#endif
+    jmp i __brkr
+#endif
+__brkr, 0
+#ifdef C1_BRKOFF
+__brkp, 0
+#endif
+#ifdef C1_SIGNAL
+__brksg, 0                      // __sigact as the break found it
+#endif
+#endif
+
+#ifdef C1_BRKOFF
+// __sbbof -- does a handler's sbs_off(), so breaks stay off after it returns.
+// AC is not preserved, IO is preserved.
+// Called via jsp, whose return address, never 0, sets __sboff.
+__sbbof,
+    dac __sboff
+    jmp i __sboff
+
+// __sbbon -- does a handler's sbs_on(), which undoes its sbs_off().
+// AC is not preserved, IO is preserved.
+// Called via jsp.
+__sbbon,
+    dac __sbbor
+    dzm __sboff
+    jmp i __sbbor
+__sbbor, 0
+
+// __sbon -- does sbs_on() outside a handler.
+// It turns breaks on and asks again for each one noted.
+// AC is not preserved, IO is preserved.
+// Called via jsp.
+// A break taken after the esm can run __sbbon, whose return word is separate.
+__sbon,
+    lsm
+    dac __sbonr
+    dzm __sboff
+    jsp __sbagn
+    esm
+    jmp i __sbonr
+
+// __sbclr -- does sbs_clear() outside a handler.
+// It drops every break asked for, and forgets those noted.
+// AC is not preserved, IO is preserved.
+// Called via jsp.
+__sbclr,
+    cbs
+    jmp __sbfgt                 // which returns to the caller
+
+__sboff, 0                      // not 0 while breaks are to stay off
+__sbonr, 0
+#endif
+
 #ifdef C1_HOMEBANK
 // __sbbrg -- writes the break's bridge in bank 0, for sbs_on.
 //   3               jmp to the bridge
@@ -95,8 +312,13 @@ __brksg, 0                      // __sigact as the break found it
 //   __SBBRG + 1     jmp i the next word
 //   __SBBRG + 2     __brk's full address
 //   __SBBRG + 3     jmp i 1, where __brk leaves
+// Under C1_SBS16 each channel n with a handler has a jsp to the bridge in
+// 4n + 3, and a jmp i 4n + 1 from __SBBRG + 3 up, in the channels' order.
+// The sixteen-channel system is then turned on again too, and the channels
+// enabled as the program has them, by __sbchs, which c1 writes.
+// The setting __sb16on found is still the one put back at the end.
 // Exit:  breaks are off, and the caller turns them on.
-// AC is not preserved, IO is preserved.
+// AC is not preserved, IO is preserved except under C1_SBS16.
 // Called via jsp.
 // It turns breaks off before it stores its return address, so a handler can
 // call it as well.
@@ -105,16 +327,24 @@ __brksg, 0                      // __sigact as the break found it
 __sbbrg,
     lsm
     dac __sbbrr
+#ifndef C1_SBS16
     lac [jmp __SBBRG]
     dac i [3]
+#endif
     lac [eem]
     dac i [__SBBRG]
     lac [jmp i __SBBRG + 2]
     dac i [__SBBRG + 1]
     lac [__brk:.]
     dac i [__SBBRG + 2]
+#ifdef C1_SBS16
+    law 1
+    setSbsMode
+    jsp __sbchs
+#else
     lac [jmp i 1]
     dac i [__SBBRG + 3]
+#endif
     jmp i __sbbrr
 __sbbrr, 0
 #endif

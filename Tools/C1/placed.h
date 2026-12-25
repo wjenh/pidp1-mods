@@ -17,11 +17,16 @@
 #define PLACED_MARK_END "//c1-placed end"
 
 // A break's words, in the machine's bank 0, are 0 to this one.
+// Under sbs16 each channel with a handler has four such words, from 4 times
+// its number.
 // With a home bank sbs.am1's __sbbrg writes a bridge to its __brk as well,
-// at the two numbers after it (__SBBRG).
+// from the second number (__SBBRG).
+// The third is the bridge's first word where a handler leaves.
 #define PLACED_BREAK_LAST 03
 #define PLACED_BRIDGE_FIRST 07751
-#define PLACED_BRIDGE_LAST 07754
+#define PLACED_BRIDGE_LEAVE 07754
+// The runs of words placedBreakRun knows, each channel's and the bridge.
+#define PLACED_BREAK_RUNS (SBS_CHANNELS + 1)
 
 // One placed block.
 // bank is c1's number for it, which is 0 for the home bank, as everywhere in
@@ -55,6 +60,7 @@ Placed *placedCeiling(void);
 int placedWords(int bank);
 int placedHole(int bank, int start, int end, int *firstP, int *nextP);
 int placedAddress(const Placed *pP, int offset);
+int placedBreakRun(int k, int *firstP, int *lastP);
 void placedWrite(FILE *outP);
 void placedMap(FILE *outP);
 

@@ -22,6 +22,30 @@
 // 18-Dec-2026 claude - FS_DEVDISK taken from fs.ah alone.
 // 19-Dec-2026 claude - comments cleaned for the release.
 // 23-Dec-2026 claude - the home bank, the address of a data word written with its bank.
+// 24-Dec-2026 claude - a transfer under #pragma sbs16 drops no waiting break.
+// 25-Dec-2026 claude - comments cleaned for the release.
+
+// DV_SBS_RESTORE(save) -- turns breaks on again after a transfer when save,
+// FS_SBS_OFF's word, says they were on.
+// Without C1_SBS16 it is FS_SBS_RESTORE, which first drops every waiting
+// break, since the transfer asks for one.
+// Under C1_SBS16 it drops none, so requests on other channels are kept.
+// The machine drops the transfer's request when its channel is not enabled.
+// AC is preserved, IO is not preserved.
+// Not to be skipped over, since it is several words.
+#ifdef C1_SBS16
+#define DV_SBS_RESTORE(save)
+    lio save
+    ril 6s                      // the break mode to the sign
+    spi i                       // skip if breaks were on
+    jmp .+2
+    esm
+#enddef
+#else
+#define DV_SBS_RESTORE(save)
+    FS_SBS_RESTORE(save)
+#enddef
+#endif
 
 #include <DCS/dcs2defs.ah>
 
@@ -444,7 +468,7 @@ __dvblk,
 // DRUM/drblock.ac does the same.
 // Sequence breaks are off during the transfer, and on again after only if
 // they were on, clearing the end break it requests (FS_SBS_OFF,
-// FS_SBS_RESTORE).
+// DV_SBS_RESTORE).
 // Exit:  AC = 0, or -1 when dra reports an error.
 //        A halt that cut the transfer short is an error, as is a drum file
 //        the host could not write.
@@ -501,7 +525,7 @@ __drwt,
     jmp __drwt
     t23dra
     dio __drv
-    FS_SBS_RESTORE(__drsbm)
+    DV_SBS_RESTORE(__drsbm)
     lac __drv
     and [DR_DRAERR]
     sza i                       // skip on an error
@@ -735,6 +759,8 @@ ____c1_dtfetch_p1, 0
 // to 8, into or from core, a 16-bit address.
 // It calls mtblock.ac's mtbRead when write is 0, and mtbWrite otherwise.
 // The tape moves with breaks off, up to about 30 s for a search.
+// Under C1_SBS16 breaks go off here, so the block layer finds them off and
+// drops no waiting break at its end.
 // The block layer's checksum adds may leave the overflow flag set.
 // c1's code keeps the flag clear, since its comparisons read it, so it is
 // cleared after the call.
@@ -746,6 +772,9 @@ ____c1_mtio_p1,
     0
 #endif
     dac __dvrtn
+#ifdef C1_SBS16
+    FS_SBS_OFF(__mtsbm)
+#endif
     lac ____c1_mtio_p2
     dac __mtpb                  // MTB_PDRIVE
     lac ____c1_mtio_p3
@@ -764,6 +793,9 @@ __mtrd,
     lac [__mtpb:.]
     jda mtbRead
 __mtend,
+#ifdef C1_SBS16
+    DV_SBS_RESTORE(__mtsbm)
+#endif
     szo                         // clears the flag, skips if it was clear
     nop
     jmp i __dvrtn
@@ -803,6 +835,9 @@ ____c1_mtmount_p1, 0
 #endif
 ____c1_mtmount_p2, 0
 
+#ifdef C1_SBS16
+__mtsbm, 0
+#endif
 // mtbRead's and mtbWrite's parameter block (MTB_PDRIVE to MTB_PBUF).
 __mtpb,
     0
@@ -1165,7 +1200,7 @@ __dfrv, 0
 // blkP's words 8 to 11, the status word's ten characters.
 // Sequence breaks are off during the sequence, and on again after only if
 // they were on, clearing the requests the disk made meanwhile.
-// FS_SBS_OFF and FS_SBS_RESTORE do this, as in the drum's __c1_drio.
+// FS_SBS_OFF and DV_SBS_RESTORE do this, as in the drum's __c1_drio.
 // Exit:  AC = the words the channel moved, 0 for op 0, or -1 after an
 //        unusual end.
 // AC is the result, IO is not preserved.
@@ -1286,7 +1321,7 @@ __dkbl,
     // AC is the result.
 __dkend,
     dac __dkv
-    FS_SBS_RESTORE(__dksbm)
+    DV_SBS_RESTORE(__dksbm)
     lac __dkv
     jmp i __dvrtn
 

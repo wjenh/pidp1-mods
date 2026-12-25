@@ -269,7 +269,7 @@ const char *qP;
 // - bank(n), bank(auto), banks(n) and homebank(n) are handled here.
 // - window, overlay, endoverlay, drumreserve, drumtext, resident and nested
 //   go to overlays.c, device, tmpdir, formats and console to devices.c, and
-//   interrupt, stack, heap, args, atstart and env to callgraph.c.
+//   interrupt, sbs16, stack, heap, args, atstart and env to callgraph.c.
 // - library goes to c1.c, complement to check.c and address to placed.c.
 // - C99's STDC pragmas are accepted.
 static void

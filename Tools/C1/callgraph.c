@@ -26,7 +26,7 @@
 // So is its __c1_atexitrun when the program calls atexit, since the start-up
 // code calls it at main's return and at exit.
 //
-// The break handler (#pragma interrupt) is a third root, walked last, at
+// Each break handler (#pragma interrupt) is a root as well, walked last, at
 // break level.
 // A function main also reaches gets a copy for the break level, a separate
 // FuncInfo with a separate frame, so the handler can call it while main is
@@ -225,10 +225,21 @@ static int gPathDepth = 0;
 // Two overlays called in one loop can evict each other on every pass.
 static Node *gLoopP = NULL;
 
-// The break handler #pragma interrupt names, and where, NULL for none.
-static const char *gHandlerNameP = NULL;
-static SrcLoc gHandlerLoc;
-// Nonzero while the walk from the handler is under way, so what it reaches
+// The break handlers #pragma interrupt names.
+// The table has room for one on each channel and one named with no channel,
+// so it cannot overflow.
+typedef struct Handler
+{
+    const char *nameP;
+    int channel;                // -1 for none given
+    SrcLoc loc;                 // the pragma's
+} Handler;
+static Handler gHandlers[SBS_CHANNELS + 1];
+static int gHandlerCount = 0;
+// Nonzero once #pragma sbs16 is read, and where the first one is.
+static int gSbs16 = 0;
+static SrcLoc gSbs16Loc;
+// Nonzero while the walk from a handler is under way, so what it reaches
 // is at break level.
 // gBreakPathPP holds the functions from the handler to the one being
 // walked, for the refusals' messages.
@@ -1695,8 +1706,8 @@ int i;
     return NULL;
 }
 
-// Under #pragma console(none), notes a call or an address of calleeP in the
-// file fileIndex at loc, and refuses the first that uses the console.
+// Notes a call or an address of calleeP in the file fileIndex at loc, under
+// #pragma console(none), and refuses the first that uses the console.
 // Notes:
 // - One in a package or the library is reported at the program's own call
 //   that led there.
@@ -1850,6 +1861,50 @@ noteSignalNumber(Node *argP)
     }
 }
 
+// Reports the break operation nP when the program's pragmas do not allow it.
+static void
+checkSbs(Node *nP)
+{
+static const char *const namesPP[] = { "sbs_on", "sbs_off", "sbs_clear", "sbs_request_on", "sbs_enable", "sbs_disable" };
+const char *nameP;
+int channel;
+int i;
+
+    nameP = namesPP[SBS_KIND(nP->op)];
+    channel = SBS_CHANNEL(nP->op);
+    if( SBS_KIND(nP->op) == SBS_ON )
+    {
+        if( gHandlerCount == 0 )
+        {
+            diagError(nP->loc, "sbs_on() with no break handler: name one with #pragma interrupt");
+        }
+        return;
+    }
+    if( (channel >= 0) && !gSbs16 )
+    {
+        diagError(nP->loc, "%s(%d): a channel is for the sixteen-channel break system: add #pragma sbs16", nameP, channel);
+        return;
+    }
+    // sbs_request() asks on channel 0 under sbs16.
+    if( gSbs16 && (channel < 0) && (SBS_KIND(nP->op) == SBS_REQUEST) )
+    {
+        nameP = "sbs_request";
+        channel = 0;
+    }
+    if( channel < 0 )
+    {
+        return;
+    }
+    for( i = 0; i < gHandlerCount; i++ )
+    {
+        if( gHandlers[i].channel == channel )
+        {
+            return;
+        }
+    }
+    diagError(nP->loc, "%s(): channel %d has no break handler: name one with #pragma interrupt(f, %d)", nameP, channel, channel);
+}
+
 // Walks a subtree of fnP's body, making each direct call an edge that
 // reaches its callee and keeping each call through a pointer for ptrEdges.
 // Notes:
@@ -1881,9 +1936,26 @@ PtrCall *pP;
             gLoopP = NULL;
             continue;
         }
-        if( (nP->kind == N_SBS) && (nP->op == 0) && !gHandlerNameP )
+        // A function with a break-level copy is walked twice, and reported
+        // once.
+        if( (nP->kind == N_SBS) && !(gBreakWalk && fnP->twinP) )
         {
-            diagError(nP->loc, "sbs_on() with no break handler: name one with #pragma interrupt");
+            checkSbs(nP);
+        }
+        if( (nP->kind == N_SBS) && (SBS_KIND(nP->op) == SBS_DISABLE) )
+        {
+            gProgram.sbsDisables = 1;
+        }
+        if( (nP->kind == N_SBS) && gBreakWalk && (SBS_KIND(nP->op) == SBS_OFF) )
+        {
+            gProgram.breakOff = 1;
+        }
+        if( (nP->kind == N_SBS) && gBreakWalk && (SBS_KIND(nP->op) == SBS_CLEAR) )
+        {
+            // cbs also ends the hold on the handler's channel, so another
+            // break on it would write over the words this one returns by.
+            breakRefuse(nP->loc, "the break handler cannot reach '%s', which calls sbs_clear(): %s",
+                        fnP->nameP, NULL);
         }
         if( (nP->kind == N_CALL) && gBreakWalk )
         {
@@ -2892,7 +2964,7 @@ ParamSeen *pP;
 
 // Returns nonzero when the calls of fnP gen.c generated are all the calls
 // it has, none through a pointer, the overlay manager, a cycle's push and
-// pop, the run-time, as main and the break handler are, or variable arguments.
+// pop, the run-time, as main and a break handler are, or variable arguments.
 static int
 callsAllSeen(const FuncInfo *fnP)
 {
@@ -2900,7 +2972,7 @@ callsAllSeen(const FuncInfo *fnP)
     {
         return 0;
     }
-    if( fnP->addrTaken || fnP->recursive || fnP->ovlP || (fnP == gProgram.handlerP) || (strcmp(fnP->nameP, "main") == 0) )
+    if( fnP->addrTaken || fnP->recursive || fnP->ovlP || progIsHandler(fnP) || (strcmp(fnP->nameP, "main") == 0) )
     {
         return 0;
     }
@@ -3590,45 +3662,119 @@ skipSpace(const char *textP)
     return textP;
 }
 
-// Finds the function #pragma interrupt names, an external function of that
-// name, else a static one in the pragma's file, checks its type, and walks
-// from it at break level, keeping it in the root.
-static void
-linkHandler(void)
+// Finds the function hP's #pragma interrupt names, an external function of
+// that name, else a static one in the pragma's file, checks its type, and
+// walks from it at break level, keeping it in the root.
+// Returns its break-level copy, or NULL when it is refused.
+static FuncInfo *
+linkHandler(const Handler *hP)
 {
 FuncInfo *fnP;
 FuncInfo *foundP;
 Type *typeP;
 
+    if( gSbs16 && (hP->channel < 0) )
+    {
+        diagError(hP->loc, "#pragma interrupt(%s) names no channel: under #pragma sbs16 it is #pragma interrupt(%s, n), n 0 to 15",
+                  hP->nameP, hP->nameP);
+        return NULL;
+    }
+    if( !gSbs16 && (hP->channel >= 0) )
+    {
+        diagError(hP->loc, "#pragma interrupt(%s, %d): a channel is for the sixteen-channel break system: add #pragma sbs16",
+                  hP->nameP, hP->channel);
+        return NULL;
+    }
     foundP = NULL;
     for( fnP = gProgram.funcsP; fnP; fnP = fnP->nextP )
     {
-        if( !fnP->defP || isLibraryFile(fnP->fileIndex) || (strcmp(fnP->nameP, gHandlerNameP) != 0) )
+        if( !fnP->defP || isLibraryFile(fnP->fileIndex) || (strcmp(fnP->nameP, hP->nameP) != 0) )
         {
             continue;
         }
         if( (strncmp(fnP->labelP, "c_", 2) == 0)
-            || (!foundP && fnP->defP->loc.fileP && gHandlerLoc.fileP && (strcmp(fnP->defP->loc.fileP, gHandlerLoc.fileP) == 0)) )
+            || (!foundP && fnP->defP->loc.fileP && hP->loc.fileP && (strcmp(fnP->defP->loc.fileP, hP->loc.fileP) == 0)) )
         {
             foundP = fnP;
         }
     }
     if( !foundP )
     {
-        diagError(gHandlerLoc, "#pragma interrupt(%s): no function '%s' is defined", gHandlerNameP, gHandlerNameP);
-        return;
+        diagError(hP->loc, "#pragma interrupt(%s): no function '%s' is defined", hP->nameP, hP->nameP);
+        return NULL;
     }
     typeP = foundP->defP->typeP;
     if( !typeIsVoid(typeP->baseP) || (foundP->paramCount != 0) || typeP->isVariadic )
     {
-        diagError(foundP->defP->loc, "the break handler '%s' must be 'void %s(void)'", gHandlerNameP, gHandlerNameP);
-        return;
+        diagError(foundP->defP->loc, "the break handler '%s' must be 'void %s(void)'", hP->nameP, hP->nameP);
+        return NULL;
     }
     gBreakWalk = 1;
-    gBreakCallLoc = gHandlerLoc;
-    gProgram.handlerP = breakVersion(foundP);
-    reach(gProgram.handlerP);
+    gBreakCallLoc = hP->loc;
+    fnP = breakVersion(foundP);
+    reach(fnP);
     gBreakWalk = 0;
+    return fnP;
+}
+
+// Links every break handler, and sets handlerP to the lowest channel's.
+// Notes:
+// - All handlers are one break level, so a function two of them reach has one
+//   break-level copy.
+static void
+linkHandlers(void)
+{
+FuncInfo *fnP;
+int i;
+
+    for( i = 0; i < gHandlerCount; i++ )
+    {
+        fnP = linkHandler(&gHandlers[i]);
+        if( gSbs16 && fnP )
+        {
+            gProgram.channelsPP[gHandlers[i].channel] = fnP;
+        }
+        else if( fnP )
+        {
+            gProgram.handlerP = fnP;
+        }
+    }
+    for( i = 0; !gProgram.handlerP && (i < SBS_CHANNELS); i++ )
+    {
+        gProgram.handlerP = gProgram.channelsPP[i];
+    }
+}
+
+// Returns nonzero when fnP is a break handler's break-level copy, 0 for any
+// other function and for NULL.
+int
+progIsHandler(const FuncInfo *fnP)
+{
+int i;
+
+    if( !fnP )
+    {
+        return 0;
+    }
+    for( i = 0; i < SBS_CHANNELS; i++ )
+    {
+        if( gProgram.channelsPP[i] == fnP )
+        {
+            return 1;
+        }
+    }
+    return ( gProgram.handlerP == fnP );
+}
+
+// Warns of #pragma sbs16 in a program with no break handler, where it
+// changes nothing.
+void
+progSbs16Check(void)
+{
+    if( gSbs16 && (gHandlerCount == 0) )
+    {
+        diagWarning(gSbs16Loc, "#pragma sbs16, but no #pragma interrupt names a break handler: it has no effect");
+    }
 }
 
 // The signal handlers.
@@ -4305,16 +4451,17 @@ SrcLoc noLoc;
     // main is.
     linkAtStart();
     linkPlaced();
-    // The handler last, once everything main reaches is known, so a
+    // The handlers last, once everything main reaches is known, so a
     // function both reach is known to need its break-level copy.
-    if( gHandlerNameP )
-    {
-        linkHandler();
-    }
+    gProgram.sbs16 = gSbs16;
+    linkHandlers();
     ptrEdges();
-    if( gProgram.handlerP )
+    for( fnP = gProgram.funcsP; fnP; fnP = fnP->nextP )
     {
-        checkBreakCycles(gProgram.handlerP);
+        if( progIsHandler(fnP) )
+        {
+            checkBreakCycles(fnP);
+        }
     }
     // The signal handlers come once every call edge is known, also a
     // pointer's.
@@ -5148,16 +5295,113 @@ int i;
     return 0;
 }
 
-// Reads textP, a #pragma line's text after "pragma", errors reported at
-// loc, and returns nonzero when it is #pragma interrupt(f), stack(...),
-// heap(...), args, atstart(...) or env(...), else 0.
+// Reads #pragma sbs16, pP its text after "sbs16", reporting errors at loc.
+// The program can name it more than once.
+static void
+sbs16Pragma(SrcLoc loc, const char *pP)
+{
+    pP = skipSpace(pP);
+    if( (*pP != '\n') && (*pP != '\0') )
+    {
+        diagError(loc, "#pragma sbs16 takes nothing");
+        return;
+    }
+    if( !gSbs16 )
+    {
+        gSbs16 = 1;
+        gSbs16Loc = loc;
+    }
+}
+
+// Reads #pragma interrupt(f) or interrupt(f, n) from pP, its text after
+// "interrupt", and keeps the handler for linkHandlers, reporting errors at
+// loc.
 // Notes:
-// - linkHandler finds the handler when the program is linked.
+// - Whether it must have a channel is known only once every file is read,
+//   since #pragma sbs16 can come later.
+static void
+interruptPragma(SrcLoc loc, const char *pP)
+{
+static const char needText[] = "#pragma interrupt needs (function) or, under #pragma sbs16, (function, channel)";
+const char *startP;
+const char *nameP;
+char *endP;
+long channel;
+int i;
+
+    pP = skipSpace(pP);
+    if( *pP != '(' )
+    {
+        diagError(loc, needText);
+        return;
+    }
+    pP = skipSpace(pP + 1);
+    startP = pP;
+    while( nameChar(*pP) )
+    {
+        pP++;
+    }
+    if( (pP == startP) || ((*startP >= '0') && (*startP <= '9')) )
+    {
+        diagError(loc, needText);
+        return;
+    }
+    nameP = symIntern(startP, (int)(pP - startP));
+    channel = -1;
+    pP = skipSpace(pP);
+    if( *pP == ',' )
+    {
+        pP = skipSpace(pP + 1);
+        if( !((*pP >= '0') && (*pP <= '9')) )
+        {
+            diagError(loc, "%s: the channel is a number, 0 to 15", needText);
+            return;
+        }
+        // Written as C writes a number, 0 for octal, 0x for hex.
+        channel = strtol(pP, &endP, 0);
+        pP = skipSpace(endP);
+    }
+    if( (*pP != ')') || ((*(pP = skipSpace(pP + 1)) != '\n') && (*pP != '\0')) )
+    {
+        diagError(loc, needText);
+        return;
+    }
+    if( channel >= SBS_CHANNELS )
+    {
+        diagError(loc, "#pragma interrupt(%s, %ld): channels are 0 to 15", nameP, channel);
+        return;
+    }
+    for( i = 0; i < gHandlerCount; i++ )
+    {
+        if( gHandlers[i].channel != channel )
+        {
+            continue;
+        }
+        if( channel < 0 )
+        {
+            diagError(loc, "a second #pragma interrupt: the program's break handler is '%s', named at line %d",
+                      gHandlers[i].nameP, gHandlers[i].loc.line);
+        }
+        else
+        {
+            diagError(loc, "a second #pragma interrupt for channel %ld: its break handler is '%s', named at line %d",
+                      channel, gHandlers[i].nameP, gHandlers[i].loc.line);
+        }
+        return;
+    }
+    gHandlers[gHandlerCount].nameP = nameP;
+    gHandlers[gHandlerCount].channel = (int)channel;
+    gHandlers[gHandlerCount].loc = loc;
+    gHandlerCount++;
+}
+
+// Reads textP, a #pragma line's text after "pragma", errors reported at
+// loc, and returns nonzero when it is #pragma interrupt(...), sbs16,
+// stack(...), heap(...), args, atstart(...) or env(...), else 0.
 int
 progPragma(SrcLoc loc, const char *textP)
 {
 const char *pP;
-const char *startP;
 
     pP = textP;
     while( (*pP == ' ') || (*pP == '\t') )
@@ -5189,56 +5433,24 @@ const char *startP;
         heapPragma(loc, (pP + 4));
         return 1;
     }
-    if( (strncmp(pP, "interrupt", 9) != 0) || nameChar(pP[9]) )
+    if( (strncmp(pP, "sbs16", 5) == 0) && !nameChar(pP[5]) )
     {
-        return 0;
-    }
-    pP = skipSpace(pP + 9);
-    if( *pP != '(' )
-    {
-        diagError(loc, "#pragma interrupt needs (function)");
+        sbs16Pragma(loc, (pP + 5));
         return 1;
     }
-    pP = skipSpace(pP + 1);
-    startP = pP;
-    while( nameChar(*pP) )
+    if( (strncmp(pP, "interrupt", 9) == 0) && !nameChar(pP[9]) )
     {
-        pP++;
-    }
-    if( (pP == startP) || ((*startP >= '0') && (*startP <= '9')) )
-    {
-        diagError(loc, "#pragma interrupt needs (function)");
+        interruptPragma(loc, (pP + 9));
         return 1;
     }
-    textP = startP;
-    pP = skipSpace(pP);
-    if( *pP == ',' )
-    {
-        // Left open for SBS16's channels.
-        diagError(loc, "#pragma interrupt: a channel is for the sixteen-channel break system, which c1 does not use");
-        return 1;
-    }
-    if( (*pP != ')') || ((*(pP = skipSpace(pP + 1)) != '\n') && (*pP != '\0')) )
-    {
-        diagError(loc, "#pragma interrupt needs (function)");
-        return 1;
-    }
-    if( gHandlerNameP )
-    {
-        diagError(loc, "a second #pragma interrupt: the program's break handler is '%s', named at line %d",
-                  gHandlerNameP, gHandlerLoc.line);
-        return 1;
-    }
-    gHandlerNameP = symIntern(textP, (int)(strcspn(textP, " \t)")));
-    gHandlerLoc = loc;
-    return 1;
+    return 0;
 }
 
 // Returns nonzero when the program names a break handler.
 int
 progHasHandler(void)
 {
-    return ( gHandlerNameP != NULL );
+    return ( gHandlerCount > 0 );
 }
 
 // Returns the function a call in callerP's body names directly, as

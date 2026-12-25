@@ -34,7 +34,8 @@ typedef enum OpRole
                                 // or with "i W" the word W holding the
                                 // target
     ROLE_DATA,                  // a word of data after a call
-    ROLE_FIELD,                 // dpy's intensity field, or none
+    ROLE_FIELD,                 // dpy's intensity field, a break
+                                // channel's field, or none
     ROLE_OVCALL                 // %%ovcall's "overlay, entry"
 } OpRole;
 

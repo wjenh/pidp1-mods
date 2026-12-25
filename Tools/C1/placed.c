@@ -540,6 +540,39 @@ int n;
     return 0;
 }
 
+// Stores in *firstP and *lastP the ends of the kth run of words that breaks
+// use in the machine's bank 0.
+// Run k is channel k's words, and run SBS_CHANNELS is the home bank's bridge.
+// Returns nonzero when the breaks use that run, else 0.
+int
+placedBreakRun(int k, int *firstP, int *lastP)
+{
+int channel;
+
+    if( !gProgram.handlerP )
+    {
+        return 0;
+    }
+    if( k < SBS_CHANNELS )
+    {
+        *firstP = 4 * k;
+        *lastP = (4 * k) + PLACED_BREAK_LAST;
+        return ( gProgram.sbs16?(gProgram.channelsPP[k] != NULL):(k == 0) );
+    }
+    // Under sbs16 each channel with a handler leaves by a separate word.
+    *firstP = PLACED_BRIDGE_FIRST;
+    *lastP = PLACED_BRIDGE_LEAVE - 1;
+    for( channel = 0; channel < SBS_CHANNELS; channel++ )
+    {
+        *lastP += ( gProgram.channelsPP[channel] != NULL );
+    }
+    if( !gProgram.sbs16 )
+    {
+        *lastP = PLACED_BRIDGE_LEAVE;
+    }
+    return ( gHomeBank > 0 );
+}
+
 // Returns nonzero when pP has a word from first to last of its bank.
 static int
 touches(const Placed *pP, int first, int last)
@@ -554,8 +587,11 @@ checkOne(Placed *pP)
 {
 Placed *qP;
 Window *wP;
+int channel;
 int first;
 int last;
+int bridge;
+int bridgeEnd;
 
     if( makeText(pP) )
     {
@@ -581,16 +617,26 @@ int last;
                   placedAddress(pP, START_WORD));
         return;
     }
-    if( (bankNumber(pP->bank) == 0) && gProgram.handlerP && touches(pP, 0, PLACED_BREAK_LAST) )
+    // Under sbs16 each channel with a handler has four words, from 4 times
+    // its number.
+    for( channel = 0; (bankNumber(pP->bank) == 0) && (channel < SBS_CHANNELS); channel++ )
+    {
+        if( gProgram.channelsPP[channel] && touches(pP, (4 * channel), ((4 * channel) + PLACED_BREAK_LAST)) )
+        {
+            diagError(pP->loc, "the __asm at %#o to %#o is on words %#o to %#o of bank 0, which channel %d's break handler uses",
+                      first, last, (4 * channel), ((4 * channel) + PLACED_BREAK_LAST), channel);
+            return;
+        }
+    }
+    if( (bankNumber(pP->bank) == 0) && gProgram.handlerP && !gProgram.sbs16 && touches(pP, 0, PLACED_BREAK_LAST) )
     {
         diagError(pP->loc, "the __asm at %#o to %#o is on words 0 to 3 of bank 0, which the break handler uses", first, last);
         return;
     }
-    if( (gHomeBank > 0) && (bankNumber(pP->bank) == 0) && gProgram.handlerP
-        && touches(pP, PLACED_BRIDGE_FIRST, PLACED_BRIDGE_LAST) )
+    if( (bankNumber(pP->bank) == 0) && placedBreakRun(SBS_CHANNELS, &bridge, &bridgeEnd) && touches(pP, bridge, bridgeEnd) )
     {
         diagError(pP->loc, "the __asm at %#o to %#o is on words %#o to %#o of bank 0, which the break handler uses", first, last,
-                  PLACED_BRIDGE_FIRST, PLACED_BRIDGE_LAST);
+                  bridge, bridgeEnd);
         return;
     }
     for( wP = ovlWindows(); wP; wP = wP->nextP )

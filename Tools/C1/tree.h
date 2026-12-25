@@ -64,7 +64,7 @@ typedef enum NodeKind
     N_CALL,         // aP the function (a pointer to it), bP the argument list
     N_DPY,          // __dpy(x, y), aP x, bP y, op the intensity level 0-7
     N_DPYI,         // __dpyi(x, y), the same without the wait
-    N_SBS,          // __sbs(k), op the break system's instruction, 0 to 3
+    N_SBS,          // __sbs(k) or __sbs(k, n), op made by SBS_OP
     N_ROTL,         // a rotate left from <pdp1/rotate.h>, aP the value,
                     // bP the count, an int.
                     // typeP's width is 9, 18 or 36.
@@ -156,6 +156,22 @@ typedef struct StrLit
     unsigned short *charsP;
     int len;
 } StrLit;
+
+// The break system's instructions, __sbs's k.
+#define SBS_ON 0
+#define SBS_OFF 1
+#define SBS_CLEAR 2
+#define SBS_REQUEST 3
+#define SBS_ENABLE 4
+#define SBS_DISABLE 5
+// The channels of the sixteen-channel break system.
+#define SBS_CHANNELS 16
+// SBS_OP makes an N_SBS node's op from the instruction k and its channel n,
+// -1 for none given.
+// SBS_KIND and SBS_CHANNEL take the two from an op.
+#define SBS_OP(k, n) ((k) | (((n) + 1) << 3))
+#define SBS_KIND(op) ((op) & 07)
+#define SBS_CHANNEL(op) (((op) >> 3) - 1)
 
 struct Node
 {

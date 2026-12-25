@@ -278,8 +278,8 @@ mayInline(FuncInfo *callerP, FuncInfo *calleeP)
     {
         return 0;
     }
-    if( (calleeP == gProgram.mainP) || (calleeP == gProgram.handlerP) || (calleeP == gProgram.closeP)
-        || (gProgram.handlerP && (calleeP->twinP == gProgram.handlerP)) )
+    if( (calleeP == gProgram.mainP) || progIsHandler(calleeP) || (calleeP == gProgram.closeP)
+        || progIsHandler(calleeP->twinP) )
     {
         return 0;
     }
@@ -676,7 +676,7 @@ const FuncInfo *gP;
         return 0;
     }
     return ( fnP->reachable && fnP->defP && !fnP->addrTaken && !fnP->atBreak && !fnP->sigSet && !fnP->twinP
-             && (fnP != gProgram.mainP) && (fnP != gProgram.handlerP) && (fnP != gProgram.closeP)
+             && (fnP != gProgram.mainP) && !progIsHandler(fnP) && (fnP != gProgram.closeP)
              && (fnP != gProgram.dkfsP) && (fnP != gProgram.atexitP) && (fnP != gProgram.argsP)
              && (fnP != gProgram.clockP) && !progIsAtStart(fnP) );
 }
@@ -698,7 +698,7 @@ int any;
     for( fnP = gProgram.funcsP; fnP; fnP = fnP->nextP )
     {
         fnP->dropped = ( fnP->reachable && fnP->defP && (fnP->inlinedSites > 0) && (fnP->inlinedSites >= fnP->callSites)
-                         && !fnP->addrTaken && (fnP != gProgram.mainP) && (fnP != gProgram.handlerP) && (fnP != gProgram.closeP)
+                         && !fnP->addrTaken && (fnP != gProgram.mainP) && !progIsHandler(fnP) && (fnP != gProgram.closeP)
                          && !progIsAtStart(fnP) );
         fnP->dropped |= dropUnnamedSeed(fnP);
         any |= fnP->dropped;

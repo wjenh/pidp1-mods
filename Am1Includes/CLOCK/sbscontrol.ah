@@ -1,0 +1,16 @@
+#ifndef SBSCONTROL_AH
+#define SBSCONTROL_AH
+
+// Defines for the IOT_32 timesharing clock sbs mode control
+// Use as:
+// setSbsMode
+//
+// The low bit of AC, bit 17, selects the mode.
+// A 1 enables sbs16 mode, a 0 turns it off, reverting to single-channel sbs mode.
+// IO will be 0 if the previous setting was sbs, nonzero, a 1, if it was sbs16.
+//
+// Note that a reload of the pidp1.config file will switch the setting to whatever is defined there.
+
+#define setSbsMode iot 2332
+
+#endif

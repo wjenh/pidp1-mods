@@ -1,10 +1,10 @@
 # Using the BBN Timesharing Clock
 
-This is version 1.3\
-Edit date 24-Nov-2026\
-Addition of the debugging clock
+This is version 1.4\
+Edit date 25-Dec-2026\
+Addition of better sbs16 control
 
-This document explains how to use the BBN timesharing clock.
+This document explains how to use the BBN timesharing clock and its extensions.
 
 ## What is it?
 
@@ -38,6 +38,12 @@ Why the AC? Because all IOTs 30-37 automatically clear the IO register when invo
 A special 'clock' is also added that returns the emulator's internal time as a 36 bit value that has
 been scaled to microseconds.
 This is strictly for emulator testing, it is completely non-historical and should not be generally used.
+
+Finally, a way for control of the selection of sbs vs sbs16 mode is added.
+This also is non-standard, but needed.
+Actual systems were hardwired for either sbs or sbs16 support and this was not something that was changed.
+However, the emulator supports both modes and a way for programs that use one or the other is needed
+so the configuration file doesn't have to be edited every time a program that needs sbs16 is run.
 
 # The IOT
 
@@ -111,4 +117,18 @@ This is the debugging simtime clock.
 Internally, simtime is in nanoseconds.
 This returns the low 36 bits of (simtime / 1000), microseconds.
 It will wrap approximately every 1145 minutes.
+Neither i nor C has any effect, it always returns and completes immediately.
+
+IOT 2332, sbs control
+```
+AC bit 17 set to 1 enables sbs16 mode, 0 disables it.
+
+Returns:
+IO 1 if the prior mode was sbs16, else 0.
+```
+This is the sbs control extension.\
+It takes effect immediately when called and overrides the configured setting.\
+The emulator starts in the mode defined in the pidp1.config file and reloading the configuration resets
+sbs to that mode.
+
 Neither i nor C has any effect, it always returns and completes immediately.

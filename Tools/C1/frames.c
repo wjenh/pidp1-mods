@@ -54,6 +54,7 @@ int gFramesNoEscapeRange = 0;
 int gFramesByteShared = 0;
 int gFramesNoCallEdges = 0;
 int gFramesNoTailReturn = 0;
+int gFramesNoInlinedPtr = 0;
 int gFramesRunSplit = 0;
 int gFramesCycleNoEdges = 0;
 int gFramesBreakMain = 0;
@@ -3604,6 +3605,47 @@ int i;
     }
 }
 
+// Finds the targets of each function's calls through pointers, gFrPtrP, by
+// the types they call.
+// A call inlined is made by the caller's code, so the callee's targets are
+// also the caller's.
+static void
+frPtrTargets(void)
+{
+const struct Mark *markP;
+const PtrCall *pP;
+FuncInfo *callerP;
+FuncInfo *calleeP;
+int words;
+int i;
+int j;
+
+    words = gFrReachWords;
+    for( i = 0; i < gFrFnCount; i++ )
+    {
+        for( pP = gFrFnsPP[i]->ptrCallsP; pP; pP = pP->nextP )
+        {
+            for( j = 0; j < gFrFnCount; j++ )
+            {
+                if( progPtrTarget(gFrFnsPP[j], pP->typeP) )
+                {
+                    frAdd(&gFrPtrP[(size_t)i * words], j);
+                }
+            }
+        }
+    }
+    if( gFramesNoInlinedPtr )
+    {
+        return;
+    }
+    // inlineNext gives a callee's choices before its callers', so one pass
+    // brings targets up through bodies nested to any depth.
+    for( markP = inlineNext(NULL, &callerP, &calleeP); markP; markP = inlineNext(markP, &callerP, &calleeP) )
+    {
+        frOr(&gFrPtrP[(size_t)callerP->frIndex * words], &gFrPtrP[(size_t)calleeP->frIndex * words], words);
+    }
+}
+
 // Finds what each function can reach, gFrReachP, and the targets of its
 // calls through pointers, gFrPtrP.
 // The call graph's edges, with each frame's calls, are closed.
@@ -3613,7 +3655,6 @@ frReach(void)
 FuncInfo *fnP;
 FuncInfo *tP;
 const CallEdge *eP;
-const PtrCall *pP;
 const FrCall *cP;
 FrSet *rP;
 int words;
@@ -3626,6 +3667,7 @@ int k;
     words = gFrReachWords = ( (gFrFnCount + FR_BITS) / FR_BITS );
     gFrReachP = frAlloc((size_t)(gFrFnCount + 1) * words * sizeof(FrSet));
     gFrPtrP = frAlloc((size_t)(gFrFnCount + 1) * words * sizeof(FrSet));
+    frPtrTargets();
     for( i = 0; i < gFrFnCount; i++ )
     {
         fnP = gFrFnsPP[i];
@@ -3647,16 +3689,6 @@ int k;
             else
             {
                 ptr = 1;
-            }
-        }
-        for( pP = fnP->ptrCallsP; pP; pP = pP->nextP )
-        {
-            for( j = 0; j < gFrFnCount; j++ )
-            {
-                if( progPtrTarget(gFrFnsPP[j], pP->typeP) )
-                {
-                    frAdd(&gFrPtrP[(size_t)i * words], j);
-                }
             }
         }
         if( ptr && !frAny(&gFrPtrP[(size_t)i * words], words) )

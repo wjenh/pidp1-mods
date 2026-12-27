@@ -188,6 +188,8 @@
 //    sbs_off() in a break handler leaves breaks off after it.
 // 25-Dec-2026 wje - v1.7 update, change to use the new sbs16 control IOT, update libs
 // 27-Dec-2026 wje - v1.8 update, the stack can span banks
+// 27-Dec-2026 claude - fix words sharing an address when an inlined function calls through a pointer
+// 27-Dec-2026 wje - v1.9 update
 
 #include <dirent.h>
 #include <fcntl.h>
@@ -3480,6 +3482,10 @@ int i;
     else if( strcmp(argv[i], "-fcontrol-share-no-tail-return") == 0 )
     {
         gFramesNoTailReturn = 1;
+    }
+    else if( strcmp(argv[i], "-fcontrol-share-no-inlined-ptr") == 0 )
+    {
+        gFramesNoInlinedPtr = 1;
     }
     else if( strcmp(argv[i], "-fcontrol-share-run-split") == 0 )
     {

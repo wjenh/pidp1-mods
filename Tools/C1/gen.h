@@ -229,7 +229,8 @@ struct FuncInfo
     Type *typeP;                // its function type
     int addrTaken;              // its address is taken, so it has the entry
                                 // F<n>i, or __<name>_i for a run-time one
-    PtrCall *ptrCallsP;         // its calls through pointers
+    PtrCall *ptrCallsP;         // its calls through pointers as written, an
+                                // inlined callee's not among them
     SrcLoc addrLoc;             // where its address was first taken
     // Set by overlays.c:
     Overlay *ovlP;              // the overlay its code is in, NULL in the root
@@ -1051,6 +1052,7 @@ int genProgram(FILE *outP, const char *titleP, const char *runtimeDirP);
 #define INLINE_DEPTH_MAX 64
 extern int gInline;         // -fno-inline clears it
 extern long gInlineLimit;   // -inline-limit, the words no caller grows past
+struct Mark;
 void inlineReset(void);
 void inlineAllow(int on);
 int inlineCan(void);
@@ -1058,6 +1060,7 @@ int inlineAllowed(void);
 int inlineMade(void);
 int inlineChoose(FuncInfo *fnP);
 int inlineAt(Node *callP, FuncInfo *calleeP);
+const struct Mark *inlineNext(const struct Mark *afterP, FuncInfo **callerPP, FuncInfo **calleePP);
 void inlineSized(FuncInfo *fnP);
 void inlineDrop(void);
 void inlineDumpWrite(FILE *outP);

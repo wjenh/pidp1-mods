@@ -164,6 +164,26 @@ Mark *mP;
     return 0;
 }
 
+// Puts into *callerPP and *calleePP the caller and callee of the call chosen
+// after afterP, or of the first when afterP is NULL.
+// Returns that choice, to pass as the next afterP, or NULL when there are no
+// more.
+// Notes:
+// - A callee's own choices come before those of the callers that inline it.
+const struct Mark *
+inlineNext(const struct Mark *afterP, FuncInfo **callerPP, FuncInfo **calleePP)
+{
+const Mark *mP;
+
+    mP = ( afterP?afterP->nextP:gMarksP );
+    if( mP )
+    {
+        *callerPP = mP->callerP;
+        *calleePP = mP->calleeP;
+    }
+    return mP;
+}
+
 // Returns the words a list of instructions takes.
 // Each instruction and data word not deleted counts, and an __asm line of
 // one word.

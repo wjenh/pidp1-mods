@@ -1,48 +1,42 @@
-// stack.am1 - c1's recursion stack, in bank 0, linked when a function is
-// recursive.
+// stack.am1 - c1's recursion stack, in bank 0, linked when a function is recursive.
 // A function's frame stays static.
 // A call from one function of a cycle to another saves the callee's frame
-// here before the first argument is stored, and restores it once the call
-// returns, so an active call's words survive the one it makes.
-// The stack is one run of words in one bank, from C1_STFIRST up to the word
-// before C1_STEND, both full 16-bit addresses that c1 defines.
-// __stp, the full address of the next free word, is set at start-up by
-// crt0.am1.
-// The words move by lac i and dac i, extend mode on, so a frame in any bank
-// goes to the stack in any bank.
+// here before the first argument is stored and restores it once the call
+// returns so an active call's words survive the one it makes.
+// The stack is one run of words, in one bank or on through the banks after it
+// from C1_STFIRST up to the word before C1_STEND, both full 16-bit addresses that c1 defines.
+// __stp, the full address of the next free word, is set at start-up by crt0.am1.
+// The words transfer by lac i and dac i, extend mode on, so a frame in any bank
+// references the stack in any bank.
 //
 // A function whose variables' addresses are taken has an activation block
-// on the stack too, reserved at its entry and released at its exit by its
-// code, which moves __stp.
+// on the stack reserved at its entry and released at its exit by its code, which moves __stp.
 // The frames pushed and the blocks reserved nest, last in, first out.
 //
-// In a program that reaches longjmp (C1_LONGJMP) every entry on the stack
-// ends in a tag, so setjmp.am1's longjmp can walk the stack down from its
-// top.
-// A push writes two words above its run, a copy of the run's first word's
-// full address, then minus its count on top.
+// In a program that executes longjmp (C1_LONGJMP) every entry on the stack ends in a tag
+// so setjmp.am1's longjmp can walk the stack down from its top.
+// A push writes two words above its run, a copy of the run's first word's full address,
+// then minus its count on top.
 // A pop drops them.
 // The tag is a copy, not the push's operand words, since those are code and
-// the overlay holding them may have been evicted.
+// the overlay holding them could have been evicted.
 // An activation block's reservation writes one word above the block, its
 // count of words, which is positive.
-// __stag writes it, since a function in another bank cannot store through
-// __stp.
+// __stag writes it, since a function in another bank cannot store through // __stp.
 // The block's release drops the tag with the block.
 //
 // Under C1_STACKCHECK, c1's -stackcheck, each push first checks that the
 // frame fits below C1_STEND.
-// When it does not, the push stops in __fault with code 2 at the jsp that
-// called __push.
+// When it does not, the push stops in __fault with code 2 at the jsp that called __push.
 // __schk checks a reservation the same way.
 // Both count the tag words.
-// Without C1_STACKCHECK nothing checks, and a stack that overflows writes
+// Without C1_STACKCHECK nothing is checked and a stack that overflows writes
 // over what follows it.
 //
 // No routine here is reentrant.
 // The break level never recurses.
 //
-// 16-Dec-2026 claude - comments cleaned for the release.
+
 
 // __push -- pushes a run of words.
 // Entry: two inline words follow the jsp, the run's first word's full

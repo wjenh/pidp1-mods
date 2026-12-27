@@ -5,9 +5,9 @@ It is not a guide to C: it covers what is specific to C on the PDP-1, the comman
 compiler differs from C99, what its data types mean on an 18-bit 1's complement machine, and how a
 program uses the emulated devices.
 
-This is version 1.5 and covers c1 v1.6\
+This is version 1.6 and covers c1 v1.8\
 It is updated as needed, it is valid for later c1 versions.\
-Edit date 25-Dec-2026
+Edit date 27-Dec-2026
 
 ## What is **c1**?
 
@@ -629,7 +629,7 @@ c1 uses pragmas to add information specific to the PDP-1 and its environment:
 | `#pragma banks(n)` | limits the program to banks 0 to n-1, see *Banks* |
 | `#pragma homebank(n)` | starts the program in bank n and keeps it out of bank 0, see *A program in a bank of its own* |
 | `#pragma address(bank, address)` | puts the `__asm` on the next line at that address, see *am1 at a given address* |
-| `#pragma stack(N)`, `stack(N, B)`, either with `, signals` | the recursion stack's words, its bank, and whether the signal handlers' saved words are in them |
+| `#pragma stack(N)`, `stack(N, B)`, either with `, signals` | the recursion stack's words, the bank it starts in, and whether the signal handlers' saved words are in them |
 | `#pragma heap(N)`, `heap(N, B)`, `heap(all)` | the heap's words, the bank it starts in, or every free word |
 | `#pragma interrupt(f)` | makes `void f(void)` the sequence-break handler |
 | `#pragma sbs16` | enables the 16-channel break system, see *The 16-channel break system* |
@@ -830,20 +830,27 @@ With `#pragma sbs16` each channel that has a handler uses its own interrupt loca
 
 A function can call itself directly, through others, or through a function pointer.
 Locals are in fixed words, not on a stack.
-A call inside a cycle of recursive calls saves the
-callee's words on a stack and restores them on return.
-A program with no recursion does not use the stack
-and a call that is not part of a cycle costs no more in a program that has one.
+A call inside a cycle of recursive calls saves the callee's words on a stack and restores them on return.
+A program with no recursion does not use the stack and a call that is not part of a cycle costs no more
+in a program that has one.
 
 - The stack is the free words at the top of the last bank the program fills, at least 256 words.
   `#pragma stack(N)` asks for N words, and `#pragma stack(N, B)` puts them in bank B.
-  A stack that does not fit is refused when compiling.
+- When bank B has fewer than N free words, the stack continues into the empty banks above it.
+  With no bank given, the stack does this when no single bank has N free words.
+  N can be as large as 61440, the size of banks 1 to 15, less any words the program needs in those banks.
+  Without the pragma the stack never uses more than one bank.
+- The banks a stack continues into must be completely empty.
+  The stack cannot continue past a bank that holds code, data, or an overlay window, or past the home bank.
+  The heap and the overlay windows cannot use the words the stack uses.
+- A stack that does not fit is refused when compiling and the message shows how many words were free.
+- `-map` shows the first and last address of the stack under its first bank, and
+  `continued: the recursion stack` under each bank after it.
 - A program that calls `signal` also saves a handler's words on the stack while the handler runs, so
   c1 adds them to N.
   Where no handler can run while a recursive call is active, c1 determines this and takes the larger
   of the two instead.
-  `#pragma stack(N, signals)` or `stack(N, B, signals)` states that the N words also hold the saved
-  words.
+  `#pragma stack(N, signals)` or `stack(N, B, signals)` states that the N words also hold the saved words.
   It is useful for a program whose recursion is deep when no signal will occur.
   c1 refuses the pragma when the saved words alone are more than N, and `-stackcheck` stops a program
   whose N is too small with fault 2.
@@ -851,8 +858,7 @@ and a call that is not part of a cycle costs no more in a program that has one.
   fault 2 for a stack overflow.
 - Each active call of a recursive function has its own copy of a local whose address is taken, so a
   pointer to it stays valid while that call runs.
-- A tail recursion, e.g. `return f(n - 1);` as the last statement in f
-  needs no stack at all once optimized.
+- A tail recursion, e.g. `return f(n - 1);` since the last statement in f needs no stack at all once optimized.
   It is converted into a loop.
 
 ### The heap

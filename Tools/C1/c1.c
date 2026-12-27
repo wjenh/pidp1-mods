@@ -187,6 +187,7 @@
 // 24-Dec-2026 claude - #pragma sbs16, #pragma interrupt(f, n) and the channel operations,
 //    sbs_off() in a break handler leaves breaks off after it.
 // 25-Dec-2026 wje - v1.7 update, change to use the new sbs16 control IOT, update libs
+// 27-Dec-2026 wje - v1.8 update, the stack can span banks
 
 #include <dirent.h>
 #include <fcntl.h>

@@ -1,41 +1,35 @@
-// callgraph.c - c1's entire program, linked, and its call graph.
+// callgraph.c -  the entire program, linked, and its call graph.
 // Each checked file is added as it is read.
 // progLink then joins the externals across files by name, follows every
 // call from main to find what the program reaches, and finds the call
 // graph's strongly connected components.
-// A function in a component holding a cycle is recursive, and a call from
-// one function of a component to another saves the callee's frame on the
-// stack.
+// A function in a component holding a cycle is recursive and a call from
+// one function of a component to another saves the callee's frame on the stack.
 // A function or variable the program names but no file defines can come
-// from the run-time library, which provides a few in am1 under the C
-// calling convention.
+// from the run-time library, some in am1 using the C calling convention.
 // Anything else is an undefined reference.
-// The library's C files are also units, entered after the program's, and a
-// definition of theirs yields to one of the program's of the same name, as
+// The library's C files are also units, entered after the program units, and a
+// definition of one yields to one of the program's of the same name,
 // an archive member the program does not need is never linked.
 //
-// A function whose address is taken, named other than as the function of a
-// call, is reached at that point, and gets the entry a call through a
-// pointer uses.
+// A function whose address is taken named other than as the function of a
+// call is reached at that point and gets the entry a call through a pointer uses.
 // A call through a pointer reaches every such function of a compatible
 // type, so once the entire program has been walked each one becomes an edge
-// to each of them, and recursion through a pointer is found as any other.
+// to each of them and recursion through a pointer is found as any other is.
 //
 // The library's __c1_closeall is a second root when the program can open a
-// descriptor, since the start-up code calls it at every end.
+// descriptor since the start-up code calls it at every end.
 // So is its __c1_atexitrun when the program calls atexit, since the start-up
 // code calls it at main's return and at exit.
 //
-// Each break handler (#pragma interrupt) is a root as well, walked last, at
-// break level.
+// Each break handler (#pragma interrupt) is a root as well, walked last, at break level.
 // A function main also reaches gets a copy for the break level, a separate
-// FuncInfo with a separate frame, so the handler can call it while main is
-// inside it.
+// FuncInfo with a separate frame, so the handler can call it while main is inside it.
 // twinP joins the two.
 // A function only the handler reaches is a break-level copy itself.
-// The break level cannot reach the library's devices, call through a
-// pointer, take a function's address, share a library function's words
-// with main, or reach a cycle.
+// The break level cannot reach the library's devices, call through a pointer,
+// take a function's address, share a library function's words with main, or reach a cycle.
 // Each refusal names the path from the handler.
 
 #include <ctype.h>
@@ -4524,7 +4518,7 @@ isSignalsWord(const char *pP)
 // ", signals", its text after "stack", errors reported at loc.
 // Notes:
 // - It gives the stack's least size, and the bank whose top free words it
-//   takes.
+//   takes, going on into the empty banks after it when they are too few.
 // - signals states those words also hold the signal handlers' saved words,
 //   so they are not added.
 // - Whether it fits, and the bank against -banks, is known only once the
@@ -4590,9 +4584,10 @@ int signals;
         diagError(loc, needText);
         return;
     }
-    if( (words < 1) || (words > 07777) )
+    // Bank 0 is never part of a stack of more than one bank.
+    if( (words < 1) || (words > ((MAX_BANKS - 1) << 12)) )
     {
-        diagError(loc, "#pragma stack(%ld): a stack is 1 to 4095 words", words);
+        diagError(loc, "#pragma stack(%ld): a stack is 1 to %d words", words, ((MAX_BANKS - 1) << 12));
         return;
     }
     if( bank > 15 )

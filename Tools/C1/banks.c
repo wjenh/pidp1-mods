@@ -1,48 +1,41 @@
 // banks.c - c1's placement over several banks.
 //
-// A program that does not fit in bank 0, or one that asks for banks with
-// #pragma bank or -spread, is generated again where its code would differ
+// A program that does not fit in bank 0 or one that asks for banks with
+// #pragma bank or -spread, is generated again where its code would change
 // (genAgainForBanks) and placed here.
-// Each entire function goes in one bank with its frame and its jump tables,
+// Each entire function goes in one bank with its frame and its jump tables
 // packed first-fit in call-graph order into banks 1 and up.
-// Each data object and string goes in the bank of most of its users when it
-// has room.
+// Each data object and string goes in the bank of most of its users when it has room.
 // A data object of SPAN_WORDS or more goes after the code, from the start
 // of the lowest empty banks, crossing from one into the next.
 // A smaller one that #pragma bank pins above bank 0 has its words held in
-// its bank before the code is packed, and is written after the code.
+// its bank before the code is packed and is written after the code.
 // Every placement takes the lowest banks it can, so a program needs only as
 // many banks as it uses.
-// Bank 0 keeps the start-up code, the run-time, and whatever is pinned
-// there.
+// Bank 0 keeps the start-up code, the run-time, and whatever is pinned there.
 // Once a first placement has been assembled and bank 0's end measured, its
 // free room takes the entire program when it fits, else the functions that
-// gain most by reaching the run-time directly, and the data they use
-// (fillZero).
-// A function moves alone, or as a group with the callers and callees that
-// gain only once it is in bank 0 (fillGroup).
+// gain most by reaching the run-time directly, and the data they use (fillZero).
+// A function moves alone or as a group with the callers and callees that
+// gain only if it is in bank 0 (fillGroup).
 //
-// The code is the same whatever its bank, word for word.
+// The code is the same whatever its bank.
 // A reference to a symbol in another bank, "lac g", is written
 // "lac i [g:B]", one word and one pool word.
-// An address used as a value, "[g]" or "law g", gets its bank, "[g:B]" or
-// "lac [g:B]".
+// An address used as a value, "[g]" or "law g", gets its bank, "[g:B]" or "lac [g:B]".
 // A constant address in another bank, "lac 020005", is written the same way,
 // "lac i [020005]" (ir.c, irConstOperand).
-// So a function's size is known before it is placed, and its pool grows by
-// at most one word for each distinct operand that names another bank's
-// symbol or address (poolBound).
+// A function's size is known before it is placed and its pool grows by at most one
+// word for each distinct operand that names another bank's symbol or address (poolBound).
 // The only exception, an indirect through a static word ("lac i c_p"), is
-// never generated for several banks (gen.c, pointerWordOf).
-// jda reaches only its bank, so each bank whose code reads chars has a copy
-// of bytes.am1.
+// never generated for multiple banks (gen.c, pointerWordOf).
+// jda reaches only its bank, so each bank whose code reads chars has a copy of bytes.am1.
 //
-// The decimal conversions, fconv.am1, name nothing outside themselves.
-// In a program placed here they are one unit in the lowest bank from 1 up
+// The decimal conversions, fconv.am1, reference nothing outside themselves.
+// In a program placed by this they are one unit in the lowest bank from 1 up
 // with room after the program, as the file system's library is, and every
-// reference to them carries that bank.
-// The break level's copy of them, when a handler also reaches them, is
-// another such unit, placed after main's.
+// reference to them carries that bank number.
+// The break level's copy of them if a handler also calls them is another unit placed after main's.
 //
 // The drum text, the string literals #pragma drumtext keeps on the drum, is
 // packed here into text overlays.
@@ -50,20 +43,20 @@
 // the root region of the lowest bank from 1 up with room.
 // The text overlays follow the code's in the overlay table's bank.
 //
-// The uninitialized data is zeroed, and under -restartable the initialized
-// data restored, from tables of runs in bank 0, __zruns and __rruns, which
-// the start-up code walks under C1_RUNS (crt0.am1).
+// The uninitialized data is zeroed, and under -restartable the initialized data restored
+// from tables of runs in bank 0, __zruns and __rruns, which the start-up code
+// walks under C1_RUNS (crt0.am1).
 //
 // A program with a home bank H (#pragma homebank, -homebank) starts in H,
 // and bank 0 is for the programs it loads.
 // Here such a program has H and bank 0 exchanged.
-// Bank 0 in this file's tables is the machine's H, and H is the machine's
-// bank 0, so all of the above holds as it stands.
+// Bank 0 in this file's tables is the machine's H, and H is the machine's bank 0,
+// so all of the above applies.
 // Every other bank is itself.
 // bankNumber makes the exchange, both ways, where a pragma's bank is read
 // and where a bank is written or shown.
-// The machine's bank 0 gets only what #pragma bank(0) and #pragma address
-// put there, so the choices of a bank ask bankMayTake.
+// The machine's bank 0 gets only what #pragma bank(0) and #pragma address put there,
+// so the choices of a bank ask bankMayTake.
 
 #include <stdlib.h>
 #include <string.h>
@@ -2641,8 +2634,90 @@ stackNeed(void)
     return genStackNeed(gProgram.stackWords?gProgram.stackWords:STACK_LEAST);
 }
 
+// Returns nonzero when the placement can take bank b and it holds nothing
+// and no window, so every word is free.
+static int
+bankEmpty(int b)
+{
+    return ( bankMayTake(b) && (gBanks[b].used == 0) && (gBanks[b].stack == 0) && !hasWindow(b) && (gBanks[b].origin == 0)
+             && (gBanks[b].limit == BANK_WORDS) );
+}
+
+// Returns words, those free at the end of bank b's root region, with those of
+// each empty bank after b, as many banks as make need, extend mode making
+// their addresses consecutive.
+// *lastP is the last bank they reach, b when they cross into none.
+// Notes:
+// - A root region that ends below its bank's end has a window or a placed
+//   __asm above it, so nothing crosses from it.
+static int
+crossRoom(int b, int words, int need, int *lastP)
+{
+int k;
+
+    *lastP = b;
+    if( (gBanks[b].origin + gBanks[b].limit) != BANK_WORDS )
+    {
+        return words;
+    }
+    for( k = (b + 1); (words < need) && (k < gBankCount) && bankEmpty(k); k++ )
+    {
+        words += BANK_WORDS;
+        *lastP = k;
+    }
+    return words;
+}
+
+// Returns the words free for the recursion stack from bank b, going on
+// through the empty banks after it only when #pragma stack gives its words
+// and b alone has fewer than need.
+// *lastP is the last bank they reach.
+static int
+stackRoom(int b, int need, int *lastP)
+{
+int words;
+
+    *lastP = b;
+    words = roomIn(b);
+    if( (words < 0) || (gProgram.stackWords == 0) )
+    {
+        return words;
+    }
+    return crossRoom(b, words, need, lastP);
+}
+
+// Returns the bank a recursion stack that fits no one bank starts from, the
+// first with need words when it crosses on, looked for from bank from up and
+// then from bank 1, or the bank with the most when none has them.
+static int
+stackRunBank(int from, int need)
+{
+int best;
+int most;
+int room;
+int last;
+int b;
+int k;
+
+    best = from;
+    most = -1;
+    b = from;
+    for( k = 1; (k < gBankCount) && (most < need); k++ )
+    {
+        room = stackRoom(b, need, &last);
+        if( room > most )
+        {
+            most = room;
+            best = b;
+        }
+        b = ((b + 1) < gBankCount)?(b + 1):1;
+    }
+    return best;
+}
+
 // Places the recursion stack, once the code, data and strings are placed,
-// at the top of the root region of its bank.
+// at the top of the root region of its bank, or from there through the empty
+// banks after it.
 // Returns nonzero, reported unless a trial, when there is no room.
 static int
 placeStack(void)
@@ -2650,10 +2725,15 @@ placeStack(void)
 int need;
 int last;
 int size;
+int room;
+int words;
 int b;
+int k;
 
     // The bank is #pragma stack's, else the last bank the layout fills, or
     // the first above it with room when that has too few words.
+    // When no one bank has the words #pragma stack gives, the stack crosses
+    // on into empty banks.
     // A stack in bank 0 follows bank 0's words to the read-in loader.
     // Only am1 knows that room, and asserts it.
     gStackIn = -1;
@@ -2703,18 +2783,28 @@ int b;
                 b = 1;
             }
         }
+        if( (b > 0) && (gProgram.stackWords > 0) && (roomIn(b) < need) )
+        {
+            b = stackRunBank(b, need);
+        }
     }
     if( b == 0 )
     {
         gStackIn = 0;
         return 0;
     }
-    if( roomIn(b) < need )
+    room = stackRoom(b, need, &last);
+    if( room < need )
     {
-        if( !gQuietRoom )
+        if( !gQuietRoom && (last > b) )
+        {
+            fprintf(stderr, "c1: the recursion stack needs %d words from bank %d on, which has %d left with the empty banks after it (#pragma stack names its words and bank)\n",
+                    need, b, room);
+        }
+        else if( !gQuietRoom )
         {
             fprintf(stderr, "c1: the recursion stack needs %d words in bank %d, which has %d left (#pragma stack names its words and bank)\n",
-                    need, b, roomIn(b));
+                    need, b, room);
         }
         gNoRoom = 1;
         return 1;
@@ -2722,9 +2812,19 @@ int b;
     // The stack takes every free word there, but while automatic overlays
     // are placed, or when the program has a heap, only the words it needs.
     // Their windows, placed next, and the heap, placed last, have the rest.
-    size = (gAutoPhase || gProgram.needHeap)?need:roomIn(b);
-    gBanks[b].limit -= size;
-    gBanks[b].stack = size;
+    size = (gAutoPhase || gProgram.needHeap)?need:room;
+    // It ends at its last bank's end, so the words it needs can all lie in
+    // the banks after b.
+    while( size <= ((last - b) * BANK_WORDS) )
+    {
+        b++;
+    }
+    for( k = b; k <= last; k++ )
+    {
+        words = (k == b)?(size - ((last - b) * BANK_WORDS)):BANK_WORDS;
+        gBanks[k].limit -= words;
+        gBanks[k].stack = words;
+    }
     gStackIn = b;
     gProgram.stackFirst = (b << 12) + gBanks[b].origin + gBanks[b].limit;
     gProgram.stackSize = size;
@@ -2765,15 +2865,6 @@ int failed;
     return placeStack();
 }
 
-// Returns nonzero when the placement can take bank b and it holds nothing
-// and no window, so every word is free.
-static int
-bankEmpty(int b)
-{
-    return ( bankMayTake(b) && (gBanks[b].used == 0) && (gBanks[b].stack == 0) && !hasWindow(b) && (gBanks[b].origin == 0)
-             && (gBanks[b].limit == BANK_WORDS) );
-}
-
 // Returns the words free for the heap in bank b, from its other words to
 // its root region's end, and when cross is set on through each empty bank
 // after it, extend mode making their addresses consecutive.
@@ -2788,7 +2879,6 @@ static int
 heapRoom(int b, int cross, int *lastP)
 {
 int words;
-int k;
 
     *lastP = b;
     if( !bankMayTake(b) || hasCodeWindow(b) )
@@ -2796,16 +2886,7 @@ int k;
         return 0;
     }
     words = gBanks[b].limit - gBanks[b].used;
-    if( !cross || ((gBanks[b].origin + gBanks[b].limit) != BANK_WORDS) )
-    {
-        return words;
-    }
-    for( k = (b + 1); (k < gBankCount) && bankEmpty(k); k++ )
-    {
-        words += BANK_WORDS;
-        *lastP = k;
-    }
-    return words;
+    return ( cross?crossRoom(b, words, (MAX_BANKS * BANK_WORDS), lastP):words );
 }
 
 // Adds a run of the heap starting in bank b, 1 or more, of words when sized
@@ -5658,6 +5739,10 @@ int n;
                 printf("  the recursion stack: 0%o to 0%o, %d words\n", gProgram.stackFirst,
                        (gProgram.stackFirst + gProgram.stackSize - 1), gProgram.stackSize);
             }
+        }
+        else if( gBanks[b].stack > 0 )
+        {
+            printf("  continued: the recursion stack\n");
         }
         framesMapLine(stdout, b);
     }

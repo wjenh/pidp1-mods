@@ -4093,12 +4093,16 @@ char *seenP;
 
 int gProgNoReturn = 1;
 int gProgNoReturnAll = 0;
+int gProgJumpsAway = 0;
 
 // The labels of the functions that never return, for ir.c, which ends a
 // call's block there with no successor.
+// The first gNoReturnLabels hold when longjmp is taken as returning, and all
+// gNoReturnAllLabels when it is not.
 // gNoReturnCallerP is the function whose body is being walked.
 static const char **gNoReturnLabelsPP = NULL;
 static int gNoReturnLabels = 0;
+static int gNoReturnAllLabels = 0;
 static FuncInfo *gNoReturnCallerP = NULL;
 
 // Returns the name a direct call calls, the expression statement's value,
@@ -4138,8 +4142,9 @@ const char *nameP;
 // Returns nonzero when the expression statement's value is a direct call
 // of exit, _Exit, abort or a function found never to return.
 // Notes:
-// - A call through a pointer is taken as returning, and so is longjmp,
-//   whose way back is setjmp's.
+// - A call through a pointer is taken as returning.
+// - So is longjmp, whose way back is setjmp's, until findNoReturn has marked
+//   it with jumpsAway.
 static int
 noReturnCall(Node *eP)
 {
@@ -4155,7 +4160,7 @@ FuncInfo *fnP;
         return 0;
     }
     fnP = funcOf(iP->symP, gNoReturnCallerP->fileIndex, eP->loc, 0, 1);
-    return ( fnP && fnP->noReturn );
+    return ( fnP && (fnP->noReturn || fnP->jumpsAway) );
 }
 
 // Returns nonzero when the statement holds a return, reached or not.
@@ -4244,28 +4249,29 @@ Node *itemP;
     }
 }
 
-// Marks the functions that never return, the run-time's exit and abort and
-// each function whose body holds no return and cannot complete.
+// Adds a label to those of the functions that never return.
 static void
-findNoReturn(void)
+noReturnLabelAdd(const char *labelP)
+{
+    gNoReturnLabelsPP = realloc(gNoReturnLabelsPP, (size_t)(gNoReturnAllLabels + 1) * sizeof(const char *));
+    if( !gNoReturnLabelsPP )
+    {
+        diagFatal("out of memory");
+    }
+    gNoReturnLabelsPP[gNoReturnAllLabels++] = labelP;
+}
+
+// Marks each function whose body holds no return and cannot complete, given
+// the functions marked already.
+// It sets jumpsAway when jumps is set, else noReturn.
+static void
+noReturnRounds(int jumps)
 {
 FuncInfo *fnP;
 Node *bodyP;
 int changed;
 int mark;
 
-    // Not at -O0, whose code is the code before the optimizer.
-    if( !gProgNoReturn || (gGenOpt == OPT_O0) )
-    {
-        return;
-    }
-    for( fnP = gProgram.funcsP; fnP; fnP = fnP->nextP )
-    {
-        if( !fnP->defP && fnP->runtimeFileP && ((strcmp(fnP->nameP, "exit") == 0) || (strcmp(fnP->nameP, "abort") == 0)) )
-        {
-            fnP->noReturn = 1;
-        }
-    }
     // checkStmtCompletes takes a call of a marked function as not
     // completing.
     // Rounds go on until nothing more is marked, so a function calling one
@@ -4277,7 +4283,7 @@ int mark;
         changed = 0;
         for( fnP = gProgram.funcsP; fnP; fnP = fnP->nextP )
         {
-            if( fnP->noReturn || !fnP->defP || !fnP->reachable )
+            if( fnP->noReturn || fnP->jumpsAway || !fnP->defP || !fnP->reachable )
             {
                 continue;
             }
@@ -4288,7 +4294,12 @@ int mark;
             {
                 mark = 1;
             }
-            if( mark )
+            if( mark && jumps )
+            {
+                fnP->jumpsAway = 1;
+                changed = 1;
+            }
+            else if( mark )
             {
                 fnP->noReturn = 1;
                 // It is counted under a name no function's label is, since
@@ -4299,28 +4310,74 @@ int mark;
         }
     } while( changed );
     gNoReturnCallerP = NULL;
+}
+
+// Marks the functions that never return, from the run-time's exit and abort,
+// and then those that never return once longjmp is taken as one of them.
+static void
+findNoReturn(void)
+{
+FuncInfo *fnP;
+FuncInfo *jumpP;
+
+    // Not at -O0, whose code is the code before the optimizer.
+    if( !gProgNoReturn || (gGenOpt == OPT_O0) )
+    {
+        return;
+    }
+    jumpP = NULL;
+    for( fnP = gProgram.funcsP; fnP; fnP = fnP->nextP )
+    {
+        if( fnP->defP || !fnP->runtimeFileP )
+        {
+            continue;
+        }
+        if( (strcmp(fnP->nameP, "exit") == 0) || (strcmp(fnP->nameP, "abort") == 0) )
+        {
+            fnP->noReturn = 1;
+        }
+        else if( (strcmp(fnP->nameP, "longjmp") == 0) && fnP->reachable )
+        {
+            jumpP = fnP;
+        }
+    }
+    noReturnRounds(0);
     for( fnP = gProgram.funcsP; fnP; fnP = fnP->nextP )
     {
         if( fnP->noReturn )
         {
-            gNoReturnLabelsPP = realloc(gNoReturnLabelsPP, (size_t)(gNoReturnLabels + 1) * sizeof(const char *));
-            if( !gNoReturnLabelsPP )
-            {
-                diagFatal("out of memory");
-            }
-            gNoReturnLabelsPP[gNoReturnLabels++] = fnP->labelP;
+            noReturnLabelAdd(fnP->labelP);
+        }
+    }
+    gNoReturnLabels = gNoReturnAllLabels;
+    if( !jumpP )
+    {
+        return;
+    }
+    // The optimizer's list is complete, so these marks reach only the
+    // labels after it.
+    jumpP->jumpsAway = 1;
+    noReturnRounds(1);
+    for( fnP = gProgram.funcsP; fnP; fnP = fnP->nextP )
+    {
+        if( fnP->jumpsAway )
+        {
+            noReturnLabelAdd(fnP->labelP);
         }
     }
 }
 
 // Returns nonzero when the function at labelP never returns, so the code
 // after a direct call of it is not reached from the call.
+// gProgJumpsAway says whether longjmp counts.
 int
 progNoReturnLabel(const char *labelP)
 {
+int count;
 int i;
 
-    for( i = 0; i < gNoReturnLabels; i++ )
+    count = ( gProgJumpsAway?gNoReturnAllLabels:gNoReturnLabels );
+    for( i = 0; i < count; i++ )
     {
         if( strcmp(gNoReturnLabelsPP[i], labelP) == 0 )
         {

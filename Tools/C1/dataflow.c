@@ -45,6 +45,7 @@
 #include "tree.h"
 
 int gDfCallReadsNothing = 0;
+int gDfCallKeepsOwn = 0;
 int gDfPtrStoreWritesNothing = 0;
 int gDfCallKeepsFacts = 0;
 int gDfAvailNoKill = 0;
@@ -1351,7 +1352,10 @@ int l;
     // frame.
     if( isSelf || viaPointer )
     {
-        setOr(sP->mayP, setsP->ownP, words);
+        if( !gDfCallKeepsOwn )
+        {
+            setOr(sP->mayP, setsP->ownP, words);
+        }
         if( !gDfCallReadsNothing )
         {
             setOr(sP->readsP, setsP->ownP, words);

@@ -2137,6 +2137,25 @@ writesAll(const Insn *iP)
     return ( (iP->infoP->writes & LOC_ALL) || (iP->operandP && (iP->operandP->kind == OPND_OPAQUE)) );
 }
 
+// Returns 1 for a call of the recursion stack's push, 2 for one of its
+// pops, or 0 for anything else.
+static int
+stackCall(const Insn *iP)
+{
+const Operand *oP;
+
+    oP = iP->operandP;
+    if( iP->raw || !iP->infoP || !(iP->infoP->flags & OPF_CALL) || !oP || (oP->kind != OPND_ROUTINE) || !oP->baseP )
+    {
+        return 0;
+    }
+    if( strcmp(oP->baseP, "__push") == 0 )
+    {
+        return 1;
+    }
+    return ( ((strcmp(oP->baseP, "__pop") == 0) || (strcmp(oP->baseP, "__popx") == 0))?2:0 );
+}
+
 // Returns nonzero when a site's frame reads are a C read of the words it
 // names.
 // A site that reads every word is not, nor is the recursion stack's push or
@@ -2155,20 +2174,21 @@ const Operand *oP;
     {
         return 0;
     }
-    if( (iP->infoP->flags & OPF_CALL) && oP && (oP->kind == OPND_ROUTINE) && oP->baseP
-        && ((strcmp(oP->baseP, "__push") == 0) || (strcmp(oP->baseP, "__pop") == 0) || (strcmp(oP->baseP, "__popx") == 0)) )
-    {
-        return 0;
-    }
-    return 1;
+    return ( stackCall(iP) == 0 );
 }
 
 // Steps one site forward, the candidates it can write becoming written.
+// popKeeps says a pop leaves them as they are, since it puts back what the
+// push before it saved.
 static void
-uninitStep(const DfFunc *dP, const DfSite *sP, const DfWord *candP, DfWord *setP)
+uninitStep(const DfFunc *dP, const DfSite *sP, const DfWord *candP, DfWord *setP, int popKeeps)
 {
 int w;
 
+    if( popKeeps && !gFramesUninitCallWrites && (stackCall(sP->insnP) == 2) )
+    {
+        return;
+    }
     if( writesAll(sP->insnP) )
     {
         for( w = 0; w < dP->words; w++ )
@@ -2197,7 +2217,7 @@ int s;
     memcpy(outP, inP, (size_t)dP->words * sizeof(DfWord));
     for( s = dP->blockSiteP[bP->id]; s < dP->blockSiteP[bP->id + 1]; s++ )
     {
-        uninitStep(dP, &dP->sitesP[s], uP->candP, outP);
+        uninitStep(dP, &dP->sitesP[s], uP->candP, outP, 1);
     }
 }
 
@@ -2226,6 +2246,10 @@ int s;
 // Set by -fcontrol-uninit-no-paths, the single set's warnings alone.
 int gFramesUninitNoPaths = 0;
 
+// Set by -fcontrol-uninit-call-writes, a call that can enter the function
+// again taken as writing its variables.
+int gFramesUninitCallWrites = 0;
+
 typedef struct FrPath
 {
     DfWord *setP;               // the candidates maybe unwritten
@@ -2248,6 +2272,8 @@ typedef struct FrWalk
     int tracks;
     DfRangeState *stP;          // room for one path through a block
     DfRangeState *edgeP;        // and on one of its edges
+    DfRange *savedP;            // by tracked word, its value at the last
+                                // push
 } FrWalk;
 
 // Returns nonzero when a path's value of a word is known.
@@ -2591,6 +2617,47 @@ long hi;
     return 1;
 }
 
+// Steps a path's state and its unwritten candidates past the site.
+// *pushedP is set while a push of this block awaits its pop.
+// Notes:
+// - A pop gives each word it writes the value the push saved.
+// - A pop whose push is in another block, as a conditional argument makes
+//   it, or outside a push within it, is taken as writing what it restores,
+//   so what is not known here draws no warning.
+static void
+pathStep(FrWalk *wP, DfRangeState *stP, int site, DfWord *setP, int *pushedP)
+{
+const DfSite *sP;
+int stack;
+int t;
+
+    sP = &wP->dP->sitesP[site];
+    stack = stackCall(sP->insnP);
+    if( stack == 1 )
+    {
+        for( t = 0; t < wP->tracks; t++ )
+        {
+            wP->savedP[t] = stP->rP[wP->trackP[t]];
+        }
+    }
+    dfRangesStep(wP->dP, stP, site);
+    uninitStep(wP->dP, sP, wP->candP, setP, *pushedP);
+    if( (stack == 2) && *pushedP && !gFramesUninitCallWrites )
+    {
+        for( t = 0; t < wP->tracks; t++ )
+        {
+            if( dfHas(sP->mayP, wP->trackP[t]) )
+            {
+                stP->rP[wP->trackP[t]] = wP->savedP[t];
+            }
+        }
+    }
+    if( stack != 0 )
+    {
+        *pushedP = ( stack == 1 );
+    }
+}
+
 // Runs path pP through block bP and, when a value can take its edge to
 // block toBP, adds the path there to *toP.
 // setP and valP are room for the work.
@@ -2603,10 +2670,12 @@ DfRangeState before;
 DfRange beforeAc;
 const DfRange *rP;
 int addSite;
+int pushed;
 int s;
 int t;
 
     dP = wP->dP;
+    pushed = 0;
     stP = wP->stP;
     addSite = tableAddSite(dP, bP);
     memset(&before, 0, sizeof(before));
@@ -2632,8 +2701,7 @@ int t;
             before.rP = NULL;
             beforeAc = stP->rP[DFL_AC];
         }
-        dfRangesStep(dP, stP, s);
-        uninitStep(dP, &dP->sitesP[s], wP->candP, setP);
+        pathStep(wP, stP, s, setP, &pushed);
     }
     if( !dfRangesEdge(dP, bP, toBP, stP, wP->edgeP) )
     {
@@ -2755,6 +2823,7 @@ const DfLoc *lP;
 const DfSite *sP;
 const Block *bP;
 int any;
+int pushed;
 int b;
 int i;
 int s;
@@ -2792,6 +2861,7 @@ int l;
     }
     walk.stP = dfRangesNew(dP);
     walk.edgeP = dfRangesNew(dP);
+    walk.savedP = frAlloc((size_t)(walk.tracks + 1) * sizeof(DfRange));
     inP = frAlloc((size_t)(flowP->count + 1) * sizeof(FrPaths));
     if( pathsSolve(&walk, flowP, bootP, inP) )
     {
@@ -2809,6 +2879,7 @@ int l;
             for( i = 0; i < inP[bP->id].count; i++ )
             {
                 memcpy(setP, inP[bP->id].pathsP[i].setP, (size_t)dP->words * sizeof(DfWord));
+                pushed = 0;
                 for( s = dP->blockSiteP[bP->id]; s < dP->blockSiteP[bP->id + 1]; s++ )
                 {
                     sP = &dP->sitesP[s];
@@ -2822,7 +2893,11 @@ int l;
                             }
                         }
                     }
-                    uninitStep(dP, sP, candP, setP);
+                    uninitStep(dP, sP, candP, setP, pushed);
+                    if( stackCall(sP->insnP) != 0 )
+                    {
+                        pushed = ( stackCall(sP->insnP) == 1 );
+                    }
                 }
             }
         }
@@ -2837,6 +2912,7 @@ int l;
     dfRangesLeave(walk.stP);
     dfRangesLeave(walk.edgeP);
     free(walk.trackP);
+    free(walk.savedP);
     free(bootP);
 }
 
@@ -2929,8 +3005,16 @@ int l;
     {
         return;
     }
+    // Code after a call that ends in longjmp is not reached from it, though
+    // the optimizer keeps that code.
+    gProgJumpsAway = 1;
     flowP = irBuildFlow(fnP->labelP, fnP->number, fnP->codeP);
+    gProgJumpsAway = 0;
+    // Nor does a call write its variables, though the optimizer has one that
+    // can enter the function again write its words.
+    gDfCallKeepsOwn = !gFramesUninitCallWrites;
     dP = dfBuild(flowP);
+    gDfCallKeepsOwn = 0;
     dfFrameLiveness(dP);
     candP = frAlloc((size_t)dP->words * sizeof(DfWord));
     badP = frAlloc((size_t)dP->words * sizeof(DfWord));
@@ -3011,7 +3095,7 @@ int l;
                         }
                     }
                 }
-                uninitStep(dP, sP, candP, setP);
+                uninitStep(dP, sP, candP, setP, 1);
             }
         }
         if( !gFramesUninitNoPaths )

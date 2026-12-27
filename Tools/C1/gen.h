@@ -258,6 +258,9 @@ struct FuncInfo
     // end passing through a direct call of exit, _Exit, abort or another
     // such function.
     int noReturn;
+    // Set the same way when a call of longjmp also counts as such a call, for
+    // the uninitialized warning alone.
+    int jumpsAway;
     // Set by callgraph.c, for recursion:
     int component;              // its strongly connected component, from 1
     int recursive;              // its component holds a cycle
@@ -624,8 +627,13 @@ int progNoReturnLabel(const char *labelP);
 // -fno-noreturn clears it.
 // gProgNoReturnAll is a control that takes a function of the program's
 // files that calls exit, _Exit or abort on any one path as never returning.
+// While gProgJumpsAway is set, progNoReturnLabel also takes longjmp, and each
+// function that ends in it, as never returning.
+// Only the uninitialized warning sets it, and the optimizer takes longjmp as
+// returning.
 extern int gProgNoReturn;
 extern int gProgNoReturnAll;
+extern int gProgJumpsAway;
 int progSameCycle(FuncInfo *callerP, FuncInfo *calleeP);
 Node *progBlockRef(FuncInfo *fnP, Symbol *symP, Type *typeP, SrcLoc loc);
 extern int gProgSharedActivation;   // a test fault in which no variable

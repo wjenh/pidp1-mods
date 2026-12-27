@@ -59,6 +59,9 @@ extern int gFramesCoalesceInterfering;
 // uninitialized" from the single set alone, with no path's constants
 // followed.
 extern int gFramesUninitNoPaths;
+// The control that has the warning take a call that can enter the function
+// again as writing its variables.
+extern int gFramesUninitCallWrites;
 
 void framesWarnUninit(FuncInfo *fnP);
 void framesColor(FuncInfo *fnP);

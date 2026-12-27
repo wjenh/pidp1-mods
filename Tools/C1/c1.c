@@ -190,6 +190,7 @@
 // 27-Dec-2026 wje - v1.8 update, the stack can span banks
 // 27-Dec-2026 claude - fix words sharing an address when an inlined function calls through a pointer
 // 27-Dec-2026 wje - v1.9 update
+// 27-Dec-2026 wje - v1.10 update, add some missing uninitialized warnings for longjmp, indirect and recursive calls
 
 #include <dirent.h>
 #include <fcntl.h>
@@ -3428,6 +3429,10 @@ int i;
     else if( strcmp(argv[i], "-fcontrol-uninit-no-paths") == 0 )
     {
         gFramesUninitNoPaths = 1;
+    }
+    else if( strcmp(argv[i], "-fcontrol-uninit-call-writes") == 0 )
+    {
+        gFramesUninitCallWrites = 1;
     }
     else if( strcmp(argv[i], "-fcontrol-iv-ac-after-step") == 0 )
     {

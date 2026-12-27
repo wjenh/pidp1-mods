@@ -296,6 +296,10 @@ typedef struct DfState DfState;
 // call keep every fact about a word, and no site kill an available
 // expression.
 extern int gDfCallReadsNothing;
+// While gDfCallKeepsOwn is set, dfBuild has a call that can enter the
+// function again write none of its words but the escaped ones, as C has it.
+// Only the uninitialized warning sets it.
+extern int gDfCallKeepsOwn;
 extern int gDfPtrStoreWritesNothing;
 extern int gDfCallKeepsFacts;
 extern int gDfAvailNoKill;

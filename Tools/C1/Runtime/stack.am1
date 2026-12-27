@@ -22,7 +22,7 @@
 // the overlay holding them could have been evicted.
 // An activation block's reservation writes one word above the block, its
 // count of words, which is positive.
-// __stag writes it, since a function in another bank cannot store through // __stp.
+// __stag writes it, since a function in another bank cannot store through __stp.
 // The block's release drops the tag with the block.
 //
 // Under C1_STACKCHECK, c1's -stackcheck, each push first checks that the

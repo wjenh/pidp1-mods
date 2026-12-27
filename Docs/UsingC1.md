@@ -858,7 +858,7 @@ in a program that has one.
   fault 2 for a stack overflow.
 - Each active call of a recursive function has its own copy of a local whose address is taken, so a
   pointer to it stays valid while that call runs.
-- A tail recursion, e.g. `return f(n - 1);` since the last statement in f needs no stack at all once optimized.
+- A tail recursion, e.g. `return f(n - 1);` as the last statement in f needs no stack at all once optimized.
   It is converted into a loop.
 
 ### The heap

@@ -163,4 +163,7 @@ Y1,	333
 X2,	1333			/ Ending coordinate.
 Y2,	1333
 
+/ The constants used by random go here.
+constants
+
 start go

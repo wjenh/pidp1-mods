@@ -106,7 +106,7 @@ A file named `-` is the standard input, and needs `-o`.
   It is 4096 unless given, see *Memory*.
 - **-callstack n** sets the words of c1's recursion stack, see *Memory*.
 - **-timing** prints the program's execution time when it ends, see *Timing a program*.
-- **-wait** makes a program that uses the console print `Waiting...`, and wait for a reeturn before it starts.
+- **-wait** makes a program that uses the console print `Waiting...`, and wait for a return before it starts.
 - **-I dir** adds a directory to search for included files.
   It is also given to c1.
 - **-w** leaves out warnings.
@@ -701,7 +701,7 @@ c1 places the program in as many of the PDP-1's banks as it needs, and makes dru
   If c1 says that `main` is too large, move part of the program into a procedure.
 - Arrays of computed size are on a60's stack.
   `-stack` sets its size.
-  When a60's stack is full the program stops with `fault: the stack is full` and the line were it occurred.
+  When a60's stack is full the program stops with `fault: the stack is full` and the line where it occurred.
 - A recursive procedure's variables are also on a60's stack in these cases:
   - A nested procedure uses one of the variables.
   - An expression or a subscripted variable passed by name uses one of the variables.
@@ -739,12 +739,12 @@ Waiting...
 time: 12.345678 seconds
 ```
 
-`Waiting...` is printed if `-wait` was given..
+`Waiting...` is printed if `-wait` was given.
 Type RETURN to start the program.
 The program's output will be printed between the two lines.
 
 - The time is the emulator's simulated time, it does not depend on the speed of the host.
-- The time starts after `-wait` has contined and includes everything up to the program's end,
+- The time starts after `-wait` has continued and includes everything up to the program's end,
   including any program output time, input time, and waits for devices.
   An empty program takes 0.000255 seconds.
 - On a telnet console, also use `-wait`.
@@ -763,7 +763,7 @@ Its primary purpose is to allow a telnet connection to be established before the
 - Output from inside `asm` or from an external procedure with a header is not seen.
 - `-wait` is refused with `-console punch`, the punch has no input.
 
-`elapsed` counts from the start of the progra, so it includes the wait.
+`elapsed` counts from the start of the program, so it includes the wait.
 Use it to time a part of a program.
 
 ## Errors when a program runs

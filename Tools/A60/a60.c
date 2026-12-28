@@ -1,6 +1,6 @@
 // a60.c - an ALGOL 60 compiler for the PDP-1.
-// This is a fully-compliant ALGOL 60 based on the 1966 standard  with some Burroughs extensions.
-// It reads an ALGLO 60 program, checks it, and reports every error it finds.
+// This is a fully-compliant ALGOL 60 based on the Modified Report, 1976, with some Burroughs extensions.
+// It reads an ALGOL 60 program, checks it, and reports every error it finds.
 // It then writes a C program from it and runs c1 to make the binary tape.
 // The binary is rim loadable and self-contained.
 //
@@ -88,19 +88,19 @@ usage(FILE *outP)
         "           [-map] [-size] [-fsyntax-only] [-dump-symbols] [-dump-tree] [-dump-calls]\n"
         "           file.a60 [file.c ...] [file.am1 ...]\n"
         "       a60 -where address prog\n"
-        "  -o prog         names the output file, otherwise it is program's file nam\n"
+        "  -o prog         names the output file, otherwise it is the program's file name\n"
         "  -S              creates prog.c and stops\n"
         "  -check          bounds checks subscripts, function values, the stack, and real arithmetic\n"
         "                  This is a runtime check and increases runtime\n"
-        "  -marked         reads keywords in quotes, e,g, 'begin'\n"
+        "  -marked         reads keywords in quotes, e.g. 'begin'\n"
         "  -strict         anything not in the Modified Report is an error\n"
-        "  -stack n        sets the ALGOL stack size for recursion and arrays with computed sizes,"
+        "  -stack n        sets the ALGOL stack size for recursion and arrays with computed sizes,\n"
         "                  defaults to %d\n"
         "  -callstack n    sets the size of c1's stack, otherwise the same as -stack,\n"
         "                  the two combined are at most %d\n"
         "  -timing         makes the program print its execution time when it ends\n"
         "  -wait           makes a program that uses the console print 'Waiting...' and wait for\n"
-        "                  a retrun before starting\n"
+        "                  a return before starting\n"
         "  -v              prints the version number\n"
         "  -w              omits warnings\n"
         "  -I dir          looks in dir for included files and passed to c1\n"
@@ -151,7 +151,7 @@ long words;
     words = strtol(textP, &endP, 10);
     if( (endP == textP) || *endP || (words < 1) || (words > most) )
     {
-        fprintf(stderr, "a60: %s needsa from 1 to %d words, not %s\n", optionP, most, textP);
+        fprintf(stderr, "a60: %s needs from 1 to %d words, not %s\n", optionP, most, textP);
         return( false );
     }
     *wordsP = (int)words;
@@ -411,7 +411,7 @@ size_t length;
 }
 
 // Writes the C file.
-// Returns false after printinf an error on failure, else true.
+// Returns false after printing an error on failure, else true.
 static bool
 writeFile(Compiler *compP, const Options *optionsP, const char *nameP)
 {

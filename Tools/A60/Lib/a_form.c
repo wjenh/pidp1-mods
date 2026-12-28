@@ -243,7 +243,7 @@ int length;
     a_putText(textP);
 }
 
-// Writes the packed characters ina word, the last ones if the field has no room
+// Writes the packed characters in a word, the last ones if the field has no room
 // for both.
 static void
 putCharacters(int value, int width)
@@ -293,7 +293,7 @@ const char *textP;
 
 #ifdef A_REALS
 
-// Returns the phrase that fiths a value best, for R.
+// Returns the phrase that fits a value best, for R.
 // Returns 0 if the field has no room for any of the phrase.
 // This is a Burroughs extension.
 static int
@@ -357,7 +357,7 @@ char text[MAX_WIDTH + 2];
 
 // Reads a value for F, E, or R.
 // Returns 0 if the field has none.
-// With no decimal poin in it, it is decimals digits from its right.
+// With no decimal point in it, it is decimals digits from its right.
 static int
 getReal(int *atP, int type, const char *textP, int decimals)
 {

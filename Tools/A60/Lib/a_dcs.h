@@ -1,4 +1,4 @@
-// a_dcs.h - a DCS2 line's connection,for Include/dcs.a60.
+// a_dcs.h - a DCS2 line's connection, for Include/dcs.a60.
 //
 // Each function is static and c1 drops it if it is not called.
 //

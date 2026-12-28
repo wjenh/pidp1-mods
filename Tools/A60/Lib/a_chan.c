@@ -1,5 +1,5 @@
 // a_chan.c - the Modified Report's input and output procedures, Appendix 2.
-// Channels 0 and 1 are both the console, bothr for reading and writing, unless
+// Channels 0 and 1 are both the console, both for reading and writing, unless
 // the program gives one of them to a file by "channel".
 //
 // A number is followed by a blank when written.

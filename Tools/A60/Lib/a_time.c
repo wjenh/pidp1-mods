@@ -58,7 +58,7 @@ unsigned high;
 }
 
 // Starts the clock.
-// Only storing the clock comes after it is read to mimimize timing error.
+// Only storing the clock comes after it is read to minimize timing error.
 void
 a_startTiming(void)
 {

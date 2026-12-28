@@ -43,7 +43,7 @@ badValue(void)
 }
 
 // Fills an element with the next two characters of a string.
-// Returns 0 if it can't be filled,or -1 if the string was empty.
+// Returns 0 if it can't be filled, or -1 if the string was empty.
 static int
 readText(int *atP, int type)
 {
@@ -211,7 +211,7 @@ double realValue;
 // Moves one element of a WRITE.
 // Returns 1.
 // Notes:
-// - A float has at least 7 digits that are always right justified and a double 10, so
+// - A float has at least 7 digits that are always correct and a double 10, so
 //   no more than that are written.
 int
 a_writeFree(int *atP, int type)

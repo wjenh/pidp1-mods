@@ -1,7 +1,7 @@
 comment type340.a60 - the Type 340 display.
 
 The program puts a list of instruction words in an own integer array and starts the display.
-Each word is a sum of the parts given and is read in the mode the word preceeding.
+Each word is a sum of the parts given and is read in the mode the word preceding set for it.
 A list begins in parameter mode.
 x and y are from 0 to 1023, with (0, 0) at the lower left.
 The display draws the list once so it is started again for each image.;
@@ -19,7 +19,7 @@ comment Clears the flags;
 procedure t340clear;  external "t340_clear", "pdp1/type340.h";
 
 comment The flags now, and the flags once there is one.
-Each is a sum of these four::
+Each is a sum of these four;
 define t340penhit = 1 #, t340stopped = 2 #, t340vedge = 4 #, t340hedge = 8 #;
 
 integer procedure t340flags;  external "t340_flags", "pdp1/type340.h";

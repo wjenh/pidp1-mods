@@ -80,7 +80,8 @@ The *Samples* directory has more programs.
 ## Usage
 
 ```
-a60 [-o prog] [-S] [-check] [-marked] [-strict] [-stack n] [-v] [-w] [-I dir]
+a60 [-o prog] [-S] [-check] [-marked] [-strict] [-stack n] [-callstack n]
+    [-timing] [-wait] [-v] [-w] [-I dir]
     [-O0 | -O | -Os] [-console auto|punch|tty|dcs] [-banks n] [-homebank n]
     [-map] [-size] [-fsyntax-only] [-dump-symbols] [-dump-tree] [-dump-calls]
     file.a60 [file.c ...] [file.am1 ...]
@@ -103,6 +104,9 @@ A file named `-` is the standard input, and needs `-o`.
 - **-strict** refuses everything that is not in the Modified Report.
 - **-stack n** sets the words for recursion and for arrays of computed size.
   It is 4096 unless given, see *Memory*.
+- **-callstack n** sets the words of c1's recursion stack, see *Memory*.
+- **-timing** prints the program's execution time when it ends, see *Timing a program*.
+- **-wait** makes a program that uses the console print `Waiting...`, and wait for a reeturn before it starts.
 - **-I dir** adds a directory to search for included files.
   It is also given to c1.
 - **-w** leaves out warnings.
@@ -245,8 +249,9 @@ A program that declares a procedure with one of these names uses the one it decl
 
 ## The added statements and expressions
 
-The words that a60 adds are keywords only where a statement or an expression has a place for them.
-A program that uses one as a name still compiles.
+The words that a60 adds are keywords only where a statement or an expression can use them.
+A program that uses one of these words as a name still compiles.
+A procedure named `not`, `asm` or `forward` must be declared before its first use.
 
 ```algol
 begin
@@ -280,6 +285,7 @@ end
 ```
 
 A `case` with an index out of range stops the program with a message.
+The statement of a `while` or a `do` can be empty, e.g. `do until clockdone`.
 
 ### Slices
 
@@ -306,8 +312,9 @@ The first is the left 6 bits, 12 in octal.
 
 ### Definitions
 
-`define name = text #` puts the text in the program wherever the name is used in its block.
-A definition can have parameters, in parentheses or brackets.
+`define name = text #` puts the text in the program wherever the name is used in its block following the definition.
+A use of the name before the definition in the body of a procedure is an error.
+A definition can have parameters in parentheses or brackets.
 
 ```algol
 begin
@@ -348,7 +355,7 @@ The file `console` is always there.
 |---|---|
 | `/` | free field |
 | the name of a format | the layout that the format gives |
-| `*` | whole words, for a file of records |
+| `*` | complete words, for a file of records |
 
 `write(f)` writes an empty line, and `read(f)` passes over a line.
 `write(f, format)` writes the text of a format that needs no list.
@@ -655,8 +662,9 @@ end
 ```
 
 A `real` has two words, `%x` and `%x+1`.
-a60 copies a variable that has no fixed place, such as one in a recursive procedure, before the instructions and back
-after them.
+a60 saves a copy of a variable that has no fixed location before the instructions execute
+and copies it back afterwards.
+A variable that a recursive procedure shares with a nested procedure is one example.
 c1's rules for `__asm` apply, see *UsingC1.md*.
 
 ### Interrupt procedures
@@ -691,15 +699,72 @@ c1 places the program in as many of the PDP-1's banks as it needs, and makes dru
 
 - One procedure, or the main program with its constants, must fit in a bank, 4096 words.
   If c1 says that `main` is too large, move part of the program into a procedure.
-- Recursive procedures and arrays of computed size share a stack.
+- Arrays of computed size are on a60's stack.
   `-stack` sets its size.
-  When the stack is full, the program stops with `fault: the stack is full` and the line.
-- A program that recurses also uses c1's recursion stack, which a60 makes as large as the first.
-  When c1's stack is full, the program stops with `fault 2`.
-  A larger `-stack` also makes c1's stack larger.
-- A program with no `real` does not have the floating point routines, and one with no format does not have the routines
-  for formats.
-  `-size` prints the program's size, and `-map` where everything is.
+  When a60's stack is full the program stops with `fault: the stack is full` and the line were it occurred.
+- A recursive procedure's variables are also on a60's stack in these cases:
+  - A nested procedure uses one of the variables.
+  - An expression or a subscripted variable passed by name uses one of the variables.
+    This can also be true for a simple variable passed by name when another call passes an expression.
+  - The procedure declares an array or a file or has an array by value.
+    An `own` array does not count.
+  - A `goto` in another procedure leads to one of the procedure's labels.
+- Every recursion uses c1's recursion stack and the variables of all other recursive procedures are also there.
+  A procedure is faster when its variables are on c1's stack.
+  4096 words hold 1000 to 2000 calls of a small procedure.
+  When c1's stack is full, the program stops with `fault 2` and an address.
+  `a60 -where` prints the source line of the address.
+- `-callstack` sets the size of c1's stack, up to 61440 words.
+  Without it, a60 makes c1's stack as large as a60's, the two together are at most 44000 words.
+  When `-stack` is above 22000, c1's stack gets what is left of the 44000 but at least 4000.
+- When a program stops with `fault 2`, give a larger `-callstack`, or a larger `-stack` up to 22000.
+  A `-stack` above 22000 makes c1's stack smaller.
+- The two stacks and the program must fit in 65536 words and c1's stack must be in consecutive banks.
+  c1 refuses a program that does not fit.
+- A program with no `real` does not have the floating point routines and one with no format does not
+  have the format routines.
+  `-size` prints the program's size and `-map` lists where everything is.
+
+## Timing a program
+
+`-timing` makes a program print its execution time when it ends.
+
+```
+a60 -timing -wait prog.a60
+```
+
+```
+Waiting...
+
+time: 12.345678 seconds
+```
+
+`Waiting...` is printed if `-wait` was given..
+Type RETURN to start the program.
+The program's output will be printed between the two lines.
+
+- The time is the emulator's simulated time, it does not depend on the speed of the host.
+- The time starts after `-wait` has contined and includes everything up to the program's end,
+  including any program output time, input time, and waits for devices.
+  An empty program takes 0.000255 seconds.
+- On a telnet console, also use `-wait`.
+  Without it, the time includes the wait for the connection.
+- The time is printed at the end of the program, at `stop`, and after an error that prints a line.
+  It is not printed after a `fault` with a number and an address.
+- The longest time is about 19 hours.
+- `-timing` adds about 460 words to a small program.
+
+`-wait` does nothing when the program does not use the console.
+Its primary purpose is to allow a telnet connection to be established before the program executes.
+
+- A program uses the console if it names `console`, or reads or writes channel 0, channel 1,
+  or a channel that is not a constant.
+- A program with a *.c* or *.am1* file on the command line is assumed to use the console.
+- Output from inside `asm` or from an external procedure with a header is not seen.
+- `-wait` is refused with `-console punch`, the punch has no input.
+
+`elapsed` counts from the start of the progra, so it includes the wait.
+Use it to time a part of a program.
 
 ## Errors when a program runs
 
@@ -744,6 +809,7 @@ prog.a60:6: quot := a div b;
 - Overlays share their addresses.
   It prints a line for each overlay that has the address.
 - It warns if the *.rim* file was not made from the *.am1* file.
+- It also reads the source files, a line can be wrong if its file has changed since the program was compiled.
 - The exit status is 1 if the program has no instruction at the address.
 
 The *.am1* file also shows each ALGOL line as a comment above its code.

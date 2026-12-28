@@ -1,0 +1,5 @@
+comment lightpen.a60 - the light pen of either display.;
+
+comment How near a point must be for the pen to see it, 1 to 63 screen units;
+procedure penaperture(diameter);  value diameter;  integer diameter;
+external "pen_aperture", "pdp1/lightpen.h";

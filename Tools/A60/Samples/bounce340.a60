@@ -1,0 +1,40 @@
+begin
+comment bounce340.a60 - a box that bounces around the Type 340 display.
+The program changes two words of the list to move the box, and starts the list
+again for each picture.
+Sense switch 1 ends it;
+include "type340";
+include "panel";
+define size = 100 #;
+own integer array list[0:20];
+integer x, y, dx, dy, n;
+
+list[0] := t340scale(1) + t340intensity(5) + t340next(t340point);
+list[1] := t340y(20) + t340next(t340point);
+list[2] := t340x(360) + t340next(t340character);
+n := 3 + t340text(list, 3, "SENSE SWITCH 1 ENDS IT");
+list[n] := t340scale(0) + t340next(t340point);
+comment words n + 1 and n + 2 are the box's corner;
+list[n + 3] := t340dx(size) + t340visible;
+list[n + 4] := t340dy(size) + t340visible;
+list[n + 5] := t340dx(-size) + t340visible;
+list[n + 6] := t340dy(-size) + t340visible + t340end;
+list[n + 7] := t340halt;
+
+x := 100;
+y := 300;
+dx := 7;
+dy := 5;
+while not senseswitch(1) do
+begin
+    list[n + 1] := t340y(y) + t340next(t340point);
+    list[n + 2] := t340x(x) + t340next(t340vector);
+    t340start(list);
+    t340wait;
+    t340clear;
+    if x + dx < 0 or x + dx > 1023 - size then dx := -dx;
+    if y + dy < 60 or y + dy > 1023 - size then dy := -dy;
+    x := x + dx;
+    y := y + dy
+end
+end

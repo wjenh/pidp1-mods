@@ -1,0 +1,26 @@
+comment breaks.a60 - the sequence breaks, for a program with an interrupt
+procedure.
+
+The program starts with breaks off.
+It turns them on once its device is set up, and they are off again at its end.
+A program that prints on the console with breaks on has one for each
+character, and its procedure must expect them.
+number is a channel, 0 to 15, written as a number, for a program whose
+interrupt procedures have channels.;
+
+procedure breakson;  external "sbs_on", "pdp1/sbs.h";
+procedure breaksoff;  external "sbs_off", "pdp1/sbs.h";
+
+comment Forgets every break that has not been taken.
+An interrupt procedure cannot call it;
+procedure breaksclear;  external "sbs_clear", "pdp1/sbs.h";
+
+comment Asks for a break;
+procedure breakrequest;  external "sbs_request", "pdp1/sbs.h";
+procedure breakrequeston(number);  value number;  integer number;
+external "sbs_request_on", "pdp1/sbs.h";
+
+procedure breakenable(number);  value number;  integer number;
+external "sbs_enable", "pdp1/sbs.h";
+procedure breakdisable(number);  value number;  integer number;
+external "sbs_disable", "pdp1/sbs.h";

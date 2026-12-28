@@ -1,0 +1,24 @@
+begin
+comment manboy.a60 - Donald Knuth's test of a compiler, "man or boy".
+Procedure a calls itself through its parameters by name, and each level has a
+k of its own that the levels inside it change.
+The right answer for k = 10 is -67.
+It recurses deeply, so compile it with -stack 20000.
+It is plain ALGOL 60, and compiles with -strict;
+
+real procedure a(k, x1, x2, x3, x4, x5);
+value k;
+integer k;
+real x1, x2, x3, x4, x5;
+begin
+    real procedure b;
+    begin
+        k := k - 1;
+        b := a := a(k, b, x1, x2, x3, x4)
+    end b;
+    if k <= 0 then a := x4 + x5 else b
+end a;
+
+outreal(1, a(10, 1, -1, -1, 1, 0));
+outstring(1, "`NL'")
+end

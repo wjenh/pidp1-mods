@@ -1,0 +1,19 @@
+comment panel.a60 - the console's switches and the program flags.;
+
+comment The 18 test word switches, as an integer;
+integer procedure testword;
+external "getTestSwitches", "pdp1/switches.h";
+
+comment A sense switch, 1 to 6;
+Boolean procedure senseswitch(number);  value number;  integer number;
+external "getSenseSwitch", "pdp1/switches.h";
+
+comment A program flag, 1 to 6, or for setflag and clearflag 7, all of them;
+Boolean procedure programflag(number);  value number;  integer number;
+external "getProgramFlag", "pdp1/switches.h";
+
+procedure setflag(number);  value number;  integer number;
+external "setProgramFlag", "pdp1/switches.h";
+
+procedure clearflag(number);  value number;  integer number;
+external "clearProgramFlag", "pdp1/switches.h";

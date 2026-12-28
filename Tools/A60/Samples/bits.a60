@@ -1,0 +1,40 @@
+begin
+comment bits.a60 - the bits of a word, by slices, a definition and am1.
+Bit 17 is the leftmost;
+define opcode = [17:5] #, indirect = [12:1] #, address = [11:12] #;
+format parts("opcode ", O2, ", indirect ", O1, ", address ", O4),
+    counted(I3, " bits in ", O6);
+integer word;
+
+integer procedure ones(w);
+value w;
+integer w;
+begin
+    integer n;
+    n := 0;
+    while w != 0 do
+    begin
+        n := n + w.[0:1];
+        w := 0 & w[16:17:17]
+    end;
+    ones := n
+end ones;
+
+integer procedure swapped(w);
+value w;
+integer w;
+begin
+    comment rotates the word by nine bits, in two instructions;
+    integer result;
+    asm("lac %w; ral 9s; dac %result");
+    swapped := result
+end swapped;
+
+word := @213456;
+write(console, parts, word.opcode, word.indirect, word.address);
+write(console, counted, ones(word), word);
+word.address := @7777;
+write(console, counted, ones(word), word);
+word := swapped(@123456);
+write(console, counted, ones(word), word)
+end

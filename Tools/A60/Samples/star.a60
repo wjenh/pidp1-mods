@@ -1,0 +1,30 @@
+begin
+comment star.a60 - a star of straight lines on the plotter, two inches across;
+include "plotter";
+integer i;
+define half = 100 #;
+
+procedure line(x1, y1, x2, y2);
+value x1, y1, x2, y2;
+integer x1, y1, x2, y2;
+begin
+    plotpen(false);
+    plotto(half + x1, half + y1);
+    plotpen(true);
+    plotto(half + x2, half + y2)
+end line;
+
+for i := 0 step 20 until half do
+begin
+    line(i, 0, 0, half - i);
+    line(-i, 0, 0, half - i);
+    line(i, 0, 0, i - half);
+    line(-i, 0, 0, i - half)
+end;
+plotpen(false);
+plotwait;
+outstring(1, "The pen is at ");
+outinteger(1, plotx);
+outinteger(1, ploty);
+outstring(1, "`NL'")
+end

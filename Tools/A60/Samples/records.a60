@@ -1,0 +1,17 @@
+begin
+comment records.a60 - a file of records on the drum.
+Each record has a number, its square and its square root, and they are read
+back from the last to the first.
+It writes on tracks 24 and 25 of the drum;
+file table "drum:24-25" [8];
+integer i, number, square;
+real root;
+format line(I4, I6, F10.5);
+
+for i := 0 step 1 until 9 do write(table [i], *, i, i * i, sqrt(i));
+for i := 9 step -1 until 0 do
+begin
+    read(table [i], *, number, square, root);
+    write(console, line, number, square, root)
+end
+end

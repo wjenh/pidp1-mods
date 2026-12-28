@@ -1,0 +1,10 @@
+begin
+comment table.a60 - a table laid out by formats.
+Give the file the name "lpt" in place of "console" to print it on the line
+printer;
+format heading("  n   n squared   square root      sine"),
+    row(I3, I12, F14.5, F10.4);
+integer n;
+write(console [dbl], heading);
+for n := 1 step 1 until 10 do write(console, row, n, n ^ 2, sqrt(n), sin(n))
+end

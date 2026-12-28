@@ -32,6 +32,8 @@ sudo rm -f /usr/local/bin/tkaskopenfilewrite
 sudo rm -f /usr/local/bin/pdp1audio
 sudo rm -f /usr/local/bin/am1
 sudo rm -f /usr/local/bin/ad1
+sudo rm -f /usr/local/bin/c1
+sudo rm -f /usr/local/bin/a60
 sudo rm -f /usr/local/bin/drumupdater
 sudo rm -f /usr/local/bin/drumlist
 sudo rm -f /usr/local/bin/pdp1central

@@ -1,0 +1,28 @@
+comment plotter.a60 - the CalComp plotter.
+
+It moves in steps of 0.01 inch.
+x increases to the right and y toward the bottom of the sheet.
+Both are 0 where the pen was when the program began.
+A procedure starts the plotter and returns while it moves.;
+
+comment Lowers or lifts the pen;
+procedure plotpen(down);  value down;  Boolean down;
+external "plot_pen", "pdp1/plotter.h";
+
+comment Moves one step, or none, each way by the sign of dx and dy;
+procedure plotstep(dx, dy);  value dx, dy;  integer dx, dy;
+external "plot_step", "pdp1/plotter.h";
+
+comment Moves dx and dy steps in a straight line;
+procedure plotmove(dx, dy);  value dx, dy;  integer dx, dy;
+external "plot_move", "pdp1/plotter.h";
+
+comment Moves to a point in a straight line;
+procedure plotto(x, y);  value x, y;  integer x, y;
+external "plot_to", "pdp1/plotter.h";
+
+integer procedure plotx;  external "plot_x", "pdp1/plotter.h";
+integer procedure ploty;  external "plot_y", "pdp1/plotter.h";
+
+comment Waits until the plotter has finished;
+procedure plotwait;  external "plot_wait", "pdp1/plotter.h";

@@ -1,0 +1,88 @@
+comment type340.a60 - the Type 340 display.
+
+The program puts a list of instruction words in an own integer array and starts the display.
+Each word is a sum of the parts given and is read in the mode the word preceeding.
+A list begins in parameter mode.
+x and y are from 0 to 1023, with (0, 0) at the lower left.
+The display draws the list once so it is started again for each image.;
+
+comment Starts a list at its first word;
+procedure t340start(list);  own integer array list;
+external "t340_start", "pdp1/type340.h";
+
+procedure t340stop;  external "t340_stop", "pdp1/type340.h";
+
+comment Continues after a pen hit stopped it;
+procedure t340resume;  external "t340_resume", "pdp1/type340.h";
+
+comment Clears the flags;
+procedure t340clear;  external "t340_clear", "pdp1/type340.h";
+
+comment The flags now, and the flags once there is one.
+Each is a sum of these four::
+define t340penhit = 1 #, t340stopped = 2 #, t340vedge = 4 #, t340hedge = 8 #;
+
+integer procedure t340flags;  external "t340_flags", "pdp1/type340.h";
+integer procedure t340wait;  external "t340_wait", "pdp1/type340.h";
+
+comment Sets x and y to the pen's last hit and is true while its flag is set;
+Boolean procedure t340pen(x, y);  integer x, y;
+external "t340_pen", "pdp1/type340.h";
+
+comment Puts text in the list from its word number 'at', 0 for the first.
+The value is how many words it took, at most (2 * characters + 3) div 3.
+The word before them must give t340next(t340character) and the word after them is
+read in parameter mode;
+integer procedure t340text(list, at, text);
+value at;  own integer array list;  integer at;  string text;
+external "a_t340Text", "a_t340.h";
+
+comment The mode of the next word;
+integer procedure t340next(mode);  value mode;  integer mode;
+external "T340_NEXT", "pdp1/type340.h";
+define t340parameter = 0 #, t340point = 1 #, t340slave = 2 #, t340character = 3 #,
+t340vector = 4 #, t340vcontinue = 5 #, t340increment = 6 #, t340subroutine = 7 #;
+
+comment Parameter mode.
+The scale is 0 to 3, the intensity 0 to 7, and charsets 1, or 2 for lower case;
+integer procedure t340scale(scale);  value scale;  integer scale;
+external "T340_SCALE", "pdp1/type340.h";
+integer procedure t340intensity(level);  value level;  integer level;
+external "T340_INTENSITY", "pdp1/type340.h";
+integer procedure t340charsets(sets);  value sets;  integer sets;
+external "T340_CHARSETS", "pdp1/type340.h";
+define t340lpon = @14000 #, t340lpoff = @10000 #, t340halt = @2000 #, t340interrupt = @1000 #;
+
+comment Point mode, a word for y and one for x.
+t340show in either draws the point;
+integer procedure t340x(x);  value x;  integer x;
+external "T340_X", "pdp1/type340.h";
+integer procedure t340y(y);  value y;  integer y;
+external "T340_Y", "pdp1/type340.h";
+define t340show = @2000 #;
+
+comment Vector mode, from -127 to 127 each way in one word.
+t340visible draws the line, and t340end makes the next word a parameter word;
+integer procedure t340dx(dx);  value dx;  integer dx;
+external "a_t340Dx", "a_t340.h";
+integer procedure t340dy(dy);  value dy;  integer dy;
+external "a_t340Dy", "a_t340.h";
+define t340visible = @200000 #, t340end = @400000 #;
+
+comment Increment mode, four steps in one word, each a sum of a direction for
+x and one for y;
+integer procedure t340steps(first, second, third, fourth);
+value first, second, third, fourth;  integer first, second, third, fourth;
+external "a_t340Steps", "a_t340.h";
+define t340incup = 2 #, t340incdown = 3 #, t340incleft = 12 #, t340incright = 8 #;
+
+comment Subroutine mode.
+Each goes on at, or fills, an element, which must be in bank 0 or 1.
+save is a jump that keeps where it came from, one word on.
+deposit puts in the element a jump back to there;
+integer procedure t340jump(element);  integer element;
+external "a_t340Jump", "a_t340.h";
+integer procedure t340save(element);  integer element;
+external "a_t340Save", "a_t340.h";
+integer procedure t340deposit(element);  integer element;
+external "a_t340Deposit", "a_t340.h";

@@ -1,0 +1,43 @@
+comment type30.a60 - the Type 30 display, and the Type 33's characters.
+
+x and y are from -511 to 511, with (0, 0) at the center.
+The brightness is from 0, the dimmest, to 3, and 4 is seen only by the pen.
+A point fades so the program has to redraw the image constantly.
+The Boolean procedures give true when the light pen saw a point.;
+
+comment Draws a point and waits until it is drawn;
+Boolean procedure point(x, y);  value x, y;  integer x, y;
+external "__dpy", "pdp1/type30.h";
+
+Boolean procedure pointat(x, y, level);  value x, y, level;  integer x, y, level;
+external "__dpy", "pdp1/type30.h";
+
+comment Draws a point without the wait, the pen won't see it and a point
+drawn less than 35 microseconds later loses it;
+procedure pointfast(x, y);  value x, y;  integer x, y;
+external "__dpyi", "pdp1/type30.h";
+
+comment The size of the characters, 0 to 3 and with t33spaced added a gap
+after each;
+define t33spaced = 4 #;
+procedure t33size(size);  value size;  integer size;
+external "t33_format", "pdp1/type30.h";
+
+comment Places the next character's lower left corner;
+procedure t33at(x, y, level);  value x, y, level;  integer x, y, level;
+external "t33_at", "pdp1/type30.h";
+
+comment Leaves one character space blank;
+procedure t33space;
+external "t33_space", "pdp1/type30.h";
+
+comment Draws the character with an ASCII code;
+Boolean procedure t33char(code);  value code;  integer code;
+external "t33_putc", "pdp1/type30.h";
+
+Boolean procedure t33text(text);  string text;
+external "t33_puts", "pdp1/type30.h";
+
+comment Draws a character that the program defines from two words of dots;
+Boolean procedure t33glyph(left, right);  value left, right;  integer left, right;
+external "t33_glyph", "pdp1/type30.h";

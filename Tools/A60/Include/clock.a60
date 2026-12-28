@@ -1,0 +1,29 @@
+comment clock.a60 - the clocks.
+
+There is one countdown, which clockdelay also uses.;
+
+comment Milliseconds, 0 to 59999, starting again each minute;
+integer procedure clockms;
+external "clk_ms", "pdp1/clock.h";
+
+comment Waits;
+procedure clockdelay(ms);  value ms;  integer ms;
+external "clk_delay", "pdp1/clock.h";
+
+comment Starts the countdown, 1 to 8191 milliseconds, or stops it for 0;
+procedure clockstart(ms);  value ms;  integer ms;
+external "clk_start", "pdp1/clock.h";
+
+comment True once the countdown has run out;
+Boolean procedure clockdone;
+external "clk_done", "pdp1/clock.h";
+
+comment Seconds since the program began;
+long real procedure elapsed;
+external "a_elapsed", "a_clock.h";
+
+comment Sets each variable from the time of day clock, all by one reading.
+The year has four digits, and the month is 1 to 12;
+procedure datetime(year, month, day, hour, minute, second);
+integer year, month, day, hour, minute, second;
+external "a_datetime", "a_clock.h";

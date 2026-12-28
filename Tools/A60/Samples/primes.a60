@@ -1,0 +1,26 @@
+begin
+comment primes.a60 - the primes up to 1000, by the sieve of Eratosthenes.
+It is plain ALGOL 60, and compiles with -strict;
+integer limit;
+limit := 1000;
+begin
+    comment the array's size is found as the program runs;
+    Boolean array composite[2:limit];
+    integer i, j, onLine;
+    for i := 2 step 1 until limit do composite[i] := false;
+    onLine := 0;
+    for i := 2 step 1 until limit do
+        if not composite[i] then
+        begin
+            outinteger(1, i);
+            onLine := onLine + 1;
+            if onLine = 12 then
+            begin
+                outstring(1, "`NL'");
+                onLine := 0
+            end;
+            for j := i + i step i until limit do composite[j] := true
+        end;
+    outstring(1, "`NL'")
+end
+end

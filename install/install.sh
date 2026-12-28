@@ -187,9 +187,12 @@ while true; do
         # The ad1 symbolic debugger
 		make -C $INSTALLDIR/Tools/AD1 install
 		make -C $INSTALLDIR/Tools/AD1 clean
-        # The c1 C cross-assembler
+        # The c1 C cross-compiler
 		make -C $INSTALLDIR/Tools/C1 install
 		make -C $INSTALLDIR/Tools/C1 clean
+        # The a60 ALGOL 60 cross-compiler
+		make -C $INSTALLDIR/Tools/A60 install
+		make -C $INSTALLDIR/Tools/A60 clean
         # The drum tools
 		make -C $INSTALLDIR/Tools/Drumupdater install
 		make -C $INSTALLDIR/Tools/Drumupdater clean
@@ -279,6 +282,7 @@ while true; do
 	    #
 	    sudo ln -sf $INSTALLDIR/bin/am1 /usr/local/bin/am1
 	    sudo ln -sf $INSTALLDIR/bin/c1 /usr/local/bin/c1
+	    sudo ln -sf $INSTALLDIR/bin/a60 /usr/local/bin/a60
 	    sudo ln -sf $INSTALLDIR/bin/fastload /usr/local/bin/fastload
 	    sudo ln -sf $INSTALLDIR/bin/ad1 /usr/local/bin/ad1
 	    sudo ln -sf $INSTALLDIR/bin/drumupdater /usr/local/bin/drumupdater

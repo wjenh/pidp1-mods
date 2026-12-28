@@ -1,0 +1,4 @@
+begin
+comment hello.a60 - the first program;
+outstring(1, "hello, world`NL'")
+end

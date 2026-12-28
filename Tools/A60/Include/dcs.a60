@@ -1,0 +1,16 @@
+comment dcs.a60 - the lines of the DCS2.
+
+Each is given a file on a line, and opens it if it is not open.;
+
+comment True while a caller is on the line;
+Boolean procedure connected(line);  file line;
+external "a_connected", "a_dcs.h";
+
+comment Ends the call, and the line then listens for the next;
+procedure hangup(line);  file line;
+external "a_hangup", "a_dcs.h";
+
+comment Waits for the next caller after one has gone, and is true once there
+is one;
+Boolean procedure waitcaller(line);  file line;
+external "a_waitCaller", "a_dcs.h";

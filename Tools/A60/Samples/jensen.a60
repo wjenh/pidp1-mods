@@ -1,0 +1,28 @@
+begin
+comment jensen.a60 - Jensen's device.
+The parameters i and term are by name, so term is worked out again each time
+i changes, and one procedure sums any series.
+It is plain ALGOL 60, and compiles with -strict;
+integer k;
+real x;
+
+real procedure sum(i, low, high, term);
+value low, high;
+integer i, low, high;
+real term;
+begin
+    real total;
+    total := 0;
+    for i := low step 1 until high do total := total + term;
+    sum := total
+end sum;
+
+outstring(1, "The sum of 1/k for k from 1 to 100 is ");
+outreal(1, sum(k, 1, 100, 1 / k));
+outstring(1, "`NL'The sum of k squared for k from 1 to 10 is ");
+outreal(1, sum(k, 1, 10, k ^ 2));
+x := 0.5;
+outstring(1, "`NL'The sum of 0.5 to the power k for k from 0 to 15 is ");
+outreal(1, sum(k, 0, 15, x ^ k));
+outstring(1, "`NL'")
+end

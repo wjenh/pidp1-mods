@@ -1,0 +1,32 @@
+begin
+comment guess.a60 - a game.  The program picks a number from 1 to 100, and
+answers each guess.
+The number comes from the milliseconds of the clock.
+A disconnect ends the game;
+include "clock";
+format question("Your guess? "), low("Higher."), high("Lower."),
+    right("Right, in ", I2, " guesses."), bad("Please type a number.");
+integer secret, guess, tries;
+
+secret := clockms mod 100 + 1;
+tries := 0;
+outstring(1, "I have a number from 1 to 100.`NL'");
+do
+begin
+    comment [no] leaves the line open, so the answer is typed after the question;
+again:
+    write(console [no], question);
+    read(console, /, guess) [done : error];
+    tries := tries + 1;
+    if guess < secret then write(console, low)
+    else if guess > secret then write(console, high);
+    goto next;
+error:
+    write(console, bad);
+    goto again;
+next:
+end
+until guess = secret;
+write(console, right, tries);
+done:
+end

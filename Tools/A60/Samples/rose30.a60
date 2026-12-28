@@ -1,0 +1,35 @@
+begin
+comment rose30.a60 - a rose of three petals on the Type 30 display.
+It works out the points first, which takes about 15 seconds, and then draws
+them again and again, since the Type 30 does not keep a picture.
+Sense switch 1 ends it;
+include "type30";
+include "panel";
+define points = 360 #, radius = 480 #;
+own integer array x, y[1:points];
+real c, s, stepc, steps, r, t;
+integer i;
+
+comment each point is the one before it, turned by half a degree;
+c := 1;
+s := 0;
+stepc := cos(3.14159265 / points);
+steps := sin(3.14159265 / points);
+for i := 1 step 1 until points do
+begin
+    comment the cosine of three times the angle;
+    r := radius * (4 * c ^ 3 - 3 * c);
+    x[i] := r * c;
+    y[i] := r * s;
+    t := c * stepc - s * steps;
+    s := s * stepc + c * steps;
+    c := t
+end;
+while not senseswitch(1) do
+begin
+    for i := 1 step 1 until points do pointfast(x[i], y[i]);
+    t33size(1 + t33spaced);
+    t33at(-60, -500, 1);
+    t33text("A ROSE")
+end
+end

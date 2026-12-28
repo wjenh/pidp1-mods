@@ -1,0 +1,49 @@
+begin
+comment queens.a60 - every way to place eight queens on a chess board so that
+none attacks another.
+It prints the first board, and how many there are;
+integer size, count;
+size := 8;
+begin
+    integer array place[1:size];
+    Boolean array column[1:size], up[2:2 * size], down[1 - size:size - 1];
+
+    procedure show;
+    begin
+        integer row, i;
+        for row := 1 step 1 until size do
+        begin
+            for i := 1 step 1 until size do outstring(1, if place[row] = i then "Q " else ". ");
+            outstring(1, "`NL'")
+        end
+    end show;
+
+    procedure try(row);
+    value row;
+    integer row;
+    begin
+        integer i;
+        for i := 1 step 1 until size do
+            if column[i] and up[row + i] and down[row - i] then
+            begin
+                place[row] := i;
+                column[i] := up[row + i] := down[row - i] := false;
+                if row < size then try(row + 1) else
+                begin
+                    count := count + 1;
+                    if count = 1 then show
+                end;
+                column[i] := up[row + i] := down[row - i] := true
+            end
+    end try;
+
+    integer i;
+    for i := 1 step 1 until size do column[i] := true;
+    for i := 2 step 1 until 2 * size do up[i] := true;
+    for i := 1 - size step 1 until size - 1 do down[i] := true;
+    count := 0;
+    try(1);
+    outinteger(1, count);
+    outstring(1, "boards`NL'")
+end
+end

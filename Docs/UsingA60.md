@@ -1,0 +1,749 @@
+# Using **a60**, the ALGOL 60 compiler for the PDP-1
+
+This document describes the **a60** ALGOL 60 compiler and how to use it.
+It is not a guide to ALGOL.
+It covers how a program is written and compiled, what a60 adds to the language, and how a program uses the
+emulated devices.
+
+This is version 1.0 and covers a60 v1.0\
+It is updated as needed, it is valid for later a60 versions.\
+Edit date 27-Dec-2026
+
+## What is **a60**?
+
+An ALGOL 60 cross compiler for the PDP-1.
+It runs under Linux, compiles an ALGOL program into C, then runs **c1** on it to make a loadable rim image
+that loads and runs on the PDP-1.
+
+It compiles all of the language of the Modified Report on the Algorithmic Language ALGOL 60 of 1976,
+with parameters by name, recursion, arrays whose size is found as the program runs, `own` variables, switches, and
+labels and procedures as parameters.
+
+It also has:
+- READ and WRITE with formats, after Burroughs Extended ALGOL.
+- Files on the typewriter, telnet lines, paper tape, the line printer, the drum, microtape, the IBM 1301 disk and the
+  Linux host.
+- Procedures for the Type 30 and Type 340 displays, the light pen, the plotter, the clocks, and the switches.
+- Slices of a word's bits, text definitions, `while`, `case` and other statements from Burroughs.
+- `long real`, with about 10 digits.
+- am1 assembler inside a procedure, C procedures, and interrupt procedures.
+
+## What it needs
+
+To build **a60**, gcc and make.
+To compile a program, **c1** v1.10 or later, and **am1** v5.16 or later.
+a60 runs both from the search path.
+
+The compiled programs need what c1's do, see *UsingC1.md*.
+
+## Building **a60**
+
+In the *Tools/A60* directory:
+
+```
+make
+```
+
+This makes **a60**.
+`make install` also puts it in the *bin* directory with the other tools.
+a60 uses the library (`Lib/`) and the device files (`Include/`) in the directory it was built from.
+Build it again after moving that directory.
+
+- `make C1=path` and `make AM1=path` explicitly locate **c1** and **am1**.
+- `make AM1INCLUDE=path` locates the root of am1's includes.
+- `make -f <this dir>/Makefile SRCDIR=<this dir>` when run in another directory builds there and leaves the source
+  directory clean.
+
+## A first program
+
+```algol
+begin
+comment hello.a60 - the first program;
+outstring(1, "hello, world`NL'")
+end
+```
+
+```
+a60 hello.a60
+```
+
+This creates *hello.c*, *hello.am1* and *hello.rim* in the current directory.
+Load *hello.rim* like any other tape, with *pdp1central*, *fastload*, or the reader.
+With sense switch 6 on, the output appears on the typewriter.
+With the switch off, the program waits for a telnet connection on port 2030.
+
+A program that needs drum overlays also has a *.ovl* file.
+*pdp1central*, *fastload* and *ad1* load it with the tape.
+
+The *Samples* directory has more programs.
+
+## Usage
+
+```
+a60 [-o prog] [-S] [-check] [-marked] [-strict] [-stack n] [-v] [-w] [-I dir]
+    [-O0 | -O | -Os] [-console auto|punch|tty|dcs] [-banks n] [-homebank n]
+    [-map] [-size] [-fsyntax-only] [-dump-symbols] [-dump-tree] [-dump-calls]
+    file.a60 [file.c ...] [file.am1 ...]
+a60 -where address prog
+```
+
+One *.a60* file is the program.
+It can include others, see *Included files*.
+A `.c` or `.am1` file is given to c1 with the program.
+A file named `-` is the standard input, and needs `-o`.
+
+- **-o prog** names the output.
+  Without it, the output is named after the program's file.
+  a60 replaces *prog.c* only if a60 wrote it.
+- **-S** stops after writing *prog.c*.
+- **-check** tests every subscript, that each function was given a value, the space for recursion, and
+  overflow in `real` arithmetic.
+  Subscripts take about twice the time.
+- **-marked** reads a program whose keywords are in quotes, see *Marked keywords*.
+- **-strict** refuses everything that is not in the Modified Report.
+- **-stack n** sets the words for recursion and for arrays of computed size.
+  It is 4096 unless given, see *Memory*.
+- **-I dir** adds a directory to search for included files.
+  It is also given to c1.
+- **-w** leaves out warnings.
+- **-v** prints the version.
+- **-fsyntax-only** checks the program and writes nothing.
+- **-dump-symbols**, **-dump-tree** and **-dump-calls** print what a60 read, and where it keeps each variable.
+- **-where address prog** prints the source line of an address, see *Finding the line of an address*.
+- **-O0**, **-O**, **-Os**, **-console**, **-banks**, **-homebank**, **-map** and **-size** are c1's, see *UsingC1.md*.
+
+The exit status is 0, 1 when the program has errors, or 2 when the command is wrong or a file cannot be read.
+
+a60 reports every error that it finds, as `file:line: error: text`.
+
+The environment variables `A60_LIB`, `A60_INCLUDE` and `A60_C1` override the locations built into a60.
+`C1_AM1` and `C1_AM1INCLUDE` override am1's, as they do for c1.
+
+## Writing a program
+
+### Symbols
+
+A file is ASCII or UTF-8.
+Each row has the ways to write one symbol of the Report.
+
+| The Report | Written |
+|---|---|
+| `×` | `*` or `×` |
+| `÷` | `div`, `%` or `÷` |
+| `↑` | `^`, `**` or `↑` |
+| `≤` `≥` `≠` | `<=` `>=` `!=`, or `leq` `geq` `neq`, or the signs |
+| `¬` | `not`, `!` or `¬` |
+| `∧` | `and`, `/\` or `∧` |
+| `∨` | `or`, `\|`, `\/` or `∨` |
+| `⊃` | `imp`, `->` or `⊃` |
+| `≡` | `eqv`, `==` or `≡` |
+| `⏨` | `1.5e3`, `1.5E3` or `1.5⏨3` |
+| `go to` | `go to` or `goto` |
+
+- Keywords are reserved and can be in either case.
+- Names keep their case, so `n` and `N` are two names.
+  A name can have any length.
+- `@177` is an octal integer.
+- An exponent with no number before it is written `1e-4` or `⏨-4`, since `e-4` is a subtraction.
+- `&` is not `and`.
+  It joins bits, see *Slices*.
+
+### Strings
+
+A string is `"text"`, or `` `text' `` with other strings inside it.
+A string ends on the line where it begins.
+Strings next to each other are one string.
+
+A backslash has no meaning.
+These stand for one character each:
+
+| Written | The character |
+|---|---|
+| `` `NL' `` | a new line |
+| `` `TAB' `` | a tab |
+| `` `FF' `` | a form feed |
+| `` `BEL' `` | the bell |
+| `` `042' `` | the character with that octal code, here a quotation mark |
+
+### Comments
+
+`comment` and text up to a `;` can follow a `;` or a `begin`, or begin the file.
+Text after an `end` is also a comment, up to the next `end`, `else` or `;`.
+
+A missing `;` after an `end` therefore hides the next statement.
+a60 warns when the text after an `end` looks like a statement.
+
+### Marked keywords
+
+With `-marked`, every keyword is in quotes, as many published programs have them.
+
+```
+'begin' 'integer' i; i := 1; outinteger(1, i) 'end'
+```
+
+Every other word is a name, and blanks mean nothing outside of strings.
+`'10'` is the `⏨`.
+A string is written `"text"`.
+
+## The types
+
+| Type | Words | Range |
+|---|---|---|
+| `integer` | 1 | -131071 to 131071 |
+| `Boolean` | 1 | `true` or `false` |
+| `real` | 2 | about 7 digits, 8.64e-78 to 5.79e76 |
+| `long real` | 3 | about 10 digits |
+
+- An `integer` that overflows wraps around, with no message.
+- A `real` assigned to an `integer` is rounded.
+- An operation with a `long real` is `long real`, and a standard function of a `long real` gives a `long real`.
+- `real` arithmetic is done in software, and is slow.
+  A multiplication and an addition take about 5 milliseconds.
+  Use an `integer` wherever one is enough.
+
+## Where the Report leaves a choice
+
+- Labels are names, not numbers.
+- Every parameter needs a specification.
+- A `for` variable is not subscripted.
+- An `own` array has constant bounds, and is 0 at the start.
+- A switch index out of range stops the program with a message.
+- The right operand of `and`, `or` and `imp` is skipped when the left one decides the result and the right one has no side
+  effect.
+- The order in which the operands of an expression are found is not defined.
+  A program that depends on the order must use assignments to set the order.
+
+## The standard procedures
+
+These are the Report's:
+
+| Procedures | What they do |
+|---|---|
+| `abs(x)`, `iabs(i)`, `sign(x)`, `entier(x)` | Return the absolute value, of a real or an integer, the sign, and the largest integer not above `x` |
+| `sqrt`, `sin`, `cos`, `arctan`, `ln`, `exp` | Return the function of a number |
+| `inchar(c, s, i)`, `outchar(c, s, i)` | Move one character, as its place in the string `s` |
+| `length(s)`, `outstring(c, s)` | Returns a string's length, and writes a string |
+| `ininteger(c, i)`, `outinteger(c, i)` | Move an integer |
+| `inreal(c, x)`, `outreal(c, x)` | Move a real |
+| `outterminator(c)` | Writes what ends a number, a blank |
+| `maxint`, `maxreal`, `minreal`, `epsilon` | Return the limits of the arithmetic |
+| `stop` | Ends the program |
+| `fault(s, x)` | Prints the string and the number, and ends the program |
+
+`c` is a channel.
+Channels 0 and 1 are the console.
+`channel(n, f)` gives the file `f` the number `n`, so that these procedures can use any text file.
+
+These are added:
+
+| Procedures | What they do |
+|---|---|
+| `max(a, b, ...)`, `min(a, b, ...)` | Return the largest and the smallest of two or more numbers |
+| `land(i, j)`, `lor(i, j)`, `lxor(i, j)`, `lnot(i)` | Return the and, or, exclusive or, and complement of all 18 bits |
+
+A program that declares a procedure with one of these names uses the one it declared.
+
+## The added statements and expressions
+
+The words that a60 adds are keywords only where a statement or an expression has a place for them.
+A program that uses one as a name still compiles.
+
+```algol
+begin
+integer i, j, big;
+integer array a[1:3], grid[1:2, 1:3];
+
+comment gives an array, or a row of one, its values;
+fill a[*] with 10, 20, 30;
+fill grid[2, *] with 1, 2, 3;
+
+comment tests before the statement, and after it;
+i := 0;
+while i < 3 do i := i + 1;
+do i := i - 1 until i = 0;
+
+comment does one statement of the row, counted from 0;
+case i + 1 of
+begin
+    outstring(1, "zero");
+    outstring(1, "one");
+    outstring(1, "two")
+end;
+
+comment an assignment in parentheses is an expression;
+j := (i := 7) + 1;
+
+comment the remainder of div, with the sign of the left operand;
+big := max(a[1], j mod 5, grid[2, 3]);
+outinteger(1, big)
+end
+```
+
+A `case` with an index out of range stops the program with a message.
+
+### Slices
+
+`w.[first:count]` is `count` bits of an integer, the leftmost of them bit `first`.
+**Bit 17 is the leftmost bit of the word and bit 0 is the rightmost.**
+This is the reverse of the PDP-1 manuals.
+Both numbers are constants.
+
+`a & b[to:from:count]` is `a` with `count` bits, beginning at bit `to`, taken from bit `from` of `b`.
+
+```algol
+begin
+integer w, v;
+w := @123456;
+outinteger(1, w.[17:6]);
+w.[5:6] := @77;
+v := 0 & w[5:17:6];
+outinteger(1, v)
+end
+```
+
+This prints 10 twice.
+The first is the left 6 bits, 12 in octal.
+
+### Definitions
+
+`define name = text #` puts the text in the program wherever the name is used in its block.
+A definition can have parameters, in parentheses or brackets.
+
+```algol
+begin
+define size = 10 #,
+    forever = while true do #,
+    twice(v) = (v + v) #,
+    opcode = [17:5] #;
+integer array table[1:size];
+integer i, word;
+i := 0;
+word := @200100;
+forever
+begin
+    i := i + 1;
+    if i > size then goto done;
+    table[i] := twice(i)
+end;
+done:
+outinteger(1, table[size]);
+outinteger(1, word.opcode)
+end
+```
+
+### Included files
+
+`include "name";` stands among the declarations of a block and reads more declarations from a file.
+The file holds only declarations.
+a60 looks for the file next to the one that includes it, then in each `-I` directory, then among the
+device files.
+A name with no ending gets `.a60`.
+
+## READ and WRITE
+
+A WRITE is `write(file, how, list)`, and a READ is `read(file, how, list)`.
+The file `console` is always there.
+
+| `how` | Meaning |
+|---|---|
+| `/` | free field |
+| the name of a format | the layout that the format gives |
+| `*` | whole words, for a file of records |
+
+`write(f)` writes an empty line, and `read(f)` passes over a line.
+`write(f, format)` writes the text of a format that needs no list.
+
+Each WRITE writes a line, and each READ starts on a new line.
+A READ passes over what the last one left of its line.
+
+### Lists
+
+A list has expressions and `for` clauses.
+A group under one `for` is in brackets.
+`list` declares a list with a name.
+
+```algol
+begin
+integer i, n;
+integer array x, y[1:10];
+list pairs(for i := 1 step 1 until n do [x[i], y[i]]);
+n := 3;
+for i := 1 step 1 until n do
+begin
+    x[i] := i;
+    y[i] := i * i
+end;
+write(console, /, n, pairs);
+write(console, /, for i := n step -1 until 1 do x[i])
+end
+```
+
+The list is evaluated as the values move, so `read(f, /, n, for i := 1 step 1 until n do x[i])` uses the `n` it just
+read.
+
+### Free field
+
+A WRITE writes each value in full, followed by a comma and a blank.
+
+In what a READ reads:
+- A blank or a comma ends a number.
+- Two commas leave the variable between them unchanged.
+- `/` passes over the rest of the line.
+- `*` ends the READ, and leaves the rest of the list unchanged.
+- `%` begins an octal number.
+- `true`, `false`, 1 and 0 are Boolean values.
+- A string in quotation marks fills integers with two characters each.
+- The list continues over as many lines as it needs.
+
+### Formats
+
+`format` declares one or more formats.
+
+```algol
+begin
+format heading("item   price  in stock"),
+    row(I4, F8.2, X2, L5),
+    many(5(I3, ","));
+integer i;
+write(console, heading);
+write(console, row, 12, 3.5, true);
+write(console, many, for i := 1 step 1 until 10 do i)
+end
+```
+
+| Phrase | The field |
+|---|---|
+| `Iw` | an integer, in `w` columns |
+| `Fw.d` | a real with `d` digits after the point |
+| `Ew.d` | a real with an exponent |
+| `Rw.d` | a real, as `F` when it fits and otherwise as `E` |
+| `Lw` | a Boolean, `TRUE` or `FALSE` |
+| `Aw` | the characters of an integer, which holds two |
+| `Ow` | an integer in octal |
+| `Xw` | `w` blanks |
+| `"text"` | the text |
+| `/` | a new line |
+
+- A number before a phrase or a group in parentheses repeats it.
+- `*` in place of a number takes the number from the list.
+- A value too wide for its field fills the field with asterisks.
+- A list longer than its format starts the format again on a new line.
+
+### Labels for the end of a file and for errors
+
+`[ended : failed]` after a READ or a WRITE names two labels.
+The program goes to the first at the end of the file, and to the second for bad data or a device that fails.
+Either one can be left out.
+Without a label, the program stops with a message.
+
+```algol
+begin
+integer n, total;
+total := 0;
+again:
+outstring(1, "A number, or 0 to end: ");
+read(console, /, n) [done : bad];
+if n = 0 then goto done;
+total := total + n;
+goto again;
+bad:
+outstring(1, "That is not a number.`NL'");
+goto again;
+done:
+write(console, /, total)
+end
+```
+
+### Spacing
+
+A word in brackets after the file of a WRITE changes the spacing after the line.
+
+| Written | What follows the line |
+|---|---|
+| `write(f [no], ...)` | nothing, so that a prompt waits on its line, or the printer prints over the line |
+| `write(f [dbl], ...)` | two new lines |
+| `write(f [page], ...)` | a new page, on the printer only |
+| `write(f [n], ...)` | the printer's spacing format `n`, 0 to 7, on the printer only |
+
+## Files
+
+A file is declared with the name of its device, in the form that c1 uses.
+*UsingC1.md* describes the names under *The devices as files*.
+
+```algol
+begin
+file out paper "lpt";
+file notes "ufs:notes.txt";
+file scratch "drum:24-31" [256];
+integer i;
+integer array block[1:256];
+
+for i := 1 step 1 until 256 do block[i] := i;
+write(scratch [3], 256, block[*]);
+read(scratch [3], *, i);
+
+write(notes, /, i, i + 1);
+rewind(notes);
+read(notes, /, i);
+write(paper, /, i)
+end
+```
+
+| Name | The device |
+|---|---|
+| `console` | the console, with no declaration |
+| `tty` | the typewriter |
+| `ptr`, `ptp` | the paper tape reader and punch |
+| `dcs:2031` | a DCS2 line, a telnet server on that port |
+| `lpt`, `lpt:file` | the line printer |
+| `ufs:file` | a file of the Linux host |
+| `drum:24-31` | tracks of the drum |
+| `microtape:1` | a microtape |
+| `disk:0:0-99` | tracks of the IBM 1301 disk |
+| `drum:24-31:name` | a file in c1's file system, here on the drum |
+
+- `in` or `out` after `file` lets a60 refuse the wrong statement.
+- c1's options for the device go in parentheses after the name, as in `file term "dcs:2031" (noecho);`.
+- The first READ or WRITE opens the file.
+  Leaving the block closes it.
+- `close(f)` closes it sooner.
+  `rewind(f)` closes it, and the next statement starts at its beginning.
+- `open(f, s)` opens a file by a string found as the program runs.
+  The program then names the devices it could use, as in `device ufs, drum;`.
+- At most five files are open at one time.
+
+### Files of records
+
+A number in brackets after the device makes a file of records, each with that many words.
+The drum, microtape and disk need one when they are used without a file system.
+
+- `write(f [n], *, list)` and `read(f [n], *, list)` move record `n`, counted from 0.
+  Without `[n]` they move the next record.
+- `write(f, n, a[*])` and `read(f, n, a[*])` move `n` words of an array.
+- A list shorter than the record writes 0 in the rest.
+- An `integer` or a `Boolean` takes one word, a `real` two, and a `long real` three.
+
+## The devices with procedures
+
+Each device has a file of declarations.
+A program includes the ones that it uses.
+A file adds nothing to a program that calls none of its procedures.
+
+### `type30`, the Type 30 display and the Type 33 characters
+
+`x` and `y` are from -511 to 511, and (0, 0) is the center.
+A point fades, so the program draws its points again and again.
+
+| Procedure | What it does |
+|---|---|
+| `point(x, y)`, `pointat(x, y, level)` | Draws a point, and returns true if the light pen saw it |
+| `pointfast(x, y)` | Draws a point without waiting, so the pen cannot see it |
+| `t33size(size)` | Sets the size of the characters, 0 to 3, plus `t33spaced` for a gap after each |
+| `t33at(x, y, level)` | Places the next character |
+| `t33text(s)`, `t33char(code)` | Draws a string, or one character, and returns true if the pen saw it |
+| `t33space` | Leaves one character's place empty |
+| `t33glyph(left, right)` | Draws a character from two words of dots |
+
+A statement can call one of these for what it draws and ignore its value.
+
+### `type340`, the Type 340 display
+
+`x` and `y` are from 0 to 1023, and (0, 0) is the lower left.
+The program puts a display list in an `own integer array`, and starts it.
+The array has constant bounds and at most 4096 words.
+Each word is the sum of its parts, and is read in the mode that the word before it gave with `t340next`.
+
+```algol
+begin
+include "type340";
+include "panel";
+own integer array list[0:10];
+integer n;
+list[0] := t340scale(1) + t340intensity(5) + t340next(t340point);
+list[1] := t340y(500) + t340next(t340point);
+list[2] := t340x(400) + t340next(t340character);
+n := 3 + t340text(list, 3, "HELLO");
+list[n] := t340next(t340vector);
+list[n + 1] := t340dx(100) + t340dy(50) + t340visible + t340end;
+list[n + 2] := t340halt;
+while not senseswitch(1) do
+begin
+    t340start(list);
+    t340wait;
+    t340clear
+end
+end
+```
+
+| Procedure | What it does |
+|---|---|
+| `t340start(list)`, `t340stop`, `t340resume` | Starts a list, stops it, and continues after the pen stopped it |
+| `t340wait`, `t340flags` | Returns the flags, once there is one or now, a sum of `t340penhit`, `t340stopped`, `t340vedge` and `t340hedge` |
+| `t340clear` | Clears the flags |
+| `t340pen(x, y)` | Sets `x` and `y` to the pen's last hit, and returns true while its flag is set |
+| `t340text(list, at, s)` | Puts a string in the list from word `at`, counted from 0, and returns the words it took |
+| `t340next(mode)` | Returns the part that gives the next word's mode |
+| `t340scale(n)`, `t340intensity(n)`, `t340charsets(n)` | Return parts of a parameter word |
+| `t340x(x)`, `t340y(y)` | Return a point word, to which `t340show` is added to draw the point |
+| `t340dx(dx)`, `t340dy(dy)` | Return parts of a vector word, from -127 to 127, to which `t340visible` is added to draw the line |
+| `t340steps(a, b, c, d)` | Returns an increment word of four steps |
+| `t340jump(v)`, `t340save(v)`, `t340deposit(v)` | Return a subroutine word for the element `v`, which must be in bank 0 or 1 |
+
+The modes are `t340parameter`, `t340point`, `t340slave`, `t340character`, `t340vector`, `t340vcontinue`,
+`t340increment` and `t340subroutine`.
+`t340end` makes the word after a vector a parameter word.
+A parameter word can also have `t340lpon` or `t340lpoff` for the light pen, `t340halt` and `t340interrupt`.
+A step is a sum of `t340incup` or `t340incdown`, and `t340incleft` or `t340incright`.
+
+*UsingType340Display.md* describes the display.
+
+### The other device files
+
+| File | Procedure | What it does |
+|---|---|---|
+| `lightpen` | `penaperture(d)` | Sets how near a point must be for the pen to see it, 1 to 63 |
+| `plotter` | `plotpen(down)` | Lowers the pen for true, and lifts it for false |
+| | `plotstep(dx, dy)`, `plotmove(dx, dy)`, `plotto(x, y)` | Moves by one step, by a distance, or to a point, in steps of 0.01 inch |
+| | `plotx`, `ploty` | Returns where the pen is |
+| | `plotwait` | Waits until the plotter has finished |
+| `clock` | `clockms` | Returns the milliseconds of the minute, 0 to 59999 |
+| | `clockdelay(ms)` | Waits |
+| | `clockstart(ms)`, `clockdone` | Starts a countdown of 1 to 8191 milliseconds, and returns true when the countdown is over |
+| | `elapsed` | Returns the seconds since the program began, a `long real` |
+| | `datetime(year, month, day, hour, minute, second)` | Sets each variable from the time of day |
+| `panel` | `testword` | Returns the test word switches |
+| | `senseswitch(n)` | Returns true if the sense switch is on |
+| | `programflag(n)`, `setflag(n)`, `clearflag(n)` | Returns, sets or clears a program flag |
+| `dcs` | `connected(f)` | Returns true while a caller is on the file's line |
+| | `hangup(f)`, `waitcaller(f)` | Ends the call, and waits for the next |
+| `breaks` | `breakson`, `breaksoff` | Turns sequence breaks on and off |
+| | `breakrequest`, `breaksclear` | Asks for a break, and forgets the breaks not yet taken |
+| | `breakenable(n)`, `breakdisable(n)`, `breakrequeston(n)` | The same for one of the sixteen channels |
+
+## C, am1 and breaks
+
+### C procedures
+
+`external` in place of a procedure's body names a C function or macro.
+A second string names the C header to include.
+A `.c` file on the command line can hold the function.
+
+```
+integer procedure triple(n); value n; integer n; external "triple";
+integer procedure high(w); value w; integer w; external "HIGH_BITS", "bits.h";
+```
+
+- A parameter in the value list is passed by value.
+  Any other is passed as an address, and its actual is a variable of exactly that type.
+- An array is passed as the address of its first element, and a string as a C string.
+- `own` in the specification of an array asks for an `own` array, for a function that keeps using the array after it
+  returns.
+
+### am1
+
+`asm("...")` is a statement of am1 instructions, with a `;` between them.
+`%x` is the variable `x`, and `%a[i]` is an element of an array.
+`%%` is a percent sign.
+
+```algol
+begin
+integer w;
+w := @123456;
+asm("lac %w; ral 9s; dac %w");
+outinteger(1, w)
+end
+```
+
+A `real` has two words, `%x` and `%x+1`.
+a60 copies a variable that has no fixed place, such as one in a recursive procedure, before the instructions and back
+after them.
+c1's rules for `__asm` apply, see *UsingC1.md*.
+
+### Interrupt procedures
+
+An interrupt procedure is called by a sequence break.
+It has no parameters, and the program cannot call it.
+`interrupt procedure` is for the standard system with one channel.
+`interrupt 3 procedure` is for channel 3 of the sixteen-channel system, and then every interrupt procedure of the
+program has a channel.
+
+```algol
+begin
+include "breaks";
+integer count;
+interrupt procedure tick; count := count + 1;
+count := 0;
+breaksclear;
+breakson;
+while count < 5 do breakrequest;
+breaksoff;
+outinteger(1, count)
+end
+```
+
+An interrupt procedure, and each procedure it calls, cannot read, write, stop, recurse, use an array of
+computed size, or go to a label outside itself.
+a60 refuses each of these.
+
+## Memory
+
+c1 places the program in as many of the PDP-1's banks as it needs, and makes drum overlays when it does not fit.
+
+- One procedure, or the main program with its constants, must fit in a bank, 4096 words.
+  If c1 says that `main` is too large, move part of the program into a procedure.
+- Recursive procedures and arrays of computed size share a stack.
+  `-stack` sets its size.
+  When the stack is full, the program stops with `fault: the stack is full` and the line.
+- A program that recurses also uses c1's recursion stack, which a60 makes as large as the first.
+  When c1's stack is full, the program stops with `fault 2`.
+  A larger `-stack` also makes c1's stack larger.
+- A program with no `real` does not have the floating point routines, and one with no format does not have the routines
+  for formats.
+  `-size` prints the program's size, and `-map` where everything is.
+
+## Errors when a program runs
+
+A program that a60 stops prints the reason and the line:
+
+```
+fault: subscript 21 out of range, line 45
+```
+
+The line is `line 12 of x.a60` when it is in an included file.
+
+A program that c1's runtime stops prints a number and an address.
+
+```
+fault 1 at 000724
+```
+
+| Fault | Cause |
+|---|---|
+| 1 | a division of integers by 0 |
+| 2 | a recursion that is too deep |
+| 3 | a `real` overflow, with `-check` |
+| 4 | a `real` division by 0, with `-check` |
+| 5 | a `real` too large for an integer, with `-check` |
+
+### Finding the line of an address
+
+`a60 -where` prints the source line of an address.
+Give it the address and the name of the program, in the directory with the program's *.am1* file.
+
+```
+a60 -where 000724 prog
+```
+
+```
+prog.a60:6: quot := a div b;
+```
+
+- For an address in a60's library, it prints the library's line, and the program's line if c1 put the library
+  function inside the program's procedure.
+- For an address in c1's runtime, it prints the name of the runtime's file.
+- Overlays share their addresses.
+  It prints a line for each overlay that has the address.
+- It warns if the *.rim* file was not made from the *.am1* file.
+- The exit status is 1 if the program has no instruction at the address.
+
+The *.am1* file also shows each ALGOL line as a comment above its code.

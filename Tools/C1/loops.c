@@ -83,6 +83,7 @@ int gLoopsClaZero = 1;
 int gLoopsClaZeroMz = 0;
 int gLoopsSarZero = 1;
 int gLoopsUnsAnchorAny = 0;
+int gLoopsUnsLiveAny = 0;
 int gLoopsMulTwoStep = 1;
 int gLoopsEnter = 1;
 int gLoopsTrade = 1;
@@ -639,6 +640,16 @@ int i;
 static const char *constText(long value);
 // The entry before iP in the list.
 static Insn *prevEntry(Insn *codeP, Insn *iP);
+// Whether bit is in the set.
+static int setHas(const DfWord *setP, int bit);
+
+// What a group leaves that the code after it still reads.
+typedef struct UnsLeft
+{
+    const char *aP;             // the word its first dac stores A in, or
+                                // NULL when that is not read
+    int io;                     // IO is read
+} UnsLeft;
 
 // Returns nonzero when the interval holds only values below 2^17, never -0,
 // an unsigned whose top bit is clear.
@@ -889,6 +900,198 @@ const Insn *iP;
     return 0;
 }
 
+// Gives IO's liveness before a site from the one after it.
+static int
+unsIoStep(const DfSite *sP, int live)
+{
+const Operand *oP;
+
+    if( setHas(sP->mustP, DFL_IO) && !setHas(sP->readsP, DFL_IO) )
+    {
+        return 0;
+    }
+    if( !optCallReadsNoIo(sP->insnP) )
+    {
+        return ( live || setHas(sP->readsP, DFL_IO) );
+    }
+    // No code after a C function's call reads what IO held before it, unless
+    // the function leaves IO alone.
+    oP = sP->insnP->operandP;
+    return ( live && !((oP->kind == OPND_ENTRY) && setHas(sP->mayP, DFL_IO)) );
+}
+
+// Gives IO's liveness at block bP's start from the one at its end.
+static void
+unsIoTransfer(void *ctxP, const Block *bP, const DfWord *afterP, DfWord *beforeP)
+{
+const DfFunc *dP;
+int live;
+int s;
+
+    dP = ctxP;
+    live = (int)( afterP[0] & 1 );
+    for( s = dP->blockSiteP[bP->id + 1] - 1; s >= dP->blockSiteP[bP->id]; s-- )
+    {
+        live = unsIoStep(&dP->sitesP[s], live);
+    }
+    beforeP[0] = (DfWord)live;
+}
+
+// Takes the frame liveness, for the groups' temporaries, and returns IO's,
+// one bit.
+// The liveness proper serves neither.
+// It has every call and every return read IO, and a temporary's slot that a
+// floating routine is handed anywhere in the function live at every call.
+static DfResult *
+unsLiveTake(DfFunc *dP)
+{
+DfProblem problem;
+DfWord atExit;
+
+    // A word the recursion stack's push saves is not live for that alone.
+    gDfFliveStackThrough = 1;
+    dfFrameLiveness(dP);
+    gDfFliveStackThrough = 0;
+    // As the common subexpressions take it, no caller reads IO after a
+    // function whose result is in AC alone, and a region says so of its
+    // exits.
+    atExit = (DfWord)( setHas(dP->exitLiveP, DFL_IO) && !(gDfRegionP?gDfRegionP->cseIoDead:genResultInAc()) );
+    problem.forward = 0;
+    problem.meet = DF_UNION;
+    problem.bits = 1;
+    problem.boundaryP = &atExit;
+    problem.transferP = unsIoTransfer;
+    problem.ctxP = dP;
+    return dfSolve(dP->flowP, &problem);
+}
+
+// Returns nonzero when the frame word l is live before site.
+static int
+unsWordLive(const DfFunc *dP, int site, int l)
+{
+const DfSite *sP;
+int block;
+int live;
+int s;
+
+    block = dP->sitesP[site].blockP->id;
+    live = setHas(dP->fliveP->outPP[block], l);
+    for( s = dP->blockSiteP[block + 1] - 1; s >= site; s-- )
+    {
+        sP = &dP->sitesP[s];
+        live = ( setHas(sP->freadsP, l) || (live && !setHas(sP->fmustP, l)) );
+    }
+    return live;
+}
+
+// Returns nonzero when IO is live before site.
+static int
+unsIoLive(const DfFunc *dP, const DfResult *ioP, int site)
+{
+int block;
+int live;
+int s;
+
+    block = dP->sitesP[site].blockP->id;
+    live = (int)( ioP->outPP[block][0] & 1 );
+    for( s = dP->blockSiteP[block + 1] - 1; s >= site; s-- )
+    {
+        live = unsIoStep(&dP->sitesP[s], live);
+    }
+    return live;
+}
+
+// Finds what the group anchored at site leaves that the code after it
+// reads, other than its result in AC.
+// Returns nonzero when that is nothing, or only what *leftP names.
+// Any other word the group writes and the code after it reads makes it 0,
+// and the group stays.
+// *ioPP is IO's liveness, taken when first needed and NULL until then.
+static int
+unsLeaves(DfFunc *dP, int site, const UnsGroup *gP, DfResult **ioPP, UnsLeft *leftP)
+{
+const DfSite *sP;
+const Insn *iP;
+int writesIo;
+int aLoc;
+int next;
+int s;
+int l;
+
+    leftP->aP = NULL;
+    leftP->io = 0;
+    if( gLoopsUnsLiveAny )
+    {
+        return 1;
+    }
+    // The site the group falls into.
+    // The liveness after the group's own last site will not do, since that
+    // may be the jsp __fdiv of a div, which the div skips.
+    next = site;
+    for( iP = dP->sitesP[site].insnP; iP; iP = iP->nextP )
+    {
+        if( (next < dP->siteCount) && (dP->sitesP[next].insnP == iP) )
+        {
+            next++;
+        }
+        if( iP == gP->lastP )
+        {
+            break;
+        }
+    }
+    if( !iP || (next >= dP->siteCount) )
+    {
+        return 0;
+    }
+    if( !*ioPP )
+    {
+        *ioPP = unsLiveTake(dP);
+    }
+    writesIo = 0;
+    aLoc = -1;
+    for( s = site; s < next; s++ )
+    {
+        sP = &dP->sitesP[s];
+        iP = sP->insnP;
+        if( iP->infoP->writes & LOC_IO )
+        {
+            writesIo = 1;
+        }
+        // A call here is a div's jsp __fdiv, which writes none of the
+        // group's words.
+        if( !(iP->infoP->writes & LOC_MEM) || (iP->infoP->flags & OPF_CALL) )
+        {
+            continue;
+        }
+        l = sP->memLoc;
+        if( (l < 0) || iP->operandP->indirect || (dP->locsP[l].cls != DFC_OWN) || !setHas(dP->frameP, l) )
+        {
+            return 0;
+        }
+        if( !unsWordLive(dP, next, l) )
+        {
+            continue;
+        }
+        // A's word, stored where A is in AC, may be stored again, unless
+        // the group puts another value in it later.
+        if( (s != site) || (strcmp(iP->infoP->nameP, "dac") != 0) )
+        {
+            return 0;
+        }
+        aLoc = l;
+        leftP->aP = iP->argP;
+    }
+    for( s = site + 1; (aLoc >= 0) && (s < next); s++ )
+    {
+        if( (dP->sitesP[s].insnP->infoP->writes & LOC_MEM) && (dP->sitesP[s].memLoc == aLoc) )
+        {
+            return 0;
+        }
+    }
+    leftP->io = ( writesIo && unsIoLive(dP, *ioPP, next) );
+    return 1;
+}
+
 // Deletes the group's instructions still in the list, its labels left
 // unreferenced.
 static void
@@ -932,9 +1135,10 @@ int step;
 // serves at the level's cost.
 // Returns nonzero when it did.
 static int
-divConstShort(DfFunc *dP, const DfRangeState *stP, int site, const UnsGroup *gP, long *countsP)
+divConstShort(DfFunc *dP, const DfRangeState *stP, int site, const UnsGroup *gP, DfResult **ioPP, long *countsP)
 {
 DivConstForm f;
+UnsLeft left;
 const Insn *iP;
 Insn *atP;
 const char *aP;
@@ -1000,6 +1204,21 @@ int s;
     {
         return 0;
     }
+    // The multiply leaves no remainder in IO.
+    if( !unsLeaves(dP, site, gP, ioPP, &left) || left.io )
+    {
+        return 0;
+    }
+    if( left.aP )
+    {
+        // A's word is stored before the form, which must still cost no more
+        // than the group with that store.
+        if( !genDivConstForm(gP->divisor, a.lo, a.hi, words - 1, time - 10, &f) )
+        {
+            return 0;
+        }
+        atP = unsPut(atP, "dac", left.aP, 0, nodeP);
+    }
     if( aP )
     {
         atP = unsPut(atP, "lac", aP, 0, nodeP);
@@ -1021,15 +1240,46 @@ int s;
     return 1;
 }
 
+// Returns nonzero when a group other than a / by a constant has a short form
+// for A and B in the ranges given, bSmall when B is below 2^17.
+static int
+unsServes(const UnsGroup *gP, const DfRange *aP, const DfRange *bP, int bSmall)
+{
+    switch( gP->kind )
+    {
+    case UNS_ADD:
+    case UNS_SUB:
+        return ( bSmall && (!gP->bSmall || unsSmallRange(aP)) );
+    case UNS_INC:
+        // 0777777 is the one value that wraps.
+        return ( gLoopsUnsWide || !aP->mz );
+    case UNS_DEC:
+        // 0 is the one value that wraps.
+        return ( gLoopsUnsWide || (aP->lo >= 1) || aP->nz || (aP->hi < 0) );
+    case UNS_MUL:
+        return ( unsSmallRange(aP) && bSmall );
+    case UNS_MODPOW2:
+        // An int's % by 2^k, where a dividend 0 or more keeps its low k
+        // bits.
+        // A -0 would keep them all, where div gives +0, and a negative
+        // dividend's remainder is negative.
+        return ( (aP->lo >= 0) && !aP->mz );
+    default:
+        // A quotient below 2^17 needs a small dividend, or a divisor from 2.
+        return ( bSmall && (unsSmallRange(aP) || gLoopsUnsWide || (bP->lo >= 2)) );
+    }
+}
+
 // Makes the unsigned group whose anchor (unsAnchor) is at site a short form
 // where the state before it shows its operands below 2^17.
 // Makes an int's % by 2^k an and where the state shows the dividend 0 or
 // more.
 // Returns nonzero when it did.
 static int
-unsShort(DfFunc *dP, const DfRangeState *stP, int site, long *countsP)
+unsShort(DfFunc *dP, const DfRangeState *stP, int site, DfResult **ioPP, long *countsP)
 {
 const UnsGroup *gP;
+UnsLeft left;
 Insn *anchorP;
 Insn *atP;
 Node *nodeP;
@@ -1068,23 +1318,25 @@ int s;
     }
     if( gP->kind == UNS_DIVCONST )
     {
-        return divConstShort(dP, stP, site, gP, countsP);
+        return divConstShort(dP, stP, site, gP, ioPP, countsP);
     }
     bSmall = ( gP->bSmall || unsSmallRange(&b) );
     atP = prevEntry(dP->flowP->codeP, gP->firstP);
-    if( !atP )
+    if( !atP || !unsServes(gP, &a, &b, bSmall) || !unsLeaves(dP, site, gP, ioPP, &left) )
     {
         return 0;
     }
     nodeP = anchorP->nodeP;
+    if( left.aP )
+    {
+        // A's word is read after the group, as where a later use of A's
+        // expression takes it from there (opt.c's heldTemp).
+        atP = unsPut(atP, "dac", left.aP, 0, nodeP);
+    }
     switch( gP->kind )
     {
     case UNS_ADD:
     case UNS_SUB:
-        if( !bSmall || (gP->bSmall && !unsSmallRange(&a)) )
-        {
-            return 0;
-        }
         if( !unsSmallRange(&a) )
         {
             unsPutBSmall(atP, gP, bP, nodeP);
@@ -1116,17 +1368,13 @@ int s;
             atP = unsPut(atP, "add", "[01]", 0, nodeP);
             unsPut(atP, "szo i spa sma", NULL, 0, nodeP);
         }
-        else if( !a.mz )
+        else
         {
-            // Not 0777777, the one value that wraps, so ~(~A - 1).
+            // Not 0777777, so ~(~A - 1).
             atP = unsPut(atP, "cma", NULL, 0, nodeP);
             atP = unsPut(atP, "sub", "[01]", 0, nodeP);
             atP = unsPut(atP, "szo i spa sma", NULL, 0, nodeP);
             unsPut(atP, "cma", NULL, 0, nodeP);
-        }
-        else
-        {
-            return 0;
         }
         break;
     case UNS_DEC:
@@ -1135,47 +1383,34 @@ int s;
             // 1 to 0377777, so no overflow.
             unsPut(atP, "sub", "[01]", 0, nodeP);
         }
-        else if( a.nz || (a.hi < 0) )
+        else
         {
-            // Not 0, the one value that wraps.
+            // Not 0.
             // 0400000 overflows.
             atP = unsPut(atP, "sub", "[01]", 0, nodeP);
             unsPut(atP, "szo i spa sma", NULL, 0, nodeP);
         }
-        else
-        {
-            return 0;
-        }
         break;
     case UNS_MUL:
-        if( !unsSmallRange(&a) || !bSmall )
-        {
-            return 0;
-        }
         atP = unsPut(atP, "mul", bP, 0, nodeP);
         atP = unsPut(atP, "rcl", "9s", 0, nodeP);
         unsPut(atP, "rcl", "8s", 0, nodeP);
         break;
     case UNS_MODPOW2:
-        // An int's % by 2^k, where a dividend 0 or more keeps its low k
-        // bits.
-        // A -0 would keep them all, where div gives +0, and a negative
-        // dividend's remainder is negative.
-        if( (a.lo < 0) || a.mz )
+        atP = unsPut(atP, "and", gP->maskP, 0, nodeP);
+        if( left.io )
         {
-            return 0;
+            // div left the remainder in IO also, and a later load of a word
+            // it was stored in may take it from there (the propagation's
+            // lai).
+            unsPut(atP, "lia", NULL, 0, nodeP);
         }
-        unsPut(atP, "and", gP->maskP, 0, nodeP);
         rule = OPT_RANGE_MOD_POW2;
         break;
     default:
-        // A quotient below 2^17 needs a small dividend, or a divisor from 2.
         // A divisor of 0 takes div's no-skip return into __fdiv, as the
-        // group's code does.
-        if( !bSmall || (!unsSmallRange(&a) && !gLoopsUnsWide && (b.lo < 2)) )
-        {
-            return 0;
-        }
+        // group's code does, and the remainder is in IO as the group leaves
+        // it.
         atP = unsPut(atP, "lia", NULL, 0, nodeP);
         atP = unsPut(atP, "cla", NULL, 0, nodeP);
         atP = unsPut(atP, "scl", "1s", 0, nodeP);
@@ -1301,6 +1536,7 @@ DfRangeState *stP;
 Insn *iP;
 OptRule rule;
 const UnsGroup *lessP;
+DfResult *ioP;
 int changed;
 int skips;
 int group;
@@ -1315,6 +1551,7 @@ int i;
     }
     flowP = dP->flowP;
     changed = 0;
+    ioP = NULL;
     unsAnchors(flowP->codeP);
     for( b = 0; b < flowP->count; b++ )
     {
@@ -1341,7 +1578,7 @@ int i;
                 dfRangesStep(dP, stP, s);
                 continue;
             }
-            if( iP->unsP && unsShort(dP, stP, s, countsP) )
+            if( iP->unsP && unsShort(dP, stP, s, &ioP, countsP) )
             {
                 // The group's sites, deleted, are stepped as they were,
                 // which the short form computes the same.
@@ -1429,6 +1666,10 @@ int i;
             dfRangesStep(dP, stP, s);
         }
         dfRangesLeave(stP);
+    }
+    if( ioP )
+    {
+        dfResultFree(ioP, flowP->count);
     }
     return changed;
 }

@@ -173,7 +173,7 @@
 // 19-Dec-2026 wje - #pragma drumtext, general release cleanup
 // 21-Dec-2026 claude - define curses __C1_CURS_ names, fix two cases of incorrect labels being generated,
 //    a function not used creates no overlay, add #pragma banks(n), the program's bank usage limit.
-// 22-Dec-2026 claude - optimizer optimizations, some signed vs unsigned compares now give warnings,
+// 22-Dec-2026 claude - optimizer optimizations, some signed vs unsigned compares were missing warnings,
 //    fix a bank 0 overflow.
 // 22-Dec-2026 wje - reconcile changes make here with some made on the test machine
 // 23-Dec-2026 claude - fix a constant address in another bank reached through a pool word,
@@ -184,13 +184,17 @@
 //    -map now has a line for each of the C library's files,
 //    an integer cast to a pointer keeps all 18 bits.
 // 24-Dec-2026 wje - v1.6 release rework
-// 24-Dec-2026 claude - #pragma sbs16, #pragma interrupt(f, n) and the channel operations,
-//    sbs_off() in a break handler leaves breaks off after it.
+// 24-Dec-2026 wje - add #pragma sbs16, #pragma interrupt(f, n),  sbs_off() sticks on a break return
 // 25-Dec-2026 wje - v1.7 update, change to use the new sbs16 control IOT, update libs
 // 27-Dec-2026 wje - v1.8 update, the stack can span banks
 // 27-Dec-2026 claude - fix words sharing an address when an inlined function calls through a pointer
 // 27-Dec-2026 wje - v1.9 update
 // 27-Dec-2026 wje - v1.10 update, add some missing uninitialized warnings for longjmp, indirect and recursive calls
+// 27-Dec-2026 claude - a refusal names what had no room without overlays
+// 27-Dec-2026 claude - the data an __asm names has its space held in its function's bank
+// 27-Dec-2026 claude - a function whose __asm names data outside its automatic overlay's bank stays in the root
+// 27-Dec-2026 claude - the same for a function whose __asm names an am1 file's label
+// 27-Dec-2026 wje - v1.11 update
 
 #include <dirent.h>
 #include <fcntl.h>
@@ -1701,7 +1705,7 @@ FILE *outP;
 // Each runs passes that change the code.
 typedef int (*ProgramWriter)(FILE *outP, const char *titleP, const char *runtimeDirP);
 
-static int writeInChild(ProgramWriter writeP, FILE *outP, const char *titleP, const char *runtimeDirP);
+static int writeInChild(ProgramWriter writeP, FILE *outP, const char *titleP, const char *runtimeDirP, int quiet);
 
 // Writes the generated program into base.am1 in bank 0 alone, and leaves the
 // title in *titlePP.
@@ -1719,7 +1723,7 @@ int failed;
     outP = openProgram(basePathP, &pathP, titlePP);
     if( inChild )
     {
-        failed = writeInChild(genProgram, outP, *titlePP, runtimeDirP);
+        failed = writeInChild(genProgram, outP, *titlePP, runtimeDirP, 0);
     }
     else
     {
@@ -1915,9 +1919,10 @@ int highest[MAX_BANKS];
 
 // Writes the program into outP in a child process, since the writer's passes
 // change the code and the next placement over banks is made on it as it is.
+// Its diagnostics are discarded when quiet is set.
 // Returns the writer's status, nonzero too when the child cannot run.
 static int
-writeInChild(ProgramWriter writeP, FILE *outP, const char *titleP, const char *runtimeDirP)
+writeInChild(ProgramWriter writeP, FILE *outP, const char *titleP, const char *runtimeDirP, int quiet)
 {
 pid_t pid;
 int status;
@@ -1933,6 +1938,10 @@ int failed;
     }
     if( pid == 0 )
     {
+        if( quiet && !freopen("/dev/null", "w", stderr) )
+        {
+            _exit(1);
+        }
         failed = writeP(outP, titleP, runtimeDirP);
         if( fflush(outP) != 0 )
         {
@@ -1975,6 +1984,50 @@ int nullFd;
     fflush(stderr);
     dup2(savedFd, 2);
     close(savedFd);
+}
+
+// Writes the program as it is placed into base.am1, in a child process, and
+// assembles it.
+// Returns the highest address of bank 0, or of the home bank, or -1 when it
+// cannot be written or does not assemble, not reported.
+static int
+measurePlaced(const char *basePathP)
+{
+char *pathP;
+char *titleP;
+FILE *outP;
+int failed;
+
+    outP = openProgram(basePathP, &pathP, &titleP);
+    failed = writeInChild(bankWrite, outP, titleP, setting("C1_RUNTIME", C1_RUNTIME_DIR), 1);
+    if( (fclose(outP) != 0) || failed )
+    {
+        return -1;
+    }
+    return zeroHighest(basePathP);
+}
+
+// Goes on with a program that has no room above bank 0, by opening bank 0 to
+// it, or by automatic overlays when it does not fit even so.
+// Returns nonzero on failure, reported.
+// Notes:
+// - Only am1 knows bank 0's room, so a placement made for that is assembled
+//   first.
+//   What is placed by it is assembled too before it is accepted, since a
+//   program that does not fit bank 0 after all can still have overlays.
+static int
+placeByOpening(const char *basePathP)
+{
+int highest;
+int held;
+
+    highest = bankPlaceMeasure()?-1:measurePlaced(basePathP);
+    held = 0;
+    if( (highest >= 0) && !bankPlaceOpen(highest) )
+    {
+        held = bankOpenHolds(measurePlaced(basePathP));
+    }
+    return bankOpenEnd(held);
 }
 
 // Generates the program again over several banks and writes it into base.am1.
@@ -2026,14 +2079,20 @@ int kept;
     // measured.
     map = gBankMap;
     gBankMap = 0;
-    outP = openProgram(basePathP, &pathP, &titleP);
     failed = bankPlace(words, fs, fcv, -1);
+    if( bankOpenWanted() )
+    {
+        // Bank 0's room, when that was enough, is filled already.
+        failed = placeByOpening(basePathP);
+        fill = 0;
+    }
+    outP = openProgram(basePathP, &pathP, &titleP);
     // The code is kept unwritten only when a fill placement is to be made on
     // it, which saves generating it again.
     kept = ( !failed && fill && bankFillWanted() );
     if( kept )
     {
-        failed = writeInChild(bankWrite, outP, titleP, runtimeDirP);
+        failed = writeInChild(bankWrite, outP, titleP, runtimeDirP, 0);
     }
     else if( !failed )
     {
@@ -2821,6 +2880,12 @@ int i;
     {
         gGenNoSkipRewrite = 1;
     }
+    else if( strcmp(argv[i], "-fcontrol-open-guess") == 0 )
+    {
+        // Bank 0 opened to a program is taken to have a bank more room than
+        // it has, so what is placed there does not assemble.
+        gBankOpenGuess = 010000;
+    }
     else if( strcmp(argv[i], "-fcontrol-dtstamp") == 0 )
     {
         // The drum text's check expects the wrong overlay, so every fetch
@@ -2999,6 +3064,10 @@ int i;
     else if( strcmp(argv[i], "-fcontrol-uns-anchor-any") == 0 )
     {
         gLoopsUnsAnchorAny = 1;
+    }
+    else if( strcmp(argv[i], "-fcontrol-uns-live-any") == 0 )
+    {
+        gLoopsUnsLiveAny = 1;
     }
     else if( strcmp(argv[i], "-fcontrol-factor-ac-dead") == 0 )
     {

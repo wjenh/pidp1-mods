@@ -1501,37 +1501,44 @@ int k;
     return 0;
 }
 
+// Returns nonzero for a call, a tail call's jmp included, whose routine reads
+// nothing in IO, where the liveness takes every call to read both registers.
+int
+optCallReadsNoIo(const Insn *iP)
+{
+const Operand *oP;
+
+    // A direct call of a C function reads neither register, since its
+    // arguments are in its frame's words.
+    // Any other routine's call and a call through a pointer still read IO.
+    oP = iP->operandP;
+    if( iP->raw || !iP->infoP || !oP || !oP->baseP || oP->indirect || (iP->infoP->flags & OPF_INDIRECT) )
+    {
+        return 0;
+    }
+    if( !(iP->infoP->flags & OPF_CALL) && !(iP->flags & INSN_TAIL) )
+    {
+        return 0;
+    }
+    return ( (oP->kind == OPND_ENTRY) || ((oP->kind == OPND_ROUTINE) && ioFreeRoutine(oP->baseP)) );
+}
+
 // Takes IO's liveness as the parking needs it, sharper than the liveness's
 // rule that every call reads both registers.
 static void
 parkIoLiveness(DfFunc *dP)
 {
-const Insn *iP;
-const Operand *oP;
 int s;
 
-    // A direct call of a C function reads neither register, since its
-    // arguments are in its frame's words.
     // A function whose result is in AC alone leaves IO dead where it
     // returns, as the common subexpressions take it.
-    // Any other routine's call and a call through a pointer still read IO.
     if( genResultInAc() )
     {
         setDrop(dP->exitLiveP, DFL_IO);
     }
     for( s = 0; s < dP->siteCount; s++ )
     {
-        iP = dP->sitesP[s].insnP;
-        oP = iP->operandP;
-        if( iP->raw || !iP->infoP || !oP || !oP->baseP || oP->indirect || (iP->infoP->flags & OPF_INDIRECT) )
-        {
-            continue;
-        }
-        if( !(iP->infoP->flags & OPF_CALL) && !(iP->flags & INSN_TAIL) )
-        {
-            continue;
-        }
-        if( (oP->kind == OPND_ENTRY) || ((oP->kind == OPND_ROUTINE) && ioFreeRoutine(oP->baseP)) )
+        if( optCallReadsNoIo(dP->sitesP[s].insnP) )
         {
             setDrop(dP->sitesP[s].readsP, DFL_IO);
         }

@@ -34,6 +34,11 @@
 // The node has type void and leaves nothing in AC.
 #define GN_INIT ((NodeKind)(N_INITLIST + 2))
 
+// FuncInfo's keepResident when banks.c keeps the function in the root for the
+// data its __asm names, or for the am1 file's label it names.
+#define KEEP_ASM 2
+#define KEEP_UNIT 3
+
 typedef struct FuncInfo FuncInfo;
 typedef struct DataInfo DataInfo;
 typedef struct CallEdge CallEdge;
@@ -235,7 +240,8 @@ struct FuncInfo
     // Set by overlays.c:
     Overlay *ovlP;              // the overlay its code is in, NULL in the root
     // and for automatic overlays:
-    int keepResident;           // #pragma resident, or a split overlay's root
+    int keepResident;           // #pragma resident, or a split overlay's
+                                // root, or KEEP_ASM or KEEP_UNIT
     int resident;               // in the root
     int copied;                 // its code copied into each overlay using it
     FuncInfo *autoRootP;        // the overlay root reaching it first
@@ -1132,6 +1138,11 @@ int bankPinned(FuncInfo *fnP);
 int bankPlan(void);
 int bankPlanCheck(void);
 int bankPlace(int bytesWords, int fsWords, int fcvWords, int zeroHighest);
+int bankOpenWanted(void);
+int bankPlaceMeasure(void);
+int bankPlaceOpen(int highest);
+int bankOpenHolds(int highest);
+int bankOpenEnd(int held);
 int bankWrite(FILE *outP, const char *titleP, const char *runtimeDirP);
 int bankFillMay(void);
 int bankFillWanted(void);
@@ -1144,6 +1155,9 @@ void bankHeapMap(FILE *outP);
 void bankHeapCheck(const int *highestP);
 int bankHeapWords(const int *highestP);
 int bankUnitBank(void);
+extern int gBankOpenGuess;  // a test fault, words added to bank 0's
+                            // measured room when it is opened,
+                            // -fcontrol-open-guess
 extern int gBankDtStamp;    // a test fault, the drum text's check expecting
                             // the wrong overlay, -fcontrol-dtstamp
 int bankDrumTextPack(StrLit **textsPP, int count, TaBits *marksP, SrcLoc *locsP);

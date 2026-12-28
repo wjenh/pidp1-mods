@@ -5,7 +5,7 @@ It is not a guide to C: it covers what is specific to C on the PDP-1, the comman
 compiler differs from C99, what its data types mean on an 18-bit 1's complement machine, and how a
 program uses the emulated devices.
 
-This is version 1.6 and covers c1 v1.8\
+This is version 1.7 and covers c1 v1.11\
 It is updated as needed, it is valid for later c1 versions.\
 Edit date 27-Dec-2026
 
@@ -864,7 +864,7 @@ in a program that has one.
 ### The heap
 
 A program that calls `malloc`, `calloc` or `realloc` gets a heap of 1024 words in the lowest bank with
-room after the program, continuing into the banks above when it needs more.
+space after the program, continuing into the banks above when it needs more.
 `#pragma heap(N)` asks for N words, `#pragma heap(N, B)` starts them in bank B, and `#pragma heap(all)`
 allows use of every free word remaining in memory.\
 With `#pragma heap(all)` c1 warns when the free words avalable is fewer than 1024, the size of the heap a
@@ -884,7 +884,10 @@ Functions that are never active at the same time take turns in a window of memor
 loaded from the drum when called.\
 `main`, the functions a break or signal handler reaches, and every function whose address is taken
 stay resident as do ones designated by `#pragma resident(f)`.\
-c1 puts its own windows in banks 4 to 15 when one of them has room, so on a PDP-1D with memory crosspoint
+A function also stays resident when its `__asm` block names an am1 file's label or a variable whose bank
+c1 chooses and that label or variable is not in the bank of the function's window.
+The function then takes memory in that bank instead of on the drum.\
+c1 puts its own windows in banks 4 to 15 when one of them has space; on a PDP-1D with memory crosspoint
 enabled a drum read never delays the code running in banks 0 to 3.\
 To put the windows in other banks, declare the overlays as shown below.
 
@@ -917,13 +920,13 @@ an overlay read from the drum.
 
 #### Nested calls
 
-Normally an overlay's code cannot call into another overlay, so whatever an overlay calls nornally stays resident.\
+Normally an overlay's code cannot call into another overlay so whatever an overlay calls normally stays resident.\
 `#pragma nested(f)` lifts that rule for f.\
 Overlay code can then call f directly, through resident functions, or through a function pointer, while
 f itself is in an overlay.
 When c1 makes the overlays it gives f an overlay of its own.
 In declared overlays f stays in the one declared.
-The pragma applies every function named f, a static one in each file included.\
+The pragma applies to every function named f, a static one in each file included.\
 The pragmas can be in a file of their own:
 ```
 #pragma nested(put_scores)
@@ -941,7 +944,9 @@ The rules:
 - f cannot be recursive or in a cycle of calls.
 - c1 warns that the pragma does nothing for an f that stays resident anyway because f is `main`, a
   break or signal handler reaches f, its address is taken, or `#pragma resident` names it.
-- An overlay holding `__asm` can be read again from the drum only when its `#pragma overlay` gives
+  c1 gives the same warning for an f that stays resident because of what its `__asm` block names, see
+  *Overlays*.
+- An overlay with `__asm` in it can be read again from the drum only when its `#pragma overlay` gives
   `reloadable`.
   Otherwise c1 refuses a call that could load another overlay over it.
 - `longjmp` out of nested calls works and reloads the overlay it returns into.
@@ -1010,7 +1015,7 @@ c1 gives an error for each of these:
 The strings are packed into read-only overlays on the drum and loaded with the program's `.ovl` as code
 overlays are.
 The two buffers are one window of twice the longest string's words at the top of the lowest bank from
-1 up with room.
+1 up with space.
 Under `-banks 1` the window is in bank 0 and ends at 07750.
 A program without the pragma is unchanged.
 With it the code costs about 160 words plus the window and 4 words of the overlay table for each
@@ -2142,7 +2147,7 @@ be wrong.
 **The bank.**\
 An instruction holds a 12-bit address so a variable a block names must be in the bank of
 the block's function.
-c1 generally puts a variable in the bank of the first function whose block uses it, room allowing.
+c1 generally puts a variable in the bank of the first function whose block uses it, space allowing.
 When it cannot, the `__asm` line is refused, naming the variable.
 `#pragma bank` can put the function and the variable in the same bank.
 
@@ -2241,6 +2246,10 @@ c1 refuses each with a message naming the line of the file.
 **The am1 file's bank.**\
 An address in an instruction is 12 bits, so a block calls the unit only from the unit's bank.
 c1 puts the unit in the bank of the first function it places whose block names one of the unit's labels.
+c1 puts every other function whose block names one of the unit's labels in the same bank when that bank has
+space.
+In a program with overlays made by c1, a function that names the unit stays resident when the function's
+window is in another bank, see *Overlays*.
 c1 refuses a block in any other bank that names the unit.
 `#pragma bank` on the calling functions puts them in the unit's bank.
 c1 places a unit that no block names, with a warning.
@@ -2304,7 +2313,7 @@ A block can use any words the program does not need.
 c1 puts everything else around it.
 - In the bank the program starts in, the program's words fill the bank from 0100 up, so put the block near the
   top, below 07751, or below 0100.
-  The words above the block are not used for anything else, so a block in the middle leaves less room for the
+  The words above the block are not used for anything else, so a block in the middle leaves less space for the
   program, its stack and its heap.
 - In any other bank c1 uses the largest free part of the bank, so put the block at one end.
 
@@ -2438,7 +2447,7 @@ What is done, by kind:\
   A short-lived temporary is kept in the IO register instead of a word.
 - *The runtime in reach.*\
   In a program over several banks, the functions that call the runtime most
-  are placed in bank 0's free room along with the functions that also gain with them so those calls are direct.
+  are placed in bank 0's free space along with the functions that also gain with them so those calls are direct.
 - *`printf` split.*\
   A `printf`, `sprintf` or `fprintf` with a literal format is compiled into direct
   calls of the formatter's necessary pieces so only the conversions used are linked.

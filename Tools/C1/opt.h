@@ -346,6 +346,7 @@ void optCountsSet(const char *nameP, int rule, long value);
 void optCountsAdd(const char *nameP, int rule, long value);
 int optParkMarked(const Insn *codeP);
 int optParkLate(const char *nameP, int fn, Insn *codeP, const struct FuncInfo *fnP);
+int optCallReadsNoIo(const Insn *iP);
 void optAvailForDump(struct DfFunc *dP);
 OptRun *optRuns(struct DfFunc *dP, int *countP);
 void optRunsFree(OptRun *runsP, int count);

@@ -88,6 +88,10 @@ extern int gLoopsSarZero;
 // group must still read AC before it writes it.
 // Its control, -fcontrol-uns-anchor-any, takes any anchor.
 extern int gLoopsUnsAnchorAny;
+// A group is replaced only where the short form leaves what the code after
+// it still reads of what the group wrote, its temporaries and IO.
+// Its control, -fcontrol-uns-live-any, replaces it whatever is read.
+extern int gLoopsUnsLiveAny;
 // A multiply by 2^m (2^n + 1) or 2^m (2^n - 1), m at least 1, is made two
 // shift steps around an add or a subtract.
 // -fno-mul-two-step clears it.

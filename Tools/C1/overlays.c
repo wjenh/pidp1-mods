@@ -1959,6 +1959,14 @@ Resident *rP;
             return "#pragma resident names it";
         }
     }
+    if( fnP->keepResident == KEEP_ASM )
+    {
+        return "its __asm names data outside its overlay's bank";
+    }
+    if( fnP->keepResident == KEEP_UNIT )
+    {
+        return "its __asm names an am1 file's label outside its overlay's bank";
+    }
     return "its overlay does not fit in a window";
 }
 

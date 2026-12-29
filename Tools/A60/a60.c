@@ -14,6 +14,8 @@
 // 28-Dec-2026 Claude - v1.1, -linux builds a program with gcc to run on Linux
 // 28-Dec-2026 Claude - v1.2, -native does the same without the PDP-1's limits on memory
 // 28-Dec-2026 wje - release cleanup
+// 29-Dec-2026 Claude - v1.2.1, -strict refuses a string in an if or in parentheses,
+//     a recursive ccall that ends a procedure is returned directly and uses no stack.
 
 #include <errno.h>
 #include <limits.h>
@@ -30,7 +32,7 @@
 #include "symbols.h"
 #include "where.h"
 
-#define VERSION "1.2"
+#define VERSION "1.2.1"
 #define MAX_STACK 65535
 #define MAX_NATIVE_STACK INT_MAX    // with -native
 #define MAX_CALL_STACK 61440        // the most c1 takes, banks 1 to 15

@@ -1,9 +1,9 @@
 // cwrite.c - writes a checked and analyzed program as c1 C.
 //
-// This is the only module that knows C.
-// It reads the tree and what analyze.c decided and changes neither.
+// This is the only module that knows anything about C.
+// It reads the tree and what analyze.c decided changing neither.
 //
-// An ALGOL name gets its scope's number, as in "count_12", so equal names in
+// An ALGOL name gets its scope's number, as in "count_12" so equal names in
 // different blocks differ.
 // No ALGOL name has an underscore so the names made here are safe.
 // They begin with "a_" or add a word to a name, as in "f_3_value".
@@ -125,6 +125,7 @@ typedef struct Writer
     int loops;                      // the function's for statements that need a word
     int quits;                      // the lists written in the function
     int quit;                       // the one being written, whose end is a_quit and this
+    bool isLast;                    // the call that ends the statement being written can be returned
 } Writer;
 
 // One C parameter or variable of those that stand for a formal parameter.
@@ -791,7 +792,7 @@ writeText(FILE *outP, const char *textP)
 
 // Writes a real constant with the fewest digits that give the same value.
 // Notes:
-// - A real is a double on Linux, so a real constant is also a double there.
+// - A real is a double on Linux, a real constant is also a double there.
 static void
 writeReal(const Writer *writerP, FILE *outP, double value, Type type)
 {
@@ -831,7 +832,7 @@ writeInteger(const Writer *writerP, FILE *outP, long value)
     fprintf(outP, "%ld", value);
 }
 
-// Returns true if an expression is written as one C primary, so that it
+// Returns true if an expression is written as one C primary so that it
 // needs no parentheses as an operand.
 // A power is a call or has parentheses already and so are some others.
 static bool
@@ -1112,7 +1113,7 @@ Constant value;
         writeAddress(writerP, nodeP);
         return;
     }
-    // The procedure never assigns to it, so one static serves every call.
+    // The procedure never assigns to it, one static serves every call.
     value = constantValue(nodeP);
     writerP->constants++;
     fprintf(writerP->staticsP, "static %sa_k%d = ", cType(type), writerP->constants);
@@ -1803,7 +1804,7 @@ wordOf(const Node *nodeP)
 }
 
 // Returns true if a destination is reached through an address that must be
-// worked out, so that it matters when that is done.
+// worked out so that it matters when that is done.
 static bool
 isComputed(const Node *nodeP)
 {
@@ -2063,12 +2064,96 @@ const Node *kidP;
     return( false );
 }
 
+// Returns true if an expression is a call of a recursive procedure, or is a
+// conditional expression that can give the value of such a call.
+// c1 makes no jump of a call whose value it converts, the types must match.
+static bool
+endsInCall(const Node *nodeP, Type type)
+{
+const Symbol *symbolP;
+
+    if( nodeP->type != type )
+    {
+        return( false );
+    }
+    if( nodeP->kind == NODE_CONDITIONAL )
+    {
+        return( endsInCall(nodeP->kidP->nextP, type) || endsInCall(nodeP->lastKidP, type) );
+    }
+    symbolP = nodeP->symbolP;
+    return( (nodeP->kind == NODE_CALL) && !symbolP->isFormal && symbolP->unitP && symbolP->unitP->isRecursive );
+}
+
+// Returns true if an assignment can be written as the return of a call.
+static bool
+isReturned(const Writer *writerP, const Node *nodeP)
+{
+const Node *targetP;
+
+    targetP = nodeP->kidP;
+    return( writerP->isLast && (targetP->nextP == nodeP->lastKidP) && (targetP->kind == NODE_NAME)
+        && (targetP->symbolP == writerP->unitP->symbolP) && endsInCall(nodeP->lastKidP, targetP->type) );
+}
+
+// Writes the last assignment of a procedure's value.
+// Each call that gives the value is returned directly.
+// Notes:
+// - c1 makes a returned call of a recursive procedure a jump, which uses no
+//   recursion stack.
+//   c1 does not make a call inside ?: a jump, a conditional expression with
+//   such a call is written as if statements.
+static void
+writeReturned(Writer *writerP, const Node *targetP, const Node *valueP)
+{
+const char *prefixP;
+
+    prefixP = "";
+    while( (valueP->kind == NODE_CONDITIONAL) && endsInCall(valueP, targetP->type) )
+    {
+        startStatement(writerP);
+        startLine(writerP, valueP->pos);
+        fprintf(writerP->outP, "%sif( ", prefixP);
+        writeExpression(writerP, valueP->kidP);
+        fprintf(writerP->outP, " )");
+        endLine(writerP);
+        openBrace(writerP);
+        writeReturned(writerP, targetP, valueP->kidP->nextP);
+        closeBrace(writerP);
+        valueP = valueP->lastKidP;
+        prefixP = "else ";
+        if( (valueP->kind != NODE_CONDITIONAL) || !endsInCall(valueP, targetP->type) )
+        {
+            writeLine(writerP, "else");
+            openBrace(writerP);
+            writeReturned(writerP, targetP, valueP);
+            closeBrace(writerP);
+            return;
+        }
+    }
+    startStatement(writerP);
+    startLine(writerP, valueP->pos);
+    if( endsInCall(valueP, targetP->type) )
+    {
+        fprintf(writerP->outP, "return( ");
+        writeExpression(writerP, valueP);
+        fprintf(writerP->outP, " );");
+        endLine(writerP);
+        return;
+    }
+    openStore(writerP, targetP, 0);
+    writeConverted(writerP, valueP, targetP->type);
+    closeStore(writerP, targetP);
+    fputc(';', writerP->outP);
+    endLine(writerP);
+    writeValueNote(writerP, targetP);
+}
+
 // Writes an assignment.
 // Notes:
 // - A variable given twice is written once, since C leaves v = v = 1 open.
 // - The subscripts of the destinations come before the expression, from left
 //   to right, by the Modified Report, 4.2.3.
-//   C has no such order, so the addresses are taken first where it can be
+//   C has no such order so the addresses are taken first where it can be
 //   seen.
 // - An address in which some bits are assigned to is worked out once, since
 //   the word is both read and written.
@@ -2081,6 +2166,11 @@ bool pointersFirst;
 bool isSeparate;
 bool isSingle;
 
+    if( isReturned(writerP, nodeP) )
+    {
+        writeReturned(writerP, nodeP->kidP, nodeP->lastKidP);
+        return;
+    }
     isSingle = (nodeP->kidP->nextP == nodeP->lastKidP);
     pointersFirst = false;
     isSeparate = false;
@@ -2633,7 +2723,7 @@ hasAddress(const Node *nodeP)
 // Writes the move of one element of a list.
 // Notes:
 // - One list can serve both READ and WRITE.
-//   A value that is not a variable is given in a temporary and marked, so that
+//   A value that is not a variable is given in a temporary and marked so that
 //   reading it is a fault.
 static void
 writeItem(Writer *writerP, const Node *nodeP)
@@ -3326,12 +3416,11 @@ writeBreakTest(Writer *writerP, const Node *variableP, const Node *elementP, int
     closeBrace(writerP);
 }
 
-// Writes one element of a for statement with several and returns the number
+// Writes one element of a for statement containing several statements and returns the number
 // of the next one's case.
 // Notes:
 // - A step element has two cases, its first pass and the later ones.
-//   The second is inside an if that is never true, so the first goes around
-//   it.
+//   The second is inside an if that is never true so the first skips it.
 static int
 writeElementCase(Writer *writerP, const Node *variableP, const Node *elementP, int loop, int state)
 {
@@ -3603,12 +3692,47 @@ const FileFacts *factsP;
     }
 }
 
+// Returns true if a statement does nothing, not counting its labels.
+static bool
+isEmpty(const Node *nodeP)
+{
+    while( nodeP->kind == NODE_LABELED )
+    {
+        nodeP = nodeP->kidP;
+    }
+    return( nodeP->kind == NODE_DUMMY );
+}
+
+// Writes the statements of a block or a compound.
+// A call can be returned only from the last statement that does anything.
+static void
+writeRowOfStatements(Writer *writerP, const Node *nodeP)
+{
+const Node *kidP;
+const Node *lastP;
+bool isLast;
+
+    lastP = NULL;
+    for( kidP = nodeP->kidP; kidP; kidP = kidP->nextP )
+    {
+        if( !isEmpty(kidP) )
+        {
+            lastP = kidP;
+        }
+    }
+    isLast = writerP->isLast;
+    for( kidP = nodeP->kidP; kidP; kidP = kidP->nextP )
+    {
+        writerP->isLast = isLast && (kidP == lastP);
+        writeStatement(writerP, kidP);
+    }
+}
+
 // Writes a block, taking its arrays from the stack and giving them back.
 static void
 writeBlock(Writer *writerP, const Node *nodeP)
 {
 const Scope *outerP;
-const Node *kidP;
 int number;
 
     outerP = writerP->scopeP;
@@ -3626,10 +3750,11 @@ int number;
         }
     }
     writeFiles(writerP, nodeP);
-    for( kidP = nodeP->kidP; kidP; kidP = kidP->nextP )
+    if( nodeP->scopeP->takesStack || nodeP->scopeP->firstFileP )
     {
-        writeStatement(writerP, kidP);
+        writerP->isLast = false;
     }
+    writeRowOfStatements(writerP, nodeP);
     if( nodeP->scopeP->firstFileP )
     {
         writeLeave(writerP, nodeP->scopeP->firstFileP, nodeP->pos);
@@ -3645,9 +3770,10 @@ int number;
 static void
 writeStatement(Writer *writerP, const Node *nodeP)
 {
-const Node *kidP;
 const Scope *outerP;
+bool isLast;
 
+    isLast = writerP->isLast;
     startStatement(writerP);
     switch( nodeP->kind )
     {
@@ -3655,10 +3781,7 @@ const Scope *outerP;
         writeBlock(writerP, nodeP);
         break;
     case NODE_COMPOUND:
-        for( kidP = nodeP->kidP; kidP; kidP = kidP->nextP )
-        {
-            writeStatement(writerP, kidP);
-        }
+        writeRowOfStatements(writerP, nodeP);
         break;
     case NODE_LABELED:
         // The semicolon is for a label with no statement after it.
@@ -3686,9 +3809,11 @@ const Scope *outerP;
         writeIf(writerP, nodeP);
         break;
     case NODE_WHILE:
+        writerP->isLast = false;
         writeWhile(writerP, nodeP);
         break;
     case NODE_UNTIL:
+        writerP->isLast = false;
         writeUntil(writerP, nodeP);
         break;
     case NODE_CASE:
@@ -3704,6 +3829,7 @@ const Scope *outerP;
         // No expression in the heading uses the scope.
         outerP = writerP->scopeP;
         writerP->scopeP = nodeP->scopeP;
+        writerP->isLast = false;
         if( nodeP->kidP->nextP->nextP == nodeP->lastKidP )
         {
             writeSimpleFor(writerP, nodeP->kidP, nodeP->kidP->nextP, nodeP->lastKidP);
@@ -3717,6 +3843,7 @@ const Scope *outerP;
     default:
         break;
     }
+    writerP->isLast = isLast;
 }
 
 // Writes the number of the label a designational expression gives.
@@ -3921,7 +4048,7 @@ const Node *kidP;
     }
 }
 
-// Returns true if a formal parameter is copied when its procedure begins, so
+// Returns true if a formal parameter is copied when its procedure begins so
 // the C parameter has another name.
 static bool
 isCopied(const Unit *unitP, const Symbol *formalP)
@@ -4368,6 +4495,15 @@ writeRelease(Writer *writerP, const Unit *unitP)
     }
 }
 
+// Returns true if a call that ends a procedure can be returned, because the
+// procedure has nothing to restore after the call.
+static bool
+canReturnCalls(const Writer *writerP, const Unit *unitP)
+{
+    return( unitP->isRecursive && (unitP->symbolP->type != TYPE_NONE) && !unitP->hasActivation
+        && !unitP->hasValueArrays && !unitP->landingsP && !keepsTransfer(writerP, unitP) );
+}
+
 // Writes the return of a function's value.
 static void
 writeReturn(Writer *writerP, const Unit *unitP)
@@ -4563,6 +4699,7 @@ static void
 writeUnitBody(Writer *writerP, const Unit *unitP)
 {
     declareGiven(writerP, unitP);
+    writerP->isLast = false;
     switch( unitP->kind )
     {
     case UNIT_PROGRAM:
@@ -4596,6 +4733,7 @@ writeUnitBody(Writer *writerP, const Unit *unitP)
         }
         else
         {
+            writerP->isLast = canReturnCalls(writerP, unitP);
             writeStatement(writerP, unitP->nodeP->kidP);
         }
         writeReturn(writerP, unitP);
@@ -4830,7 +4968,7 @@ isListed(const Symbol *firstP, const Symbol *symbolP, bool byHeader)
 // that have none.
 // Notes:
 // - A program for Linux cannot call a procedure of a device that Linux does not
-//   have, so that device's header is left out.
+//   have, that device's header is left out.
 static void
 writeExternals(FILE *outP, const Compiler *compP)
 {

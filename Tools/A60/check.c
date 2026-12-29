@@ -1,11 +1,11 @@
 // check.c - gives every name its declaration and every expression its type,
 // and checks both against the Modified Report.
 //
-// The tree is walked once, and every call is remembered.
-// The calls are checked after the walk, because a call can come before the
+// The tree is walked once and every call is remembered.
+// The calls are checked after the walk because a call can come before the
 // body that shows how a formal parameter is used.
-// What a body shows can also depend on calls within it, since a formal
-// parameter can be passed on.
+// What a body shows can also depend on calls within it since a formal
+// parameter can be passed.
 
 #include <stdlib.h>
 #include <string.h>
@@ -70,7 +70,7 @@ Symbol *symbolP;
 // Notes:
 // - A name with no declaration is reported once.
 //   It is then declared with an unknown kind in the program's outermost scope.
-// - A definition's name is put in place as it is read, so one that is still
+// - A definition's name is put in place as it is read so one that is still
 //   here was used above the definition.
 //   It is also reported once.
 static Symbol *
@@ -94,7 +94,7 @@ Symbol *symbolP;
     else if( checkP->boundsScopeP && (symbolP->scopeP == checkP->boundsScopeP) && (symbolP->kind != SYM_ERROR) )
     {
         reportError(checkP->compP, nodeP->pos,
-            "'%s' is declared in the same block as this array, so the array's bounds cannot use it", nodeP->textP);
+            "'%s' is declared in the same block as this array, the array's bounds cannot use it", nodeP->textP);
     }
     if( symbolP->isInterrupt )
     {
@@ -104,7 +104,7 @@ Symbol *symbolP;
     return( symbolP );
 }
 
-// Returns true if the symbol's kind is not known, so nothing can be said of
+// Returns true if the symbol's kind is not known, nothing can be said of
 // how it is used.
 static bool
 isUnknown(const Symbol *symbolP)
@@ -186,7 +186,7 @@ Symbol *symbolP;
         if( symbolP->type == TYPE_NONE )
         {
             reportError(checkP->compP, nodeP->pos,
-                "'%s' is a procedure with no type, so it gives no value", nodeP->textP);
+                "'%s' is a procedure with no type, it gives no value", nodeP->textP);
             return( TYPE_ERROR );
         }
         return( callByName(checkP, nodeP) );
@@ -200,8 +200,8 @@ Symbol *symbolP;
     }
 }
 
-// Makes the constants of a real expression long real, when what it is used in
-// is, so that they keep their digits.
+// Makes the constants of a real expression long real, when what it is used in is,
+// so that they keep their digits.
 static void
 widen(Node *nodeP)
 {
@@ -312,7 +312,7 @@ int count;
     }
     if( (symbolP->kind != SYM_ARRAY) && (symbolP->kind != SYM_SWITCH) )
     {
-        reportError(checkP->compP, nodeP->pos, "'%s' is %s, so it cannot have a subscript", nodeP->textP,
+        reportError(checkP->compP, nodeP->pos, "'%s' is %s, it cannot have a subscript", nodeP->textP,
             symbolText(checkP->compP, symbolP));
         return( TYPE_ERROR );
     }
@@ -365,7 +365,7 @@ const Node *nameP;
     else if( !checkP->compP->namesDevices )
     {
         reportWarning(checkP->compP, nodeP->pos,
-            "the file's device is not known here, so a declaration such as 'device ufs' must name it");
+            "the file's device is not known here, a declaration such as 'device ufs' must name it");
     }
 }
 
@@ -373,7 +373,7 @@ const Node *nameP;
 // a single one as it is.
 // Returns it, and leaves *restPP at the first operand not used.
 // Notes:
-// - The two halves are nearly equal, so a long list makes no deep expression.
+// - The two halves are nearly equal, a long list makes no deep expression.
 static Node *
 joinOperands(Checker *checkP, Node **restPP, int count, TokenKind operator)
 {
@@ -468,7 +468,7 @@ Node *kidP;
             kidP->type = kidP->symbolP->type;
             if( kidP->symbolP->isTransfer )
             {
-                reportError(checkP->compP, kidP->pos, "'%s' is a statement, so it cannot be a parameter", kidP->textP);
+                reportError(checkP->compP, kidP->pos, "'%s' is a statement, it cannot be a parameter", kidP->textP);
                 kidP->kind = NODE_ERROR;
                 kidP->type = TYPE_ERROR;
             }
@@ -656,7 +656,7 @@ Type type;
         if( type == TYPE_NONE )
         {
             reportError(checkP->compP, nodeP->pos,
-                "'%s' is a procedure with no type, so it gives no value", nodeP->textP);
+                "'%s' is a procedure with no type, it gives no value", nodeP->textP);
             type = TYPE_ERROR;
         }
         break;
@@ -683,6 +683,13 @@ Type type;
     default:
         type = TYPE_ERROR;
         break;
+    }
+    // In the Report an expression is never a string.
+    if( checkP->compP->strict && (type == TYPE_STRING) && ((nodeP->kind == NODE_CONDITIONAL) || nodeP->inParens) )
+    {
+        reportError(checkP->compP, nodeP->pos,
+            "a string cannot be in an 'if' or in parentheses in the Modified Report");
+        type = TYPE_ERROR;
     }
     nodeP->type = type;
     return( type );
@@ -743,7 +750,7 @@ Symbol *symbolP;
         nodeP->type = checkSubscript(checkP, nodeP);
         if( nodeP->type == TYPE_LABEL )
         {
-            reportError(checkP->compP, nodeP->pos, "'%s' is a switch, so it cannot be assigned to", nodeP->textP);
+            reportError(checkP->compP, nodeP->pos, "'%s' is a switch, it cannot be assigned to", nodeP->textP);
             nodeP->type = TYPE_ERROR;
         }
         return( nodeP->type );
@@ -768,7 +775,7 @@ Symbol *symbolP;
     }
     else
     {
-        reportError(checkP->compP, nodeP->pos, "'%s' is %s, so it cannot be assigned to", nodeP->textP,
+        reportError(checkP->compP, nodeP->pos, "'%s' is %s, it cannot be assigned to", nodeP->textP,
             symbolText(checkP->compP, symbolP));
         nodeP->type = TYPE_ERROR;
     }
@@ -998,7 +1005,7 @@ Node *nextP;
     if( (callP->nextP->kind != NODE_DUMMY) || (nodeP->lastKidP->kind != NODE_DUMMY) )
     {
         reportError(checkP->compP, nodeP->pos,
-            "'%s' is a procedure of this program, so it takes no action labels", nodeP->textP);
+            "'%s' is a procedure of this program, it takes no action labels", nodeP->textP);
     }
     nodeP->kind = NODE_CALL;
     nodeP->kidP = nodeP->lastKidP = NULL;
@@ -1009,7 +1016,7 @@ Node *nextP;
         if( (actualP->kind > NODE_CONDITIONAL) || (actualP->kind == NODE_FREE) || (actualP->kind == NODE_WORDS) )
         {
             reportError(checkP->compP, actualP->pos,
-                "'%s' is a procedure of this program, so this cannot be a parameter of it", nodeP->textP);
+                "'%s' is a procedure of this program, this cannot be a parameter of it", nodeP->textP);
             actualP->kind = NODE_ERROR;
             actualP->kidP = NULL;
         }
@@ -1050,7 +1057,7 @@ const FileFacts *factsP;
     factsP = fileP->symbolP->fileP;
     if( factsP && !(writing?factsP->canWrite:factsP->canRead) )
     {
-        reportError(checkP->compP, nodeP->pos, "'%s' is declared '%s', so it cannot be %s", nodeP->textP,
+        reportError(checkP->compP, nodeP->pos, "'%s' is declared '%s', it cannot be %s", nodeP->textP,
             writing?"in":"out", writing?"written":"read");
     }
     if( nodeP->kind == NODE_NAME )
@@ -1077,7 +1084,7 @@ const FileFacts *factsP;
         needArithmetic(checkP, positionP, "the number after a file");
         if( !writing && factsP && !factsP->record )
         {
-            reportError(checkP->compP, nodeP->pos, "'%s' is a text file, so it has no numbered records", nodeP->textP);
+            reportError(checkP->compP, nodeP->pos, "'%s' is a text file, it has no numbered records", nodeP->textP);
         }
     }
     *positionPP = positionP;
@@ -1100,12 +1107,12 @@ bool isWords;
     if( factsP->record && !isWords )
     {
         reportError(checkP->compP, fileP->pos,
-            "'%s' is a file of records, so only '*' or 'n, a[*]' can follow it", fileP->symbolP->nameP);
+            "'%s' is a file of records, only '*' or 'n, a[*]' can follow it", fileP->symbolP->nameP);
     }
     else if( !factsP->record && isWords )
     {
         reportError(checkP->compP, fileP->pos,
-            "'%s' is a text file, so its words cannot be moved unedited", fileP->symbolP->nameP);
+            "'%s' is a text file, its words cannot be transferred unedited", fileP->symbolP->nameP);
     }
 }
 
@@ -1307,7 +1314,7 @@ Symbol *symbolP;
         }
         else if( (symbolP->kind == SYM_ARRAY) && symbolP->isFormal )
         {
-            reportError(checkP->compP, kidP->pos, "'%s' is a parameter, so am1 can use only its elements, as in '%%%s[i]'",
+            reportError(checkP->compP, kidP->pos, "'%s' is a parameter,so am1 can use only its elements, as in '%%%s[i]'",
                 kidP->textP, kidP->textP);
         }
         else if( (symbolP->kind != SYM_ARRAY) && !isUnknown(symbolP) && !symbolP->isInterrupt )
@@ -1336,7 +1343,7 @@ Node *kidP;
         nodeP->type = checkCall(checkP, nodeP);
         if( nodeP->kind != NODE_CALL )
         {
-            reportError(checkP->compP, nodeP->pos, "'%s' only gives a value, so it cannot be a statement", nodeP->textP);
+            reportError(checkP->compP, nodeP->pos, "'%s' only gives a value, it cannot be a statement", nodeP->textP);
         }
         return;
     case NODE_WHILE:
@@ -1451,7 +1458,7 @@ Node *kidP;
     }
     else if( certain && (kidP->type != TYPE_ERROR) && (kidP->inParens || (kidP->kind != NODE_SUBSCRIPT)) )
     {
-        reportError(checkP->compP, kidP->pos, "a 'read' sets this, so it must be a variable");
+        reportError(checkP->compP, kidP->pos, "a 'read' sets this, it must be a variable");
     }
 }
 
@@ -1659,7 +1666,7 @@ const Symbol *symbolP;
 // Notes:
 // - A body can choose which of its calls to make by other parameters, and the
 //   procedures passed can differ to match.
-//   So a wrong type is a warning.
+//   A wrong type is therefore a warning.
 static void
 checkPassedProcedure(Checker *checkP, const Node *actualP, const Symbol *passedP, const Symbol *formalP)
 {
@@ -1789,7 +1796,7 @@ const Symbol *passedP;
     }
 }
 
-// Returns true if every parameter of an external procedure is a value, so
+// Returns true if every parameter of an external procedure is a value so
 // that it can stand for a formal procedure.
 static bool
 hasOnlyValues(const Symbol *procedureP)
@@ -1981,7 +1988,7 @@ const char *suggestionP;
 // is one with none.
 // Notes:
 // - The later ones come first in the list.
-//   Each is compared with the first declared for having a channel, so that one
+//   Each is compared with the first declared for having a channel so that one
 //   mistake is one message.
 static void
 checkInterrupts(Checker *checkP)

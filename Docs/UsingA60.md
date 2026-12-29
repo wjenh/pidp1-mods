@@ -5,7 +5,7 @@ It is not a guide to ALGOL.
 It covers how a program is written and compiled, what a60 adds to the language, and how a program uses the
 emulated devices.
 
-This is version 1.3 and covers a60 v1.2\
+This is version 1.4 and covers a60 v1.2.1\
 It is updated as needed, it is valid for later a60 versions.\
 Edit date 29-Dec-2026
 
@@ -218,7 +218,7 @@ A string is written `"text"`.
 - Every parameter needs a specification.
 - A `for` variable is not subscripted.
 - An `own` array has constant bounds, and is 0 at the start.
-- A switch index out of range stops the program with a message.
+- A switch index out of range stops the program with an error message.
 - The right operand of `and`, `or` and `imp` is skipped when the left one decides the result and the right one has no side
   effect.
 - The order in which the operands of an expression are found is not defined.
@@ -291,8 +291,10 @@ outinteger(1, big)
 end
 ```
 
-A `case` with an index out of range stops the program with a message.
+A `case` with an index out of range stops the program with an error message.
 The statement of a `while` or a `do` can be empty, e.g. `do until clockdone`.
+
+A string can be selected by an `if`, e.g. `outstring(1, if i = 1 then "day" else "days")`, and can be in parentheses.
 
 ### Slices
 
@@ -448,7 +450,7 @@ end
 `[ended : failed]` after a READ or a WRITE names two labels.
 The program goes to the first at the end of the file, and to the second for bad data or a device that fails.
 Either one can be left out.
-Without a label, the program stops with a message.
+Without a label, the program stops with an error message.
 
 ```algol
 begin
@@ -702,9 +704,9 @@ a60 refuses each of these.
 
 ## Memory
 
-c1 places the program in as many of the PDP-1's banks as it needs, and makes drum overlays when it does not fit.
+c1 places the program in as many of the PDP-1's banks as it needs and makes drum overlays when needed.
 
-- One procedure, or the main program with its constants, must fit in a bank, 4096 words.
+- One procedure or the main program with its constants must fit entirely in a bank, 4096 words.
   If c1 says that `main` is too large, move part of the program into a procedure.
 - Arrays of computed size are on a60's stack.
   `-stack` sets its size.
@@ -716,7 +718,16 @@ c1 places the program in as many of the PDP-1's banks as it needs, and makes dru
   - The procedure declares an array or a file or has an array by value.
     An `own` array does not count.
   - A `goto` in another procedure leads to one of the procedure's labels.
-- Every recursion uses c1's recursion stack and the variables of all other recursive procedures are also there.
+- A recursive call usually uses no stack when the call is the last thing its procedure does
+  and returns the procedure's value.
+  Examples are `f := f(n - 1)` and `f := if n = 0 then a else f(n - 1)`.
+  The call can be in an `if`, a `case` or a block, but not in a loop.
+  A call that ends a procedure with no value also usually uses no stack.
+  A call uses the stack if its type is not the type of the procedure, if the call passes one of the procedure's
+  variables by name, or if the procedure's variables are on a60's stack.
+  A recursion with only calls that use no stack can be of any depth.
+  If the recursion never ends, the program runs forever.
+- Every other recursion uses c1's recursion stack and the variables of all other recursive procedures are also there.
   A procedure is faster when its variables are on c1's stack.
   4096 words hold 1000 to 2000 calls of a small procedure.
   When c1's stack is full, the program stops with `fault 2` and an address.
@@ -932,6 +943,7 @@ With `-linux` the same program stops with `fault: the stack is full, line 6`.
 - A stack uses memory only as it fills.
   A small program uses about 2 MB.
 - A recursion that never ends stops with a fault and its line is given after it uses at most about 512 MB.
+  With `-O`, gcc can make the recursion a loop that uses no stack, then the program runs forever.
 - When Linux does not allow that much memory, the stacks are smaller.
 - `-native` refuses the same things as `-linux`.
 

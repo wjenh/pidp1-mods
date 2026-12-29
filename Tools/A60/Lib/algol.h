@@ -13,6 +13,8 @@
 //   A_CHANNELS  a file may have a channel number
 //   A_FORMATS   there are formats
 //   A_NAMES     a fault can be in an included file
+// gcc is given the same names for a program that runs on Linux, and A_LINUX,
+// which a_linux.h defines.
 
 #ifndef _ALGOL_H
 #define _ALGOL_H
@@ -23,6 +25,22 @@
 #include <stdio.h>
 
 #define A_MAXINT 131071
+
+// The characters of an integer with its sign, and the zero after them.
+#ifndef A_INTEGER_SIZE
+#define A_INTEGER_SIZE 8
+#endif
+
+// The operations that can be a fault only on Linux.
+// a_linux.h has forms of them that are given the line.
+#ifndef A_LINUX
+#define A_MUL(left, right, line) ((left) * (right))
+#define A_RMUL(left, right, line) ((left) * (right))
+#define A_RDIV(left, right, line) ((left) / (right))
+#define A_ROUND(value, line) a_round(value)
+#define A_LOADINTEGER(atP, type, line) a_loadInteger(atP, type)
+#define A_LOADREAL(atP, type, line) a_loadReal(atP, type)
+#endif
 
 // The words of a type on the stack.
 // The host needs an even number for its pointers, and defines A_EVEN.

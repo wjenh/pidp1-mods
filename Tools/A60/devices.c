@@ -1,26 +1,26 @@
-// devices.c - the devices a program's files are on, as c1 names them.
-// c1 must be told which it needs, and a file's name says so.
+// devices.c - the devices a program's files are on as c1 names them.
+// c1 must be told which it needs, a file's name determines that.
 
 #include <string.h>
 
 #include "devices.h"
 
-// Each device that a file's name can begin with, and the colons in the name
-// of a file on a volume of it, or 0 if it has no volumes.
+// Each device that a file's name can begin with.
 static const struct
 {
     const char *nameP;
-    int volumeColons;
+    int volumeColons;               // in the name of a file on a volume,or 0 if it has no volumes
+    bool isOnLinux;                 // Linux has a form of it
 } devices[] =
 {
-    { "tty", 0 }, { "ptr", 0 }, { "ptp", 0 }, { "dcs", 0 }, { "drum", 2 },
-    { "microtape", 2 }, { "disk", 3 }, { "lpt", 0 }, { "ufs", 0 }
+    { "tty", 0, true }, { "ptr", 0, true }, { "ptp", 0, true }, { "dcs", 0, false }, { "drum", 2, false },
+    { "microtape", 2, false }, { "disk", 3, false }, { "lpt", 0, true }, { "ufs", 0, true }
 };
 
 // The devices c1 has that no file's name begins with.
 static const char *const otherDevices[] = { "fs", "plotter" };
 
-// Returns the number of the device a file's name begins with, or -1.
+// Returns the number of the device a file's name begins with or -1.
 static int
 findDevice(const char *fileNameP)
 {
@@ -38,7 +38,7 @@ int i;
     return( -1 );
 }
 
-// Returns true if c1 has a device of the name.
+// Returns true if c1 has a device of the given name.
 bool
 isDevice(const char *nameP)
 {
@@ -52,6 +52,18 @@ size_t i;
         }
     }
     return( !strchr(nameP, ':') && (findDevice(nameP) >= 0) );
+}
+
+// Returns true if a C header is for a PDP-1 device that Linux does not have.
+// The headers of c1's devices are in c1's pdp1 directory.
+bool
+isDeviceHeader(const char *headerP)
+{
+    if( !strcmp(headerP, "a_dcs.h") || !strcmp(headerP, "a_t340.h") )
+    {
+        return( true );
+    }
+    return( !strncmp(headerP, "pdp1/", 5) && strcmp(headerP, "pdp1/clock.h") );
 }
 
 // Returns true if a file's name is on the device.
@@ -80,8 +92,8 @@ int colons;
     return( (found >= 0) && devices[found].volumeColons && (colons >= devices[found].volumeColons) );
 }
 
-// Returns true if a file's name is of a whole device or part of one, which
-// only whole words can be moved to.
+// Returns true if a file's name is that of an entire device or part of one to which
+// only complete words can be moved.
 bool
 isRaw(const char *fileNameP)
 {
@@ -91,8 +103,8 @@ int found;
     return( (found >= 0) && devices[found].volumeColons && !isOnVolume(fileNameP) );
 }
 
-// Adds a device to those the program needs, unless it is there.
-// argumentsP is what c1 is told of it in parentheses, or NULL.
+// Adds a device to those the program needs unless it is already added.
+// argumentsP is what c1 is given in parentheses else NULL.
 void
 needDevice(Compiler *compP, const char *nameP, const char *argumentsP)
 {
@@ -114,13 +126,18 @@ Device **linkPP;
 }
 
 // Adds the devices a file's name needs.
-// A name with no device is a file of the host's.
+// A name with no device is a file on the host.
+// Reports an error if the program is for Linux and Linux does not have the device.
 void
-needFileDevices(Compiler *compP, const char *fileNameP)
+needFileDevices(Compiler *compP, SourcePos pos, const char *fileNameP)
 {
 int found;
 
     found = findDevice(fileNameP);
+    if( compP->isLinux && (found >= 0) && !devices[found].isOnLinux )
+    {
+        reportError(compP, pos, "\"%s\" is a PDP-1 device, which Linux does not have", fileNameP);
+    }
     needDevice(compP, (found >= 0)?devices[found].nameP:"ufs", NULL);
     if( isOnVolume(fileNameP) )
     {

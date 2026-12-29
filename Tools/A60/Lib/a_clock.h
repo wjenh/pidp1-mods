@@ -12,7 +12,12 @@
 static double
 a_elapsed(void)
 {
+#ifdef A_LINUX
+    // Linux's clock() does not count the time a program waits.
+    return( a_sinceStart() );
+#else
     return( (double)clock() / CLOCKS_PER_SEC );
+#endif
 }
 
 // Sets the parts of the date and time.

@@ -1,31 +1,40 @@
 // cwrite.c - writes a checked and analyzed program as c1 C.
 //
 // This is the only module that knows C.
-// It reads the tree and what analyze.c decided, and changes neither.
+// It reads the tree and what analyze.c decided and changes neither.
 //
 // An ALGOL name gets its scope's number, as in "count_12", so equal names in
 // different blocks differ.
-// No ALGOL name has an underscore, so the names made here are safe.
-// They begin with "a_", or add a word to a name, as in "f_3_value".
+// No ALGOL name has an underscore so the names made here are safe.
+// They begin with "a_" or add a word to a name, as in "f_3_value".
 //
-// Each C function's text is held in memory until its end, since the
+// Each C function's text is held in memory until its end since the
 // temporaries it needs are known only then.
-// The types and statics it needs are found the same way, so the functions
+// The types and statics it needs are found the same way, the functions
 // are held until those are written.
 //
 // The variables of a recursive procedure are in its activation, a structure
-// on the stack, which each C function that can use them has in a_f.
+// on the stack which each C function that can use them has in a_f.
 // The activation of the next such procedure outward is its a_upP.
 //
 // A parameter by name with a function has the function's address in the C
-// parameter with its name, and the activation that function needs in the one
+// parameter with its name and the activation that function needs in the one
 // with "_env".
+//
+// The C for gcc, compP->isLinux, differs where only Linux reports a fault.
+// An integer operation is a macro that is given the line and so is a real one
+// under -check.
+// A library function whose fault only Linux reports has a second form with
+// "Line" after its name and the line as its last argument.
+// With compP->isNative the library has main() and the stack and calls the
+// program as a_program().
 
 #include <stdlib.h>
 #include <string.h>
 
 #include "analyze.h"
 #include "cwrite.h"
+#include "devices.h"
 
 #define INDENT 4
 
@@ -62,7 +71,7 @@ typedef struct Table
 // A shorter table is written at each goto, which is quicker.
 #define MIN_SHARED 8
 
-// The least words c1's recursion stack is given, and what is left for it when
+// The least words c1's recursion stack is given and what is left for it when
 // a60's stack is too large for BOTH_STACKS.
 // It is otherwise as large as a60's.
 // -callstack gives the words instead.
@@ -104,7 +113,7 @@ typedef struct Writer
     const char *namesPP[MAX_NAMED]; // the included files a fault can be in, by index
     int copies;                     // the function's copies of variables for am1
     int constants;                  // the statics made for constants by address
-    // The temporaries of the statement being written, and the most any
+    // The temporaries of the statement being written and the most any
     // statement of the function has needed.
     int checks;
     int maxChecks;
@@ -138,50 +147,51 @@ typedef struct StandardCall
     // A procedure that reads gives its value, which is assigned to its last
     // actual parameter.
     Type reads;
+    bool faultsOnLinux;             // Linux has a form of it that takes the line
 } StandardCall;
 
 static const StandardCall standardCalls[] =
 {
-    { "abs", "a_abs", false, false, "(float)a_iabs", TYPE_NONE },
-    { "iabs", "a_iabs", false, false, NULL, TYPE_NONE },
-    { "sign", "a_sign", false, false, "a_isign", TYPE_NONE },
-    { "entier", "a_entier", false, false, "", TYPE_NONE },
-    { "sqrt", "a_sqrt", true, false, NULL, TYPE_NONE },
-    { "sin", "sin", false, false, NULL, TYPE_NONE },
-    { "cos", "cos", false, false, NULL, TYPE_NONE },
-    { "arctan", "atan", false, false, NULL, TYPE_NONE },
-    { "ln", "a_ln", true, false, NULL, TYPE_NONE },
-    { "exp", "a_exp", true, false, NULL, TYPE_NONE },
-    { "stop", "a_stop", false, false, NULL, TYPE_NONE },
-    { "fault", "a_fault", true, false, NULL, TYPE_NONE },
-    { "inchar", "a_inchar", true, false, NULL, TYPE_INTEGER },
-    { "outchar", "a_outchar", true, false, NULL, TYPE_NONE },
-    { "length", "a_length", false, false, NULL, TYPE_NONE },
-    { "outstring", "a_outstring", true, false, NULL, TYPE_NONE },
-    { "outterminator", "a_outterminator", true, false, NULL, TYPE_NONE },
-    { "ininteger", "a_ininteger", true, false, NULL, TYPE_INTEGER },
-    { "outinteger", "a_outinteger", true, false, NULL, TYPE_NONE },
-    { "inreal", "a_inreal", true, false, NULL, TYPE_REAL },
-    { "outreal", "a_outreal", true, false, NULL, TYPE_NONE },
-    { "maxreal", "FLT_MAX", false, true, NULL, TYPE_NONE },
-    { "minreal", "FLT_MIN", false, true, NULL, TYPE_NONE },
-    { "maxint", "A_MAXINT", false, true, NULL, TYPE_NONE },
-    { "epsilon", "FLT_EPSILON", false, true, NULL, TYPE_NONE },
-    { "open", "a_open", true, false, NULL, TYPE_NONE },
-    { "close", "a_close", true, false, NULL, TYPE_NONE },
-    { "rewind", "a_close", true, false, NULL, TYPE_NONE },
-    { "channel", "a_setChannel", true, false, NULL, TYPE_NONE },
-    { "land", "a_land", false, false, NULL, TYPE_NONE },
-    { "lor", "a_lor", false, false, NULL, TYPE_NONE },
-    { "lxor", "a_lxor", false, false, NULL, TYPE_NONE },
-    { "lnot", "a_lnot", false, false, NULL, TYPE_NONE },
+    { "abs", "a_abs", false, false, "(float)a_iabs", TYPE_NONE, false },
+    { "iabs", "a_iabs", false, false, NULL, TYPE_NONE, false },
+    { "sign", "a_sign", false, false, "a_isign", TYPE_NONE, false },
+    { "entier", "a_entier", false, false, "", TYPE_NONE, true },
+    { "sqrt", "a_sqrt", true, false, NULL, TYPE_NONE, false },
+    { "sin", "sin", false, false, NULL, TYPE_NONE, false },
+    { "cos", "cos", false, false, NULL, TYPE_NONE, false },
+    { "arctan", "atan", false, false, NULL, TYPE_NONE, false },
+    { "ln", "a_ln", true, false, NULL, TYPE_NONE, false },
+    { "exp", "a_exp", true, false, NULL, TYPE_NONE, false },
+    { "stop", "a_stop", false, false, NULL, TYPE_NONE, false },
+    { "fault", "a_fault", true, false, NULL, TYPE_NONE, false },
+    { "inchar", "a_inchar", true, false, NULL, TYPE_INTEGER, false },
+    { "outchar", "a_outchar", true, false, NULL, TYPE_NONE, false },
+    { "length", "a_length", false, false, NULL, TYPE_NONE, false },
+    { "outstring", "a_outstring", true, false, NULL, TYPE_NONE, false },
+    { "outterminator", "a_outterminator", true, false, NULL, TYPE_NONE, false },
+    { "ininteger", "a_ininteger", true, false, NULL, TYPE_INTEGER, false },
+    { "outinteger", "a_outinteger", true, false, NULL, TYPE_NONE, false },
+    { "inreal", "a_inreal", true, false, NULL, TYPE_REAL, false },
+    { "outreal", "a_outreal", true, false, NULL, TYPE_NONE, false },
+    { "maxreal", "FLT_MAX", false, true, NULL, TYPE_NONE, false },
+    { "minreal", "FLT_MIN", false, true, NULL, TYPE_NONE, false },
+    { "maxint", "A_MAXINT", false, true, NULL, TYPE_NONE, false },
+    { "epsilon", "FLT_EPSILON", false, true, NULL, TYPE_NONE, false },
+    { "open", "a_open", true, false, NULL, TYPE_NONE, false },
+    { "close", "a_close", true, false, NULL, TYPE_NONE, false },
+    { "rewind", "a_close", true, false, NULL, TYPE_NONE, false },
+    { "channel", "a_setChannel", true, false, NULL, TYPE_NONE, false },
+    { "land", "a_land", false, false, NULL, TYPE_NONE, false },
+    { "lor", "a_lor", false, false, NULL, TYPE_NONE, false },
+    { "lxor", "a_lxor", false, false, NULL, TYPE_NONE, false },
+    { "lnot", "a_lnot", false, false, NULL, TYPE_NONE, false },
     // Only as a procedure that is passed.
     // A call is an operation.
-    { "max", "a_max", false, false, NULL, TYPE_NONE },
-    { "min", "a_min", false, false, NULL, TYPE_NONE }
+    { "max", "a_max", false, false, NULL, TYPE_NONE, false },
+    { "min", "a_min", false, false, NULL, TYPE_NONE, false }
 };
 
-// What the library needs told, and the files of it that are not in every
+// What the library needs told and the files of it that are not in every
 // program.
 static const struct
 {
@@ -191,6 +201,7 @@ static const struct
 {
     { NEEDS_REALS, "-DA_REALS" }, { NEEDS_FILES, "-DA_FILES" }, { NEEDS_PRINTER, "-DA_PRINTER" },
     { NEEDS_CHANNELS, "-DA_CHANNELS" }, { NEEDS_NAMES, "-DA_NAMES" }, { NEEDS_FORMATS, "-DA_FORMATS" },
+    { NEEDS_CHECK, "-DA_CHECK" },
     { NEEDS_FILES | NEEDS_TEXT, "a_text.c" }, { NEEDS_FILES, "a_file.c" },
     { NEEDS_FREE, "a_free.c" }, { NEEDS_FORMATS, "a_form.c" }, { NEEDS_TIME, "a_time.c" }
 };
@@ -215,7 +226,7 @@ int count;
     return( count );
 }
 
-// Lists the options c1 must be given for the library, and returns how many
+// Lists the options c1 or gcc must be given for the library and returns how many
 // there are.
 int
 libraryOptions(int needs, const char **optionsPP)
@@ -223,7 +234,7 @@ libraryOptions(int needs, const char **optionsPP)
     return( listNeeds(needs, true, optionsPP) );
 }
 
-// Lists the library's files that only some programs need, and returns how
+// Lists the library's files that only some programs need and returns how
 // many there are.
 int
 libraryFiles(int needs, const char **filesPP)
@@ -397,6 +408,31 @@ testsValues(const Writer *writerP)
     return( writerP->optionsP->check && !writerP->unitP->inBreak );
 }
 
+// Returns true if Linux tests the result of an operation of a type.
+static bool
+testsResult(const Writer *writerP, Type type)
+{
+    return( writerP->compP->isLinux && ((type == TYPE_INTEGER) || (isRealType(type) && writerP->optionsP->check)) );
+}
+
+// Begins a call of a library function whose fault only Linux reports.
+static void
+openLinuxCall(Writer *writerP, const char *nameP)
+{
+    fprintf(writerP->outP, "%s%s(", nameP, writerP->compP->isLinux?"Line":"");
+}
+
+// Ends what openLinuxCall() began.
+static void
+closeLinuxCall(Writer *writerP, SourcePos pos)
+{
+    if( writerP->compP->isLinux )
+    {
+        fprintf(writerP->outP, ", %d", faultLine(writerP, pos));
+    }
+    fputc(')', writerP->outP);
+}
+
 // Writes a symbol's C name.
 static void
 writeName(FILE *outP, const Symbol *symbolP)
@@ -517,9 +553,9 @@ const char *nameP;
 }
 
 // Lists the C parameters for a formal parameter, or the variables that hold
-// it if isStored is true, and returns how many there are.
+// it if isStored is true and returns how many there are.
 // Notes:
-// - An array by value is passed as the actual's descriptor, and a label by
+// - An array by value is passed as the actual's descriptor and a label by
 //   value perhaps as a function.
 //   The procedure makes a copy of each.
 static int
@@ -754,8 +790,10 @@ writeText(FILE *outP, const char *textP)
 }
 
 // Writes a real constant with the fewest digits that give the same value.
+// Notes:
+// - A real is a double on Linux, so a real constant is also a double there.
 static void
-writeReal(FILE *outP, double value, Type type)
+writeReal(const Writer *writerP, FILE *outP, double value, Type type)
 {
 char text[40];
 int digits;
@@ -768,18 +806,23 @@ int digits;
             break;
         }
     }
-    fprintf(outP, "%s%s%s", text, strpbrk(text, ".e")?"":".0", (type == TYPE_LONG)?"":"f");
+    fprintf(outP, "%s%s%s", text, strpbrk(text, ".e")?"":".0", ((type == TYPE_LONG) || writerP->compP->isLinux)?"":"f");
 }
 
 // Writes an integer constant.
 // Notes:
-// - Only an octal one can have the sign bit, and is then what the PDP-1 takes
+// - Only an octal one can have the sign bit and is then what the PDP-1 takes
 //   its bits for.
 //   All of them set is a minus zero, which C cannot write, but c1 keeps the
 //   bits.
+//   Linux has only one zero.
 static void
-writeInteger(FILE *outP, long value)
+writeInteger(const Writer *writerP, FILE *outP, long value)
 {
+    if( (value == 0777777) && writerP->compP->isLinux )
+    {
+        value = 0;
+    }
     if( (value > 0377777) && (value < 0777777) )
     {
         fprintf(outP, "(-%ld)", 0777777 - value);
@@ -790,7 +833,7 @@ writeInteger(FILE *outP, long value)
 
 // Returns true if an expression is written as one C primary, so that it
 // needs no parentheses as an operand.
-// A power is a call, or has parentheses already, and so are some others.
+// A power is a call or has parentheses already and so are some others.
 static bool
 isPrimary(const Node *nodeP)
 {
@@ -837,15 +880,16 @@ long rounded;
         fprintf(writerP->outP, "%ld", rounded);
         return;
     }
-    fprintf(writerP->outP, "a_round(");
+    openLinuxCall(writerP, "a_round");
     writeExpression(writerP, nodeP);
-    fputc(')', writerP->outP);
+    closeLinuxCall(writerP, nodeP->pos);
 }
 
 // Writes the value of a variable with no subscript, through its address or
 // its function if it is a formal parameter that has one.
+// pos is where the variable is used.
 static void
-writeVariable(Writer *writerP, Symbol *symbolP)
+writeVariable(Writer *writerP, Symbol *symbolP, SourcePos pos)
 {
     if( symbolP->kind == SYM_PROCEDURE )
     {
@@ -881,11 +925,12 @@ writeVariable(Writer *writerP, Symbol *symbolP)
     case FORM_REFERENCE:
         if( isMixed(symbolP) )
         {
-            fprintf(writerP->outP, "a_load%s(", isRealType(symbolP->type)?"Real":"Integer");
+            openLinuxCall(writerP, isRealType(symbolP->type)?"a_loadReal":"a_loadInteger");
             writeNameCall(writerP, symbolP);
             fprintf(writerP->outP, "), ");
             writePlace(writerP, symbolP);
-            fprintf(writerP->outP, "_type)");
+            fprintf(writerP->outP, "_type");
+            closeLinuxCall(writerP, pos);
             break;
         }
         fprintf(writerP->outP, "(*%s", addressCast(symbolP->type));
@@ -1073,7 +1118,7 @@ Constant value;
     fprintf(writerP->staticsP, "static %sa_k%d = ", cType(type), writerP->constants);
     if( isRealType(type) )
     {
-        writeReal(writerP->staticsP, value.realValue, type);
+        writeReal(writerP, writerP->staticsP, value.realValue, type);
     }
     else
     {
@@ -1104,7 +1149,7 @@ writeTypeCode(Writer *writerP, const Node *nodeP, Type type)
     }
 }
 
-// Writes the function passed for an actual parameter, and the activation the
+// Writes the function passed for an actual parameter and the activation the
 // function needs.
 static void
 writePassed(Writer *writerP, const Unit *unitP)
@@ -1237,7 +1282,7 @@ size_t i;
 }
 
 // Returns true if a call of a standard procedure may use the console.
-// Those that take a channel are named for "in" or "out", and only a constant
+// Those that take a channel are named for "in" or "out" and only a constant
 // channel other than 0 and 1 is known not to be the console.
 static bool
 mayUseConsole(const StandardCall *callP, const Node *nodeP)
@@ -1262,6 +1307,7 @@ const Symbol *formalP;
 const Node *kidP;
 const char *nameP;
 const char *commaP;
+bool faultsOnLinux;
 
     callP = findStandard(nodeP->symbolP);
     nameP = callP->cNameP;
@@ -1283,11 +1329,20 @@ const char *commaP;
         return;
     }
     formalP = nodeP->symbolP->formalsP->symbolsP;
+    faultsOnLinux = callP->faultsOnLinux;
     if( callP->integerP && (nodeP->kidP->type == TYPE_INTEGER) )
     {
         nameP = callP->integerP;
+        faultsOnLinux = false;
     }
-    fprintf(writerP->outP, "%s(", nameP);
+    if( faultsOnLinux )
+    {
+        openLinuxCall(writerP, nameP);
+    }
+    else
+    {
+        fprintf(writerP->outP, "%s(", nameP);
+    }
     commaP = "";
     for( kidP = nodeP->kidP; kidP != lastP; kidP = kidP->nextP )
     {
@@ -1299,6 +1354,11 @@ const char *commaP;
     if( callP->takesLine )
     {
         fprintf(writerP->outP, "%s%d", commaP, faultLine(writerP, nodeP->pos));
+    }
+    if( faultsOnLinux )
+    {
+        closeLinuxCall(writerP, nodeP->pos);
+        return;
     }
     fputc(')', writerP->outP);
 }
@@ -1327,7 +1387,7 @@ writeFirstElement(Writer *writerP, const Symbol *arrayP)
 // Writes a call of an external procedure.
 // isValue says that its value is used.
 // Notes:
-// - C's true can be any number but 0, and an ALGOL Boolean's only 1.
+// - C's true can be any number except 0 and an ALGOL Boolean's only 1.
 //   A macro can give any arithmetic type.
 static void
 writeExternalCall(Writer *writerP, const Node *nodeP, bool isValue)
@@ -1414,8 +1474,9 @@ const char *commaP;
 
 // Returns true if an operand can be written twice, since nothing is called to
 // find it.
-// A formal by name can call a function each time it is read, and its actual
-// can change something.
+// Notes:
+// - A formal by name can call a function each time it is read and its actual
+//   can change something.
 static bool
 canRepeat(const Node *nodeP)
 {
@@ -1430,8 +1491,11 @@ PassForm form;
 }
 
 // Writes a power.
-// A square or a cube is a multiplication, by a function that finds the
-// operand once if it cannot be written twice.
+// Notes:
+// - A square or a cube is a multiplication, by a function that finds the
+//   operand once if it cannot be written twice.
+// - Where Linux tests the result, the library finds every power, since it tests
+//   each multiplication.
 static void
 writePower(Writer *writerP, const Node *nodeP)
 {
@@ -1444,7 +1508,8 @@ bool isInteger;
     exponentP = nodeP->lastKidP;
     isInteger = (nodeP->type == TYPE_INTEGER);
     value = constantValue(exponentP);
-    if( (value.type == TYPE_INTEGER) && ((value.intValue == 2) || (value.intValue == 3)) )
+    if( (value.type == TYPE_INTEGER) && ((value.intValue == 2) || (value.intValue == 3))
+        && !testsResult(writerP, nodeP->type) )
     {
         if( !canRepeat(baseP) )
         {
@@ -1474,8 +1539,7 @@ bool isInteger;
 
 // Writes a field of a word at another place in a word that is otherwise 0.
 // Notes:
-// - from is the leftmost bit of the field in the word, and to is where that
-//   bit goes.
+// - from is the leftmost bit of the field in the word, to is where that bit goes.
 // - wordP is NULL for the word in the integer temporary.
 static void
 writeField(Writer *writerP, const Node *wordP, int from, int to, int bits)
@@ -1574,10 +1638,43 @@ const Node *leftP;
     }
 }
 
+// Returns the macro with which Linux does an operation and tests the result,
+// NULL if the operation is written with a C operator.
+static const char *
+testedOperation(const Writer *writerP, TokenKind operator, Type type)
+{
+bool isReal;
+
+    if( !testsResult(writerP, type) )
+    {
+        return( NULL );
+    }
+    isReal = isRealType(type);
+    switch( operator )
+    {
+    case TK_PLUS:
+        return( isReal?"A_RADD":"A_ADD" );
+    case TK_MINUS:
+        return( isReal?"A_RSUB":"A_SUB" );
+    case TK_TIMES:
+        return( isReal?"A_RMUL":"A_MUL" );
+    case TK_SLASH:
+        return( "A_RDIV" );
+    case TK_DIV:
+        return( "A_DIV" );
+    case TK_MOD:
+        return( "A_MOD" );
+    default:
+        return( NULL );
+    }
+}
+
 // Writes an operation with two operands.
 static void
 writeBinary(Writer *writerP, const Node *nodeP)
 {
+const char *nameP;
+
     if( nodeP->operator == TK_POWER )
     {
         writePower(writerP, nodeP);
@@ -1600,6 +1697,15 @@ writeBinary(Writer *writerP, const Node *nodeP)
         fprintf(writerP->outP, ", ");
         writeExpression(writerP, nodeP->lastKidP);
         fputc(')', writerP->outP);
+        return;
+    }
+    if( (nameP = testedOperation(writerP, nodeP->operator, nodeP->type)) )
+    {
+        fprintf(writerP->outP, "%s(", nameP);
+        writeExpression(writerP, nodeP->kidP);
+        fprintf(writerP->outP, ", ");
+        writeExpression(writerP, nodeP->lastKidP);
+        fprintf(writerP->outP, ", %d)", faultLine(writerP, nodeP->pos));
         return;
     }
     if( nodeP->operator == TK_IMP )
@@ -1630,20 +1736,20 @@ writeExpression(Writer *writerP, const Node *nodeP)
     switch( nodeP->kind )
     {
     case NODE_INTEGER:
-        writeInteger(writerP->outP, nodeP->intValue);
+        writeInteger(writerP, writerP->outP, nodeP->intValue);
         break;
     case NODE_BOOLEAN:
         fprintf(writerP->outP, "%ld", nodeP->intValue);
         break;
     case NODE_REAL:
-        writeReal(writerP->outP, nodeP->realValue, nodeP->type);
+        writeReal(writerP, writerP->outP, nodeP->realValue, nodeP->type);
         break;
     case NODE_STRING:
         // No character of a string is a zero.
         writeText(writerP->outP, nodeP->stringP);
         break;
     case NODE_NAME:
-        writeVariable(writerP, nodeP->symbolP);
+        writeVariable(writerP, nodeP->symbolP, nodeP->pos);
         break;
     case NODE_SUBSCRIPT:
         writeElement(writerP, nodeP);
@@ -1744,7 +1850,7 @@ writeTarget(Writer *writerP, const Node *nodeP)
 }
 
 // Takes the address of a destination before anything else of its statement
-// is evaluated, and returns the number of the temporary that keeps it.
+// is evaluated and returns the number of the temporary that holds it.
 static int
 writePointer(Writer *writerP, const Node *nodeP)
 {
@@ -1803,7 +1909,7 @@ openStore(Writer *writerP, const Node *nodeP, int pointer)
     }
     else
     {
-        writeVariable(writerP, nodeP->symbolP);
+        writeVariable(writerP, nodeP->symbolP, nodeP->pos);
     }
     fprintf(writerP->outP, " = ");
 }
@@ -1831,7 +1937,7 @@ writeValueNote(Writer *writerP, const Node *nodeP)
     }
 }
 
-// Declares the temporary for a value of a type unless the function has it, and
+// Declares the temporary for a value of a type unless the function has it and
 // returns its name.
 static const char *
 needValue(Writer *writerP, Type type)
@@ -1859,9 +1965,11 @@ writeHeld(Writer *writerP, const Node *nodeP, int pointer)
     }
     if( pointerKind(nodeP) == POINTER_MIXED )
     {
-        fprintf(writerP->outP, "a_loadInteger(%s%d, ", pointerNames[POINTER_MIXED], pointer);
+        openLinuxCall(writerP, "a_loadInteger");
+        fprintf(writerP->outP, "%s%d, ", pointerNames[POINTER_MIXED], pointer);
         writePlace(writerP, nodeP->symbolP);
-        fprintf(writerP->outP, "_type)");
+        fprintf(writerP->outP, "_type");
+        closeLinuxCall(writerP, nodeP->pos);
         return;
     }
     fprintf(writerP->outP, "*%s%d", pointerNames[pointerKind(nodeP)], pointer);
@@ -2053,9 +2161,15 @@ int pointer;
     startLine(writerP, nodeP->pos);
     openStore(writerP, intoP, pointer);
     rounds = (type == TYPE_REAL) && (intoP->type == TYPE_INTEGER);
-    fprintf(writerP->outP, "%s", rounds?"a_round(":"");
+    if( rounds )
+    {
+        openLinuxCall(writerP, "a_round");
+    }
     writeStandard(writerP, nodeP, intoP);
-    fprintf(writerP->outP, "%s", rounds?")":"");
+    if( rounds )
+    {
+        closeLinuxCall(writerP, nodeP->pos);
+    }
     closeStore(writerP, intoP);
     fputc(';', writerP->outP);
     endLine(writerP);
@@ -2133,7 +2247,7 @@ const Node *kidP;
 // Writes an asm statement.
 // Notes:
 // - A variable with no fixed place is copied to a C local, which has one, and
-//   back if the am1 can store in it.
+//   copied back if am1 can store in it.
 static void
 writeAsm(Writer *writerP, const Node *asmP)
 {
@@ -2256,7 +2370,7 @@ writeLeave(Writer *writerP, const Symbol *fileP, SourcePos pos)
 }
 
 // Writes the jump to a label of the same C function.
-// The stack goes back to what it was in the label's block, and the files of
+// The stack goes back to what it was in the label's block and the files of
 // the blocks that are left are closed.
 static void
 writeJump(Writer *writerP, const Symbol *labelP, SourcePos pos)
@@ -2336,7 +2450,7 @@ Table *newP;
 
 // Writes the start of a C switch, whose value is the switch's index, or the
 // label's number that its function gives.
-// Returns false if the table is written already, and this jumps to it.
+// Returns false if the table is written already and this jumps to it.
 static bool
 openTable(Writer *writerP, const Node *nodeP, int count, int *tableP, int *temporaryP)
 {
@@ -2573,7 +2687,7 @@ bool isReference;
     writeQuit(writerP);
 }
 
-// Writes the elements of a list, and the place each goes to if it fails.
+// Writes the elements of a list and the place each goes to if it fails.
 static void
 writeList(Writer *writerP, const Node *listP)
 {
@@ -2709,11 +2823,11 @@ int count;
         if( value.type == TYPE_ERROR )
         {
             // Only an octal number has no value there.
-            writeInteger(writerP->staticsP, kidP->intValue);
+            writeInteger(writerP, writerP->staticsP, kidP->intValue);
         }
         else if( isRealType(rowP->type) )
         {
-            writeReal(writerP->staticsP, value.realValue, rowP->type);
+            writeReal(writerP, writerP->staticsP, value.realValue, rowP->type);
         }
         else
         {
@@ -3032,13 +3146,22 @@ writeStepKept(Writer *writerP, const Node *stepP, int temporary)
 static void
 writeAdvance(Writer *writerP, const Node *variableP, const Node *stepP, int temporary)
 {
+const char *nameP;
 bool rounds;
 
     openStore(writerP, variableP, 0);
     rounds = (variableP->type == TYPE_INTEGER) && isRealType(stepP->type);
-    fprintf(writerP->outP, "%s", rounds?"a_round(":"");
-    writeVariable(writerP, variableP->symbolP);
-    fprintf(writerP->outP, " + ");
+    nameP = NULL;
+    if( rounds )
+    {
+        openLinuxCall(writerP, "a_round");
+    }
+    else if( (nameP = testedOperation(writerP, TK_PLUS, variableP->type)) )
+    {
+        fprintf(writerP->outP, "%s(", nameP);
+    }
+    writeVariable(writerP, variableP->symbolP, variableP->pos);
+    fprintf(writerP->outP, "%s", nameP?", ":" + ");
     if( stepSign(stepP) == STEP_UNKNOWN )
     {
         writeWord(writerP, "a_s", temporary);
@@ -3047,7 +3170,14 @@ bool rounds;
     {
         writeOperand(writerP, stepP);
     }
-    fprintf(writerP->outP, "%s", rounds?")":"");
+    if( rounds )
+    {
+        closeLinuxCall(writerP, stepP->pos);
+    }
+    else if( nameP )
+    {
+        fprintf(writerP->outP, ", %d)", faultLine(writerP, stepP->pos));
+    }
     closeStore(writerP, variableP);
 }
 
@@ -3055,7 +3185,7 @@ bool rounds;
 static void
 writeLimit(Writer *writerP, const Node *variableP, const char *relationP, const Node *limitP)
 {
-    writeVariable(writerP, variableP->symbolP);
+    writeVariable(writerP, variableP->symbolP, variableP->pos);
     fprintf(writerP->outP, " %s ", relationP);
     writeOperand(writerP, limitP);
 }
@@ -3100,7 +3230,7 @@ const Node *limitP;
 
 // Returns the number of a new temporary for a step, or 0 if it is constant.
 // Notes:
-// - The several elements of a list are cases of a C switch, and c1 cannot see
+// - The several elements of a list are cases of a C switch and c1 cannot see
 //   that the first case comes first.
 //   A value at the start avoids its warning.
 static int
@@ -3160,7 +3290,7 @@ int temporary;
     writeStatement(writerP, bodyP);
 }
 
-// Writes the choice of the element to run next, and the break to the body.
+// Writes the choice of the element to run next and the break to the body.
 static void
 writeNext(Writer *writerP, int loop, int state)
 {
@@ -3196,7 +3326,7 @@ writeBreakTest(Writer *writerP, const Node *variableP, const Node *elementP, int
     closeBrace(writerP);
 }
 
-// Writes one element of a for statement with several, and returns the number
+// Writes one element of a for statement with several and returns the number
 // of the next one's case.
 // Notes:
 // - A step element has two cases, its first pass and the later ones.
@@ -3253,8 +3383,8 @@ int temporary;
 }
 
 // Writes a for statement with several elements as one loop.
-// A word holds which element is running, and a C switch at the loop's head
-// goes on with it.
+// A word holds which element is running, a C switch at the loop's head
+// continues with it.
 static void
 writeListFor(Writer *writerP, const Node *nodeP)
 {
@@ -3873,7 +4003,7 @@ const char *commaP;
     }
     else
     {
-        // A procedure is given the activation outside it, and a switch the one it is in.
+        // A procedure is given the activation outside it and a switch the one it is in.
         outerP = activationOf((unitP->kind == UNIT_SWITCH)?unitP->homeP:ownerOf(unitP->symbolP));
         if( outerP )
         {
@@ -3948,7 +4078,15 @@ bool isMixedArray;
 
     isMixedArray = classOf(formalP)->isMixed;
     startLine(writerP, pos);
-    fprintf(writerP->outP, "%s((int *)", isMixedArray?"a_copyMixed":"a_copy");
+    if( isMixedArray )
+    {
+        openLinuxCall(writerP, "a_copyMixed");
+    }
+    else
+    {
+        fprintf(writerP->outP, "a_copy(");
+    }
+    fprintf(writerP->outP, "(int *)");
     writePlace(writerP, formalP);
     fprintf(writerP->outP, ".a_firstP, ");
     if( isMixedArray )
@@ -3970,7 +4108,15 @@ bool isMixedArray;
     {
         fprintf(writerP->outP, " * A_ELEMENT(%s)", elementType(formalP->type));
     }
-    fprintf(writerP->outP, ");");
+    if( isMixedArray )
+    {
+        closeLinuxCall(writerP, pos);
+    }
+    else
+    {
+        fputc(')', writerP->outP);
+    }
+    fputc(';', writerP->outP);
     endLine(writerP);
 }
 
@@ -3996,7 +4142,7 @@ writeArrayCopy(Writer *writerP, const Symbol *formalP, SourcePos pos)
     writeElementCopy(writerP, formalP, pos);
 }
 
-// Declares where one formal parameter is kept, and writes the copy.
+// Declares where one formal parameter is kept and writes the copy.
 static void
 writeCopy(Writer *writerP, const Unit *unitP, const Symbol *formalP)
 {
@@ -4147,7 +4293,7 @@ bool keeps;
     closeBrace(writerP);
 }
 
-// Declares what a procedure needs beside its variables, and writes what it
+// Declares what a procedure needs along with its variables and writes what it
 // does before its body.
 static void
 writeEntry(Writer *writerP, const Unit *unitP)
@@ -4157,6 +4303,12 @@ const Symbol *formalP;
 FILE *outP;
 
     procedureP = unitP->symbolP;
+    if( unitP->isRecursive && writerP->compP->isLinux )
+    {
+        startLine(writerP, procedureP->pos);
+        fprintf(writerP->outP, "A_DEEP(%d);", faultLine(writerP, procedureP->pos));
+        endLine(writerP);
+    }
     if( unitP->hasActivation )
     {
         writeTaking(writerP, unitP);
@@ -4243,7 +4395,7 @@ Symbol *procedureP;
     }
     startLine(writerP, procedureP->pos);
     fprintf(writerP->outP, "return( ");
-    writeVariable(writerP, procedureP);
+    writeVariable(writerP, procedureP, procedureP->pos);
     fprintf(writerP->outP, " );");
     endLine(writerP);
 }
@@ -4406,7 +4558,7 @@ Symbol *outerP;
     }
 }
 
-// Writes the statements of a C function, and declares its variables.
+// Writes the statements of a C function and declares its variables.
 static void
 writeUnitBody(Writer *writerP, const Unit *unitP)
 {
@@ -4415,9 +4567,15 @@ writeUnitBody(Writer *writerP, const Unit *unitP)
     {
     case UNIT_PROGRAM:
         declareVariables(writerP, unitP->nodeP);
-        if( writerP->compP->usesStack )
+        if( writerP->compP->usesStack && writerP->compP->isNative )
         {
-            fprintf(writerP->staticsP, "static int a_stack[%d];\n", writerP->optionsP->stackWords);
+            fprintf(writerP->outP, "%*sa_startStack(%d);", INDENT, "", writerP->optionsP->stackWords);
+            endLine(writerP);
+        }
+        else if( writerP->compP->usesStack )
+        {
+            fprintf(writerP->staticsP, "static int a_stack[%d]%s;\n", writerP->optionsP->stackWords,
+                writerP->compP->isLinux?" A_ALIGNED":"");
             writeLine(writerP, "a_topP = a_stack;");
             fprintf(writerP->outP, "%*sa_limitP = a_stack + %d;", INDENT, "", writerP->optionsP->stackWords);
             endLine(writerP);
@@ -4488,7 +4646,7 @@ placeOf(const Unit *unitP)
 }
 
 // Writes what -wait and -timing do at the start of the program.
-// Every other function must have been written, and the program's body, since
+// Every other function must have been written as well as the program's body since
 // only then is it known whether the console is used.
 static void
 writeOpening(const Writer *writerP, FILE *outP)
@@ -4540,7 +4698,7 @@ Buffer fields;
     writeUnitBody(writerP, unitP);
     if( unitP->kind == UNIT_PROGRAM )
     {
-        fprintf(outP, "int\nmain(void)");
+        fprintf(outP, "int\n%s(void)", writerP->compP->isNative?"a_program":"main");
     }
     else
     {
@@ -4609,31 +4767,33 @@ int left;
     return (stackWords < left)?stackWords:left;
 }
 
-// Writes what c1 must be told, the parts of the library, in a comment, and the
-// devices.
+// Writes a comment with the parts of the library that c1 or gcc must be given.
+// For c1 it also writes the pragma that gives the devices.
 static void
 writeNeeds(FILE *outP, const Compiler *compP)
 {
 const char *textsPP[MAX_LIBRARY];
+const Device *devicesP;
 const Device *deviceP;
 int count;
 int i;
 
+    devicesP = compP->isLinux?NULL:compP->devicesP;
     if( compP->needs )
     {
         count = libraryOptions(compP->needs, textsPP);
         count += libraryFiles(compP->needs, textsPP + count);
-        fprintf(outP, "// c1 needs");
+        fprintf(outP, "// %s needs", compP->isLinux?"gcc":"c1");
         for( i = 0; i < count; i++ )
         {
             fprintf(outP, " %s", textsPP[i]);
         }
         fprintf(outP, "\n");
     }
-    if( compP->devicesP )
+    if( devicesP )
     {
         fprintf(outP, "#pragma device(");
-        for( deviceP = compP->devicesP; deviceP; deviceP = deviceP->nextP )
+        for( deviceP = devicesP; deviceP; deviceP = deviceP->nextP )
         {
             fprintf(outP, "%s", deviceP->nameP);
             if( deviceP->argumentsP )
@@ -4644,7 +4804,7 @@ int i;
         }
         fprintf(outP, ")\n");
     }
-    if( compP->needs || compP->devicesP )
+    if( compP->needs || devicesP )
     {
         fprintf(outP, "\n");
     }
@@ -4666,17 +4826,23 @@ isListed(const Symbol *firstP, const Symbol *symbolP, bool byHeader)
     return( false );
 }
 
-// Writes the headers of the external procedures, and the prototypes of those
+// Writes the headers of the external procedures and the prototypes of those
 // that have none.
+// Notes:
+// - A program for Linux cannot call a procedure of a device that Linux does not
+//   have, so that device's header is left out.
 static void
-writeExternals(FILE *outP, const Symbol *listP)
+writeExternals(FILE *outP, const Compiler *compP)
 {
+const Symbol *listP;
 const Symbol *symbolP;
 const Symbol *formalP;
 
+    listP = compP->externalsP;
     for( symbolP = listP; symbolP; symbolP = symbolP->nextListedP )
     {
-        if( symbolP->headerP && !isListed(listP, symbolP, true) )
+        if( symbolP->headerP && !isListed(listP, symbolP, true)
+            && !(compP->isLinux && isDeviceHeader(symbolP->headerP)) )
         {
             fprintf(outP, "#include \"%s\"\n", symbolP->headerP);
         }
@@ -4762,10 +4928,10 @@ const Device *deviceP;
 
     memset(&writer, 0, sizeof(writer));
     writer.compP = compP;
-    compP->needs = compP->hasFiles?NEEDS_FILES:0;
+    compP->needs = (compP->hasFiles?NEEDS_FILES:0) | ((compP->isLinux && optionsP->check)?NEEDS_CHECK:0);
     for( deviceP = compP->devicesP; deviceP; deviceP = deviceP->nextP )
     {
-        // "open" can put the console's program on another device too.
+        // "open" can also put the console's program on another device.
         compP->needs |= NEEDS_FILES | (strcmp(deviceP->nameP, "lpt")?0:NEEDS_PRINTER);
     }
     writer.optionsP = optionsP;
@@ -4790,12 +4956,12 @@ const Device *deviceP;
 
     fprintf(outP, WRITTEN_MARK "%s\n\n#include \"algol.h\"\n\n", optionsP->fileNameP);
     writeNeeds(outP, compP);
-    if( compP->isRecursive )
+    if( compP->isRecursive && !compP->isLinux )
     {
         fprintf(outP, "#pragma stack(%d)\n\n",
             optionsP->callStackWords?optionsP->callStackWords:callWords(optionsP->stackWords));
     }
-    writeExternals(outP, compP->externalsP);
+    writeExternals(outP, compP);
     writeFileNames(outP, &writer);
     closePart(&types, outP);
     closeBuffer(&frames, outP);

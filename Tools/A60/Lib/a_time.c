@@ -1,6 +1,7 @@
 // a_time.c - what -timing and -wait add to a program.
 //
 // The time is the emulator's simulated microseconds from IOT 2232.
+// On Linux the time is the actual microseconds from Linux's clock.
 // With NOTIME the clock is not read, used for a compiler with no am1 and every
 // time is 0.
 
@@ -8,6 +9,22 @@
 #include <stdlib.h>
 
 #include "algol.h"
+
+// Reads the clock into the variables low and high.
+#if defined(A_LINUX)
+#define READ_CLOCK() a_readClock(&high, &low)
+#define TICKS unsigned long long
+#elif defined(NOTIME)
+#define READ_CLOCK()
+#else
+#define READ_CLOCK() __asm("iot 2232\n" "dac %low\n" "dio %high")
+#endif
+
+// The type for a time.
+// c1's long has the clock's 36 bits, and Linux's has 32 on some machines.
+#ifndef TICKS
+#define TICKS unsigned long
+#endif
 
 // The halves of the clock at the start.
 // A variable in an __asm must be in the bank of its function, and c1 can place
@@ -32,21 +49,17 @@ putThree(int value)
 static void
 endTiming(void)
 {
-unsigned long taken;
-unsigned long part;
+TICKS taken;
+TICKS part;
 unsigned low;
 unsigned high;
 
     // With NOTIME nothing else sets these.
     low = 0;
     high = 0;
-#ifndef NOTIME
-    __asm("iot 2232\n"
-          "dac %low\n"
-          "dio %high");
-#endif
+    READ_CLOCK();
     // The difference is right even if the clock has started again from 0.
-    taken = (((unsigned long)high << 18) | low) - (((unsigned long)gStartHigh << 18) | gStartLow);
+    taken = (((TICKS)high << 18) | low) - (((TICKS)gStartHigh << 18) | gStartLow);
     part = taken % 1000000;
     fputs("\ntime: ", stdout);
     a_putInteger((int)(taken / 1000000));
@@ -69,11 +82,7 @@ unsigned high;
     // With NOTIME nothing else sets these.
     low = 0;
     high = 0;
-#ifndef NOTIME
-    __asm("iot 2232\n"
-          "dac %low\n"
-          "dio %high");
-#endif
+    READ_CLOCK();
     gStartLow = low;
     gStartHigh = high;
 }

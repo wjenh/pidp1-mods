@@ -1,5 +1,5 @@
 begin
-comment bits.a60 - the bits of a word, by slices, a definition and am1.
+comment bits.a60 - the bits of a word, by slices, a definition, and am1.
 Bit 17 is the leftmost;
 define opcode = [17:5] #, indirect = [12:1] #, address = [11:12] #;
 format parts("opcode ", O2, ", indirect ", O1, ", address ", O4),

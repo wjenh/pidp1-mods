@@ -4,12 +4,19 @@
 // It then writes a C program from it and runs c1 to make the binary tape.
 // The binary is rim loadable and self-contained.
 //
-// The exit status is 0 for success, 1 for one with errors from this or c1,
+// With -linux it runs gcc instead to make a Linux executable.
+// With -native the Linux program does not have the PDP-1's limits on memory.
+//
+// The exit status is 0 for success, 1 for one with errors from this, c1, or gcc,
 // and 2 for an invalid command line or a file that can't be read or written.
 //
 // 28-Dec-2026 wje - initial release
+// 28-Dec-2026 Claude - v1.1, -linux builds a program with gcc to run on Linux
+// 28-Dec-2026 Claude - v1.2, -native does the same without the PDP-1's limits on memory
+// 28-Dec-2026 wje - release cleanup
 
 #include <errno.h>
+#include <limits.h>
 #include <stdlib.h>
 #include <string.h>
 #include <sys/stat.h>
@@ -23,10 +30,16 @@
 #include "symbols.h"
 #include "where.h"
 
-#define VERSION "1.0"
+#define VERSION "1.2"
 #define MAX_STACK 65535
+#define MAX_NATIVE_STACK INT_MAX    // with -native
 #define MAX_CALL_STACK 61440        // the most c1 takes, banks 1 to 15
 #define STACK_WORDS 4096            // unless -stack says otherwise
+#define NATIVE_STACK_WORDS 67108864 // the default with -native, 256 MB
+
+// a60 recognizes a program that it made for Linux by this text.
+// Lib/a_linux.c has the same text.
+#define LINUX_MARK "Made by a60 for Linux"
 
 typedef struct Options
 {
@@ -34,6 +47,7 @@ typedef struct Options
     const char *outputP;            // the name given by -o, or NULL
     const char *addressP;           // the one given by -where, or NULL
     const char *consoleP;           // the one given by -console, or NULL
+    const char *stackP;             // the words given by -stack, or NULL
     int stackWords;
     int callStackWords;             // for c1's stack, or 0 to choose it from stackWords
     bool syntaxOnly;
@@ -45,6 +59,8 @@ typedef struct Options
     bool quiet;
     bool marked;
     bool strict;
+    bool isLinux;
+    bool isNative;                  // isLinux is set too
     bool timing;
     bool wait;
     bool help;
@@ -70,6 +86,17 @@ static const char *const c1ValueOptions[] =
     "-I", "-console", "-banks", "-homebank"
 };
 
+// The options gcc is always given for a program.
+// Notes:
+// - The library uses an int at the address of a real, and it relies on
+//   integers that wrap.
+// - gcc on some machines would otherwise make a multiplication and an addition
+//   one operation which gives a different result.
+static const char *const gccOptions[] =
+{
+    "-std=gnu11", "-g", "-w", "-fno-strict-aliasing", "-fwrapv", "-ffp-contract=off"
+};
+
 // The files for the runtime library that every program is given.
 // c1 optimizes out every function that is not used.
 static const char *const commonFiles[] =
@@ -83,7 +110,7 @@ usage(FILE *outP)
 {
     fprintf(outP,
         "usage: a60 [-o prog] [-S] [-check] [-marked] [-strict] [-stack n] [-callstack n]\n"
-        "           [-timing] [-wait] [-v] [-w] [-I dir]\n"
+        "           [-timing] [-wait] [-linux | -native] [-v] [-w] [-I dir]\n"
         "           [-O0 | -O | -Os] [-console auto|punch|tty|dcs] [-banks n] [-homebank n]\n"
         "           [-map] [-size] [-fsyntax-only] [-dump-symbols] [-dump-tree] [-dump-calls]\n"
         "           file.a60 [file.c ...] [file.am1 ...]\n"
@@ -101,6 +128,11 @@ usage(FILE *outP)
         "  -timing         makes the program print its execution time when it ends\n"
         "  -wait           makes a program that uses the console print 'Waiting...' and wait for\n"
         "                  a return before starting\n"
+        "  -linux          makes a program that runs on Linux, using gcc instead of c1\n"
+        "                  -callstack, -where, .am1 files, and c1's options other than -O, -Os and -O0\n"
+        "                  cannot be used with this\n"
+        "  -native         the same as -linux, without the PDP-1's limits on memory\n"
+        "                  -stack defaults to %d\n"
         "  -v              prints the version number\n"
         "  -w              omits warnings\n"
         "  -I dir          looks in dir for included files and passed to c1\n"
@@ -111,7 +143,7 @@ usage(FILE *outP)
         "  -where address  prints the source line of an octal address given a run-time fault\n"
         "  -h              prints this\n"
         "The other options are c1's, and are passed to it.\n"
-        "A file named - is the standard input, and needs -o.\n", STACK_WORDS, BOTH_STACKS);
+        "A file named - is the standard input, and needs -o.\n", STACK_WORDS, BOTH_STACKS, NATIVE_STACK_WORDS);
 }
 
 // Returns true if the text is in the list, else false.
@@ -191,6 +223,15 @@ readFlag(const char *textP, Options *optionsP)
     {
         optionsP->wait = true;
     }
+    else if( !strcmp(textP, "-linux") )
+    {
+        optionsP->isLinux = true;
+    }
+    else if( !strcmp(textP, "-native") )
+    {
+        optionsP->isLinux = true;
+        optionsP->isNative = true;
+    }
     else if( !strcmp(textP, "-w") )
     {
         optionsP->quiet = true;
@@ -242,6 +283,56 @@ readFileName(const char *textP, Options *optionsP)
     return( true );
 }
 
+// Returns the option that asked for a program for Linux.
+static const char *
+linuxOption(const Options *optionsP)
+{
+    return( optionsP->isNative?"-native":"-linux" );
+}
+
+// Checks that everything given with -linux or -native is for Linux.
+// Returns false after printing an error if it is not, else true.
+static bool
+checkLinuxOptions(const Options *optionsP)
+{
+const char *onlyPdp1P;
+int i;
+
+    if( optionsP->addressP )
+    {
+        fprintf(stderr, "a60: -where is only for a PDP-1, use gdb to debug a program made with %s\n",
+            linuxOption(optionsP));
+        return( false );
+    }
+    onlyPdp1P = optionsP->callStackWords?"-callstack":NULL;
+    for( i = 0; i < optionsP->passedCount; i++ )
+    {
+        if( !strcmp(optionsP->passedPP[i], "-I") )
+        {
+            i++;
+        }
+        else if( strncmp(optionsP->passedPP[i], "-O", 2) )
+        {
+            onlyPdp1P = optionsP->passedPP[i];
+            break;
+        }
+    }
+    if( onlyPdp1P )
+    {
+        fprintf(stderr, "a60: %s is only for a PDP-1, it cannot be used with %s\n", onlyPdp1P, linuxOption(optionsP));
+        return( false );
+    }
+    for( i = 0; i < optionsP->fileCount; i++ )
+    {
+        if( endsWith(optionsP->filesPP[i], ".am1") )
+        {
+            fprintf(stderr, "a60: %s is am1, which runs only on a PDP-1\n", optionsP->filesPP[i]);
+            return( false );
+        }
+    }
+    return( true );
+}
+
 // Checks that the options make sense together.
 // Returns false after printing an error if they do not, else true.
 static bool
@@ -254,6 +345,10 @@ checkOptions(const Options *optionsP)
     if( !optionsP->fileNameP )
     {
         fprintf(stderr, "a60: %s\n", optionsP->addressP?"-where needs a program name":"no file to compile");
+        return( false );
+    }
+    if( optionsP->isLinux && !checkLinuxOptions(optionsP) )
+    {
         return( false );
     }
     if( optionsP->addressP )
@@ -319,10 +414,8 @@ bool isWhere;
             }
             else if( isStack )
             {
-                if( !readWords("-stack", argv[i], MAX_STACK, &optionsP->stackWords) )
-                {
-                    return( false );
-                }
+                // The most it can be is known only when every option is read.
+                optionsP->stackP = argv[i];
             }
             else if( isCallStack )
             {
@@ -355,6 +448,12 @@ bool isWhere;
             return( false );
         }
     }
+    optionsP->stackWords = optionsP->isNative?NATIVE_STACK_WORDS:STACK_WORDS;
+    if( optionsP->stackP && !readWords("-stack", optionsP->stackP, optionsP->isNative?MAX_NATIVE_STACK:MAX_STACK,
+        &optionsP->stackWords) )
+    {
+        return( false );
+    }
     return( checkOptions(optionsP) );
 }
 
@@ -386,6 +485,13 @@ size_t i;
     return( nameP );
 }
 
+// Prints that a file cannot be replaced.
+static void
+refuseToReplace(const char *nameP)
+{
+    fprintf(stderr, "a60: %s exists, a60 would overwrite it.\nUse -o to give the output another name\n", nameP);
+}
+
 // Returns false after printing an error if writing the C file would replace a file
 // that a60 did not write, else true.
 static bool
@@ -406,7 +512,7 @@ size_t length;
     {
         return( true );
     }
-    fprintf(stderr, "a60: %s exists, a60 would overwrite it.\nUse -o to give the output another name\n", nameP);
+    refuseToReplace(nameP);
     return( false );
 }
 
@@ -458,8 +564,9 @@ const char *valueP;
 
 // Runs a command and returns its exit status, or -1 after printing an error if it
 // did not run to its end.
+// adviceP is printed after the error if there is no such command.
 static int
-runCommand(const char **argumentsPP)
+runCommand(const char **argumentsPP, const char *adviceP)
 {
 int status;
 pid_t child;
@@ -468,7 +575,7 @@ pid_t child;
     if( (child = fork()) == 0 )
     {
         execvp(argumentsPP[0], (char *const *)argumentsPP);
-        fprintf(stderr, "a60: cannot run %s: %s\n", argumentsPP[0], strerror(errno));
+        fprintf(stderr, "a60: cannot run %s: %s\n%s", argumentsPP[0], strerror(errno), adviceP);
         _exit(127);
     }
     if( (child < 0) || (waitpid(child, &status, 0) < 0) )
@@ -484,25 +591,62 @@ pid_t child;
     return( (WEXITSTATUS(status) == 127)?-1:WEXITSTATUS(status) );
 }
 
+// Adds what c1 or gcc needs to also compile to a command, the program's C, the library's
+// files that the program needs, and the command line's files.
+// Returns how many were added.
+static int
+addSources(Compiler *compP, const Options *optionsP, const char *cNameP, const char *libraryP,
+    const char **argumentsPP)
+{
+int needed;
+int count;
+int i;
+size_t j;
+const char *neededPP[MAX_LIBRARY];
+
+    count = 0;
+    argumentsPP[count++] = cNameP;
+    for( j = 0; j < (sizeof(commonFiles) / sizeof(commonFiles[0])); j++ )
+    {
+        argumentsPP[count++] = arenaPrint(&compP->arena, "%s/%s", libraryP, commonFiles[j]);
+    }
+    needed = libraryFiles(compP->needs, neededPP);
+    for( i = 0; i < needed; i++ )
+    {
+        argumentsPP[count++] = arenaPrint(&compP->arena, "%s/%s", libraryP, neededPP[i]);
+    }
+    for( i = 0; i < optionsP->fileCount; i++ )
+    {
+        argumentsPP[count++] = optionsP->filesPP[i];
+    }
+    return( count );
+}
+
+// Returns an array with room for a command, all that addSources() and
+// libraryOptions() add, what is passed on, and as many more as are asked for.
+static const char **
+newCommand(Compiler *compP, const Options *optionsP, size_t more)
+{
+size_t count;
+
+    count = (size_t)optionsP->passedCount + (size_t)optionsP->fileCount
+        + (sizeof(commonFiles) / sizeof(commonFiles[0])) + (2 * MAX_LIBRARY) + 1 + more;
+    return( arenaAlloc(&compP->arena, count * sizeof(char *)) );
+}
+
 // Runs c1 on the C file and the runtime library.
 // Returns the exit status for a60.
 static int
 buildTape(Compiler *compP, const Options *optionsP, const char *nameP, const char *cNameP)
 {
-int needed;
 int count;
 int i;
 int status;
 const char **argumentsPP;
 const char *libraryP;
-const char *neededPP[MAX_LIBRARY];
-size_t library;
 
     libraryP = place("A60_LIB", A60_LIB_DIR);
-    library = sizeof(commonFiles) / sizeof(commonFiles[0]);
-    argumentsPP = arenaAlloc(&compP->arena,
-        ((size_t)optionsP->passedCount + (size_t)optionsP->fileCount + library + (2 * MAX_LIBRARY) + 12)
-        * sizeof(char *));
+    argumentsPP = newCommand(compP, optionsP, 9);
     count = 0;
     argumentsPP[count++] = place("A60_C1", A60_C1_NAME);
     argumentsPP[count++] = "-o";
@@ -527,23 +671,101 @@ size_t library;
     {
         argumentsPP[count++] = optionsP->passedPP[i];
     }
-    argumentsPP[count++] = cNameP;
-    for( i = 0; i < (int)library; i++ )
-    {
-        argumentsPP[count++] = arenaPrint(&compP->arena, "%s/%s", libraryP, commonFiles[i]);
-    }
-    needed = libraryFiles(compP->needs, neededPP);
-    for( i = 0; i < needed; i++ )
-    {
-        argumentsPP[count++] = arenaPrint(&compP->arena, "%s/%s", libraryP, neededPP[i]);
-    }
-    for( i = 0; i < optionsP->fileCount; i++ )
-    {
-        argumentsPP[count++] = optionsP->filesPP[i];
-    }
+    count += addSources(compP, optionsP, cNameP, libraryP, argumentsPP + count);
     argumentsPP[count] = NULL;
-    status = runCommand(argumentsPP);
+    status = runCommand(argumentsPP, "");
     return( (status < 0)?2:(status?1:0) );
+}
+
+// Runs gcc on the C file and the runtime library.
+// Returns the exit status for a60.
+static int
+buildLinux(Compiler *compP, const Options *optionsP, const char *nameP, const char *cNameP)
+{
+int count;
+int i;
+int status;
+size_t j;
+const char **argumentsPP;
+const char *libraryP;
+
+    libraryP = place("A60_LIB", A60_LIB_DIR);
+    argumentsPP = newCommand(compP, optionsP, 14 + (sizeof(gccOptions) / sizeof(gccOptions[0])));
+    count = 0;
+    argumentsPP[count++] = place("A60_GCC", A60_GCC_NAME);
+    argumentsPP[count++] = "-o";
+    argumentsPP[count++] = nameP;
+    for( j = 0; j < (sizeof(gccOptions) / sizeof(gccOptions[0])); j++ )
+    {
+        argumentsPP[count++] = gccOptions[j];
+    }
+    if( optionsP->isNative )
+    {
+        argumentsPP[count++] = "-DA_NATIVE";
+        argumentsPP[count++] = "-pthread";
+    }
+    argumentsPP[count++] = "-include";
+    argumentsPP[count++] = arenaPrint(&compP->arena, "%s/a_linux.h", libraryP);
+    argumentsPP[count++] = "-I";
+    argumentsPP[count++] = libraryP;
+    argumentsPP[count++] = "-I";
+    argumentsPP[count++] = arenaPrint(&compP->arena, "%s/Linux", libraryP);
+    count += libraryOptions(compP->needs, argumentsPP + count);
+    for( i = 0; i < optionsP->passedCount; i++ )
+    {
+        // c1's -O is its full optimization, and gcc's is not.
+        argumentsPP[count++] = strcmp(optionsP->passedPP[i], "-O")?optionsP->passedPP[i]:"-O2";
+    }
+    count += addSources(compP, optionsP, cNameP, libraryP, argumentsPP + count);
+    argumentsPP[count++] = arenaPrint(&compP->arena, "%s/a_linux.c", libraryP);
+    argumentsPP[count++] = "-lm";
+    argumentsPP[count] = NULL;
+    status = runCommand(argumentsPP, arenaPrint(&compP->arena,
+        "%s needs gcc, and the environment variable A60_GCC can name it\n", linuxOption(optionsP)));
+    return( (status < 0)?2:(status?1:0) );
+}
+
+// Returns true if a file is a program that a60 made for Linux.
+static bool
+isLinuxProgram(const char *nameP)
+{
+FILE *fileP;
+char *textP;
+struct stat facts;
+size_t length;
+bool isFound;
+
+    if( stat(nameP, &facts) || !S_ISREG(facts.st_mode) || !(fileP = fopen(nameP, "r")) )
+    {
+        return( false );
+    }
+    isFound = false;
+    if( (textP = malloc((size_t)facts.st_size + 1)) )
+    {
+        length = fread(textP, 1, (size_t)facts.st_size, fileP);
+        // A file that only has the text in it is not a program.
+        isFound = (length > 4) && !memcmp(textP, "\177ELF", 4)
+            && memmem(textP, length, LINUX_MARK, sizeof(LINUX_MARK));
+        free(textP);
+    }
+    fclose(fileP);
+    return( isFound );
+}
+
+// Returns false after printing an error if the program for Linux would replace a
+// file that is not one, else true.
+// The program's name has no suffix, so it could be the same as a user file of some kind.
+static bool
+canWriteProgram(const char *nameP)
+{
+struct stat facts;
+
+    if( stat(nameP, &facts) || isLinuxProgram(nameP) )
+    {
+        return( true );
+    }
+    refuseToReplace(nameP);
+    return( false );
 }
 
 // Returns false printing the error if c1's .am1 file for the program would
@@ -575,7 +797,7 @@ struct stat given;
     return( true );
 }
 
-// Writes a program and builds its tape.
+// Writes a program and builds its tape, or the program for Linux.
 // Returns the exit status.
 static int
 build(Compiler *compP, const Options *optionsP)
@@ -585,7 +807,7 @@ const char *cNameP;
 
     nameP = outputName(compP, optionsP);
     cNameP = arenaPrint(&compP->arena, "%s.c", nameP);
-    if( !optionsP->cOnly && !canWriteAm1(compP, optionsP, nameP) )
+    if( !optionsP->cOnly && !(optionsP->isLinux?canWriteProgram(nameP):canWriteAm1(compP, optionsP, nameP)) )
     {
         return( 2 );
     }
@@ -593,7 +815,11 @@ const char *cNameP;
     {
         return( 2 );
     }
-    return( optionsP->cOnly?0:buildTape(compP, optionsP, nameP, cNameP) );
+    if( optionsP->cOnly )
+    {
+        return( 0 );
+    }
+    return( optionsP->isLinux?buildLinux(compP, optionsP, nameP, cNameP):buildTape(compP, optionsP, nameP, cNameP) );
 }
 
 // Compiles one file with the passed option settings.
@@ -611,6 +837,8 @@ Node *programP;
     }
     compP->marked = optionsP->marked;
     compP->strict = optionsP->strict;
+    compP->isLinux = optionsP->isLinux;
+    compP->isNative = optionsP->isNative;
     compP->includeDirsPP = optionsP->includeDirsPP;
     compP->includeDirCount = optionsP->includeDirCount;
     compP->includeDirsPP[compP->includeDirCount++] = place("A60_INCLUDE", A60_INCLUDE_DIR);
@@ -645,6 +873,8 @@ Node *programP;
     return( (optionsP->syntaxOnly || optionsP->dumpSymbols || optionsP->dumpCalls)?0:build(compP, optionsP) );
 }
 
+// Reads the command line and does what it asked for.
+// Returns the exit status that the file's header describes.
 int
 main(int argc, char **argv)
 {
@@ -657,7 +887,6 @@ int status;
     options.passedPP = arenaAlloc(&compiler.arena, (size_t)argc * sizeof(char *));
     options.filesPP = arenaAlloc(&compiler.arena, (size_t)argc * sizeof(char *));
     options.includeDirsPP = arenaAlloc(&compiler.arena, (size_t)argc * sizeof(char *));
-    options.stackWords = STACK_WORDS;
     status = 0;
     if( !readOptions(argc, argv, &options) )
     {

@@ -17,6 +17,7 @@
 //     the call graph
 //   recursion, and from it the places
 
+#include <limits.h>
 #include <math.h>
 #include <stdlib.h>
 #include <string.h>
@@ -28,6 +29,11 @@
 #define MAX_ELEMENTS 65535          // no PDP-1 has more words
 #define LONG_WORDS 3                // of a long real
 #define BANK_WORDS 4096
+
+// The limits with -native, in the ints that gcc has.
+#define MAX_NATIVE_WORDS (INT_MAX - 1L) // of an array, MAX_WORDS in Lib/a_core.c
+#define MAX_FIXED_WORDS 1000000     // of a C array that is not own
+#define MAX_OWN_WORDS 268435456L    // of every own array together, 1 GB
 
 // A call, and the procedure it is written in, NULL for the program.
 typedef struct Call
@@ -383,6 +389,25 @@ addNode(NodeList *listP, Node *nodeP)
     listP->nodesPP[listP->count++] = nodeP;
 }
 
+// Returns the ints gcc has in an array's element where every real is a double.
+static int
+nativeWords(Type type)
+{
+    return( isRealType(type)?2:1 );
+}
+
+// Returns the most elements an array can have.
+// The words of an array are an integer on the stack and in c1.
+static long
+mostElements(const Compiler *compP, Type type)
+{
+    if( compP->isNative )
+    {
+        return( MAX_NATIVE_WORDS / nativeWords(type) );
+    }
+    return( (type == TYPE_LONG)?(MAX_INTEGER / LONG_WORDS):MAX_ELEMENTS );
+}
+
 // Works out an array segment's shape.
 // Returns NULL if the bounds are not constant.
 static ArrayShape *
@@ -424,8 +449,7 @@ int i;
         }
         i++;
     }
-    // The words of an array are an integer, on the stack and in c1.
-    most = (segmentP->kidP->symbolP->type == TYPE_LONG)?(MAX_INTEGER / LONG_WORDS):MAX_ELEMENTS;
+    most = mostElements(compP, segmentP->kidP->symbolP->type);
     shapeP->elements = 1;
     reach = 0;
     for( i = shapeP->dimensions - 1; i >= 0; i-- )
@@ -437,12 +461,12 @@ int i;
             :labs(shapeP->uppersP[i])) * shapeP->stridesP[i];
         if( shapeP->elements > most )
         {
-            reportError(compP, segmentP->pos, "'%s' has more than %ld elements, too many for the PDP-1",
-                segmentP->kidP->symbolP->nameP, most);
+            reportError(compP, segmentP->pos, "'%s' has more than %ld elements, too many for %s",
+                segmentP->kidP->symbolP->nameP, most, compP->isNative?"one array":"the PDP-1");
             return( NULL );
         }
     }
-    shapeP->fromLower = (reach > MAX_INTEGER);
+    shapeP->fromLower = (reach > (compP->isNative?INT_MAX:MAX_INTEGER));
     return( shapeP );
 }
 
@@ -802,7 +826,7 @@ bool changed;
 // Joins the classes of two formal parameters.
 // Returns true if they were not joined before.
 // Notes:
-// - The formal parameters of two formal procedures are joined too, one by one.
+// - The formal parameters of two formal procedures are also joined, one by one.
 static bool
 joinClasses(Analyzer *analyzerP, Symbol *firstP, Symbol *secondP)
 {
@@ -932,7 +956,7 @@ const Symbol *formalP;
 // Makes the adapter by which a procedure is passed to a class of formal ones.
 // Returns false if there was one, or nothing is known of the parameters yet.
 // Notes:
-// - It is a procedure declared beside the one passed, all of its parameters
+// - It is a procedure declared next to the one passed, all of its parameters
 //   are by name, and its body is a call.
 // - A procedure with other parameters than the class is called with is wrong
 //   only if it is called, which cannot be known here.
@@ -1685,7 +1709,8 @@ const Symbol *formalP;
     formalP = firstFormal(callP->symbolP);
     for( actualP = callP->kidP; actualP && formalP; actualP = actualP->nextP )
     {
-        if( formalP->needsOwn && actualP->symbolP->shapeP && (actualP->symbolP->shapeP->elements > BANK_WORDS) )
+        if( formalP->needsOwn && !compP->isNative && actualP->symbolP->shapeP
+            && (actualP->symbolP->shapeP->elements > BANK_WORDS) )
         {
             reportError(compP, actualP->pos, "'%s' has more than the %d elements '%s' allows, so it cannot be in one bank",
                 actualP->symbolP->nameP, BANK_WORDS, callP->symbolP->nameP);
@@ -2070,9 +2095,41 @@ const Symbol *formalP;
     free(stack.unitsPP);
 }
 
-// Decides where the arrays of one segment are.
+// Returns true if an array of constant bounds is too large to be a C array.
+// Notes:
+// - gcc cannot link a program with more than 2 GB of C arrays.
+// - An own array must be a C array.
+static bool
+isTooLargeForC(const Compiler *compP, const Symbol *arrayP)
+{
+    return( compP->isNative && !arrayP->isOwn
+        && ((arrayP->shapeP->elements * nativeWords(arrayP->type)) > MAX_FIXED_WORDS) );
+}
+
+// Adds an own array's words to those of the own arrays before it and reports an
+// array that exceeds what gcc can link.
 static void
-placeSegment(Compiler *compP, const Node *segmentP)
+countOwn(Compiler *compP, const Symbol *arrayP, long *ownWordsP)
+{
+long before;
+
+    if( !compP->isNative || !arrayP->shapeP )
+    {
+        return;
+    }
+    before = *ownWordsP;
+    *ownWordsP = before + (arrayP->shapeP->elements * nativeWords(arrayP->type));
+    if( (before <= MAX_OWN_WORDS) && (*ownWordsP > MAX_OWN_WORDS) )
+    {
+        reportError(compP, arrayP->pos, "the own arrays take more than 1 GB with '%s', too large for gcc",
+            arrayP->nameP);
+    }
+}
+
+// Decides where the arrays of one segment are.
+// ownWordsP is the count of words in the own arrays so far.
+static void
+placeSegment(Compiler *compP, const Node *segmentP, long *ownWordsP)
 {
 const Node *kidP;
 Symbol *arrayP;
@@ -2085,8 +2142,13 @@ Symbol *arrayP;
             reportError(compP, kidP->pos, "the subscripts of '%s' are too large for an array that is a parameter",
                 arrayP->nameP);
         }
-        if( arrayP->isOwn || (arrayP->shapeP && !unitOf(compP, ownerOf(arrayP))->hasActivation) )
+        if( arrayP->isOwn || (arrayP->shapeP && !unitOf(compP, ownerOf(arrayP))->hasActivation
+            && !isTooLargeForC(compP, arrayP)) )
         {
+            if( arrayP->isOwn )
+            {
+                countOwn(compP, arrayP, ownWordsP);
+            }
             arrayP->arrayPlace = ARRAY_STATIC;
             continue;
         }
@@ -2127,12 +2189,14 @@ findPlaces(Analyzer *analyzerP)
 Compiler *compP;
 Unit *unitP;
 Symbol *formalP;
+long ownWords;
 size_t i;
 
     compP = analyzerP->compP;
+    ownWords = 0;
     for( i = 0; i < analyzerP->segments.count; i++ )
     {
-        placeSegment(compP, analyzerP->segments.nodesPP[i]);
+        placeSegment(compP, analyzerP->segments.nodesPP[i], &ownWords);
     }
     for( unitP = compP->unitsP; unitP; unitP = unitP->nextP )
     {
@@ -2164,7 +2228,7 @@ size_t i;
     shareVariables(compP, compP->programP);
 }
 
-// Checks that each array an asm names whole is a C array.
+// Checks that each array an asm names with no subscript is a C array.
 static void
 checkAsms(Analyzer *analyzerP)
 {
@@ -2349,7 +2413,7 @@ size_t i;
     findBreaks(compP);
 }
 
-// Decides how the whole program is written.
+// Decides how the entire program is written.
 void
 analyzeProgram(Compiler *compP, Node *programP)
 {

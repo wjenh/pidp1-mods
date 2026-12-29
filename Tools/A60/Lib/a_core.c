@@ -9,9 +9,20 @@
 
 #include "algol.h"
 
+#ifdef A_NATIVE
+// The most elements and words an array can have, and the most a subscript
+// times its step can be.
+// a_take() makes the words an even number, which must still be an int.
+#define MAX_ELEMENTS (INT_MAX - 1)
+#define MAX_WORDS (INT_MAX - 1)
+#define MAX_REACH INT_MAX
+#else
 // The most elements an array can have, all the words of the largest PDP-1.
 // This is of course an impossible value.
 #define MAX_ELEMENTS 65535
+#define MAX_WORDS A_MAXINT
+#define MAX_REACH A_MAXINT
+#endif
 
 int *a_topP;
 int *a_limitP;
@@ -22,7 +33,7 @@ a_landing *a_landP;
 char *
 a_integerText(int value)
 {
-static char text[8];
+static char text[A_INTEGER_SIZE];
 char *atP;
 int isNegative;
 
@@ -165,12 +176,12 @@ int result;
     {
         if( exponent & 1 )
         {
-            result = result * base;
+            result = A_MUL(result, base, line);
         }
         exponent = exponent >> 1;
         if( exponent )
         {
-            base = base * base;
+            base = A_MUL(base, base, line);
         }
     }
     return( result );
@@ -257,7 +268,7 @@ int *atP;
 }
 
 // Returns the values one subscript can have.
-// The difference of its bounds can be too large for an integer.
+// The difference of its bounds can be too large for a PDP-1's integer.
 static int
 extentOf(const a_dim *dimP)
 {
@@ -265,10 +276,12 @@ extentOf(const a_dim *dimP)
     {
         return( 0 );
     }
+#ifndef A_NATIVE
     if( (dimP->a_lower < 0) && (dimP->a_upper >= (A_MAXINT + dimP->a_lower)) )
     {
         return( A_MAXINT );
     }
+#endif
     return( (dimP->a_upper - dimP->a_lower) + 1 );
 }
 
@@ -331,7 +344,7 @@ int reach;
         {
             farthest = a_iabs(dimP->a_upper);
         }
-        if( farthest > ((A_MAXINT - reach) / elements) )
+        if( farthest > ((MAX_REACH - reach) / elements) )
         {
             fputs("fault: the subscripts of an array are too large", stdout);
             a_endFault(line);
@@ -339,8 +352,8 @@ int reach;
         reach = reach + (farthest * elements);
         elements = elements * extent;
     }
-    // The count of words must be an integer too.
-    if( elements > (A_MAXINT / words) )
+    // The count of words must also be an integer.
+    if( elements > (MAX_WORDS / words) )
     {
         a_full(line);
     }

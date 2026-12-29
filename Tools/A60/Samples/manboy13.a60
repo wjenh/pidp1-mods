@@ -1,0 +1,19 @@
+begin
+comment manboy.a60  with k=13, must be made with -stack 22000 -callstack 33600;
+
+real procedure a(k, x1, x2, x3, x4, x5);
+value k;
+integer k;
+real x1, x2, x3, x4, x5;
+begin
+    real procedure b;
+    begin
+        k := k - 1;
+        b := a := a(k, b, x1, x2, x3, x4)
+    end b;
+    if k <= 0 then a := x4 + x5 else b
+end a;
+
+outreal(1, a(13, 1, -1, -1, 1, 0));
+outstring(1, "`NL'")
+end

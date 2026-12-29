@@ -292,7 +292,7 @@ int
 a_getInteger(const int *atP, int type)
 {
 #ifdef A_REALS
-    return( a_loadInteger(atP, type) );
+    return( A_LOADINTEGER(atP, type, a_now.a_line) );
 #else
     return( *atP );
 #endif

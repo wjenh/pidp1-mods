@@ -1,4 +1,4 @@
-// cwrite.h - writes a program as C.
+// cwrite.h - writes a program as C, for c1 or for gcc.
 
 #ifndef _CWRITE_H
 #define _CWRITE_H
@@ -7,14 +7,14 @@
 
 #include "tree.h"
 
-// The first line of every file a60 writes, by which it recognizes the file.
+// The first line of every file a60 writes by which it recognizes the file.
 #define WRITTEN_MARK "// Written by a60 from "
 
-// The most that libraryOptions() and libraryFiles() give.
+// The most that libraryOptions() and libraryFiles() can have.
 #define MAX_LIBRARY 12
 
-// The most words that a60's stack and c1's take together without -callstack.
-// It is 11 banks with room for the program's small data, so its code has five.
+// The most words that a60's and c1's stacks take together without -callstack.
+// It is 11 banks with room for the program's small data, its code has five.
 #define BOTH_STACKS 44000
 
 typedef struct WriteOptions
@@ -24,7 +24,7 @@ typedef struct WriteOptions
     int stackWords;                 // for activations and arrays
     int callStackWords;             // for c1's recursion stack, or 0 to choose it
     bool timing;                    // print the time the program took
-    bool wait;                      // wait for a line first, if the program uses the console
+    bool wait;                      // wait for a line first if the program uses the console
 } WriteOptions;
 
 int libraryOptions(int needs, const char **optionsPP);

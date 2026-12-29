@@ -1,19 +1,19 @@
 // parse.c - reads a program into a tree by recursive descent.
 // The grammar is the Modified Report's.
-// Names are declared here but not looked up, because a procedure can use a
+// Names are declared here but not looked up because a procedure can use a
 // name before the name's declaration has been read.
 // check.c looks them up afterward.
 //
-// Expressions of all types share one grammar, and check.c tells them apart.
-// After an error the parser goes on, so a program's errors are all found in
+// Expressions of all types share one grammar, check.c tells them apart.
+// After an error the parser continues so a program's errors are all found in
 // one run.
-// A second error at the same symbol is never reported, since it is only an
+// A second error at the same symbol is never reported since it is only an
 // echo of the first.
 //
-// A definition's text is put in the place of its name when the name is looked
-// at, so the scope is that of the use.
-// A name that is being declared, or that is a label, is looked at without
-// that, so an inner declaration hides a definition.
+// A definition's text is put in the place of its name when the name is examined
+// so the scope is that of the use.
+// A name that is being declared or that is a label is examined without
+// it, an inner declaration hides a definition.
 
 #include <ctype.h>
 #include <errno.h>
@@ -27,26 +27,26 @@
 
 // How deep statements and expressions can be within each other, how many
 // operators can be joined in a row, and how many labels a statement can have.
-// Each is a recursion here or in the later passes, and the host's stack has a
+// Each is a recursion here or in the later passes and the host's stack has a
 // limit.
 #define MAX_DEPTH 1000
 
-// The most characters of c1's options for a file, and words of its record.
-// The library has a place for so many characters, MAX_MODE in a_file.c.
+// The most characters of c1's options for a file and words in its record.
+// The library has storage for MAX_MODE characters in a_file.c.
 #define MAX_OPTIONS 40
 #define MAX_RECORD 4096
+#define MAX_NATIVE_RECORD 131071    // with -native, the largest integer
 
-// A microtape moves only whole blocks.
+// A microtape transfers only complete blocks.
 #define TAPE_BLOCK 256
 
 // The most symbols definitions can put in a program.
-// A few that each use the next one twice are enough to run out of memory.
 #define MAX_EXPANDED 1000000
 
 // How many files deep one file can include another.
 #define MAX_INCLUDED 20
 
-// The channels of the 16-channel break system.
+// The number of channels for the 16-channel break system.
 #define CHANNELS 16
 
 // The leftmost bit of a word.
@@ -71,7 +71,7 @@ typedef struct Parser
     struct EarlyWord **lastEarlyPP;
 } Parser;
 
-// A place where "not", "asm" or "forward" was read as our word because no
+// A place where "not", "asm" or "forward" was read as a60's word because no
 // declaration had taken the name.
 typedef struct EarlyWord
 {
@@ -96,8 +96,8 @@ static Node *parseDeclaration(Parser *parserP);
 static Node *parseFor(Parser *parserP, bool inList);
 static void parseIntoBlock(Parser *parserP, Node *blockP);
 
-// Reports what is past a limit, and gives up the rest of the file.
-// fmtP has one %d, for the limit.
+// Reports what is past a limit and stop processing the file.
+// fmtP has one %d for the limit.
 static void
 giveUp(Parser *parserP, SourcePos pos, int limit, const char *fmtP)
 {
@@ -117,11 +117,11 @@ addToken(TokenList *listP, const Token *tokenP)
     listP->tokensP[listP->count++] = *tokenP;
 }
 
-// Finds the actual parameters of a definition, whose name is so far ahead.
-// Returns how many symbols the parameters take with their brackets, or 0,
-// having said why, if they are wrong.
+// Finds the actual parameters of a definition whose name is ahead.
+// Returns how many symbols the parameters take with their brackets or 0,
+// having given a message if they are wrong.
 // Notes:
-// - startsP gets the place ahead of each one's first symbol, and one past them
+// - startsP gets the location ahead of each one's first symbol and one past them
 //   that is as if another came after the closing bracket.
 static size_t
 findActuals(Parser *parserP, const Symbol *symbolP, size_t ahead, size_t *startsP)
@@ -147,7 +147,7 @@ int depth;
     startsP[0] = ahead + 2;
     for( at = ahead + 1; ; at++ )
     {
-        // What follows an "end" may be a comment, so it cannot be looked at.
+        // What follows an "end" can be a comment so it cannot be looked at.
         kind = lexPeek(&parserP->lexer, at)->kind;
         if( (kind == TK_END) || (kind == TK_EOF) )
         {
@@ -185,7 +185,7 @@ int depth;
     return( at - ahead );
 }
 
-// Puts a definition's text in the place of its name, which is so far ahead.
+// Puts a definition's text in the place of its name which is ahead.
 static void
 putText(Parser *parserP, const Symbol *symbolP, size_t ahead)
 {
@@ -283,10 +283,10 @@ peekKind(Parser *parserP)
     return( peekAt(parserP, 0)->kind );
 }
 
-// Notes that the next symbol, if it is a name, is one being declared, and not
+// Notes that the next symbol if it is a name is one being declared and not
 // a use of a definition.
 // Notes:
-// - No two names stand side by side in ALGOL, so a name with a word after it
+// - No two names are consecutive in ALGOL so a name with a word after it
 //   is a definition whose text is part of the declaration.
 static void
 newNameNext(Parser *parserP)
@@ -360,7 +360,7 @@ const char *quoteP;
 }
 
 // Enters one more level of statement or expression.
-// Returns false, and gives up the rest of the file, if that is too deep.
+// Returns false and skips the rest of the file if it is too deep.
 static bool
 enterLevel(Parser *parserP)
 {
@@ -374,7 +374,7 @@ enterLevel(Parser *parserP)
 }
 
 // Takes the next symbol if it is of the kind.
-// Otherwise reports the message, takes nothing and returns false.
+// Otherwise reports the message, takes nothing, and returns false.
 static bool
 expect(Parser *parserP, TokenKind kind, const char *messageP)
 {
@@ -418,7 +418,7 @@ expectAssign(Parser *parserP)
 }
 
 // Returns the operator the next symbol is, whether a sign or a word, where an
-// operator can stand.
+// operator is allowed.
 static TokenKind
 peekOperator(Parser *parserP)
 {
@@ -435,13 +435,12 @@ nodeHere(Parser *parserP, NodeKind kind)
     return( newNode(parserP->compP, kind, peekPos(parserP)) );
 }
 
-// Returns the keyword of an added declaration that the next symbol is, or
-// TK_NONE.
+// Returns the keyword of an added declaration that the next symbol is or TK_NONE.
 // Notes:
-// - The word is a name too, unless keywords are in quotes.
-//   No two names stand side by side in ALGOL, so it is the keyword when a name
+// - The word is also a name unless keywords are in quotes.
+//   No two names are consecutive in ALGOL so it is the keyword when a name
 //   follows it.
-//   A few are keywords before something else that cannot follow a name.
+//   A few are keywords when before something else that cannot follow a name.
 static TokenKind
 peekAdded(Parser *parserP)
 {
@@ -471,8 +470,7 @@ TokenKind nextKind;
     }
 }
 
-// Takes the next symbol if it is the added word given, where only that can
-// stand.
+// Takes the next symbol if it is the added word given where only that can occur.
 // Otherwise reports the message and takes nothing.
 static void
 expectAdded(Parser *parserP, TokenKind kind, const char *messageP)
@@ -515,7 +513,7 @@ TokenKind kind;
 }
 
 // Passes over what is left of a statement or declaration after an error.
-// With declaring set, names on the way are declared with an unknown kind, so
+// With declaring set, names not seen yet are declared with an unknown kind so
 // that their uses are not errors as well.
 static void
 skipToRestart(Parser *parserP, bool declaring)
@@ -533,14 +531,14 @@ Token token;
 }
 
 // Takes a delimiter between two parameters, a comma or ") letters : (".
-// Returns false, with nothing taken, if there is none.
+// Returns false with nothing taken if there is none.
 // Notes:
-// - "f(a) div n:(m)" in an array's bounds has the form of a delimiter, so one
+// - "f(a) div n:(m)" in an array's bounds has the form of a delimiter so one
 //   cannot begin with a word that is an operator.
-//   Nor can it begin with "else", or with "then" and have an "else" too,
+//   Nor can it begin with "else" or with "then" and also have an "else"
 //   because of bounds such as "if b then f(a) else n:(m)".
-// - The words may be keywords, since they are only letters here.
-//   With no colon they are taken for a delimiter only if none is, since
+// - The words can be keywords since they are only letters here.
+//   With no colon they are taken for a delimiter only if none is since
 //   "case f(a) of begin p(b)" has that form.
 static bool
 acceptDelimiter(Parser *parserP)
@@ -631,15 +629,15 @@ parseActuals(Parser *parserP, Node *callP)
     } while( acceptDelimiter(parserP) );
     if( parserP->stopped )
     {
-        // Some may be missing, so nothing can be said of how many there are.
+        // Some may be missing so how many there are can't be determined.
         callP->kind = NODE_ERROR;
         callP->kidP = callP->lastKidP = NULL;
     }
     expectClose(parserP, TK_RPAREN, "expected ',' or ')' after a parameter");
 }
 
-// Takes one number of a field, and gives it in *valueP.
-// Returns false, having said why, if there is none.
+// Takes one number of a field and puts it in *valueP.
+// Returns false having given an error if there is none.
 static bool
 takeFieldNumber(Parser *parserP, int *valueP)
 {
@@ -652,8 +650,7 @@ takeFieldNumber(Parser *parserP, int *valueP)
     return( true );
 }
 
-// Checks that a field of bits, of which "first" is the leftmost, is within a
-// word.
+// Checks that a field of bits, of which "first" is the leftmost, is within a word.
 static bool
 checkField(Parser *parserP, SourcePos pos, int first, int bits)
 {
@@ -671,9 +668,8 @@ checkField(Parser *parserP, SourcePos pos, int first, int bits)
     return( true );
 }
 
-// Reads the numbers of a field after its first, and gives them to a slice or
-// a concatenation.
-// One that is wrong becomes the whole word, so that reading can go on.
+// Reads the numbers of a field after its first one and gives them to a slice or a concatenation.
+// One that is wrong becomes the entire word so that reading can continue.
 static void
 parseField(Parser *parserP, Node *nodeP, SourcePos pos, int first)
 {
@@ -701,8 +697,7 @@ bool ok;
     }
 }
 
-// Reads a slice's field, "[first:bits]", after its word and the point, if one
-// is there.
+// Reads a slice's field, "[first:bits]", after its word and the point if one is there.
 static Node *
 parseSlice(Parser *parserP, Node *wordP)
 {
@@ -744,10 +739,10 @@ int first;
     return( nodeP );
 }
 
-// Reads a name with its subscripts or actual parameters, if it has any.
+// Reads a name with its subscripts or actual parameters if it has any.
 // Notes:
 // - A last subscript of "*" makes it an array's row.
-// - With joinP, a concatenation, what is in brackets can be its field, which
+// - With joinP, a concatenation, what is in brackets can be its field which
 //   that node is then given.
 static Node *
 parseName(Parser *parserP, Node *joinP)
@@ -796,7 +791,7 @@ Node *firstP;
     return( nodeP );
 }
 
-// Reads one string, or several that follow each other and make one.
+// Reads one string or several that follow each other and make one string.
 static Node *
 parseString(Parser *parserP)
 {
@@ -823,7 +818,7 @@ char *joinedP;
     return( nodeP );
 }
 
-// Returns what is to the left of a ":=", or NODE_ERROR, having said why, if it
+// Returns what is to the left of a ":=", or NODE_ERROR, having given an error, if it
 // cannot be there.
 static Node *
 takeDestination(Parser *parserP, Node *nodeP)
@@ -843,7 +838,7 @@ takeDestination(Parser *parserP, Node *nodeP)
     return( nodeP );
 }
 
-// Reads an assignment within an expression, whose destination has been read.
+// Reads an assignment within an expression whose destination has been read.
 // One to several variables is an assignment of an assignment.
 static Node *
 parseSetting(Parser *parserP, Node *destinationP)
@@ -871,7 +866,7 @@ Node *valueP;
 }
 
 // Reads a primary, the smallest part of an expression.
-// Reports anything else, takes nothing and returns NODE_ERROR.
+// Reports anything else, takes nothing, and returns NODE_ERROR.
 static Node *
 parsePrimary(Parser *parserP)
 {
@@ -954,7 +949,7 @@ Node *nodeP;
     return( nodeP );
 }
 
-// Reads one concatenation, "a & b[i:j:n]", from the "&" on.
+// Reads one concatenation, "a & b[i:j:n]" from the "&" on.
 static Node *
 parseJoin(Parser *parserP, Node *leftP)
 {
@@ -986,7 +981,7 @@ int first;
     return( nodeP );
 }
 
-// Reads primaries joined by "&", from left to right.
+// Reads primaries joined by "&" from left to right.
 static Node *
 parseJoined(Parser *parserP)
 {
@@ -1000,7 +995,7 @@ Node *nodeP;
     return( nodeP );
 }
 
-// Reads those joined by the power operator, from left to right.
+// Reads those joined by the power operator from left to right.
 static Node *
 parseFactor(Parser *parserP)
 {
@@ -1032,7 +1027,7 @@ TokenKind kind;
     return( nodeP );
 }
 
-// Reads terms joined by adding operators, with a sign before them or not.
+// Reads terms joined by adding operators with or without a sign.
 static Node *
 parseSum(Parser *parserP)
 {
@@ -1056,7 +1051,7 @@ TokenKind kind;
     return( nodeP );
 }
 
-// Reads a sum, or a relation between two.
+// Reads a sum or a relation between two.
 static Node *
 parseRelation(Parser *parserP)
 {
@@ -1084,7 +1079,7 @@ bool again;
     return( nodeP );
 }
 
-// Remembers that the next symbol is read as one of our words, if a later
+// Remembers that the next symbol is read as one of a60's words if a later
 // declaration of the name could mean that it is not.
 static void
 noteEarlyWord(Parser *parserP, bool isCall)
@@ -1103,10 +1098,10 @@ EarlyWord *earlyP;
     parserP->lastEarlyPP = &earlyP->nextP;
 }
 
-// Reports each declaration of a name that was read above it as one of our
-// words, once.
-// Every declaration has been read, so a name that is found now and was not
-// found then has its declaration below the use.
+// Reports each declaration of a name that was read above it as one of a60's words, once.
+// Notes:
+// - Every declaration has been read so a name that is found now and was not
+//   found then has its declaration below the use.
 static void
 checkEarlyWords(Parser *parserP)
 {
@@ -1130,7 +1125,7 @@ bool isNot;
         {
             continue;
         }
-        // -strict has the word "not" too.
+        // -strict also has the word "not".
         isNot = (earlyP->token.wordKind == TK_NOT);
         reportError(parserP->compP, symbolP->pos, "'%s' was read as %s on %s, so declare it above that%s",
             symbolP->nameP, isNot?"the operator":"a60's own word",
@@ -1141,8 +1136,8 @@ bool isNot;
 // Returns true if the next symbol is a "not" that applies to what follows.
 // Notes:
 // - The word "not" can also be a name.
-//   Two names never stand side by side in ALGOL, so only "not (", "not +" and
-//   the like need the name looked up.
+//   Two names are never consecutive in ALGOL so only "not (", "not +" and
+//   similar need the name looked up.
 // - Before "(" it is a name only if it is declared as a procedure.
 static bool
 isNot(Parser *parserP)
@@ -1363,7 +1358,7 @@ Node *nodeP;
     return( nodeP );
 }
 
-// Reads one of a READ's or WRITE's action labels, or nothing.
+// Reads one of a READ's or WRITE's action labels or nothing.
 static Node *
 parseActionLabel(Parser *parserP)
 {
@@ -1380,7 +1375,7 @@ Node *nodeP;
 
 // Reads what has the form of a READ or WRITE statement.
 // Notes:
-// - A program can declare a procedure with the name, perhaps further on, so
+// - A program can declare a procedure with the name, perhaps farther on, so
 //   check.c decides which it is.
 static Node *
 parseTransfer(Parser *parserP)
@@ -1429,8 +1424,7 @@ Node *callP;
     return( nodeP );
 }
 
-// Reads a statement that begins with a name, an assignment or a procedure
-// statement.
+// Reads a statement that begins with a name, an assignment, or a procedure statement.
 static Node *
 parseNameStatement(Parser *parserP)
 {
@@ -1524,7 +1518,7 @@ Node *nodeP;
     return( nodeP );
 }
 
-// Reads a for statement, or with inList the same in a list, where an element
+// Reads a for statement or with inList the same in a list where an element
 // is in the statement's place.
 static Node *
 parseFor(Parser *parserP, bool inList)
@@ -1564,10 +1558,10 @@ Node *nodeP;
     return( nodeP );
 }
 
-// Reads the statements up to an "end", with the declarations before them if
-// inHead is set, and takes the "end".
+// Reads the statements up to an "end" with the declarations before them if
+// inHead is set and takes the "end".
 // Notes:
-// - beginPos is the place of their "begin", and inDo is whether the "end" can
+// - beginPos is the place of their "begin" and inDo is whether the "end" can
 //   end the body of a "do".
 static void
 parseSequence(Parser *parserP, Node *nodeP, SourcePos beginPos, bool inHead, bool inDo)
@@ -1665,7 +1659,7 @@ Node *nodeP;
     return( nodeP );
 }
 
-// Reads a do statement, which ends with "until" and its condition.
+// Reads a do statement which ends with "until" and its condition.
 static Node *
 parseUntil(Parser *parserP)
 {
@@ -1692,7 +1686,7 @@ bool inDo;
 // Returns true if the statement that begins with a name and the "(" after it
 // ends as a call does, after the ")" of its last parameter.
 // Notes:
-// - A parameter delimiter, ") letters : (", goes on to another parameter.
+// - A parameter delimiter, ") letters : (", continues to another parameter.
 static bool
 endsAsCall(Parser *parserP)
 {
@@ -1704,7 +1698,7 @@ int depth;
     for( at = 1; ; at++ )
     {
         kind = lexPeek(&parserP->lexer, at)->kind;
-        // What follows an "end" may be a comment, so it cannot be looked at.
+        // What follows an "end" can be a comment so it cannot be examined.
         if( (kind == TK_END) || (kind == TK_EOF) || (kind == TK_SEMICOLON) )
         {
             return( false );
@@ -1738,10 +1732,10 @@ int depth;
 
 // Returns true if the next symbol begins a case statement.
 // Notes:
-// - The word can also be a name, but of a variable or a procedure, neither of
+// - The word can also be a name of a variable or a procedure, neither of
 //   which has these after it.
-//   Before "(" it is a name if it is declared, or if the statement has the
-//   form of a call, since the procedure can be declared further on.
+//   Before "(" it is a name if it is declared or if the statement has the
+//   form of a call since the procedure can be declared later.
 static bool
 isCase(Parser *parserP)
 {
@@ -1816,9 +1810,9 @@ Node *rowP;
 }
 
 // Returns true if a label is next, a name with a colon.
-// A number is taken for one too.
+// A number is also one.
 // Notes:
-// - The name is looked at as it is written, since a label can have the name of
+// - The name is looked at as it is written since a label can have the name of
 //   a definition outside its block.
 //   Only another is the start of a text.
 static bool
@@ -1851,7 +1845,7 @@ isAsm(Parser *parserP)
 }
 
 // Returns true if an am1 instruction can store in the variable it names.
-// textP is the asm's text, and at is where the variable is in it.
+// textP is the asm's text and at is where the variable is in it.
 // Notes:
 // - One that is not known here is taken to store.
 //   An indirect one uses the variable only as an address.
@@ -1884,10 +1878,10 @@ int i;
     return( true );
 }
 
-// Reads one variable in an asm's text, from the letter after its "%", and
+// Reads one variable in an asm's text from the letter after its "%" and
 // returns its length.
 // Notes:
-// - Its subscripts are ALGOL, so they are read as any expression is, by a
+// - Its subscripts are ALGOL so they are read as any expression is, by a
 //   lexer that has only this part of the text.
 static size_t
 parseAsmVariable(Parser *parserP, Node *asmP, size_t at)
@@ -1949,6 +1943,10 @@ Node *textP;
 size_t at;
 
     nodeP = nodeHere(parserP, NODE_ASM);
+    if( parserP->compP->isLinux )
+    {
+        reportError(parserP->compP, nodeP->pos, "am1 instructions run only on a PDP-1");
+    }
     take(parserP);
     nodeP->stringP = "";
     if( !expect(parserP, TK_LPAREN, "expected '(' and the am1 in a string") )
@@ -1985,7 +1983,7 @@ size_t at;
 }
 
 // Reads the labels before a statement.
-// Returns the outermost one, and the innermost in *lastPP, or NULL if there
+// Returns the outermost one and the innermost in *lastPP, or NULL if there
 // are none.
 static Node *
 parseLabels(Parser *parserP, Node **lastPP)
@@ -2138,7 +2136,7 @@ takeName(Parser *parserP, Token *tokenP)
 }
 
 // Declares the names of a list and adds a NODE_DECLARED for each.
-// justOne leaves the rest to the caller, which has more to read after each.
+// justOne leaves the rest to the caller which has more to read after each.
 // Returns false if the list is wrong.
 static bool
 parseDeclaredNames(Parser *parserP, Node *listP, SymbolKind kind, Type type, bool isOwn, bool justOne)
@@ -2161,8 +2159,8 @@ Token token;
     return( true );
 }
 
-// Adds the bounds of a segment, from the bracket that opens them.
-// Returns false if they are wrong, so that their number is not known.
+// Adds the bounds of a segment from the bracket that opens them.
+// Returns false if they are wrong so that their number is not known.
 static bool
 parseBounds(Parser *parserP, Node *segmentP)
 {
@@ -2170,8 +2168,7 @@ Node *boundsP;
 TokenKind closeKind;
 bool missing;
 
-    // An opening parenthesis has been reported, and its partner is not a
-    // second error.
+    // An opening parenthesis has been reported and its partner is not a second error.
     closeKind = (peekKind(parserP) == TK_LPAREN)?TK_RPAREN:TK_RBRACKET;
     missing = false;
     do
@@ -2322,7 +2319,7 @@ bool isRepeated;
 }
 
 // Takes the ";" that ends a part of a procedure's heading.
-// Returns false, having passed over the rest of the part, if it is wrong.
+// Returns false having skipped the rest of the part if it is wrong.
 static bool
 endHeadingPart(Parser *parserP, const char *messageP)
 {
@@ -2340,7 +2337,7 @@ endHeadingPart(Parser *parserP, const char *messageP)
 }
 
 // Takes the words that specify the kind and type of formal parameters.
-// Returns false, with nothing taken, if there are none.
+// Returns false with nothing taken if there are none.
 static bool
 takeSpecifier(Parser *parserP, SymbolKind *kindP, Type *typeP)
 {
@@ -2547,10 +2544,10 @@ TokenKind nextKind;
     return( (nextKind == TK_SEMICOLON) || (nextKind == TK_END) );
 }
 
-// Reads a procedure's body that is C, from the word "external" on.
+// Reads a procedure's body that is C from the word "external" onwards.
 // Notes:
-// - Each parameter is marked as passed by value, so that the later passes see
-//   none that is by name.
+// - Each parameter is marked as passed by value so that the later passes see
+//   none that are by name.
 static void
 parseExternal(Parser *parserP, Node *nodeP)
 {
@@ -2620,7 +2617,7 @@ bool specified;
     }
     else
     {
-        // No use can have an empty name, so this one is never found.
+        // No use can have an empty name so this one is never found.
         procedureP = addSymbol(parserP->compP, outerP, "", SYM_PROCEDURE, type, pos);
         procedureP->givesValue = true;
     }
@@ -2636,7 +2633,7 @@ bool specified;
     specified = parseSpecifications(parserP, procedureP->formalsP) && specified;
     if( isForward(parserP) )
     {
-        // The procedure is found wherever it is, so nothing is left of this.
+        // The procedure is found wherever it is so nothing is left of this.
         noteEarlyWord(parserP, true);
         take(parserP);
         dropLast(outerP, procedureP);
@@ -2718,6 +2715,10 @@ int channel;
     {
         reportError(parserP->compP, pos, "an interrupt procedure cannot have parameters");
     }
+    if( parserP->compP->isLinux )
+    {
+        reportError(parserP->compP, pos, "an interrupt procedure runs only on a PDP-1");
+    }
     procedureP->isInterrupt = true;
     procedureP->channel = channel;
     procedureP->nextListedP = parserP->compP->interruptsP;
@@ -2725,11 +2726,10 @@ int channel;
     return( nodeP );
 }
 
-// Reads the declarations of an included file into the block, from the word
-// "include" on.
+// Reads the declarations of an included file into the block from the word "include" onwards.
 // Notes:
-// - Nothing past the file's name has been looked at, so the lexer can be put
-//   aside while another reads the file.
+// - Nothing past the file's name has been looked at so this lexer can be suspended
+//   while another reads the file.
 static void
 parseInclude(Parser *parserP, Node *blockP)
 {
@@ -2794,8 +2794,7 @@ Token token;
     }
 }
 
-// Reads one declaration of a block, or those of an included file, and adds
-// them to it.
+// Reads one declaration of a block or those of an included file and adds them to it.
 static void
 parseIntoBlock(Parser *parserP, Node *blockP)
 {
@@ -2807,9 +2806,9 @@ parseIntoBlock(Parser *parserP, Node *blockP)
     addKid(blockP, parseDeclaration(parserP));
 }
 
-// Reads what is in parentheses after a file's or a device's name, as c1
-// writes it, with prefixP before each part.
-// Returns NULL if there is none, or if it is wrong.
+// Reads what is in parentheses after a file's or a device's name as c1
+// writes it with prefixP before each part.
+// Returns NULL if there is none or if it is wrong.
 static const char *
 parseArguments(Parser *parserP, const char *prefixP)
 {
@@ -2854,11 +2853,12 @@ SourcePos pos;
     return( textP );
 }
 
-// Reads the length of a file's records, from the bracket on.
+// Reads the length of a file's records from the bracket onwards.
 static void
 parseRecord(Parser *parserP, FileFacts *fileP)
 {
 Token *tokenP;
+int most;
 
     take(parserP);
     tokenP = peekAt(parserP, 0);
@@ -2868,9 +2868,10 @@ Token *tokenP;
         return;
     }
     fileP->record = tokenP->intValue;
-    if( (fileP->record < 1) || (fileP->record > MAX_RECORD) )
+    most = parserP->compP->isNative?MAX_NATIVE_RECORD:MAX_RECORD;
+    if( (fileP->record < 1) || (fileP->record > most) )
     {
-        reportError(parserP->compP, tokenP->pos, "a record must have from 1 to %d words", MAX_RECORD);
+        reportError(parserP->compP, tokenP->pos, "a record must have from 1 to %d words", most);
         fileP->record = 1;
     }
     take(parserP);
@@ -2897,7 +2898,7 @@ checkFileName(Parser *parserP, const FileFacts *fileP, SourcePos pos)
     }
     else
     {
-        needFileDevices(parserP->compP, fileP->nameP);
+        needFileDevices(parserP->compP, pos, fileP->nameP);
     }
 }
 
@@ -2957,7 +2958,7 @@ SourcePos namePos;
 
 // Reads a format declaration from the word "format" on.
 // Notes:
-// - A format's text is not made of the program's symbols, so nothing past its
+// - A format's text is not made from the program's symbols so nothing past its
 //   opening parenthesis can have been looked at.
 static Node *
 parseFormats(Parser *parserP)
@@ -2993,7 +2994,7 @@ SourcePos pos;
 }
 
 // Reads a list declaration from the word "list" on.
-// Each list is a procedure with no parameters, whose body is its elements.
+// Each list is a procedure with no parameters whose body is its elements.
 static Node *
 parseLists(Parser *parserP)
 {
@@ -3068,7 +3069,7 @@ const char *argumentsP;
 }
 
 // Reads the names of a definition's parameters from the opening bracket on.
-// Returns how many there are, and the names in *namesPPP.
+// Returns how many there are and the names in *namesPPP.
 static int
 parseDefineFormals(Parser *parserP, const char ***namesPPP)
 {
@@ -3095,7 +3096,7 @@ int count;
     return( count );
 }
 
-// Reads a definition's text, up to and with the "#" that ends it.
+// Reads a definition's text up to and with the "#" that ends it.
 static void
 parseText(Parser *parserP, Symbol *symbolP, const char **namesPP)
 {
@@ -3156,7 +3157,7 @@ const char **namesPP;
     if( peekAt(parserP, 0)->chainP )
     {
         syntaxError(parserP, "a definition cannot be in the text of another");
-        // The word begins a declaration, so skipping would stop at it.
+        // The word begins a declaration so skipping would stop at it.
         take(parserP);
         skipToRestart(parserP, false);
         return( nodeHere(parserP, NODE_DUMMY) );
@@ -3192,7 +3193,7 @@ const char **namesPP;
 }
 
 // Reads a label declaration from the word "label" on.
-// It leaves nothing, since each label is declared where it stands.
+// It leaves nothing since each label is declared where it is.
 static Node *
 parseLabelNames(Parser *parserP)
 {
@@ -3209,7 +3210,7 @@ Token token;
     return( nodeHere(parserP, NODE_DUMMY) );
 }
 
-// Reads one declaration, without the ";" after it.
+// Reads one declaration without the ";" after it.
 static Node *
 parseDeclaration(Parser *parserP)
 {
@@ -3300,7 +3301,7 @@ bool isOwn;
     return( nodeP );
 }
 
-// Reads the whole program and returns its tree.
+// Reads the entire program and returns its tree.
 // What could not be read is reported and left out.
 Node *
 parseProgram(Compiler *compP, SourceFile *fileP)

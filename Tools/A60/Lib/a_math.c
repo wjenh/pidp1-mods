@@ -1,4 +1,6 @@
 // a_math.c - rounding, real powers and the standard functions of reals.
+// a_linux.c and a_linux.h have Linux's forms of the functions that are left out
+// here with A_LINUX.
 
 #include <stdio.h>
 #include <stdlib.h>
@@ -10,6 +12,8 @@
 
 // The natural logarithm of the largest float.
 #define LN_MAX 176.7525
+
+#ifndef A_LINUX
 
 // Returns a real value as an integer, by the Modified Report's
 // entier(value + 0.5), C would truncate.
@@ -34,6 +38,7 @@ int result;
     }
     return( (result > value)?(result - 1):result );
 }
+#endif
 
 // Returns the magnitude of a value.
 double
@@ -96,15 +101,15 @@ int count;
     {
         if( count & 1 )
         {
-            result = result * base;
+            result = A_RMUL(result, base, line);
         }
         count = count >> 1;
         if( count )
         {
-            base = base * base;
+            base = A_RMUL(base, base, line);
         }
     }
-    return( (exponent < 0)?(1.0 / result):result );
+    return( (exponent < 0)?A_RDIV(1.0, result, line):result );
 }
 
 // Returns a value to a real power.
@@ -207,12 +212,16 @@ int hasDigits;
     return( length && !*endP && (a_abs(*valueP) <= FLT_MAX) );
 }
 
+#ifndef A_LINUX
+
 // Returns the value of a real or long real variable.
 static double
 fetch(const int *atP, int type)
 {
     return( (type & A_LONG)?*(const double *)atP:*(const float *)atP );
 }
+
+#endif
 
 // Assigns to a real or long real variable.
 static void
@@ -225,6 +234,8 @@ keep(int *atP, int type, double value)
     }
     *(float *)atP = value;
 }
+
+#ifndef A_LINUX
 
 // Returns the value of what an integer parameter by name refers to.
 int
@@ -246,6 +257,7 @@ double value;
     value = fetch(atP, type);
     return( (type & A_ROUNDED)?a_round(value):value );
 }
+#endif
 
 // Assigns to what an integer parameter by name refers to and returns the
 // value.
@@ -272,7 +284,7 @@ a_storeReal(int *atP, int type, double value, int line)
         keep(atP, type, value);
         return( value );
     }
-    return( a_storeInteger(atP, type, a_round(value), line) );
+    return( a_storeInteger(atP, type, A_ROUND(value, line), line) );
 }
 
 // Returns the words of a variable of a type.
@@ -285,6 +297,8 @@ a_wordsOf(int type)
     }
     return( (type & A_REAL)?A_ELEMENT(float):1 );
 }
+
+#ifndef A_LINUX
 
 // Copies elements of one arithmetic type to another.
 void
@@ -305,3 +319,4 @@ a_copyMixed(int *toP, int toType, const int *fromP, int fromType, int count)
         count--;
     }
 }
+#endif

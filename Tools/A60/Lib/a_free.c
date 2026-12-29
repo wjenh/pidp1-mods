@@ -227,7 +227,7 @@ char text[24];
 #ifdef A_REALS
     else if( (type & A_REAL) && !(type & A_ROUNDED) )
     {
-        sprintf(text, "%.*g", (type & A_LONG)?10:7, a_loadReal(atP, type));
+        sprintf(text, "%.*g", (type & A_LONG)?10:7, A_LOADREAL(atP, type, a_now.a_line));
         a_putText(text);
     }
 #endif

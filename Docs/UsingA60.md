@@ -5,15 +5,17 @@ It is not a guide to ALGOL.
 It covers how a program is written and compiled, what a60 adds to the language, and how a program uses the
 emulated devices.
 
-This is version 1.0 and covers a60 v1.0\
+This is version 1.2 and covers a60 v1.2\
 It is updated as needed, it is valid for later a60 versions.\
-Edit date 27-Dec-2026
+Edit date 28-Dec-2026
 
 ## What is **a60**?
 
 An ALGOL 60 cross compiler for the PDP-1.
 It runs under Linux, compiles an ALGOL program into C, then runs **c1** on it to make a loadable rim image
 that loads and runs on the PDP-1.
+It can also compile a program that runs on Linux to debug a program before it is run on the PDP-1 or to use ALGOL for
+a Linux program that needs more memory than a PDP-1 has.
 
 It compiles all of the language of the Modified Report on the Algorithmic Language ALGOL 60 of 1976,
 with parameters by name, recursion, arrays whose size is found as the program runs, `own` variables, switches, and
@@ -30,11 +32,12 @@ It also has:
 
 ## What it needs
 
-To build **a60**, gcc and make.
-To compile a program, **c1** v1.10 or later, and **am1** v5.16 or later.
-a60 runs both from the search path.
+To build **a60**, gcc and make.\
+To compile a program for the pidp-1, **c1**  and **am1**.\
+a60 runs both from the search path.\
+For a program that runs on Linux, only gcc is needed.
 
-The compiled programs need what c1's do, see *UsingC1.md*.
+Programs compiled for the pidp-1 need what c1 requires, see *UsingC1.md*.
 
 ## Building **a60**
 
@@ -50,6 +53,8 @@ a60 uses the library (`Lib/`) and the device files (`Include/`) in the directory
 Build it again after moving that directory.
 
 - `make C1=path` and `make AM1=path` explicitly locate **c1** and **am1**.
+- `make GCC=path` similarly locates the gcc that `-linux` and `-native` use, only neeed if gcc
+  is not in the search path..
 - `make AM1INCLUDE=path` locates the root of am1's includes.
 - `make -f <this dir>/Makefile SRCDIR=<this dir>` when run in another directory builds there and leaves the source
   directory clean.
@@ -81,7 +86,7 @@ The *Samples* directory has more programs.
 
 ```
 a60 [-o prog] [-S] [-check] [-marked] [-strict] [-stack n] [-callstack n]
-    [-timing] [-wait] [-v] [-w] [-I dir]
+    [-timing] [-wait] [-linux | -native] [-v] [-w] [-I dir]
     [-O0 | -O | -Os] [-console auto|punch|tty|dcs] [-banks n] [-homebank n]
     [-map] [-size] [-fsyntax-only] [-dump-symbols] [-dump-tree] [-dump-calls]
     file.a60 [file.c ...] [file.am1 ...]
@@ -107,6 +112,8 @@ A file named `-` is the standard input, and needs `-o`.
 - **-callstack n** sets the words of c1's recursion stack, see *Memory*.
 - **-timing** prints the program's execution time when it ends, see *Timing a program*.
 - **-wait** makes a program that uses the console print `Waiting...`, and wait for a return before it starts.
+- **-linux** makes a program that runs on Linux, see *Programs for Linux*.
+- **-native** does the same without the PDP-1's limits on memory, see *Programs that are only for Linux*.
 - **-I dir** adds a directory to search for included files.
   It is also given to c1.
 - **-w** leaves out warnings.
@@ -120,7 +127,7 @@ The exit status is 0, 1 when the program has errors, or 2 when the command is wr
 
 a60 reports every error that it finds, as `file:line: error: text`.
 
-The environment variables `A60_LIB`, `A60_INCLUDE` and `A60_C1` override the locations built into a60.
+The environment variables `A60_LIB`, `A60_INCLUDE`, `A60_C1` and `A60_GCC` override the locations built into a60.
 `C1_AM1` and `C1_AM1INCLUDE` override am1's, as they do for c1.
 
 ## Writing a program
@@ -344,7 +351,7 @@ end
 The file holds only declarations.
 a60 looks for the file next to the one that includes it, then in each `-I` directory, then among the
 device files.
-A name with no ending gets `.a60`.
+A name with no suffix gets `.a60`.
 
 ## READ and WRITE
 
@@ -813,3 +820,178 @@ prog.a60:6: quot := a div b;
 - The exit status is 1 if the program has no instruction at the address.
 
 The *.am1* file also shows each ALGOL line as a comment above its code.
+
+## Programs for Linux
+
+`-linux` makes a program that runs on Linux, not a binary for the PDP-1.
+Use it to write and debug a PDP-1 program without the emulator.
+Compile the same source without `-linux` when the program is ready for the PDP-1.
+For a program that is not for a PDP-1, use `-native` instead, see *Programs that are only for Linux*.
+
+```algol
+begin
+integer i, total;
+total := 1;
+for i := 1 step 1 until 10 do
+    total := total * i;
+outinteger(1, total)
+end
+```
+
+```
+a60 -linux sum.a60
+./sum
+```
+
+```
+fault: an integer is too large, line 5
+```
+
+On a PDP-1 the same program prints 89856 with no message.
+
+- a60 writes *sum.c* and runs gcc on it with the library.
+- The program is in the current directory and has the name of the source file with no suffix.
+  `-o` gives it another name.
+- a60 replaces a file only if it is a program that a60 made for Linux.
+- `-O` is gcc's `-O2`.
+  Leave it out when debugging.
+- `-S` stops after writing the C.
+  That C is for gcc, not for c1.
+- In a `.c` file on the command line, `float` is `double`, and an `int` has 32 bits.
+- `-timing` prints the actual time that the program took on Linux.
+
+### Limits and faults on Linux
+
+With `-linux`, the limits on numbers, arrays and `-stack` are the same as the PDP-1's.
+The faults in this table will show the line where they occurred.
+
+| Fault on Linux | On a PDP-1 |
+|---|---|
+| `an integer is too large`, for a result larger than 131071 | The result wraps around with no message |
+| `an integer is too large`, for a `real` converted to an `integer` | `fault 5` with `-check`, and otherwise no message |
+| `division by 0`, for integers | `fault 1` |
+| `division by 0`, for reals, with `-check` | `fault 4` with `-check` |
+| `a real is too large`, with `-check` | `fault 3` with `-check` |
+| `the recursion is too deep` | `fault 2`, with far fewer calls |
+
+Without `-check`, a `real` that is too large is not detected.
+A result can then be larger than a PDP-1 can represent, or print as `inf` or `nan`.
+
+### Programs that are only for Linux
+
+`-native` makes a program for Linux as `-linux` does but without the PDP-1's limits on memory.
+Use `-linux` to test a program for the PDP-1, and `-native` for a program that will only run on Linux.
+
+```algol
+begin
+integer n, i, j;
+real total;
+n := 500;
+begin
+    real array sum[1:n, 1:n];
+    for i := 1 step 1 until n do
+        for j := 1 step 1 until n do
+            sum[i, j] := i + j;
+    total := 0;
+    for i := 1 step 1 until n do
+        for j := 1 step 1 until n do
+            total := total + sum[i, j]
+end;
+outreal(1, total)
+end
+```
+
+```
+a60 -native table.a60
+./table
+```
+
+```
+1.2525e+08
+```
+
+With `-linux` the same program stops with `fault: the stack is full, line 6`.
+
+| Limit | With `-linux` | With `-native` |
+|---|---|---|
+| words of a60's stack, for recursion and arrays | 4096, or `-stack` up to 65535 | 67108864, or `-stack` up to 2147483647 |
+| the C stack, for recursion | what the shell allows, usually 8 MB | 256 MB |
+| elements of an array | 65535 | 2147483646, or half of that for `real` and `long real` |
+| `own` arrays | 65535 elements each | 1 GB for all of them together |
+| files open at the same time | 5 | what Linux allows, usually about 1000 |
+| words in a record | 4096 | 131071 |
+
+- The limits on numbers are the same as with `-linux`.
+  An `integer` greater 131071 is a fault, and a `real` prints 7 digits.
+- A subscript is an `integer`, one dimension can have at most 262143 values.
+  An array with more elements needs two or more dimensions.
+- On Linux an element of a `real` or a `long real` array is 2 words and a word is 4 bytes.
+  a60's stack is 256 MB unless `-stack` is given.
+- Arrays that take more than 256 MB need a larger `-stack`.
+  An array with constant bounds is also on the stack if it has more than 1000000 words.
+- A stack uses memory only as it fills.
+  A small program uses about 2 MB.
+- A recursion that never ends stops with a fault and its line is given after it uses at most about 512 MB.
+- When Linux does not allow that much memory, the stacks are smaller.
+- `-native` refuses the same things as `-linux`.
+
+### Files on Linux
+
+| Name | On Linux |
+|---|---|
+| `console` | the terminal, or wherever the program's input and output are directed |
+| `tty` | the terminal, even when the input and output are directed elsewhere |
+| `ufs:file` | the file |
+| `lpt:file` | the file, with the printer's form feeds and carriage returns |
+| `lpt`, `ptr`, `ptp` | a file with that name in the current directory |
+
+Do not move a file of records between Linux and a PDP-1.
+Linux and the PDP-1 store numbers in different forms.
+
+### What `-linux` refuses
+
+a60 reports each of these at its line in the program.
+
+- `asm` and interrupt procedures.
+- A call of a procedure from a device file except those in `clock`.
+  A program can include a device file if it calls none of its procedures.
+- A file on the drum, a microtape, the IBM 1301 disk, or a DCS2 line.
+  When the name is not known until the program runs, the program stops with `fault: cannot open`.
+
+a60 also refuses a `.am1` file, and the options `-callstack`, `-where`, `-console`, 
+-banks`, `-homebank`, `-map` and `-size`.
+
+### What Linux does not show
+
+A program made with `-native` can be far too large for a PDP-1.
+Test a program for the PDP-1 with `-linux`.
+
+A program that is correct with `-linux` can still fail on a PDP-1, for any of these reasons:
+
+- The program or its arrays do not fit in memory.
+- A recursion is too deep for the PDP-1's stacks.
+- A `real` has fewer digits on a PDP-1, so a result that needs more than 7 digits differs.
+- A word with all 18 bits on is 0 on Linux.
+  `lnot(0).[17:6]` is 63 on a PDP-1 and 0 on Linux.
+- The program is too slow or depends on when a device is ready.
+- Two parts of an expression change the same variable and the PDP-1 evaluates them in the opposite order.
+
+### Debugging with gdb
+
+A program for Linux can always be debugged with gdb which will show the lines of the ALGOL source.
+
+```
+gdb ./sum
+(gdb) break sum.a60:5 if i_37 == 9
+(gdb) run
+5           total := total * i;
+(gdb) print total_37
+$1 = 40320
+```
+
+- A variable's name in gdb is its ALGOL name, an underscore, and the number of its block.
+  `info locals` lists the variables with their numbers.
+- A variable that a60 keeps on its stack is a member of `a_f`, as in `print a_f->n_41`.
+  *Memory* describes which variables these are.
+- `backtrace` shows the calls that led to the line.
+- A name that begins with `a_` was made by a60.

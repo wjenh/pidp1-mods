@@ -24,7 +24,7 @@ typedef struct Device
 } Device;
 
 // What the program needs of the runtime library.
-// c1 is told of each by -D, and is given only the library files with it.
+// c1 or gcc is told of each by -D, and is given only the library files with it.
 typedef enum LibraryPart
 {
     NEEDS_REALS = 1,                // a real value in a READ or WRITE
@@ -35,7 +35,8 @@ typedef enum LibraryPart
     NEEDS_TEXT = 32,                // a READ or WRITE of characters
     NEEDS_FREE = 64,
     NEEDS_NAMES = 128,              // a fault in an included file, shown with its name
-    NEEDS_TIME = 256                // -timing, or -wait when it does something
+    NEEDS_TIME = 256,               // -timing, or -wait when it does something
+    NEEDS_CHECK = 512               // -check for Linux, where the library tests its real arithmetic
 } LibraryPart;
 
 typedef struct Compiler
@@ -43,6 +44,8 @@ typedef struct Compiler
     Arena arena;
     Diag diag;
     bool marked;                    // keywords are written in quotes, but not in those of Include
+    bool isLinux;                   // the C is for gcc, to run on Linux
+    bool isNative;                  // with isLinux, without the PDP-1's limits on memory
     bool strict;                    // only what the Modified Report has
     const char **includeDirsPP;     // where included files are looked for, a60's Include the last
     int includeDirCount;

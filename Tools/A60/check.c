@@ -72,7 +72,7 @@ Symbol *symbolP;
 //   It is then declared with an unknown kind in the program's outermost scope.
 // - A definition's name is put in place as it is read, so one that is still
 //   here was used above the definition.
-//   It is reported once too.
+//   It is also reported once.
 static Symbol *
 resolve(Checker *checkP, Node *nodeP)
 {
@@ -339,7 +339,7 @@ int count;
     return( symbolP->type );
 }
 
-// Checks what "open" is given beside what any call needs.
+// Checks what "open" is given, along with what any call needs.
 // Notes:
 // - c1 must be told the devices, and only a string written here shows which.
 static void
@@ -360,7 +360,7 @@ const Node *nameP;
     }
     if( nameP->kind == NODE_STRING )
     {
-        needFileDevices(checkP->compP, nameP->stringP);
+        needFileDevices(checkP->compP, nameP->pos, nameP->stringP);
     }
     else if( !checkP->compP->namesDevices )
     {
@@ -494,6 +494,10 @@ Node *kidP;
             "'%s' is a statement, and the least it can have is a file, as in '%s(f)'",
             nodeP->textP, nodeP->textP);
         return( TYPE_ERROR );
+    }
+    if( checkP->compP->isLinux && symbolP->headerP && isDeviceHeader(symbolP->headerP) )
+    {
+        reportError(checkP->compP, nodeP->pos, "'%s' uses a PDP-1 device, which Linux does not have", nodeP->textP);
     }
     if( symbolP->isStandard && !strcmp(symbolP->nameP, "open") )
     {
@@ -1405,7 +1409,7 @@ Node *kidP;
     }
 }
 
-// Returns the symbol an actual parameter passes on whole, or NULL if the
+// Returns the symbol of an actual parameter that is only a name, or NULL if the
 // actual is an expression.
 static Symbol *
 passedSymbol(const Node *actualP)
@@ -1759,8 +1763,8 @@ Type type;
     }
 }
 
-// Checks an actual parameter of an external procedure, for what C needs of it
-// beside what any procedure does.
+// Checks an actual parameter of an external procedure for what C needs,
+// along with what any procedure needs.
 static void
 checkOutward(Checker *checkP, const Node *callP, const Node *actualP, const Symbol *formalP, int position)
 {
@@ -1770,9 +1774,11 @@ const Symbol *passedP;
     // A Boolean for a number, or the other way, has a separate message.
     if( formalP->byAddress && (actualP->type != TYPE_ERROR)
         && ((actualP->type == TYPE_BOOLEAN) == (formalP->type == TYPE_BOOLEAN)) && ((actualP->type != formalP->type)
-        || !((passedP && (passedP->kind == SYM_VARIABLE)) || (!actualP->inParens && (actualP->kind == NODE_SUBSCRIPT)))) )
+        || !((passedP && (passedP->kind == SYM_VARIABLE)) ||
+        (!actualP->inParens && (actualP->kind == NODE_SUBSCRIPT)))) )
     {
-        reportError(checkP->compP, actualP->pos, "parameter %d of '%s', '%s', must be %s, since C is given its address",
+        reportError(checkP->compP, actualP->pos,
+            "parameter %d of '%s', '%s', must be %s, C is given its address",
             position, callP->symbolP->nameP, formalP->nameP, symbolText(checkP->compP, formalP));
     }
     if( formalP->needsOwn && passedP && (!passedP->isOwn || passedP->isFormal) )
@@ -2008,7 +2014,7 @@ const Symbol *firstP;
     }
 }
 
-// Checks the whole program.
+// Checks the entire program.
 void
 checkProgram(Compiler *compP, Node *programP)
 {

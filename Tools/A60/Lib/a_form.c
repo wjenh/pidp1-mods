@@ -487,7 +487,7 @@ putElement(int operation, int *atP, int type, int width, int decimals)
         break;
     }
 #ifdef A_REALS
-    putReal(operation, a_loadReal(atP, type), width, decimals);
+    putReal(operation, A_LOADREAL(atP, type, a_now.a_line), width, decimals);
 #else
     (void)decimals;
 #endif

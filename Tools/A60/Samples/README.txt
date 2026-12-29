@@ -30,6 +30,6 @@ Bits has am1 instructions and the others use devices that Linux does not have.
 
 The real winner? Manboy13.
 This is manboy with k=13, something there is no recorded history of any 1960's computer managing.
-It requires -stack 22000 -callstack 33600 to work.
+It requires -stack 33600 -callstack 22000 to work.
 
 UsingA60.md in the Docs directory describes the compiler.

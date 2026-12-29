@@ -15,7 +15,7 @@
 // 28-Dec-2026 Claude - v1.2, -native does the same without the PDP-1's limits on memory
 // 28-Dec-2026 wje - release cleanup
 // 29-Dec-2026 Claude - v1.2.1, -strict refuses a string in an if or in parentheses,
-//     a recursive ccall that ends a procedure is returned directly and uses no stack.
+//     a recursive call that ends a procedure is returned directly and uses no stack.
 
 #include <errno.h>
 #include <limits.h>

@@ -1314,7 +1314,7 @@ Symbol *symbolP;
         }
         else if( (symbolP->kind == SYM_ARRAY) && symbolP->isFormal )
         {
-            reportError(checkP->compP, kidP->pos, "'%s' is a parameter,so am1 can use only its elements, as in '%%%s[i]'",
+            reportError(checkP->compP, kidP->pos, "'%s' is a parameter, so am1 can use only its elements, as in '%%%s[i]'",
                 kidP->textP, kidP->textP);
         }
         else if( (symbolP->kind != SYM_ARRAY) && !isUnknown(symbolP) && !symbolP->isInterrupt )

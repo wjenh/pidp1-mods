@@ -3416,8 +3416,8 @@ writeBreakTest(Writer *writerP, const Node *variableP, const Node *elementP, int
     closeBrace(writerP);
 }
 
-// Writes one element of a for statement containing several statements and returns the number
-// of the next one's case.
+// Writes one element of a for statement that has several elements, and returns
+// the number of the next element's case.
 // Notes:
 // - A step element has two cases, its first pass and the later ones.
 //   The second is inside an if that is never true so the first skips it.

@@ -1,6 +1,6 @@
 begin
 comment table.a60 - a table laid out by formats.
-Give the outpu file the name "lpt" in place of "console" to print it on the line printer;
+Give the output file the name "lpt" in place of "console" to print it on the line printer;
 format heading("  n   n squared   square root      sine"),
     row(I3, I12, F14.5, F10.4);
 integer n;

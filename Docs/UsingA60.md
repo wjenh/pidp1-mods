@@ -5,9 +5,9 @@ It is not a guide to ALGOL.
 It covers how a program is written and compiled, what a60 adds to the language, and how a program uses the
 emulated devices.
 
-This is version 1.2 and covers a60 v1.2\
+This is version 1.3 and covers a60 v1.2\
 It is updated as needed, it is valid for later a60 versions.\
-Edit date 28-Dec-2026
+Edit date 29-Dec-2026
 
 ## What is **a60**?
 
@@ -53,8 +53,8 @@ a60 uses the library (`Lib/`) and the device files (`Include/`) in the directory
 Build it again after moving that directory.
 
 - `make C1=path` and `make AM1=path` explicitly locate **c1** and **am1**.
-- `make GCC=path` similarly locates the gcc that `-linux` and `-native` use, only neeed if gcc
-  is not in the search path..
+- `make GCC=path` similarly locates the gcc that `-linux` and `-native` use, only needed if gcc
+  is not in the search path.
 - `make AM1INCLUDE=path` locates the root of am1's includes.
 - `make -f <this dir>/Makefile SRCDIR=<this dir>` when run in another directory builds there and leaves the source
   directory clean.
@@ -922,7 +922,7 @@ With `-linux` the same program stops with `fault: the stack is full, line 6`.
 | words in a record | 4096 | 131071 |
 
 - The limits on numbers are the same as with `-linux`.
-  An `integer` greater 131071 is a fault, and a `real` prints 7 digits.
+  An `integer` greater than 131071 is a fault, and a `real` prints 7 digits.
 - A subscript is an `integer`, one dimension can have at most 262143 values.
   An array with more elements needs two or more dimensions.
 - On Linux an element of a `real` or a `long real` array is 2 words and a word is 4 bytes.
@@ -959,7 +959,7 @@ a60 reports each of these at its line in the program.
   When the name is not known until the program runs, the program stops with `fault: cannot open`.
 
 a60 also refuses a `.am1` file, and the options `-callstack`, `-where`, `-console`, 
--banks`, `-homebank`, `-map` and `-size`.
+`-banks`, `-homebank`, `-map` and `-size`.
 
 ### What Linux does not show
 

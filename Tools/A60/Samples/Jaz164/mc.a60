@@ -1,0 +1,35 @@
+comment mc.a60 - procedures from the Mathematical Centre, Amsterdam.
+Its programs use them without declaring them.
+Here a program includes this file;
+
+comment the sum of x for i from a to b. x is by name, and uses i;
+real procedure SUM(i, a, b, x);
+value b; integer i, a, b; real x;
+begin
+    real total;
+    total := 0;
+    for i := a step 1 until b do total := total + x;
+    SUM := total
+end SUM;
+
+comment a new line;
+procedure NLCR; outstring(1, "`NL'");
+
+procedure PRINTTEXT(s); string s; outstring(1, s);
+
+format fixed(F*.*, X1), floating(E*.*, X1);
+
+comment prints the absolute value of x, with n digits before the point and m after it;
+procedure ABSFIXT(n, m, x);
+value n, m, x; integer n, m; real x;
+write(console [no], fixed, n + m + 2, m, abs(x));
+
+comment prints x with its sign, with n digits before the point and m after it;
+procedure FIXT(n, m, x);
+value n, m, x; integer n, m; real x;
+write(console [no], fixed, n + m + 2, m, x);
+
+comment prints x with n digits and an exponent;
+procedure FLOT(n, x);
+value n, x; integer n; real x;
+write(console [no], floating, n + 7, n - 1, x);

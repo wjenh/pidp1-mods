@@ -1,0 +1,3 @@
+* F(y,x) is that y is a member of x
+goal ~(ex x. all y. F(y,x) <-> ~F(y,y))
+quit

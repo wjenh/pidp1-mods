@@ -1,0 +1,307 @@
+begin
+comment resolve.a60 - a theorem prover by resolution with a set of support.
+
+After L. Wos, G. A. Robinson and D. F. Carson, "Efficiency and Completeness of the Set of
+Support Strategy in Theorem Proving", J. ACM 12(4), 1965, and J. A. Robinson, "A Machine-Oriented
+Logic Based on the Resolution Principle", J. ACM 12(1), 1965.
+
+The theorem is denied, and the program looks for a contradiction. Everything is written as clauses,
+rows of literals with "or" between them. Two clauses that have a literal and its denial, once made
+alike, give a new clause of all their other literals. Two literals of one clause that are made alike
+give a shorter one. The theorem is proved when a clause with nothing in it appears.
+The denied goal, and what the user gives by "support", are the set of support. Two clauses are
+resolved only if one of them has support, and then the result has it.
+Like the authors' program PG1, this one prefers units, the clauses of one literal. Two longer
+clauses are resolved only when no more can be done with units.
+
+What is not from the papers is the order within that. The search takes the oldest waiting clause, and
+resolves it with itself and with every clause taken before it. It ends at the empty clause, where
+PG1 ended one step sooner, at two units that contradict each other. If nothing has support, everything
+has it. The papers have formulas already in clauses, and formulas.a60 makes them;
+
+integer maxheap, maxclause, maxvars, maxwords, maxliteral, maxwork, maxlit;
+integer array heap[1:14000], arity[1:90], bterm, bctx, trail, newname[1:200];
+integer array nameof, sterm, strail[1:100], litat[1:4500];
+integer array cstart, cfirst, clits, cstate, cparent, cother, csource, cpaired[1:900];
+Boolean array csupport[1:900];
+integer ntrail, unifies, nstrail, nname, nclause, nheap, nlit, nmade, nlong;
+integer waiting, taken, dropped, oldclause, oldheap, oldlit, i;
+Boolean proved, full, useless, subsume, dual;
+
+include "terms.a60";
+include "clauses.a60";
+include "formulas.a60";
+
+comment takes the n literals of lit as a clause;
+procedure takerow(n);
+value n; integer n;
+begin
+    integer k;
+    newclause;
+    for k := 1 step 1 until n do
+        if not useless then addlit(lit[k], 0);
+    if full or nheap + maxwords > maxheap - maxpool or nclause + 3 > maxclause then
+        wrong("There is no more room");
+    if keepclause then
+    begin
+        cparent[nclause] := cother[nclause] := 0;
+        csource[nclause] := source
+    end
+end takerow;
+
+procedure takeformula(f, sign);
+value f, sign; integer f; Boolean sign;
+begin
+    f := normal(f, sign, outside);
+    expand(f, 0, 0)
+end takeformula;
+
+procedure remember;
+begin
+    oldclause := nclause;
+    oldheap := nheap;
+    oldlit := nlit
+end remember;
+
+procedure recall;
+begin
+    nclause := oldclause;
+    nheap := oldheap;
+    nlit := oldlit
+end recall;
+
+procedure forget;
+nclause := nheap := nlit := 0;
+
+procedure showall;
+begin
+    integer c;
+    for c := 1 step 1 until nclause do
+    begin
+        showliterals(cfirst[c], clits[c]);
+        showsource(csource[c]);
+        newline
+    end
+end showall;
+
+comment prints the last clause and all it was made from. cstate becomes the number of its line;
+procedure showproof;
+begin
+    integer c, n;
+    for c := 1 step 1 until nclause do cstate[c] := 0;
+    cstate[nclause] := 1;
+    for c := nclause step -1 until 1 do
+        if cstate[c] = 1 and cparent[c] > 0 then
+        begin
+            cstate[cparent[c]] := 1;
+            if cother[c] > 0 then cstate[cother[c]] := 1
+        end;
+    n := 0;
+    for c := 1 step 1 until nclause do
+        if cstate[c] = 1 then
+        begin
+            n := n + 1;
+            cstate[c] := n;
+            shownumber(n);
+            outstring(1, ". ");
+            showliterals(cfirst[c], clits[c]);
+            if cparent[c] = 0 then showsource(csource[c])
+            else
+            begin
+                outstring(1, "   from ");
+                shownumber(cstate[cparent[c]]);
+                if cother[c] > 0 then
+                begin
+                    outstring(1, " and ");
+                    shownumber(cstate[cother[c]])
+                end
+            end;
+            newline
+        end
+end showproof;
+
+comment makes a clause from the clause c without its literal a, and the clause d without
+its literal b. With d = 0 it makes a factor, the clause c as it is;
+procedure make(c, a, d, b);
+value c, a, d, b; integer c, a, d, b;
+begin
+    integer k;
+    newclause;
+    for k := cfirst[c] step 1 until cfirst[c] + clits[c] - 1 do
+        if (k != a or d = 0) and not full and not useless then addlit(litat[k], 0);
+    if d > 0 then
+        for k := cfirst[d] step 1 until cfirst[d] + clits[d] - 1 do
+            if k != b and not full and not useless then addlit(litat[k], maxvars);
+    undo(0);
+    if keepclause then
+    begin
+        cparent[nclause] := c;
+        cother[nclause] := d;
+        cpaired[nclause] := 0;
+        csupport[nclause] := if d = 0 then csupport[c] else true;
+        if clits[nclause] = 0 then proved := true
+        else if not csupport[nclause] then cstate[nclause] := taken
+    end
+end make;
+
+comment whether there is room for another clause, and time;
+Boolean procedure room;
+room := nclause + 2 <= maxclause and nheap + maxwords < maxheap and nlit < maxlit and unifies < maxwork;
+
+comment resolves the clauses c and d on every pair of literals;
+procedure resolve(c, d);
+value c, d; integer c, d;
+begin
+    integer a, b, p, q;
+    for a := cfirst[c] step 1 until cfirst[c] + clits[c] - 1 do
+    begin
+        p := litat[a];
+        for b := cfirst[d] step 1 until cfirst[d] + clits[d] - 1 do
+        begin
+            q := litat[b];
+            if heap[p] = -heap[q] then
+            begin
+                if not proved and room then
+                begin
+                    if unifylits(p, 0, q, maxvars) then make(c, a, d, b) else undo(0)
+                end
+            end
+        end
+    end
+end resolve;
+
+comment makes the factors of the clause c;
+procedure factors(c);
+value c; integer c;
+begin
+    integer a, b, p, q;
+    for a := cfirst[c] step 1 until cfirst[c] + clits[c] - 1 do
+    begin
+        p := litat[a];
+        for b := a + 1 step 1 until cfirst[c] + clits[c] - 1 do
+        begin
+            q := litat[b];
+            if heap[p] = heap[q] and not proved and room then
+            begin
+                if unifylits(p, 0, q, 0) then make(c, a, 0, b) else undo(0)
+            end
+        end
+    end
+end factors;
+
+comment the shortest clause taken that has not been resolved with the longer ones, or 0;
+integer procedure longer;
+begin
+    integer c, least, found;
+    found := 0;
+    least := maxint;
+    for c := 1 step 1 until nclause do
+        if cstate[c] = taken and cpaired[c] = 0 and clits[c] > 1 and clits[c] < least then
+        begin
+            least := clits[c];
+            found := c
+        end;
+    longer := found
+end longer;
+
+comment the oldest waiting clause, or 0 if there is none;
+integer procedure oldest;
+begin
+    integer c, found;
+    found := 0;
+    c := 1;
+    for c := c while found = 0 and c <= nclause do
+    begin
+        if cstate[c] = waiting then found := c;
+        c := c + 1
+    end;
+    oldest := found
+end oldest;
+
+comment looks for a proof and prints the result;
+procedure search;
+begin
+    integer c, j, k;
+    Boolean some;
+    some := false;
+    for c := 1 step 1 until nclause do
+        if csource[c] != 1 then some := true;
+    for c := 1 step 1 until nclause do
+    begin
+        csupport[c] := csource[c] != 1 or not some;
+        cstate[c] := if csupport[c] then waiting else taken;
+        cpaired[c] := 0
+    end;
+    subsume := true;
+    proved := false;
+    unifies := nmade := nlong := 0;
+
+    comment a factor of an axiom goes to the end of the list, so this makes its factors too;
+    for c := 1 step 1 until nclause do
+        if cstate[c] = taken then factors(c);
+
+next:
+    c := oldest;
+    if c > 0 and not proved and room then
+    begin
+        cstate[c] := taken;
+        factors(c);
+        for j := 1 step 1 until nclause do
+            if cstate[j] = taken and not proved then
+            begin
+                if clits[c] = 1 or clits[j] = 1 then resolve(c, j)
+            end;
+        goto next
+    end;
+    if c = 0 and room then
+    begin
+        comment nothing is left to do with units;
+        k := longer;
+        if k > 0 then
+        begin
+            cpaired[k] := 1;
+            for j := 1 step 1 until nclause do
+                if cstate[j] != dropped and cpaired[j] = 1 and not proved then
+                begin
+                    if csupport[k] or csupport[j] then resolve(k, j)
+                end;
+            goto next
+        end
+    end;
+    if proved then
+    begin
+        outstring(1, "Proved.`NL'");
+        showproof
+    end
+    else if unifies >= maxwork then outstring(1, "Not proved. The limit of comparisons was reached.`NL'")
+    else if not room then outstring(1, "Not proved. There is no more room.`NL'")
+    else if nlong > 0 then outstring(1, "Not proved. Some clauses were too long to keep.`NL'")
+    else if some then outstring(1, "Not proved. Nothing is left to try with this support.`NL'")
+    else outstring(1, "Not proved. Nothing is left to try, so there is no proof.`NL'");
+    outstring(1, "Clauses made ");
+    shownumber(nmade);
+    outstring(1, ", kept ");
+    shownumber(nclause);
+    outstring(1, ", comparisons ");
+    shownumber(unifies);
+    newline;
+    subsume := false
+end search;
+
+waiting := 0;
+taken := 1;
+dropped := 2;
+maxheap := 14000;
+maxclause := 900;
+maxvars := 100;
+maxwords := 200;
+maxliteral := 200;
+maxlit := 4300;
+maxwork := 20000;
+dual := subsume := false;
+ntrail := nstrail := nname := unifies := 0;
+for i := 1 step 1 until 200 do bterm[i] := newname[i] := 0;
+for i := 1 step 1 until 100 do sterm[i] := 0;
+outstring(1, "Resolution with set of support`NL'");
+converse
+end

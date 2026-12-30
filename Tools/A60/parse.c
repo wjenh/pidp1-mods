@@ -31,9 +31,7 @@
 // limit.
 #define MAX_DEPTH 1000
 
-// The most characters of c1's options for a file and words in its record.
-// The library has storage for MAX_MODE characters in a_file.c.
-#define MAX_OPTIONS 40
+// The most words in a file's record.
 #define MAX_RECORD 4096
 #define MAX_NATIVE_RECORD 131071    // with -native, the largest integer
 
@@ -1610,6 +1608,8 @@ bool declaring;
         }
     }
     parserP->inDo = inDo;
+    // The "end" of the program is the last to be read.
+    parserP->compP->endPos = peekPos(parserP);
     if( !accept(parserP, TK_END) && !parserP->stopped )
     {
         reportError(parserP->compP, beginPos, "this 'begin' has no 'end'");

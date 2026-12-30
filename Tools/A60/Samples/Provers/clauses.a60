@@ -1,0 +1,109 @@
+comment clauses.a60 - a growing list of clauses, for a prover that keeps what it derives.
+It is for the theorem provers resolve.a60 and maslov.a60.
+
+The program that includes this has included terms.a60 first, and declares
+    integer array cstate, sterm, strail
+    integer nstrail, nmade, nlong, waiting, taken, dropped
+    Boolean subsume
+
+cstate says if a clause is waiting to be used, taken, or dropped.
+
+A new clause is made by newclause, then addlit for each literal, then keepclause.
+With subsume, a clause that says no more than another one is not kept;
+
+comment whether the literal at p, which ends before last, is the literal at q with terms put for
+its variables. The variables of q stand for themselves.
+sterm has the place of the term for each variable of p;
+Boolean procedure matches(p, last, q);
+value p, last, q; integer p, last, q;
+begin
+    integer v, b, n;
+    Boolean same;
+    same := true;
+    p := p + 1;
+    q := q + 1;
+    for p := p while same and p < last do
+    begin
+        if heap[p] > 0 then
+        begin
+            same := heap[p] = heap[q];
+            q := q + 1
+        end
+        else
+        begin
+            v := -heap[p];
+            n := after(q);
+            b := sterm[v];
+            if b = 0 then
+            begin
+                sterm[v] := q;
+                nstrail := nstrail + 1;
+                strail[nstrail] := v
+            end
+            else same := alike(q, n - 1, b);
+            q := n
+        end;
+        p := p + 1
+    end;
+    matches := same
+end matches;
+
+comment whether the literals of a clause, from k to last in litat, are all found in the clause d;
+Boolean procedure within(k, last, d);
+value k, last, d; integer k, last, d;
+begin
+    integer j, mark, i, p;
+    Boolean found;
+    found := k > last;
+    if not found then
+    begin
+        p := litat[k];
+        for j := cfirst[d] step 1 until cfirst[d] + clits[d] - 1 do
+            if not found and heap[p] = heap[litat[j]] then
+            begin
+                mark := nstrail;
+                if matches(p, litat[k + 1], litat[j]) then found := within(k + 1, last, d);
+                for i := mark + 1 step 1 until nstrail do sterm[strail[i]] := 0;
+                nstrail := mark
+            end
+    end;
+    within := found
+end within;
+
+comment whether the clause c says at least as much as the clause d;
+Boolean procedure subsumes(c, d);
+value c, d; integer c, d;
+subsumes := if clits[c] > clits[d] then false else within(cfirst[c], cfirst[c] + clits[c] - 1, d);
+
+comment ends the new clause. Returns true if it is kept, as the clause nclause.
+A clause that is too long is left out and counted, and the search goes on;
+Boolean procedure keepclause;
+begin
+    integer k, n;
+    nmade := nmade + 1;
+    n := nclause + 1;
+    cstart[n + 1] := nheap + 1;
+    clearnames;
+    if full then
+    begin
+        nlong := nlong + 1;
+        full := false;
+        useless := true
+    end;
+    if subsume and not useless then
+        for k := 1 step 1 until nclause do
+            if not useless and cstate[k] != dropped then useless := subsumes(k, n);
+    if useless then dropclause
+    else
+    begin
+        cstate[n] := waiting;
+        nclause := n;
+        if subsume and clits[n] > 0 then
+            for k := 1 step 1 until n - 1 do
+                if cstate[k] != dropped then
+                begin
+                    if subsumes(n, k) then cstate[k] := dropped
+                end
+    end;
+    keepclause := not useless
+end keepclause;

@@ -17,6 +17,17 @@
 // It is 11 banks with room for the program's small data, its code has five.
 #define BOTH_STACKS 44000
 
+// The file name of a channel that -channel gives to the console.
+#define CONSOLE_NAME "console"
+
+// A channel that -channel gives to a device.
+typedef struct GivenChannel
+{
+    int number;
+    const char *fileNameP;          // as in a file declaration, or CONSOLE_NAME
+    const char *optionsP;           // c1's options with a comma before each, or NULL
+} GivenChannel;
+
 typedef struct WriteOptions
 {
     const char *fileNameP;          // the ALGOL file, for #line
@@ -25,6 +36,8 @@ typedef struct WriteOptions
     int callStackWords;             // for c1's recursion stack, or 0 to choose it
     bool timing;                    // print the time the program took
     bool wait;                      // wait for a line first if the program uses the console
+    const GivenChannel *channelsP;  // those of -channel
+    int channelCount;
 } WriteOptions;
 
 int libraryOptions(int needs, const char **optionsPP);

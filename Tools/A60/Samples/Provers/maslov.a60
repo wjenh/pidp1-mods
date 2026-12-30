@@ -1,0 +1,446 @@
+begin
+comment maslov.a60 - a theorem prover by Maslov's inverse method of 1964.
+
+After S. Yu. Maslov, "An inverse method of establishing deducibility in the classical predicate
+calculus", Doklady Akademii Nauk SSSR 159(1), 1964, pages 17 to 20, in Russian.
+
+The theorem is not denied. It is written as lines with "or" between them. Each line is one or more
+parts with "and" between them, and a part is a row of literals with "or" between them.
+The program builds favorable sets, sets of parts with terms for their variables that cannot all be
+false. By rule A, two parts with a literal and its denial are such a set, and so is one part that has
+both. By rule B, take a line, and for each of its parts a favorable set that has that part, with the
+same terms in all. What is left of those sets, put together, is favorable.
+The theorem is proved when the empty set is favorable.
+
+What is not his:
+A set has the terms of only the variables that are in the part, where the paper has a number for
+every quantifier.
+The paper leaves the order of the search open. Here the set with the fewest words is taken next, and
+put in rule B with those taken before it. A set that says no more than another is not kept.
+Making two members of a set alike is a step of its own here, and a part of rule B in the paper.
+
+A part is written as a term, a symbol of its own with its variables. A set of parts is
+therefore a clause, and clauses.a60 keeps the sets;
+
+integer maxheap, maxclause, maxvars, maxwords, maxliteral, maxwork, maxlit, maxfrom, maxpart, maxrow, maxpick;
+integer array heap[1:14000], arity[1:90], bterm, bctx, trail, newname[1:780];
+integer array nameof, sterm, strail[1:60], litat[1:5500];
+integer array cstart, cfirst, clits, cstate, crule, cfrom[1:1300], parents[1:11000];
+integer array kterm, kfirst, klits[1:40], dfirst, dsource[1:21], pickset, picklit[1:13];
+integer ntrail, unifies, nstrail, nname, nclause, nheap, nlit, nmade, nlong, nfrom;
+integer waiting, taken, dropped, npart, nrow, given, i;
+integer oldheap, oldlit, oldpart, oldrow;
+Boolean proved, full, useless, subsume, dual;
+
+include "terms.a60";
+include "clauses.a60";
+include "formulas.a60";
+
+comment takes the n literals of lit as a part of the line being read. Part k is the term at kterm[k],
+and its klits[k] literals begin at litat[kfirst[k]]. They have the numbers of the line's variables;
+procedure takerow(n);
+value n; integer n;
+if npart >= maxpart then wrong("There are too many parts")
+else
+begin
+    integer i, j, k, m, s, last;
+    Boolean new;
+    k := npart + 1;
+    newclause;
+    for i := 1 step 1 until n do addlit(lit[i], 0);
+    if full or nheap + 2 * maxwords > maxheap - maxpool then wrong("There is no more room");
+    if not failed then
+    begin
+        kfirst[k] := cfirst[1];
+        klits[k] := clits[1];
+
+        comment the part's symbol has the part's number for its name;
+        symat[nsymbol + 2] := symat[nsymbol + 1];
+        if k > 9 then namechar(53 + k % 10);
+        namechar(53 + k - k % 10 * 10);
+        s := newsymbol(0);
+        last := nheap;
+        nheap := nheap + 1;
+        kterm[k] := nheap;
+        heap[nheap] := s;
+        for i := cstart[1] step 1 until last do
+            if heap[i] < 0 then
+            begin
+                new := true;
+                for m := cfirst[1] step 1 until nlit do
+                    if litat[m] = i then new := false;
+                for j := last + 2 step 1 until nheap do
+                    if heap[j] = heap[i] then new := false;
+                if new then
+                begin
+                    nheap := nheap + 1;
+                    heap[nheap] := heap[i];
+                    arity[s] := arity[s] + 1
+                end
+            end;
+        litat[nlit + 1] := nheap + 1;
+        npart := k
+    end
+end takerow;
+
+comment makes lines of the formula f, or of its denial if sign is false, one for each of the parts
+of f that have "or" between them;
+procedure takeformula(f, sign);
+value f, sign; integer f; Boolean sign;
+begin
+    integer k;
+    k := kind[f];
+    if failed then
+    else if k = tnot then takeformula(parta[f], not sign)
+    else if k = timp and sign or k = tor and sign or k = tand and not sign then
+    begin
+        takeformula(parta[f], if k = timp then not sign else sign);
+        takeformula(partb[f], sign)
+    end
+    else if nrow >= maxrow then wrong("There are too many lines")
+    else
+    begin
+        nrow := nrow + 1;
+        dfirst[nrow] := npart + 1;
+        dsource[nrow] := source;
+        k := normal(f, sign, outside);
+        expand(k, 0, 0);
+        clearnames;
+        dfirst[nrow + 1] := npart + 1;
+        if npart + 1 - dfirst[nrow] > maxpick then wrong("A line has too many parts")
+    end
+end takeformula;
+
+procedure remember;
+begin
+    oldheap := nheap;
+    oldlit := nlit;
+    oldpart := npart;
+    oldrow := nrow
+end remember;
+
+procedure recall;
+begin
+    nclause := 0;
+    nheap := oldheap;
+    nlit := oldlit;
+    npart := oldpart;
+    nrow := oldrow
+end recall;
+
+procedure forget;
+nclause := nheap := nlit := npart := nrow := 0;
+
+comment writes the part that begins at p, with its terms;
+procedure showpart(p);
+value p; integer p;
+begin
+    outstring(1, "part ");
+    showing := p + 1;
+    showapplied(heap[p])
+end showpart;
+
+comment prints the lines, then the parts;
+procedure showall;
+begin
+    integer d, k;
+    for d := 1 step 1 until nrow do
+    begin
+        outstring(1, "line ");
+        shownumber(d);
+        outstring(1, " is ");
+        for k := dfirst[d] step 1 until dfirst[d + 1] - 1 do
+        begin
+            if k > dfirst[d] then outstring(1, " and ");
+            showpart(kterm[k])
+        end;
+        showsource(dsource[d]);
+        newline
+    end;
+    for k := 1 step 1 until npart do
+    begin
+        showpart(kterm[k]);
+        outstring(1, " is ");
+        showliterals(kfirst[k], klits[k]);
+        newline
+    end
+end showall;
+
+comment prints the last set and all it was made from. cstate becomes the number of its line;
+procedure showproof;
+begin
+    integer c, k, n, m, r;
+    for c := 1 step 1 until nclause do cstate[c] := 0;
+    cstate[nclause] := 1;
+    for c := nclause step -1 until 1 do
+        if cstate[c] = 1 then
+            for k := 1 step 1 until parents[cfrom[c]] do cstate[parents[cfrom[c] + k]] := 1;
+    n := 0;
+    for c := 1 step 1 until nclause do
+        if cstate[c] = 1 then
+        begin
+            n := n + 1;
+            cstate[c] := n;
+            shownumber(n);
+            outstring(1, ". ");
+            if clits[c] = 0 then outstring(1, "nothing");
+            for k := 1 step 1 until clits[c] do
+            begin
+                if k > 1 then outstring(1, ", ");
+                showpart(litat[cfirst[c] + k - 1])
+            end;
+            r := crule[c];
+            m := parents[cfrom[c]];
+            if r = 0 then outstring(1, "   by rule A")
+            else if r < 0 then outstring(1, "   two made alike, from ")
+            else
+            begin
+                outstring(1, "   by rule B on line ");
+                shownumber(r);
+                outstring(1, ", from ")
+            end;
+            for k := 1 step 1 until m do
+            begin
+                if k > 1 then outstring(1, " and ");
+                shownumber(cstate[parents[cfrom[c] + k]])
+            end;
+            newline
+        end
+end showproof;
+
+comment ends a new set. The rule is 0 for rule A, -1 for two members made alike, and otherwise the
+line of rule B. The first n of pickset are the sets it was made from;
+procedure keep(rule, n);
+value rule, n; integer rule, n;
+begin
+    integer k;
+    if keepclause then
+    begin
+        crule[nclause] := rule;
+        nfrom := nfrom + 1;
+        cfrom[nclause] := nfrom;
+        parents[nfrom] := n;
+        for k := 1 step 1 until n do
+        begin
+            nfrom := nfrom + 1;
+            parents[nfrom] := pickset[k]
+        end;
+        if clits[nclause] = 0 then proved := true
+    end
+end keep;
+
+comment whether there is room for another set, and time;
+Boolean procedure room;
+room := nclause + 2 <= maxclause and nheap + maxwords < maxheap and nlit < maxlit
+    and nfrom + maxpick < maxfrom and unifies < maxwork;
+
+comment rule A for the parts k and m. With the context 0 for both, they are one part;
+procedure close(k, m, c);
+value k, m, c; integer k, m, c;
+begin
+    integer a, b, p, q;
+    for a := kfirst[k] step 1 until kfirst[k] + klits[k] - 1 do
+    begin
+        p := litat[a];
+        for b := kfirst[m] step 1 until kfirst[m] + klits[m] - 1 do
+        begin
+            q := litat[b];
+            if heap[p] = -heap[q] and room then
+            begin
+                if unifylits(p, 0, q, c) then
+                begin
+                    newclause;
+                    addlit(kterm[k], 0);
+                    addlit(kterm[m], c);
+                    keep(0, 0)
+                end;
+                undo(0)
+            end
+        end
+    end
+end close;
+
+comment makes two members of the set c alike, in every way;
+procedure factors(c);
+value c; integer c;
+begin
+    integer a, b, k, p, q, last;
+    last := cfirst[c] + clits[c] - 1;
+    for a := cfirst[c] step 1 until last do
+    begin
+        p := litat[a];
+        for b := a + 1 step 1 until last do
+        begin
+            q := litat[b];
+            if heap[p] = heap[q] and not proved and room then
+            begin
+                if unifylits(p, 0, q, 0) then
+                begin
+                    newclause;
+                    for k := cfirst[c] step 1 until last do addlit(litat[k], 0);
+                    pickset[1] := c;
+                    keep(-1, 1)
+                end;
+                undo(0)
+            end
+        end
+    end
+end factors;
+
+comment makes the set that rule B gives for the line d and the sets picked;
+procedure collect(d);
+value d; integer d;
+begin
+    integer i, k, n, s;
+    n := dfirst[d + 1] - dfirst[d];
+    newclause;
+    for i := 1 step 1 until n do
+    begin
+        s := pickset[i];
+        for k := cfirst[s] step 1 until cfirst[s] + clits[s] - 1 do
+            if k != picklit[i] then addlit(litat[k], i * maxvars)
+    end;
+    keep(d, n)
+end collect;
+
+comment picks sets for the parts of the line d from its part i on, in every way.
+The given set is picked for part g already. A part before g takes only the sets taken earlier;
+procedure pick(d, g, i);
+value d, g, i; integer d, g, i;
+begin
+    integer m, p, s, mark, t;
+    if i = g then i := i + 1;
+    if dfirst[d] + i > dfirst[d + 1] then collect(d)
+    else
+    begin
+        t := kterm[dfirst[d] + i - 1];
+        for s := 1 step 1 until nclause do
+            if cstate[s] = taken and (s != given or i > g) and not proved then
+                for m := cfirst[s] step 1 until cfirst[s] + clits[s] - 1 do
+                begin
+                    p := litat[m];
+                    if heap[p] = heap[t] then
+                    begin
+                        if not proved and room then
+                        begin
+                            mark := ntrail;
+                            if unifylits(t, 0, p, i * maxvars) then
+                            begin
+                                pickset[i] := s;
+                                picklit[i] := m;
+                                pick(d, g, i + 1)
+                            end;
+                            undo(mark)
+                        end
+                    end
+                end
+    end
+end pick;
+
+comment uses the given set in rule B, for every part that it has;
+procedure use;
+begin
+    integer d, g, m, p, t;
+    for d := 1 step 1 until nrow do
+        for g := 1 step 1 until dfirst[d + 1] - dfirst[d] do
+        begin
+            t := kterm[dfirst[d] + g - 1];
+            for m := cfirst[given] step 1 until cfirst[given] + clits[given] - 1 do
+            begin
+                p := litat[m];
+                if heap[p] = heap[t] and not proved and room then
+                begin
+                    if unifylits(t, 0, p, g * maxvars) then
+                    begin
+                        pickset[g] := given;
+                        picklit[g] := m;
+                        pick(d, g, 1)
+                    end;
+                    undo(0)
+                end
+            end
+        end
+end use;
+
+comment the waiting set with the fewest words, or 0 if there is none;
+integer procedure shortest;
+begin
+    integer c, size, least, found;
+    found := 0;
+    least := maxint;
+    for c := 1 step 1 until nclause do
+        if cstate[c] = waiting then
+        begin
+            size := cstart[c + 1] - cstart[c];
+            if size < least then
+            begin
+                least := size;
+                found := c
+            end
+        end;
+    shortest := found
+end shortest;
+
+comment looks for a proof and prints the result;
+procedure search;
+begin
+    integer k, m;
+    subsume := true;
+    proved := false;
+    nclause := nfrom := unifies := nmade := nlong := 0;
+    for k := 1 step 1 until npart do
+    begin
+        close(k, k, 0);
+        for m := k step 1 until npart do close(k, m, maxvars)
+    end;
+next:
+    given := shortest;
+    if given > 0 and not proved and room then
+    begin
+        cstate[given] := taken;
+        factors(given);
+        use;
+        goto next
+    end;
+    if proved then
+    begin
+        outstring(1, "Proved. The theorem is one of the lines.`NL'");
+        showall;
+        outstring(1, "The parts of a set cannot all be false.`NL'");
+        showproof
+    end
+    else if unifies >= maxwork then outstring(1, "Not proved. The limit of comparisons was reached.`NL'")
+    else if not room then outstring(1, "Not proved. There is no more room.`NL'")
+    else if nlong > 0 then outstring(1, "Not proved. Some sets were too long to keep.`NL'")
+    else outstring(1, "Not proved. Nothing is left to try, so there is no proof.`NL'");
+    outstring(1, "Sets made ");
+    shownumber(nmade);
+    outstring(1, ", kept ");
+    shownumber(nclause);
+    outstring(1, ", comparisons ");
+    shownumber(unifies);
+    newline
+end search;
+
+waiting := 0;
+taken := 1;
+dropped := 2;
+maxheap := 14000;
+maxclause := 1300;
+maxvars := 60;
+maxwords := 200;
+maxliteral := 200;
+maxlit := 5300;
+maxfrom := 11000;
+maxpart := 40;
+maxrow := 20;
+maxpick := 12;
+maxwork := 20000;
+dual := true;
+subsume := false;
+ntrail := nstrail := nname := unifies := 0;
+for i := 1 step 1 until 780 do bterm[i] := newname[i] := 0;
+for i := 1 step 1 until 60 do sterm[i] := 0;
+outstring(1, "Maslov's inverse method`NL'");
+converse
+end

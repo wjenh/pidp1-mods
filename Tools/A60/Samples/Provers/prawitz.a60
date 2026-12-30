@@ -1,0 +1,376 @@
+begin
+comment prawitz.a60 - a theorem prover after Prawitz's improved procedure of 1960.
+
+After D. Prawitz, "An Improved Proof Procedure", Theoria 26(2), 1960, as M. Davis, "The Early
+History of Automated Deduction", and W. Bibel, "Early History and Perspectives of Automated
+Deduction", describe it. His paper was not seen.
+
+The formula is written out as cases, each with one literal from every clause. The theorem is proved
+when one set of terms for the variables makes every case contradict itself, that is, have an atom
+and its denial. Making two atoms alike gives equations between terms. If the equations of all the
+cases cannot be solved together, the clauses are written out once more with new variables, and
+there are more cases.
+The proof printed is the clauses with the terms found. No choice of true and false for the atoms
+makes all of them true.
+
+What is not his is the denial of the theorem, where he worked with the theorem itself. It is the
+same work turned over. His formulas had no function symbols, and his equations had conditions on
+the order of the quantifiers. Here functions and the test in occurs do that. A case is written out
+when it is needed, and is not kept. When no clause has a variable, more copies are of no use, and
+the search ends. The proof leaves out the clauses that settled no case;
+
+integer maxheap, maxclause, maxcolumn, maxcopy, maxcases, maxvars, maxwords, maxliteral, maxwork;
+integer array heap[1:5000], arity[1:90], bterm, bctx, trail, newname, nameof[1:600];
+integer array litat[1:900], cstart, cfirst, clits, csource, cbase[1:200];
+integer array column, digit, place, context, usedlist[1:150];
+Boolean array isused[1:150];
+integer ntrail, unifies, nname, nclause, nheap, nlit, nvars, nused;
+integer ncopy, ncase, ncolumn, oldclause, oldheap, oldlit, oldvars, i;
+Boolean proved, tired, large, full, useless, dual;
+
+include "terms.a60";
+include "formulas.a60";
+
+comment takes the n literals of lit as a clause. The variables of clause c follow the
+cbase[c] variables of those before it;
+procedure takerow(n);
+value n; integer n;
+begin
+    integer k, vars;
+    newclause;
+    for k := 1 step 1 until n do
+        if not useless then addlit(lit[k], 0);
+    vars := nname;
+    clearnames;
+    if full or nheap + maxwords > maxheap - maxpool or nclause + 2 > maxclause then
+        wrong("There is no more room");
+    if useless then dropclause
+    else
+    begin
+        nclause := nclause + 1;
+        csource[nclause] := source;
+        cbase[nclause] := nvars;
+        nvars := nvars + vars
+    end
+end takerow;
+
+procedure takeformula(f, sign);
+value f, sign; integer f; Boolean sign;
+begin
+    f := normal(f, sign, outside);
+    expand(f, 0, 0)
+end takeformula;
+
+procedure remember;
+begin
+    oldclause := nclause;
+    oldheap := nheap;
+    oldlit := nlit;
+    oldvars := nvars
+end remember;
+
+procedure recall;
+begin
+    nclause := oldclause;
+    nheap := oldheap;
+    nlit := oldlit;
+    nvars := oldvars
+end recall;
+
+procedure forget;
+nclause := nheap := nlit := nvars := 0;
+
+procedure showall;
+begin
+    integer c;
+    for c := 1 step 1 until nclause do
+    begin
+        showliterals(cfirst[c], clits[c]);
+        showsource(csource[c]);
+        newline
+    end
+end showall;
+
+comment A column is a copy of a clause, and column has the clause's number.
+The case at hand takes literal digit[k] of column k, counted from 0, and place[k] is where it is.
+The cases are counted as a counter of digits counts, the first column fastest;
+
+comment puts digit d in column k;
+procedure setdigit(k, d);
+value k, d; integer k, d;
+begin
+    digit[k] := d;
+    place[k] := litat[cfirst[column[k]] + d]
+end setdigit;
+
+comment goes to case q, counted from 0;
+procedure setcase(q);
+value q; integer q;
+begin
+    integer k, n;
+    for k := 1 step 1 until ncolumn do
+    begin
+        n := clits[column[k]];
+        setdigit(k, q - q % n * n);
+        q := q % n
+    end
+end setcase;
+
+comment goes to the next case;
+procedure nextcase;
+begin
+    integer k;
+    k := 1;
+    for k := k while k <= ncolumn do
+        if digit[k] + 1 < clits[column[k]] then
+        begin
+            setdigit(k, digit[k] + 1);
+            k := ncolumn + 1
+        end
+        else
+        begin
+            setdigit(k, 0);
+            k := k + 1
+        end
+end nextcase;
+
+comment notes that column k has settled a case;
+procedure use(k);
+value k; integer k;
+if not isused[k] then
+begin
+    isused[k] := true;
+    nused := nused + 1;
+    usedlist[nused] := k
+end use;
+
+comment forgets the columns noted since nused was mark;
+procedure unuse(mark);
+value mark; integer mark;
+begin
+    integer i;
+    for i := mark + 1 step 1 until nused do isused[usedlist[i]] := false;
+    nused := mark
+end unuse;
+
+comment whether two terms are the same as they stand;
+Boolean procedure same(p, cp, q, cq);
+value p, cp, q, cq; integer p, cp, q, cq;
+begin
+    integer i, n;
+    Boolean yes;
+    find(p, cp);
+    p := dterm;
+    cp := dctx;
+    find(q, cq);
+    q := dterm;
+    cq := dctx;
+    if heap[p] < 0 or heap[q] < 0 then
+        yes := heap[p] < 0 and heap[q] < 0 and cp - heap[p] = cq - heap[q]
+    else
+    begin
+        yes := heap[p] = heap[q];
+        n := arity[heap[p]];
+        p := p + 1;
+        q := q + 1;
+        for i := 1 step 1 until n do
+            if yes then
+            begin
+                yes := same(p, cp, q, cq);
+                p := after(p);
+                q := after(q)
+            end
+    end;
+    same := yes
+end same;
+
+comment whether the literals of columns a and b contradict each other as the variables stand;
+Boolean procedure opposed(a, b);
+value a, b; integer a, b;
+begin
+    integer p, q, n;
+    Boolean yes;
+    n := arity[iabs(heap[place[a]])];
+    p := place[a] + 1;
+    q := place[b] + 1;
+    yes := true;
+    for n := n while yes and n > 0 do
+    begin
+        yes := same(p, context[a], q, context[b]);
+        p := after(p);
+        q := after(q);
+        n := n - 1
+    end;
+    opposed := yes
+end opposed;
+
+comment whether the case at hand contradicts itself as the variables stand;
+Boolean procedure closed;
+begin
+    integer a, b, w;
+    Boolean yes;
+    yes := false;
+    for a := 1 step 1 until ncolumn - 1 do
+        if not yes then
+        begin
+            w := -heap[place[a]];
+            for b := a + 1 step 1 until ncolumn do
+                if heap[place[b]] = w and not yes then
+                begin
+                    yes := opposed(a, b);
+                    if yes then
+                    begin
+                        use(a);
+                        use(b)
+                    end
+                end
+        end;
+    closed := yes
+end closed;
+
+comment whether the cases from q on, which is the case at hand, can all be made to contradict
+themselves. Each call binds a variable, so there are no more calls inside one another than variables;
+Boolean procedure solve(q);
+value q; integer q;
+begin
+    integer a, b, mark, markused;
+    Boolean done;
+    for q := q while (if q >= ncase or tired then false else closed) do
+    begin
+        q := q + 1;
+        nextcase
+    end;
+    done := q >= ncase;
+    if unifies > maxwork then tired := true;
+    if not done then
+        for a := 1 step 1 until ncolumn - 1 do
+            for b := a + 1 step 1 until ncolumn do
+                if not done and not tired then
+                begin
+                    if heap[place[a]] = -heap[place[b]] then
+                    begin
+                        mark := ntrail;
+                        markused := nused;
+                        if unifylits(place[a], context[a], place[b], context[b]) then
+                        begin
+                            use(a);
+                            use(b);
+                            nextcase;
+                            done := solve(q + 1);
+                            if not done then
+                            begin
+                                unuse(markused);
+                                setcase(q)
+                            end
+                        end;
+                        if not done then undo(mark)
+                    end
+                end;
+    solve := done
+end solve;
+
+comment prints the clause of each column used, with the terms found, but none twice.
+They are kept as clauses, whose variables have the same numbers in all;
+procedure showproof;
+begin
+    integer c, j, k, n, first;
+    Boolean new;
+    first := nclause + 1;
+    n := 0;
+    for k := 1 step 1 until ncolumn do
+        if isused[k] then
+        begin
+            c := column[k];
+            if nheap + maxwords > maxheap then
+            begin
+                comment the lines before are forgotten, and one of them can be printed again;
+                nclause := first - 1;
+                nheap := cstart[first] - 1;
+                nlit := cfirst[first] - 1
+            end;
+            newclause;
+            for j := cfirst[c] step 1 until cfirst[c] + clits[c] - 1 do addlit(litat[j], context[k]);
+            new := not useless;
+            cstart[nclause + 2] := nheap + 1;
+            for j := first step 1 until nclause do
+                if cstart[j + 1] - cstart[j] = nheap + 1 - cstart[nclause + 1] and new then
+                    new := not alike(cstart[j], cstart[j + 1] - 1, cstart[nclause + 1]);
+            if new or full then
+            begin
+                nclause := nclause + 1;
+                n := n + 1;
+                shownumber(n);
+                outstring(1, ". ");
+                if full then outstring(1, "a clause that is too long to print")
+                else showliterals(cfirst[nclause], clits[nclause]);
+                showsource(csource[c]);
+                newline
+            end
+            else dropclause
+        end;
+    clearnames
+end showproof;
+
+comment looks for a proof and prints the result;
+procedure search;
+begin
+    integer c;
+    proved := tired := large := false;
+    unifies := ncopy := ncolumn := nused := 0;
+    ncase := 1;
+again:
+    ncopy := ncopy + 1;
+    for c := 1 step 1 until nclause do
+        if not large then
+        begin
+            if ncolumn >= maxcolumn or ncopy * nvars > maxvars or ncase > maxcases % clits[c] then large := true
+            else
+            begin
+                ncolumn := ncolumn + 1;
+                column[ncolumn] := c;
+                context[ncolumn] := (ncopy - 1) * nvars + cbase[c];
+                isused[ncolumn] := false;
+                ncase := ncase * clits[c]
+            end
+        end;
+    if not large then
+    begin
+        setcase(0);
+        proved := solve(0);
+        if not proved then unuse(0);
+        if not proved and not tired and ncopy < maxcopy and nvars > 0 then goto again
+    end;
+    if proved then
+    begin
+        outstring(1, "Proved. These cannot all be true.`NL'");
+        showproof
+    end
+    else if tired then outstring(1, "Not proved. The limit of comparisons was reached.`NL'")
+    else if large then outstring(1, "Not proved. There are too many cases.`NL'")
+    else if nvars = 0 then outstring(1, "Not proved. Nothing is left to try, so there is no proof.`NL'")
+    else outstring(1, "Not proved. The limit of copies was reached.`NL'");
+    outstring(1, "Copies ");
+    shownumber(ncopy);
+    outstring(1, ", cases ");
+    shownumber(ncase);
+    outstring(1, ", comparisons ");
+    shownumber(unifies);
+    newline;
+    undo(0)
+end search;
+
+maxheap := 5000;
+maxclause := 30;
+maxcolumn := 150;
+maxcopy := 8;
+maxcases := 100000;
+maxvars := 600;
+maxwords := 400;
+maxliteral := 400;
+maxwork := 20000;
+dual := false;
+ntrail := nname := unifies := 0;
+for i := 1 step 1 until 600 do bterm[i] := newname[i] := 0;
+outstring(1, "Prawitz's procedure`NL'");
+converse
+end

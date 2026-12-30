@@ -1,0 +1,9 @@
+* P(x,y,z) is that x times y is z, and e is the identity
+axiom P(e,x,x)
+axiom P(x,e,x)
+axiom P(x,y,u) & P(y,z,v) & P(u,z,w) -> P(x,v,w)
+axiom P(x,y,u) & P(y,z,v) & P(x,v,w) -> P(u,z,w)
+support P(x,x,e)
+support P(a,b,c)
+goal P(b,a,c)
+quit

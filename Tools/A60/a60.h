@@ -56,6 +56,7 @@ typedef struct Compiler
     struct Scope *programP;         // the labels of the program itself
     int scopeCount;
     struct Unit *programUnitP;      // the program itself
+    SourcePos endPos;               // the program's last "end"
     struct Unit *unitsP;            // every other C function that is written
     bool usesStack;                 // something is kept on the stack
     bool isRecursive;               // some C function can lead to itself

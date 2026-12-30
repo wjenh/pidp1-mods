@@ -1,0 +1,4 @@
+axiom all x. Man(x) -> Mortal(x)
+axiom Man(socrates)
+goal Mortal(socrates)
+quit

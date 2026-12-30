@@ -11,7 +11,7 @@
 
 #include "algol.h"
 
-// The most characters in a file's options, MAX_OPTIONS in parse.c.
+// The most characters in a file's options, MAX_OPTIONS in devices.h.
 #define MAX_MODE 40
 
 a_file *a_filesP;

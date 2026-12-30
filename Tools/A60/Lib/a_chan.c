@@ -1,6 +1,6 @@
 // a_chan.c - the Modified Report's input and output procedures, Appendix 2.
 // Channels 0 and 1 are both the console, both for reading and writing, unless
-// the program gives one of them to a file by "channel".
+// the program gives one of them to a file by "channel", or a60's -channel does.
 //
 // A number is followed by a blank when written.
 // When read it ends with a blank, a tab, a line's end or a semicolon, which is skipped.

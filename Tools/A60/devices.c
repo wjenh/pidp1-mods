@@ -103,6 +103,16 @@ int found;
     return( (found >= 0) && devices[found].volumeColons && !isOnVolume(fileNameP) );
 }
 
+// Returns true if a file's name is on a device that Linux does not have.
+bool
+isOnlyPdp1(const char *fileNameP)
+{
+int found;
+
+    found = findDevice(fileNameP);
+    return( (found >= 0) && !devices[found].isOnLinux );
+}
+
 // Adds a device to those the program needs unless it is already added.
 // argumentsP is what c1 is given in parentheses else NULL.
 void
@@ -127,20 +137,27 @@ Device **linkPP;
 
 // Adds the devices a file's name needs.
 // A name with no device is a file on the host.
-// Reports an error if the program is for Linux and Linux does not have the device.
 void
-needFileDevices(Compiler *compP, SourcePos pos, const char *fileNameP)
+addFileDevices(Compiler *compP, const char *fileNameP)
 {
 int found;
 
     found = findDevice(fileNameP);
-    if( compP->isLinux && (found >= 0) && !devices[found].isOnLinux )
-    {
-        reportError(compP, pos, "\"%s\" is a PDP-1 device, which Linux does not have", fileNameP);
-    }
     needDevice(compP, (found >= 0)?devices[found].nameP:"ufs", NULL);
     if( isOnVolume(fileNameP) )
     {
         needDevice(compP, "fs", NULL);
     }
+}
+
+// Adds the devices a file's name in the program needs.
+// Reports an error if the program is for Linux and Linux does not have the device.
+void
+needFileDevices(Compiler *compP, SourcePos pos, const char *fileNameP)
+{
+    if( compP->isLinux && isOnlyPdp1(fileNameP) )
+    {
+        reportError(compP, pos, "\"%s\" is a PDP-1 device, which Linux does not have", fileNameP);
+    }
+    addFileDevices(compP, fileNameP);
 }

@@ -126,6 +126,8 @@ typedef struct Writer
     int quits;                      // the lists written in the function
     int quit;                       // the one being written, whose end is a_quit and this
     bool isLast;                    // the call that ends the statement being written can be returned
+    bool usesMoved;                 // the program uses channel 0 or 1, which -channel has moved
+    bool setsChannels;              // the program calls "channel", which can move it back
 } Writer;
 
 // One C parameter or variable of those that stand for a formal parameter.
@@ -1282,20 +1284,59 @@ size_t i;
     return( &standardCalls[i] );
 }
 
-// Returns true if a call of a standard procedure may use the console.
-// Those that take a channel are named for "in" or "out" and only a constant
-// channel other than 0 and 1 is known not to be the console.
+// Returns true if -channel gives a channel to the console and not to a device.
 static bool
-mayUseConsole(const StandardCall *callP, const Node *nodeP)
+isConsole(const GivenChannel *givenP)
+{
+    return( !strcmp(givenP->fileNameP, CONSOLE_NAME) );
+}
+
+// Returns what -channel gives a channel to, or NULL if it does not name it.
+static const GivenChannel *
+findGiven(const Writer *writerP, long number)
+{
+int i;
+
+    for( i = 0; i < writerP->optionsP->channelCount; i++ )
+    {
+        if( writerP->optionsP->channelsP[i].number == number )
+        {
+            return( &writerP->optionsP->channelsP[i] );
+        }
+    }
+    return( NULL );
+}
+
+// Notes that a call of a standard procedure may use the console.
+// Those that take a channel are named for "in" or "out" and only a constant
+// channel is known not to be the console.
+static void
+noteConsole(Writer *writerP, const StandardCall *callP, const Node *nodeP)
 {
 Constant channel;
+const GivenChannel *givenP;
+bool isStandard;
 
     if( strncmp(callP->cNameP, "a_in", 4) && strncmp(callP->cNameP, "a_out", 5) )
     {
-        return( false );
+        return;
     }
     channel = constantValue(nodeP->kidP);
-    return( (channel.type != TYPE_INTEGER) || (channel.intValue == 0) || (channel.intValue == 1) );
+    if( channel.type != TYPE_INTEGER )
+    {
+        writerP->compP->usesConsole = true;
+        return;
+    }
+    givenP = findGiven(writerP, channel.intValue);
+    isStandard = (channel.intValue == 0) || (channel.intValue == 1);
+    if( givenP?isConsole(givenP):isStandard )
+    {
+        writerP->compP->usesConsole = true;
+    }
+    else if( isStandard )
+    {
+        writerP->usesMoved = true;
+    }
 }
 
 // Writes a call of a standard procedure, up to but not including the actual
@@ -1315,11 +1356,9 @@ bool faultsOnLinux;
     if( !strcmp(callP->nameP, "channel") )
     {
         writerP->compP->needs |= NEEDS_CHANNELS | NEEDS_FILES;
+        writerP->setsChannels = true;
     }
-    if( mayUseConsole(callP, nodeP) )
-    {
-        writerP->compP->usesConsole = true;
-    }
+    noteConsole(writerP, callP, nodeP);
     if( !strcmp(callP->nameP, "outreal") && (nodeP->lastKidP->type == TYPE_LONG) )
     {
         nameP = "a_outlong";
@@ -4694,6 +4733,27 @@ Symbol *outerP;
     }
 }
 
+// Writes the closing of the files that -channel gave channels.
+// Notes:
+// - Leaving the program would close them, but not report what a device could
+//   not take.
+static void
+writeGivenLeave(Writer *writerP)
+{
+int i;
+
+    for( i = 0; i < writerP->optionsP->channelCount; i++ )
+    {
+        if( !isConsole(&writerP->optionsP->channelsP[i]) )
+        {
+            startLine(writerP, writerP->compP->endPos);
+            fprintf(writerP->outP, "a_leave(0, %d);", faultLine(writerP, writerP->compP->endPos));
+            endLine(writerP);
+            return;
+        }
+    }
+}
+
 // Writes the statements of a C function and declares its variables.
 static void
 writeUnitBody(Writer *writerP, const Unit *unitP)
@@ -4722,6 +4782,7 @@ writeUnitBody(Writer *writerP, const Unit *unitP)
             writeLandings(writerP, unitP);
         }
         writeStatement(writerP, unitP->nodeP);
+        writeGivenLeave(writerP);
         writeLine(writerP, "return( 0 );");
         break;
     case UNIT_PROCEDURE:
@@ -4783,13 +4844,41 @@ placeOf(const Unit *unitP)
     return( (unitP->kind == UNIT_THUNK)?unitP->nodeP->pos:unitP->symbolP->pos );
 }
 
-// Writes what -wait and -timing do at the start of the program.
+// Writes the files that -channel gives channels, and gives them.
+// They are entered before those of the program, so a goto never closes them.
+static void
+writeGivenChannels(const Writer *writerP, FILE *outP)
+{
+const GivenChannel *givenP;
+int i;
+
+    for( i = 0; i < writerP->optionsP->channelCount; i++ )
+    {
+        givenP = &writerP->optionsP->channelsP[i];
+        if( isConsole(givenP) )
+        {
+            fprintf(outP, "%*sa_setChannel(%d, &a_console, 0);\n", INDENT, "", givenP->number);
+            continue;
+        }
+        fprintf(writerP->staticsP, "static a_file a_given%d;\n", i);
+        fprintf(outP, "%*sa_enterFile(&a_given%d, ", INDENT, "", i);
+        writeText(outP, givenP->fileNameP);
+        fprintf(outP, ", ");
+        writeText(outP, givenP->optionsP);
+        fprintf(outP, ", A_IN | A_OUT, 0, 0);\n");
+        fprintf(outP, "%*sa_setChannel(%d, &a_given%d, 0);\n", INDENT, "", givenP->number, i);
+    }
+}
+
+// Writes what -channel, -wait and -timing do at the start of the program.
 // Every other function must have been written as well as the program's body since
 // only then is it known whether the console is used.
 static void
 writeOpening(const Writer *writerP, FILE *outP)
 {
-    if( writerP->optionsP->wait && writerP->compP->usesConsole )
+    writeGivenChannels(writerP, outP);
+    if( writerP->optionsP->wait
+        && (writerP->compP->usesConsole || (writerP->usesMoved && writerP->setsChannels)) )
     {
         writerP->compP->needs |= NEEDS_TIME;
         fprintf(outP, "%*sa_wait();\n", INDENT, "");
@@ -5063,10 +5152,19 @@ Buffer boxes;
 Buffer functions;
 const Unit *unitP;
 const Device *deviceP;
+int i;
 
     memset(&writer, 0, sizeof(writer));
     writer.compP = compP;
-    compP->needs = (compP->hasFiles?NEEDS_FILES:0) | ((compP->isLinux && optionsP->check)?NEEDS_CHECK:0);
+    compP->needs = (compP->hasFiles?NEEDS_FILES:0) | ((compP->isLinux && optionsP->check)?NEEDS_CHECK:0)
+        | (optionsP->channelCount?(NEEDS_CHANNELS | NEEDS_FILES):0);
+    for( i = 0; i < optionsP->channelCount; i++ )
+    {
+        if( !isConsole(&optionsP->channelsP[i]) )
+        {
+            addFileDevices(compP, optionsP->channelsP[i].fileNameP);
+        }
+    }
     for( deviceP = compP->devicesP; deviceP; deviceP = deviceP->nextP )
     {
         // "open" can also put the console's program on another device.

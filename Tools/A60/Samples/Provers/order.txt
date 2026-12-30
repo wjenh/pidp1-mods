@@ -1,0 +1,14 @@
+* a relation that is transitive, and holds of nothing and itself, goes one way only
+axiom R(x,y) & R(y,z) -> R(x,z)
+axiom ~R(x,x)
+goal R(x,y) -> ~R(y,x)
+new
+* one that is symmetric and transitive, and relates everything to something, is reflexive
+axiom R(x,y) -> R(y,x)
+axiom R(x,y) & R(y,z) -> R(x,z)
+axiom ex y. R(x,y)
+goal R(x,x)
+new
+* if one thing is related to all, each thing has one related to it
+goal (ex y. all x. P(x,y)) -> (all x. ex y. P(x,y))
+quit

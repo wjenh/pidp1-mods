@@ -13,4 +13,7 @@ If you want a60 installed in /opt/pidp1-mods/bin as other pidp1-mods bins are:
 make install
 
 Samples has example programs.
+Its Provers directory has some classic therom proving programs from the 1960's.
+Its Jaz164 directory has Zonefeld's orbital prediction program from his thesis.
+
 UsingA60.md in the Docs directory describes the compiler.

@@ -14,8 +14,9 @@
 // 28-Dec-2026 Claude - v1.1, -linux builds a program with gcc to run on Linux
 // 28-Dec-2026 Claude - v1.2, -native does the same without the PDP-1's limits on memory
 // 28-Dec-2026 wje - release cleanup
-// 29-Dec-2026 Claude - v1.2.1, -strict refuses a string in an if or in parentheses,
-//     a recursive call that ends a procedure is returned directly and uses no stack.
+// 29-Dec-2026 wje - v1.3 -strict disallows a string in an if or in parentheses, handle tail recursion properly
+// 29-Dec-2026 Claude - v1.3, -channel puts a channel of the in and out procedures on a device
+// 29-Dec-2026 wje - v1.4 - reset the release numbering back to normal, add latest changes
 
 #include <errno.h>
 #include <limits.h>
@@ -28,16 +29,18 @@
 #include "analyze.h"
 #include "check.h"
 #include "cwrite.h"
+#include "devices.h"
 #include "parse.h"
 #include "symbols.h"
 #include "where.h"
 
-#define VERSION "1.2.1"
+#define VERSION "1.4"
 #define MAX_STACK 65535
 #define MAX_NATIVE_STACK INT_MAX    // with -native
 #define MAX_CALL_STACK 61440        // the most c1 takes, banks 1 to 15
 #define STACK_WORDS 4096            // unless -stack says otherwise
 #define NATIVE_STACK_WORDS 67108864 // the default with -native, 256 MB
+#define MAX_CHANNEL 131071          // the largest integer
 
 // a60 recognizes a program that it made for Linux by this text.
 // Lib/a_linux.c has the same text.
@@ -50,6 +53,10 @@ typedef struct Options
     const char *addressP;           // the one given by -where, or NULL
     const char *consoleP;           // the one given by -console, or NULL
     const char *stackP;             // the words given by -stack, or NULL
+    Arena *arenaP;                  // for the names in channelsP
+    const char **channelTextsPP;    // those given by -channel
+    GivenChannel *channelsP;        // the same, set when every option is read
+    int channelCount;
     int stackWords;
     int callStackWords;             // for c1's stack, or 0 to choose it from stackWords
     bool syntaxOnly;
@@ -112,7 +119,7 @@ usage(FILE *outP)
 {
     fprintf(outP,
         "usage: a60 [-o prog] [-S] [-check] [-marked] [-strict] [-stack n] [-callstack n]\n"
-        "           [-timing] [-wait] [-linux | -native] [-v] [-w] [-I dir]\n"
+        "           [-channel n=device] [-timing] [-wait] [-linux | -native] [-v] [-w] [-I dir]\n"
         "           [-O0 | -O | -Os] [-console auto|punch|tty|dcs] [-banks n] [-homebank n]\n"
         "           [-map] [-size] [-fsyntax-only] [-dump-symbols] [-dump-tree] [-dump-calls]\n"
         "           file.a60 [file.c ...] [file.am1 ...]\n"
@@ -127,6 +134,10 @@ usage(FILE *outP)
         "                  defaults to %d\n"
         "  -callstack n    sets the size of c1's stack, otherwise the same as -stack,\n"
         "                  the two combined are at most %d\n"
+        "  -channel n=device\n"
+        "                  puts channel n of the in and out procedures on a device, named as in a\n"
+        "                  file declaration, e.g. 1=lpt or 0=ufs:data.txt, or on the console\n"
+        "                  Options for the device follow a comma, e.g. 2=dcs:2031,noecho\n"
         "  -timing         makes the program print its execution time when it ends\n"
         "  -wait           makes a program that uses the console print 'Waiting...' and wait for\n"
         "                  a return before starting\n"
@@ -335,6 +346,106 @@ int i;
     return( true );
 }
 
+// Reads what -channel was given, a number, "=" and a device with its options.
+// Returns false after printing an error if it is not that, else true.
+static bool
+readChannel(const Options *optionsP, const char *textP, GivenChannel *givenP)
+{
+const char *deviceP;
+char *endP;
+long number;
+size_t length;
+
+    number = strtol(textP, &endP, 10);
+    deviceP = endP + 1;
+    if( (textP[0] < '0') || (textP[0] > '9') || (*endP != '=') || !*deviceP || (*deviceP == ',') )
+    {
+        fprintf(stderr, "a60: -channel needs a number, '=' and a device, as in 1=lpt, not %s\n", textP);
+        return( false );
+    }
+    if( number > MAX_CHANNEL )
+    {
+        fprintf(stderr, "a60: a channel is from 0 to %d, not %.*s\n", MAX_CHANNEL, (int)(endP - textP), textP);
+        return( false );
+    }
+    length = strcspn(deviceP, ",");
+    givenP->number = (int)number;
+    givenP->fileNameP = arenaText(optionsP->arenaP, deviceP, length);
+    givenP->optionsP = deviceP[length]?(deviceP + length):NULL;
+    return( true );
+}
+
+// Returns a file's name without the device that a name with none is on.
+static const char *
+hostName(const char *fileNameP)
+{
+    return( strncmp(fileNameP, "ufs:", 4)?fileNameP:(fileNameP + 4) );
+}
+
+// Checks that a channel's device can be given to it and that neither is in
+// the list before it.
+// Returns false after printing an error if not, else true.
+static bool
+checkChannel(const Options *optionsP, const GivenChannel *givenP)
+{
+const GivenChannel *otherP;
+const char *nameP;
+
+    nameP = givenP->fileNameP;
+    for( otherP = optionsP->channelsP; otherP != givenP; otherP++ )
+    {
+        if( otherP->number == givenP->number )
+        {
+            fprintf(stderr, "a60: -channel is given channel %d twice\n", givenP->number);
+            return( false );
+        }
+        if( !strcmp(hostName(otherP->fileNameP), hostName(nameP)) )
+        {
+            fprintf(stderr, "a60: -channel cannot put two channels on %s\n", nameP);
+            return( false );
+        }
+    }
+    if( !strcmp(nameP, CONSOLE_NAME) && givenP->optionsP )
+    {
+        fprintf(stderr, "a60: the console has no options for -channel to give\n");
+        return( false );
+    }
+    if( givenP->optionsP && (strlen(givenP->optionsP) > MAX_OPTIONS) )
+    {
+        fprintf(stderr, "a60: the options for %s are more than %d characters\n", nameP, MAX_OPTIONS);
+        return( false );
+    }
+    if( isRaw(nameP) )
+    {
+        fprintf(stderr, "a60: %s has no file name in it, and a channel cannot use a whole device\n", nameP);
+        return( false );
+    }
+    if( optionsP->isLinux && isOnlyPdp1(nameP) )
+    {
+        fprintf(stderr, "a60: %s is a PDP-1 device, which Linux does not have\n", nameP);
+        return( false );
+    }
+    return( true );
+}
+
+// Reads and checks every -channel.
+// Returns false after printing an error if one is wrong, else true.
+static bool
+readChannels(Options *optionsP)
+{
+int i;
+
+    for( i = 0; i < optionsP->channelCount; i++ )
+    {
+        if( !readChannel(optionsP, optionsP->channelTextsPP[i], &optionsP->channelsP[i])
+            || !checkChannel(optionsP, &optionsP->channelsP[i]) )
+        {
+            return( false );
+        }
+    }
+    return( true );
+}
+
 // Checks that the options make sense together.
 // Returns false after printing an error if they do not, else true.
 static bool
@@ -381,6 +492,7 @@ bool isOutput;
 bool isStack;
 bool isCallStack;
 bool isWhere;
+bool isChannel;
 
     for( i = 1; i < argc; i++ )
     {
@@ -397,7 +509,8 @@ bool isWhere;
         isStack = !strcmp(argv[i], "-stack");
         isCallStack = !strcmp(argv[i], "-callstack");
         isWhere = !strcmp(argv[i], "-where");
-        if( isOutput || isStack || isCallStack || isWhere
+        isChannel = !strcmp(argv[i], "-channel");
+        if( isOutput || isStack || isCallStack || isWhere || isChannel
             || isListed(argv[i], c1ValueOptions, sizeof(c1ValueOptions) / sizeof(c1ValueOptions[0])) )
         {
             if( (i + 1) == argc )
@@ -413,6 +526,11 @@ bool isWhere;
             else if( isWhere )
             {
                 optionsP->addressP = argv[i];
+            }
+            else if( isChannel )
+            {
+                // A device that Linux lacks is known only when every option is read.
+                optionsP->channelTextsPP[optionsP->channelCount++] = argv[i];
             }
             else if( isStack )
             {
@@ -456,7 +574,7 @@ bool isWhere;
     {
         return( false );
     }
-    return( checkOptions(optionsP) );
+    return( readChannels(optionsP) && checkOptions(optionsP) );
 }
 
 // Returns the output file name with no suffix.
@@ -542,6 +660,8 @@ WriteOptions writeOptions;
     writeOptions.callStackWords = optionsP->callStackWords;
     writeOptions.timing = optionsP->timing;
     writeOptions.wait = optionsP->wait;
+    writeOptions.channelsP = optionsP->channelsP;
+    writeOptions.channelCount = optionsP->channelCount;
 
     compP->usesConsole = (optionsP->fileCount > 0);
     writeProgram(compP, &writeOptions, outP);
@@ -886,6 +1006,9 @@ int status;
 
     memset(&compiler, 0, sizeof(compiler));
     memset(&options, 0, sizeof(options));
+    options.arenaP = &compiler.arena;
+    options.channelTextsPP = arenaAlloc(&compiler.arena, (size_t)argc * sizeof(char *));
+    options.channelsP = arenaAlloc(&compiler.arena, (size_t)argc * sizeof(GivenChannel));
     options.passedPP = arenaAlloc(&compiler.arena, (size_t)argc * sizeof(char *));
     options.filesPP = arenaAlloc(&compiler.arena, (size_t)argc * sizeof(char *));
     options.includeDirsPP = arenaAlloc(&compiler.arena, (size_t)argc * sizeof(char *));
@@ -902,6 +1025,7 @@ int status;
     else if( options.version )
     {
         printf("a60 %s\n", VERSION);
+        exit(0);
     }
     else if( options.addressP )
     {

@@ -1,0 +1,288 @@
+comment terms.a60 - terms and clauses in one array, their unification, and the making of a clause.
+It is for the theorem provers resolve.a60, prawitz.a60 and maslov.a60.
+
+The program that includes this declares, with bounds of its choice,
+    integer array heap, arity, bterm, bctx, trail, newname, nameof, litat, cstart, cfirst, clits
+    integer nheap, nlit, nclause, nname, ntrail, unifies, maxwords, maxvars, maxliteral
+    Boolean full, useless
+
+A term is a row of words in heap, the symbol first and then its arguments.
+A word above 0 is a symbol, and arity has its number of arguments.
+A word below 0 is a variable, numbered from 1 in each clause.
+A literal is written as a term, and its first word is negative if it is denied.
+iabs is used and not abs, which is real and brings in the floating point routines.
+
+Clause c is the words of heap from cstart[c] to cstart[c + 1] - 1.
+It has clits[c] literals, and literal k begins at litat[cfirst[c] + k - 1].
+The word of litat after its last literal has the place after the clause.
+
+Two copies of a clause must not share variables. A term is therefore used with a context,
+a number that is added to the number of a variable.
+bterm and bctx give the term and the context that a variable stands for, and
+bterm is 0 for a variable that is free;
+
+integer dterm, dctx;
+
+comment the place after the term at p;
+integer procedure after(p);
+value p; integer p;
+begin
+    integer left;
+    left := 1;
+    for left := left while left > 0 do
+    begin
+        if heap[p] > 0 then left := left + arity[heap[p]];
+        left := left - 1;
+        p := p + 1
+    end;
+    after := p
+end after;
+
+comment sets dterm and dctx to what the term p stands for;
+procedure find(p, c);
+value p, c; integer p, c;
+begin
+    integer v;
+again:
+    if heap[p] < 0 then
+    begin
+        v := c - heap[p];
+        if bterm[v] != 0 then
+        begin
+            p := bterm[v];
+            c := bctx[v];
+            goto again
+        end
+    end;
+    dterm := p;
+    dctx := c
+end find;
+
+comment whether the variable v is in the term p;
+Boolean procedure occurs(v, p, c);
+value v, p, c; integer v, p, c;
+begin
+    integer i, n;
+    Boolean hit;
+    find(p, c);
+    p := dterm;
+    c := dctx;
+    if heap[p] < 0 then hit := c - heap[p] = v
+    else
+    begin
+        hit := false;
+        n := arity[heap[p]];
+        p := p + 1;
+        for i := 1 step 1 until n do
+            if not hit then
+            begin
+                hit := occurs(v, p, c);
+                p := after(p)
+            end
+    end;
+    occurs := hit
+end occurs;
+
+comment makes the variable v stand for the term p;
+procedure bind(v, p, c);
+value v, p, c; integer v, p, c;
+begin
+    bterm[v] := p;
+    bctx[v] := c;
+    ntrail := ntrail + 1;
+    trail[ntrail] := v
+end bind;
+
+comment frees the variables bound since ntrail was mark;
+procedure undo(mark);
+value mark; integer mark;
+begin
+    integer i;
+    for i := ntrail step -1 until mark + 1 do bterm[trail[i]] := 0;
+    ntrail := mark
+end undo;
+
+comment makes the terms p and q alike by binding variables, if that is possible.
+The caller calls undo if it is not;
+Boolean procedure unify(p, cp, q, cq);
+value p, cp, q, cq; integer p, cp, q, cq;
+begin
+    integer i, n;
+    Boolean same;
+    unifies := unifies + 1;
+    find(p, cp);
+    p := dterm;
+    cp := dctx;
+    find(q, cq);
+    q := dterm;
+    cq := dctx;
+    if heap[p] < 0 then
+    begin
+        same := true;
+        if heap[q] < 0 and cp - heap[p] = cq - heap[q] then
+        else if occurs(cp - heap[p], q, cq) then same := false
+        else bind(cp - heap[p], q, cq)
+    end
+    else if heap[q] < 0 then
+    begin
+        same := not occurs(cq - heap[q], p, cp);
+        if same then bind(cq - heap[q], p, cp)
+    end
+    else
+    begin
+        same := heap[p] = heap[q];
+        n := arity[heap[p]];
+        p := p + 1;
+        q := q + 1;
+        for i := 1 step 1 until n do
+            if same then
+            begin
+                same := unify(p, cp, q, cq);
+                p := after(p);
+                q := after(q)
+            end
+    end;
+    unify := same
+end unify;
+
+comment unifies the arguments of two literals of the same predicate;
+Boolean procedure unifylits(p, cp, q, cq);
+value p, cp, q, cq; integer p, cp, q, cq;
+begin
+    integer i, n;
+    Boolean same;
+    same := true;
+    n := arity[iabs(heap[p])];
+    p := p + 1;
+    q := q + 1;
+    for i := 1 step 1 until n do
+        if same then
+        begin
+            same := unify(p, cp, q, cq);
+            p := after(p);
+            q := after(q)
+        end;
+    unifylits := same
+end unifylits;
+
+comment begins a clause after the last one;
+procedure newclause;
+begin
+    cstart[nclause + 1] := nheap + 1;
+    cfirst[nclause + 1] := nlit + 1;
+    clits[nclause + 1] := 0;
+    litat[nlit + 1] := nheap + 1;
+    useless := full := false
+end newclause;
+
+comment copies a term to the end of heap with what its variables stand for, and
+numbers the free ones again;
+procedure copyterm(p, c);
+value p, c; integer p, c;
+begin
+    integer i, n;
+    find(p, c);
+    p := dterm;
+    c := dctx;
+    if nheap - cstart[nclause + 1] >= maxwords or nname >= maxvars then full := true
+    else if heap[p] < 0 then
+    begin
+        i := c - heap[p];
+        if newname[i] = 0 then
+        begin
+            nname := nname + 1;
+            newname[i] := nname;
+            nameof[nname] := i
+        end;
+        nheap := nheap + 1;
+        heap[nheap] := -newname[i]
+    end
+    else
+    begin
+        nheap := nheap + 1;
+        heap[nheap] := heap[p];
+        n := arity[heap[p]];
+        p := p + 1;
+        for i := 1 step 1 until n do
+            if not full then
+            begin
+                copyterm(p, c);
+                p := after(p)
+            end
+    end
+end copyterm;
+
+comment forgets the numbers that copyterm gave;
+procedure clearnames;
+begin
+    integer k;
+    for k := 1 step 1 until nname do newname[nameof[k]] := 0;
+    nname := 0
+end clearnames;
+
+comment whether the words from p to last and those from q are the same;
+Boolean procedure alike(p, last, q);
+value p, last, q; integer p, last, q;
+begin
+    Boolean same;
+    same := true;
+    for p := p while same and p <= last do
+    begin
+        same := heap[p] = heap[q];
+        p := p + 1;
+        q := q + 1
+    end;
+    alike := same
+end alike;
+
+comment puts a literal in the new clause, unless it is there already.
+A clause that has a literal and its denial is always true, and useless is then set;
+procedure addlit(p, c);
+value p, c; integer p, c;
+begin
+    integer begun, i, k, n, q, sign;
+    Boolean double;
+    if not full then
+    begin
+        begun := nheap + 1;
+        sign := heap[p];
+        n := arity[iabs(sign)];
+        nheap := begun;
+        heap[begun] := sign;
+        p := p + 1;
+        for i := 1 step 1 until n do
+            if not full then
+            begin
+                copyterm(p, c);
+                p := after(p)
+            end;
+        if nheap + 1 - begun > maxliteral then full := true;
+        double := false;
+        if not full then
+            for k := cfirst[nclause + 1] step 1 until nlit do
+            begin
+                q := litat[k];
+                if iabs(heap[q]) = iabs(sign) and litat[k + 1] - q = nheap + 1 - begun then
+                begin
+                    if alike(begun + 1, nheap, q + 1) then
+                    begin
+                        if heap[q] = sign then double := true else useless := true
+                    end
+                end
+            end;
+        if double then nheap := begun - 1
+        else
+        begin
+            clits[nclause + 1] := clits[nclause + 1] + 1;
+            nlit := nlit + 1;
+            litat[nlit + 1] := nheap + 1
+        end
+    end
+end addlit;
+
+comment takes away the new clause;
+procedure dropclause;
+begin
+    nheap := cstart[nclause + 1] - 1;
+    nlit := cfirst[nclause + 1] - 1
+end dropclause;

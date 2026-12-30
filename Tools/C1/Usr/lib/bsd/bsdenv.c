@@ -2,13 +2,15 @@
 // BSD compatibility package.
 // The PDP-1 has no environment and one user, so the values are fixed, the
 // user's as <pwd.h>'s.
-// A name the program's #pragma env gives takes the pragma's value first,
-// so a BSD program's pragma file can set TERM or USER.
-// getenv() here replaces c1's, which has the pragma's values alone, as a
+// A name given a value by the program's command line, by c1's -env or by a
+// #pragma env takes that value first, so a BSD program's pragma file can set
+// TERM or USER.
+// getenv() here replaces c1's, which has the values given alone, as a
 // package's definition does.
 //
 // 16-Dec-2026 claude - comments cleaned for the release.
 // 19-Dec-2026 claude - comments cleaned for the release.
+// 30-Dec-2026 claude - the command line's settings first.
 
 #include <stdlib.h>
 #include <string.h>
@@ -35,19 +37,35 @@ static const struct
 };
 
 #ifdef __C1_ENV
-// The names and values the program's #pragma env lines give, each name followed
-// by its value, as c1 defines __C1_ENV for c1's getenv, which this one
-// replaces.
+// The names and values the program's #pragma env lines and -env give, each name
+// followed by its value, as c1 defines __C1_ENV for c1's getenv, which this
+// one replaces.
 static const char *const gEnvPairs[] = { __C1_ENV, NULL };
 #endif
 
-// Returns the value a #pragma env gives for nameP, else the environment's
-// fixed value, or NULL for a name neither has.
+#ifdef __C1_ARGS_ENV
+// The library's search of the settings on the command line (Lib/args.c).
+char *__c1_argsenv(const char *nameP);
+#endif
+
+// Returns the value the command line sets for nameP, else the value -env or
+// a #pragma env gives, else the environment's fixed value, or NULL for a name
+// with none.
 char *
 getenv(const char *nameP)
 {
+#ifdef __C1_ARGS_ENV
+char *valueP;
+#endif
 int i;
 
+#ifdef __C1_ARGS_ENV
+    valueP = __c1_argsenv(nameP);
+    if( valueP )
+    {
+        return valueP;
+    }
+#endif
 #ifdef __C1_ENV
     for( i = 0; gEnvPairs[i]; i += 2 )
     {

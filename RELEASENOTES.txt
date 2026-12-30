@@ -1,6 +1,11 @@
 P7sim has been dropped. It is too inefficient to handle lightpen updates properly,
-can't handle the data rate the Type 340 display can push out,
+it can't handle the data rate the Type 340 display can push out,
 and t30dpy actually works when resized or made full screen.
 Not to mention, t30dpy is highly configurable.
 
-T30dpy is now the display app to use.
+T30dpy oe t30dpy3 is now the display app to use.
+
+A new hardware panel driver is also provided, the old one has been dropped.
+Like P7sim, it was very inefficient and didn't look anything like a real PDP-1.
+The emulator core and it have been reworked, now it's much more realistic, and,
+it's very configurable also.

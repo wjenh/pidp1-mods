@@ -19,6 +19,8 @@ Not at all, any true hacker of the time would have killed to use it.
 We didn't use paper tape and card punches because we wanted to, we used them because that's all there was.
 How do I know? I was there (MIT) and I was a hacker.
 
+See *More stuff* below for other repositories of mine with cool things to try.
+
 ## Checking it out
 
 Checkout must be done in the /opt directory.
@@ -202,6 +204,50 @@ in the FunStuff directory and managed by the drum tools in Tools/Drumupdater.
 
 It's apparently the current way for LLM searches to find out about what is in a repository.
 They are here because it was suggested that they be added.
+
+## More stuff
+
+There are several related github repositories to take a look at:
+
+### https://github.com/wjenh/pidp1-unix.git
+
+This has 2 versions of Unix for the PDP-1:
+ 
+- the original V0 that ran on a PDP-7, the direct successor of the PDP-1.
+- an impelentation of V1 with some V2 and V3 features added.
+
+The V1+ version is not from the original sources, it ran on a PDP-11/20, so it is
+the V0 version with the extra functionality added to it.
+
+Both have bootable images and the V1+ version has its necessary disk images,
+all ready to run without building anything.
+
+Check it out anywhere, but it needs the usual /opt/pidp1-mods install.
+
+### https://github.com/wjenh/pidp1-tools.git
+
+Real TECO and VI, fully functional.
+Yes, VI on a PDP-1!
+
+Check it out anywhere, but it needs the usual /opt/pidp1-mods install.
+
+### https://github.com/wjenh/pidp1-STSS.git
+
+This is the real classic, Stanford's STSS Zeus recovered and running again where it belongs, on a PDP-1.
+It includes the full Philco READ display system and the IBM 1301 disk bridge, just like the original.\
+A new display client, readdpy, is provided for the READ display.\
+You also get a host-side PASS assembler as well as the real one running in STSS.
+
+Now you can run a full 20 user timesharing system as it ran at Stanford in the 60's.\
+It can even rebuilt itself in an STSS login, if slowly and tediously.
+
+Like the Unix versions, it has prebuilt executables and disk images, you can load-and-go easily.
+
+Check it out anywhere, but it needs the usual /opt/pidp1-mods install.
+
+### https://github.com/wjenh/T30dpy-windows.git
+
+This is just a prebuilt Windows executable of t30dpy, convenient for Windows users to connect to a pidp1.
 
 ## Why not track the original repo? Some philosophy.
 

@@ -2,8 +2,9 @@
 // atof, strtod, strtof, strtold, strtol, strtoul, the pseudo-random
 // generator, qsort, bsearch, getenv and system, atexit's table and its
 // run, and _Exit.
-// getenv's values are the program's #pragma env, which c1 gives as
-// __C1_ENV.
+// getenv's values are the program's #pragma env and c1's -env, which c1
+// gives as __C1_ENV, and before them the command line's settings, which
+// args.c finds under __C1_ARGS_ENV.
 // A program with none gets NULL for every name.
 // exit is the run-time's, in the start-up code, since it ends where main's
 // return does.
@@ -756,23 +757,43 @@ int c;
     return NULL;
 }
 
-#ifdef __C1_ENV
+#if defined(__C1_ENV) || defined(__C1_ARGS_ENV)
 
 #include <string.h>
 
-// The names and values the program's #pragma env lines give, each name followed
-// by its value, as c1 defines __C1_ENV.
+#ifdef __C1_ENV
+// The names and values the program's #pragma env lines and -env give, each
+// name followed by its value, as c1 defines __C1_ENV.
 static const char *const gEnvPairs[] = { __C1_ENV, NULL };
+#endif
 
-// Returns the value a #pragma env gives for nameP, compared exactly, or
-// NULL for a name none gives.
+#ifdef __C1_ARGS_ENV
+char *__c1_argsenv(const char *nameP);
+#endif
+
+// Returns the value given for nameP, compared exactly, or NULL for a name
+// given none.
+// The command line's holds over the table's.
 // Notes:
 // - A name has one value, so every call for it returns the same pointer.
 char *
 getenv(const char *nameP)
 {
+#ifdef __C1_ARGS_ENV
+char *valueP;
+#endif
+#ifdef __C1_ENV
 int i;
+#endif
 
+#ifdef __C1_ARGS_ENV
+    valueP = __c1_argsenv(nameP);
+    if( valueP )
+    {
+        return valueP;
+    }
+#endif
+#ifdef __C1_ENV
     for( i = 0; gEnvPairs[i]; i += 2 )
     {
         if( strcmp(gEnvPairs[i], nameP) == 0 )
@@ -780,13 +801,14 @@ int i;
             return (char *)gEnvPairs[i + 1];
         }
     }
+#endif
     return NULL;
 }
 
 #else
 
 // Returns NULL for every name, since the PDP-1 has no environment and the
-// program gives no #pragma env.
+// program is given no value for one.
 char *
 getenv(const char *nameP)
 {

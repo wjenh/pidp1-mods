@@ -308,6 +308,11 @@ typedef struct EnvPair
 static EnvPair *gEnvP = NULL;
 static EnvPair *gEnvTailP = NULL;
 
+// The pairs c1's -env options give, in the order given, each name once.
+// writtenP and loc are not used.
+static EnvPair *gEnvOptP = NULL;
+static EnvPair *gEnvOptTailP = NULL;
+
 // Set once the program's files are read.
 // A package's #pragma env would come after the library's define is made,
 // so it is refused.
@@ -4875,6 +4880,82 @@ progArgsPragma(const char **promptPP, SrcLoc *locP)
     return gArgsNamed;
 }
 
+// Returns the pair of the list eP whose name is the nameLen chars at nameP,
+// or NULL.
+static EnvPair *
+envFind(EnvPair *eP, const unsigned short *nameP, int nameLen)
+{
+    for( ; eP; eP = eP->nextP )
+    {
+        if( (eP->nameLen == nameLen) && (memcmp(eP->nameP, nameP, ((size_t)nameLen * sizeof(unsigned short))) == 0) )
+        {
+            return eP;
+        }
+    }
+    return NULL;
+}
+
+// Returns a copy of the len chars at textP, each widened as a pragma's
+// decoded chars are.
+static unsigned short *
+envWiden(const char *textP, int len)
+{
+unsigned short *charsP;
+int i;
+
+    charsP = treeAlloc(((size_t)len + 1) * sizeof(unsigned short));
+    for( i = 0; i < len; i++ )
+    {
+        charsP[i] = (unsigned char)textP[i];
+    }
+    return charsP;
+}
+
+// Keeps the pair a -env option gives, textP being NAME=value, for
+// progEnvInit.
+// Returns 0 when textP has no '=' or no name before it, else 1.
+// Notes:
+// - The name ends at the first '=', and the value is taken as it is.
+// - A name given again takes the later value.
+int
+progEnvOption(const char *textP)
+{
+const char *equalP;
+const char *valueP;
+unsigned short *nameP;
+EnvPair *eP;
+int nameLen;
+
+    equalP = strchr(textP, '=');
+    if( !equalP || (equalP == textP) )
+    {
+        return 0;
+    }
+    nameLen = (int)(equalP - textP);
+    nameP = envWiden(textP, nameLen);
+    eP = envFind(gEnvOptP, nameP, nameLen);
+    if( !eP )
+    {
+        eP = treeAlloc(sizeof(EnvPair));
+        memset(eP, 0, sizeof(EnvPair));
+        eP->nameP = nameP;
+        eP->nameLen = nameLen;
+        if( gEnvOptTailP )
+        {
+            gEnvOptTailP->nextP = eP;
+        }
+        else
+        {
+            gEnvOptP = eP;
+        }
+        gEnvOptTailP = eP;
+    }
+    valueP = (equalP + 1);
+    eP->valueLen = (int)strlen(valueP);
+    eP->valueP = envWiden(valueP, eP->valueLen);
+    return 1;
+}
+
 // Reads #pragma env("NAME", "value") from pP, its text after "env", and
 // keeps the pair for progEnvInit, reporting errors at loc.
 // Notes:
@@ -4978,12 +5059,9 @@ int i;
             return;
         }
     }
-    for( eP = gEnvP; eP; eP = eP->nextP )
+    eP = envFind(gEnvP, nameP, nameLen);
+    if( eP )
     {
-        if( (eP->nameLen != nameLen) || (memcmp(eP->nameP, nameP, ((size_t)nameLen * sizeof(unsigned short))) != 0) )
-        {
-            continue;
-        }
         if( eP->loc.fileP && loc.fileP && (strcmp(eP->loc.fileP, loc.fileP) == 0) )
         {
             diagError(loc, "#pragma env(%s): the name is given already, at line %d", writtenP, eP->loc.line);
@@ -5051,57 +5129,85 @@ progEnvClose(void)
     gEnvClosed = 1;
 }
 
-// Returns the initializer for c1.c's define of __C1_ENV, the library's
-// table of #pragma env's pairs, each name then its value as a C string
-// literal, separated by commas, or NULL when the program gives none.
+// Writes a pair to tP as its name's literal, a comma, its value's literal
+// and a comma.
+// Returns the address just past what it wrote.
+static char *
+envPairText(char *tP, const EnvPair *eP)
+{
+    tP = envLiteral(tP, eP->nameP, eP->nameLen);
+    *tP = ',';
+    tP++;
+    tP = envLiteral(tP, eP->valueP, eP->valueLen);
+    *tP = ',';
+    tP++;
+    return tP;
+}
+
+// Returns the most chars envPairText writes for the pairs of the list eP.
+static size_t
+envRoom(const EnvPair *eP)
+{
+size_t size;
+
+    // A char takes four chars at most, as an escape, and each literal adds
+    // two quotes and a comma.
+    size = 0;
+    for( ; eP; eP = eP->nextP )
+    {
+        size += ((4 * (size_t)(eP->nameLen + eP->valueLen)) + 6);
+    }
+    return size;
+}
+
+// Returns the initializer for c1.c's define of __C1_ENV, the table of the
+// names and values #pragma env and -env give, each name then its value as a
+// C string literal, separated by commas, or NULL when the program is given
+// none.
 // Notes:
 // - The literals hold the chars the pragmas' literals decoded to, so the
 //   library's compile warns of no escape a second time.
+// - A pragma's pair is left out when an option gives its name, so a name is
+//   in the table once.
 char *
 progEnvInit(void)
 {
 EnvPair *eP;
-size_t size;
 char *textP;
 char *tP;
 
-    if( !gEnvP )
+    if( !gEnvP && !gEnvOptP )
     {
         return NULL;
     }
-    // A char takes four chars at most, as an escape, and each literal adds
-    // two quotes and a comma.
-    size = 1;
-    for( eP = gEnvP; eP; eP = eP->nextP )
-    {
-        size += ((4 * (size_t)(eP->nameLen + eP->valueLen)) + 6);
-    }
-    textP = treeAlloc(size);
+    textP = treeAlloc(envRoom(gEnvP) + envRoom(gEnvOptP) + 1);
     tP = textP;
     for( eP = gEnvP; eP; eP = eP->nextP )
     {
-        if( eP != gEnvP )
+        if( !envFind(gEnvOptP, eP->nameP, eP->nameLen) )
         {
-            *tP = ',';
-            tP++;
+            tP = envPairText(tP, eP);
         }
-        tP = envLiteral(tP, eP->nameP, eP->nameLen);
-        *tP = ',';
-        tP++;
-        tP = envLiteral(tP, eP->valueP, eP->valueLen);
     }
-    *tP = '\0';
+    for( eP = gEnvOptP; eP; eP = eP->nextP )
+    {
+        tP = envPairText(tP, eP);
+    }
+    // The last pair's comma is dropped, since the table's own follows.
+    tP[-1] = '\0';
     return textP;
 }
 
-// Warns at the first #pragma env when the linked program does not reach
-// getenv, so the values the pragmas give are never read.
+// Warns when the linked program does not reach getenv, so the values given
+// are never read, once at the first #pragma env and once, with no line, for
+// -env.
 void
 progEnvCheck(void)
 {
+SrcLoc noLoc;
 FuncInfo *fnP;
 
-    if( !gEnvP )
+    if( !gEnvP && !gEnvOptP )
     {
         return;
     }
@@ -5110,7 +5216,68 @@ FuncInfo *fnP;
     {
         return;
     }
-    diagWarning(gEnvP->loc, "#pragma env, but the program does not reach getenv: its values are not read");
+    if( gEnvP )
+    {
+        diagWarning(gEnvP->loc, "#pragma env, but the program does not reach getenv: its values are not read");
+    }
+    if( gEnvOptP )
+    {
+        noLoc.fileP = NULL;
+        noLoc.line = 0;
+        diagWarning(noLoc, "-env, but the program does not reach getenv: its values are not read");
+    }
+}
+
+// Returns nonzero when a file of the program, or with packages set a file of
+// a package, defines the external function nameP.
+static int
+definesFunc(const char *nameP, int packages)
+{
+Unit *uP;
+Node *nP;
+
+    for( uP = gUnitsP; uP; uP = uP->nextP )
+    {
+        if( packages?(uP->packageP == NULL):uP->isLibrary )
+        {
+            continue;
+        }
+        for( nP = uP->itemsP; nP; nP = nP->nextP )
+        {
+            if( (nP->kind == N_FUNCDEF) && (nP->symP->linkage != LINK_INTERNAL) && (strcmp(nP->symP->nameP, nameP) == 0) )
+            {
+                return 1;
+            }
+        }
+    }
+    return 0;
+}
+
+// Returns nonzero when the program reads its command line and has no getenv
+// of its own, so getenv may have to read the line's settings.
+int
+progEnvLineMay(void)
+{
+    return ( gArgsNamed && !definesFunc("getenv", 0) );
+}
+
+// Returns nonzero when the settings on the program's command line are read,
+// so the library takes them out of main's words.
+// It is asked once the packages are compiled.
+// Notes:
+// - A package's getenv reads them only when it names the library's
+//   __c1_argsenv, as the BSD layer's does.
+int
+progEnvLine(void)
+{
+static const char *const getenvNames[] = { "getenv", NULL };
+static const char *const searchNames[] = { "__c1_argsenv", NULL };
+
+    if( !progEnvLineMay() || !progNamesAny(getenvNames) )
+    {
+        return 0;
+    }
+    return ( !definesFunc("getenv", 1) || progNamesAny(searchNames) );
 }
 
 // Reads #pragma atstart(f[, g ...]) from pP, its text after "atstart", and

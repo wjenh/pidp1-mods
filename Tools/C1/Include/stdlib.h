@@ -18,9 +18,11 @@
    LONG_MIN, LONG_MAX or ULONG_MAX.
    qsort is a heap sort, using no recursion stack.
    There is no environment and no command processor.
-   getenv returns the value the program's #pragma env("NAME", "value")
-   gives for a name, compared exactly, and NULL for any other name.
-   A program with no such pragma gets NULL for every name.
+   getenv returns the value given for a name, compared exactly, and NULL
+   for any other name.
+   A value is given by $NAME=value at the prompt of a program with
+   #pragma args, else by c1's -env NAME=value, else by the program's
+   #pragma env("NAME", "value").
    system(NULL) returns 0 and system of a command -1.
    A char is an entire character, so MB_CUR_MAX is 1 and the multibyte
    functions are not provided.

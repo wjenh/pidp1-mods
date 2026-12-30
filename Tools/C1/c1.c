@@ -1,7 +1,7 @@
 // c1.c - c1, a C cross compiler for the PDP-1, its command line, and the build driver.
 //
 // Usage: c1 [-o prog] [-I dir] [-D name[=value]] [-U name] [-include file] [-S]
-//           [-L dir] [-l name] [-v] [-w]
+//           [-L dir] [-l name] [-env NAME=value] [-v] [-w]
 //           [-O0 | -O | -Os] [-restartable] [-console auto|punch|tty|dcs]
 //           [-banks n] [-homebank n] [-map] [-size] [-stackcheck] [-fpcheck]
 //           [-heapcheck] [-fsyntax-only] file.c ... [file.am1 ...]
@@ -58,9 +58,14 @@
 // A program using #pragma args or whose main takes (int, char **) has its
 // main called by Lib/args.c with the command line, argv[0] being -o's base
 // name without its extension or the first file's base name if -o wasn't given.
-// The names and values a program's #pragma env gives reach getenv as the
-// define __C1_ENV, for the library and the packages.
-// A program without the pragma gets no such define.
+// -env NAME=value gives getenv the value for NAME, in place of any
+// #pragma env's.
+// A name given again takes the last value.
+// The names and values a program's #pragma env and -env give reach getenv as
+// the define __C1_ENV, for the library and the packages.
+// A program given none gets no such define.
+// Under #pragma args, a word $NAME=value on the command line sets a value
+// too when the program calls getenv, by the define __C1_ARGS_ENV.
 //
 // -O optimizes for speed, -Os for space and -O0 not at all.
 // The last one given wins.
@@ -195,6 +200,7 @@
 // 27-Dec-2026 claude - a function whose __asm names data outside its automatic overlay's bank stays in the root
 // 27-Dec-2026 claude - the same for a function whose __asm names an am1 file's label
 // 27-Dec-2026 wje - v1.11 update
+// 30-Dec-2026 wje - v1.12 update adding env vars at the runtime command prompt
 
 #include <dirent.h>
 #include <fcntl.h>
@@ -325,7 +331,7 @@ usage(void)
 {
     fprintf(stderr,
         "usage: c1 [-o prog] [-I dir] [-D name[=value]] [-U name] [-include file] [-S]\n"
-        "          [-L dir] [-l name] [-v] [-w]\n"
+        "          [-L dir] [-l name] [-env NAME=value] [-v] [-w]\n"
         "          [-O0 | -O | -Os] [-restartable] [-console auto|punch|tty|dcs]\n"
         "          [-banks n] [-homebank n] [-map] [-size] [-stackcheck] [-fpcheck]\n"
         "          [-heapcheck] [-fsyntax-only] file.c ... [file.am1 ...]\n");
@@ -912,6 +918,8 @@ char *tP;
 // Defines the library's names for main's command line (Lib/args.c) when the
 // program names #pragma args or main takes (int, char **).
 // A program with neither gets none, and args.c compiles to nothing.
+// envDefine gave the packages __C1_ARGS_ENV before it was known whether the
+// line's settings are read, so it is taken back here when they are not.
 static void
 argsDefines(void)
 {
@@ -930,6 +938,10 @@ int pragma;
     {
         cppArg("-D__C1_ARGS_READ=1");
     }
+    if( progEnvLineMay() && !progEnvLine() )
+    {
+        cppArg("-U__C1_ARGS_ENV");
+    }
     nameDefine("__C1_ARGS_NAME");
     if( pragma && promptP )
     {
@@ -940,8 +952,11 @@ int pragma;
 }
 
 // Defines __C1_ENV, the table of getenv's names and values, for a program
-// that gives #pragma env, and closes the pragma to the files compiled later.
-// A program without the pragma gets no define, and its getenv returns NULL.
+// given any by #pragma env or -env, and closes the pragma to the files
+// compiled later.
+// Defines __C1_ARGS_ENV, under which getenv reads the command line's
+// settings first, for a program that may need it.
+// A program with neither gets no define, and its getenv returns NULL.
 static void
 envDefine(void)
 {
@@ -949,6 +964,10 @@ char *initP;
 char *textP;
 
     progEnvClose();
+    if( progEnvLineMay() )
+    {
+        cppArg("-D__C1_ARGS_ENV=1");
+    }
     initP = progEnvInit();
     if( !initP )
     {
@@ -3802,7 +3821,7 @@ int i;
     dumpTree = 0;
     cppFailed = 0;
     outP = NULL;
-    // -v acts whatever else the command line holds, so it is found before
+    // -v exits after printing the version so it is checked before
     // any other option can stop at an error.
     for( i = 1; i < argc; i++ )
     {
@@ -3812,6 +3831,7 @@ int i;
             exit(0);
         }
     }
+
     for( i = 1; i < argc; i++ )
     {
         if( strcmp(argv[i], "-fsyntax-only") == 0 )
@@ -3966,6 +3986,19 @@ int i;
             i++;
             gIncludes[gIncludeCount] = argv[i];
             gIncludeCount++;
+        }
+        else if( strcmp(argv[i], "-env") == 0 )
+        {
+            if( (i + 1) >= argc )
+            {
+                usage();
+            }
+            i++;
+            if( !progEnvOption(argv[i]) )
+            {
+                fprintf(stderr, "c1: -env takes NAME=value, not %s\n", argv[i]);
+                usage();
+            }
         }
         else if( (argv[i][0] == '-') && ((argv[i][1] == 'I') || (argv[i][1] == 'D') || (argv[i][1] == 'U')) )
         {

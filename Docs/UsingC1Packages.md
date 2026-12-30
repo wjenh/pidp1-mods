@@ -6,9 +6,9 @@ definition wins when two define the same name, and how to write and install a pa
 
 *UsingC1.md* describes the compiler, and its *Packages* section is the short form of this document.
 
-This is version 1.5 and covers c1 version 1.6\
+This is version 1.6 and covers c1 version 1.11\
 It is updated as needed, it is valid for later c1 versions.\
-Edit date 24-Dec-2026
+Edit date 30-Dec-2026
 
 ## What is a package?
 
@@ -276,13 +276,12 @@ The `err` family names the program as `argv[0]` has it, and `getprogname` return
 #### How the calls behave on the PDP-1
 
 - **The environment.**
-  `getenv` returns the value a `#pragma env` gives for a name first, so a program's pragma file can
-  set `TERM` or `USER`.
-  For a name that no pragma gives, `getenv` returns `vt100` for `TERM`, `.` for `HOME`, `user` for
+  `getenv` returns the value given for a name set in order by `$NAME=value` at the `#pragma args` prompt, by
+  `-env NAME=value`, or by a `#pragma env`, so a program's pragma file can set `TERM` or `USER`.
+  For a name given no value, `getenv` returns `vt100` for `TERM`, `.` for `HOME`, `user` for
   `USER` and `LOGNAME`, and NULL for any other name.
-  `getlogin` and the `<pwd.h>` calls give the user `user` whatever `#pragma env` gives `USER`.
-  Without `bsd`, c1's `getenv` returns only the values `#pragma env` gives, see *Values for getenv*
-  in `UsingC1.md`.
+  `getlogin` and the `<pwd.h>` calls give the user `user` whatever value `USER` is given.
+  Without `bsd`, c1's `getenv` returns only the values given, see *Values for getenv* in `UsingC1.md`.
 - **The terminal.**
   The console is a fixed 80 by 24 VT100.
   The termcap calls find its entry for any terminal name, and `TIOCGWINSZ` on the console gives 24 rows

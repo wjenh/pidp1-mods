@@ -76,7 +76,7 @@ The compiled-in locations can also be overridden when c1 runs by environment var
 
 ```
 c1 [-o prog] [-I dir] [-D name[=value]] [-U name] [-include file] [-S]
-   [-L dir] [-l name] [-v] [-w]
+   [-L dir] [-l name] [-env NAME=value] [-v] [-w]
    [-O0 | -O | -Os] [-restartable] [-console auto|punch|tty|dcs]
    [-banks n] [-homebank n] [-map] [-size] [-stackcheck] [-fpcheck]
    [-heapcheck] [-fsyntax-only] file.c ... [file.am1 ...]
@@ -112,6 +112,9 @@ The options:
   Up to 16 can be given.
 - **-l name** links the package *name*, as `#pragma library(name)` does, see *Packages*.
 - **-L dir** adds a directory searched for packages before c1's library, see *Packages*.
+- **-env NAME=value** gives `getenv` the value for NAME, overriding any `#pragma env` for NAME, see
+  *Values for getenv*.
+  It can be given as many times as needed.
 - **-S** generates *prog.am1* without running **am1**.
 - **-fsyntax-only** checks the program, writing nothing.
 - **-O0**, **-O**, **-Os** choose the optimizer's level (see *Optimization*).
@@ -554,7 +557,8 @@ C89, with these from C99:
 - A designated initializer naming a subobject twice keeps the last value with a warning.
 - Signals are raised only by the program itself, e.g. a division by zero, a floating error, `abort`, `raise`,
   and by ^C at a console read or write, never by a device.
-- `getenv` returns only the values `#pragma env` gives, see *Values for getenv*.
+- `getenv` returns only the values given by `#pragma env`, `-env`, or the program's command line, see
+  *Values for getenv*.
 - `system` runs nothing, returning 0 for NULL, -1 for a command.
 - The locale is "C" only.
 - `gmtime` and `localtime` are the same.
@@ -664,7 +668,21 @@ a function named twice, and a function in an overlay or named by `#pragma nested
 
 ### Values for getenv
 
-The PDP-1 has no environment, so the program's values for `getenv` are set when it is compiled.
+The PDP-1 has no environment, the program is given its values for `getenv` in one of three ways:
+
+- `#pragma env("NAME", "value")` in any of the program's files
+- `-env NAME=value` on c1's command line
+- `$NAME=value` typed at the prompt of a program that uses `#pragma args`
+
+When a name is given in more than one way, the value used is the first seen in the order:
+typed at the prompt,
+from `-env`, then from the pragma.
+`getenv` compares the name exactly and returns NULL for a name that has no value
+Every call for a name returns the same pointer, the program **must not** change the string.\
+There is no `setenv`, `putenv`, `unsetenv` or `environ`.
+
+#### In the source
+
 Each `#pragma env` gives one name and its value.
 
 ```c
@@ -674,16 +692,55 @@ Each `#pragma env` gives one name and its value.
 ```
 
 With these pragmas `getenv("TERM")` returns `"vt100"`, and `getenv("EMPTY")` returns `""`, not NULL.
-`getenv` compares the name exactly, so `getenv("term")` returns NULL.
-A name that no pragma gives returns NULL, as every name does in a program without the pragma.
-Every call for a name returns the same pointer, the program must not change the string.
-The name and the value are each one C string literal, with C's escapes.
+`getenv("term")` returns NULL since case is significant.\
+The name and the value are each one C string literal with C escapes allowed.
 The value can be empty, the name cannot be empty or contain `=`.
 The pragmas from every file of the program are collected and c1 gives an error for a name given
-twice, even with the same value.
-c1 warns when the program has the pragma but never calls `getenv`.
-There is no `setenv`, `putenv`, `unsetenv` or `environ`, and no way to set a value when the program
-runs.
+more than once, even if it has the same value.
+
+#### When compiling
+
+`-env` changes a value without editing the source:
+
+```
+c1 -env TERM=vt52 -env "NOTE=two words" prog.c
+```
+
+The name ends at the first `=` and c1 gives an error when there is no `=` or no name.
+The value is used exactly as the shell passes it, a backslash in it is not an escape, and it can be empty.
+A name given more than once has the last value.
+
+c1 warns when the program has the pragma or is given `-env` but never calls `getenv`.
+
+#### When the program starts
+
+In a program with `#pragma args`, a word `$NAME=value` on the command line sets a value for that run:
+
+```
+> prog $USER=bill $NOTE="two words" file.txt
+```
+
+`getenv("USER")` returns `"bill"`, `getenv("NOTE")` returns `"two words"`, and `main` gets `argc` 2, the
+program's name and `file.txt`.
+
+- The settings can be anywhere on the line and `main` never sees them.
+  A line with only settings starts the program with `argc` 1.
+- The value can be quoted and can be empty.
+  A name given more than once has the last value.
+- Any other word goes to `main` unchanged as an argv value.
+  This includes `$5`, `$HOME`, `$=x`, and a word whose `$` is quoted or follows a backslash, such as
+  `'$A=b'` or `\$A=b`.
+- The typewriter has no `$`, use `@NAME=value` on it.
+  The typewriter prints `@` as a centered dot.
+  On a telnet console a word that starts with `@` goes to `main` as an argv value.
+- The settings are not saved over multiple runs and must be given each time.
+- A function that `#pragma atstart` names is called before the line is read, `getenv` there returns only the
+  values set when compiling.
+- For the punch no line is read, only the values set when compiling are present.
+
+This adds about 100 words or about 140 with `-O` because it inlines some of the code.
+A program that never calls `getenv` or that defines its own getenv fucntion
+does not enable the command line env processing, `$NAME=value` goes to `main` as an argv value.
 
 ## Memory
 
@@ -1172,6 +1229,10 @@ quotes, `'...'`, `"..."`, and backslash.
 The bare form's prompt is `> ` followed by the program's name and a blank, `> args ` for *args.rim*.
 `argv[0]` is the program's name.
 There is no redirection.
+
+In a program that calls `getenv`, `$NAME=value` sets a value for `getenv` and is not passed to `main`,
+see *Values for getenv*.
+
 Without the pragma, `main` gets `argc` 1 and the program's name.
 On the punch nothing is read and `argc` is 1.
 
@@ -1332,14 +1393,14 @@ Opening it clears program flag 1 so a char printed before is not read as a key.
 `ptr` reads by `rpa`, `ptp` punches by `ppa`.
 In binary mode every frame is a char.
 In text mode the reader skips blank frames.
-The reader gives no signal when its tape runs out, so once the first frame has been read, a read
-gives end of file when no frame comes for a second.\
+The reader gives no signal when its tape runs out, once the first frame has been read a read
+gives end of file when no frame is read for one second.\
 `devctl(fd, DC_TIMEOUT, ms)` changes the wait, 0 waiting forever.
 
 ### DCS2
 
 `dcs:PORT` takes the lowest free channel from 1 up and listens on PORT with ASCII, telnet on, DCS2's echo off.
-`open` and the first `read` or `write` wait for a connection unless the descriptor is non-blocking.
+`open` and the first `read` or `write` waits for a connection unless the descriptor is non-blocking.
 A text-mode read takes CR, CR LF, CR NUL or LF as one `'\n'`; `'\n'` is written as it is, telnet sending
 it as CR LF.
 
@@ -1656,8 +1717,9 @@ Those instructions have the target address as a 13 bit field in the instruction,
 
 A package is a library in addition to C's intrinsic library, a directory of `.c` files under
 c1's `Usr/lib`, with its includes in `Usr/include`.
-A program uses one by `-l name` on the command line or by `#pragma library(name)` in any of its files,
-and a package's include file can also name it, including that is enough if the include has the #pragma in it.
+A program uses one by adding `-l name` on the command line or by `#pragma library(name)` in any of its files,
+and a package's include file can also name it.
+Including that is sufficient if the include has the pragma in it.
 - `-L dir` names a directory searched for packages before `Usr/lib`.
   `C1_USR` overrides the location of `Usr`.
 - Each package named is compiled once regardless of how often it is given, after the program's files.

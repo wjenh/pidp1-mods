@@ -15,7 +15,7 @@ The label step is step1, since step is a keyword.
 The blanks after the planets' letters make the columns line up.
 
 The data are from the thesis.
-They are the start, a Julian date that is 6 January 1941, a positionm and a velocity
+They are the start, a Julian date that is 6 January 1941, a position and a velocity
 for each coordinate of each planet, the masses, the gravitational constant, and the tolerance.
 The first mass is that of the sun and the four inner planets.
 The thesis gives the results for the tolerances 1e-4, 1e-6 and 1e-8, and for 1e-8 with no mass for Pluto;

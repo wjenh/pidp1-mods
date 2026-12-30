@@ -13,7 +13,7 @@ primes.a60     a sieve, with an array whose size is found at runtime
 jensen.a60     Jensen's device, a parameter by name
 queens.a60     recursion, the eight queens
 eigen.a60      Rutishauser's Cyclic Jacobi Eigenvalue algorithm
-shunting.a60   Dijkstra's Shunting-Yard algoritm
+shunting.a60   Dijkstra's Shunting-Yard algorithm
 qs.a60         Hoare's Quicksort
 
 table.a60      a table laid out by formats
@@ -37,7 +37,7 @@ The real winner? Manboy13.
 This is manboy with k=13, something there is no recorded history of any 1960's computer managing.
 It requires -stack 33600 -callstack 22000 to work.
 
-Provers has 4 classic theorem proving programs.\
+Provers has 4 classic theorem proving programs.
 Jaz164 has Zonneveld's orbital prediction program.
 
 UsingA60.md in the Docs directory describes the compiler.

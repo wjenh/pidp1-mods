@@ -16,11 +16,11 @@ THE WANG SOLVER
 The Wang solver has two test sets, a short one, wang-tests.txt and the full 200 cited in the original paper.
 It can be run from linux or the pidp-1 as shown below.
 
-Note that it prints over 4800 lines of results.\
-You can edit wangSolver.a60 and change the values of proof and show to control how much you see,
+Note that it prints over 4800 lines of results.
+You can edit wangSolver.a60 and change the values of proofs and show to control how much you see,
 read the comments at the beginning of the file.
 
-You can also run the entire set on the pidp-1:\
+You can also run the entire set on the pidp-1:
 a60 -O -wait -timing -channel 0=ufs:/opt/pidp1-mods/Tools/A60/Samples/Provers/wang-all-tests.txt wangSolver.a60
 
 Start it then connect via telnet and see the results.
@@ -35,7 +35,7 @@ These can also be compiled with -linux to run on Linux:
 a60 -linux -O resolve.a60
 ./resolve < group.txt
 
-You can also run the entire set on the pidp-1:\
+You can also run the entire set on the pidp-1:
 a60 -O -wait -timing -channel 0=ufs:/opt/pidp1-mods/Tools/A60/Samples/Provers/all.txt resolve.a60
 
 Start it then connect via telnet and see the results.

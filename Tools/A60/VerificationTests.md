@@ -24,15 +24,18 @@ A much more complete test set was used for full validation, see *Full Validation
 | **Rutishauser Cyclic Jacobi** | H. Rutishauser (1966) | 2D `real` arrays, dynamic `for` bounds, `sqrt`/`abs` rotations | Eigenvalues `8.2909, 0.2831, 1.0000, 0.4260`; Residual `0.0000` to 4 decimals | `4.943 s` |
 | **Zonneveld Orbital Position** | J. A. Zonneveld (1964 Thesis) | Adaptive-step Runge-Kutta ODE integration, floating-point stability | Agrees with the thesis tables to the 7 digits of a `real`, largest difference `2.1e-7` | `153.9 s` |
 | **Resolution Theorem Prover (`resolve.a60`)** | Wos, Robinson & Carson (1965) | CNF/Skolemization, trail unification, set-of-support & unit preference | All 7 first-order theorems proved (`4,711` comparisons) | `212.903 s` |
+| **Wang Propositional Solver (`wangSolver.a60`), computation only** | Hao Wang, "Toward Mechanical Mathematics" (IBM Journal, 1960) | A procedure passed as a parameter, `for`-`while` loops, character input, lists packed into `integer` arrays | All `202` sequents of *Principia Mathematica* proved | `58.677 s` |
 
 ### How the programs were run
 
 * Each program was compiled by a60 v1.4, with `a60 -O -timing -wait`. 
+The Wang solver was compiled by v1.5 with the same options.
 The Man-or-Boy programs also need a larger stack, see below.
 * Output went to a telnet window. 
 The times are the PDP-1's simulated time, and include the output.
 * No program took typed input, so no time includes typing. 
 The theorem prover read its problems from a host file, which `-channel` put on its input channel when it was compiled.
+The Wang solver read its cards the same way.
 * The sources of the Shunting-Yard, Quicksort & Find and Jacobi programs are in `Samples/`.
 
 ---
@@ -70,7 +73,23 @@ Proved in 7 lines (`810` comparisons).
 6. **Russell's Paradox (not exists x forall y (F(y,x) <> not F(y,y)))**: Proved in 5 lines (`14` comparisons).
 7. **Classic Syllogism (`Mortal(socrates)`)**: Proved in 5 lines (`2` comparisons).
 
-### 3. Numerical Precision & Language Completeness
+### 3. Wang's Propositional Solver, Computation Only (`wangSolver.a60`)
+This is the program that Hao Wang wrote for the IBM 704 in 1958, rebuilt from the description in his paper.
+Its cards, `wang-all-tests.txt`, are 202 sequents for the 200 numbered propositions of *Principia Mathematica*'s propositional calculus.
+
+With `show := false` the solver prints nothing, so the time is that of reading the cards and finding the proofs.
+**It proves all 202 in 58.677 seconds**, and a second and third run took the same time.
+Since this form prints no results, a copy that counts the proofs was also run, and it reported 202 of 202.
+
+Wang's paper gives less than 3 minutes for the calculation alone on the IBM 704, for about 220 theorems.
+
+To repeat the test, change `show := true` to `show := false` in `wangSolver.a60` and compile it in `Samples/Provers`:
+
+```
+a60 -O -timing -wait -channel 0=ufs:/opt/pidp1-mods/Tools/A60/Samples/Provers/wang-all-tests.txt wangSolver.a60
+```
+
+### 4. Numerical Precision & Language Completeness
 * **Zonneveld's 1964 Orbital Integration:** Computes the orbits of the five outer planets,
 each attracted by the sun and by the other four,
 from J. A. Zonneveld's *Automatic Numerical Integration* (Mathematisch Centrum, Amsterdam).

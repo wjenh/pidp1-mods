@@ -33,7 +33,7 @@ The Man-or-Boy programs also need a larger stack, see below.
 The times are the PDP-1's simulated time, and include the output.
 * No program took typed input, so no time includes typing. 
 The theorem prover read its problems from a host file, which `-channel` put on its input channel when it was compiled.
-* The sources of the Shunting-Yard, Quicksort & Find and Jacobi programs are in `TestCases/`.
+* The sources of the Shunting-Yard, Quicksort & Find and Jacobi programs are in `Samples/`.
 
 ---
 

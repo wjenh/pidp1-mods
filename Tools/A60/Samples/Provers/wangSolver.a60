@@ -32,13 +32,17 @@ These cards are from the paper:
     7*1/IG2.H2,GX,KX-CH3.K3
 
 In a proof, the number on the right is the line's own, and the number on the
-left is the number of the line that it came from;
+left is the number of the line that it came from.
+
+You can limit the printed output or eliminate it entirely by changing the
+values of proofs and show.
+See line 420 for details;
 
 integer array card[1:72], line[1:160], idle[1:4000];
 integer array first, source[1:80], low, high[1:5];
 integer cardLength, lineLength, arrow, level, used, column, number, start, i, p;
 integer dot, comma, dash, slash, blank, newLine;
-Boolean proofs, every, valid;
+Boolean proofs, show, every, valid;
 
 comment moves one character by inchar or outchar.
 c is its place in the string, 1 to 26 for A to Z, 27 to 36 for 0 to 9, and
@@ -386,12 +390,12 @@ begin
     for number := number + 1 while level > 0 do
     begin
         takeLine;
-        if proofs or number = 1 then showLine;
+        if show and (proofs or number = 1) then showLine;
         p := connective;
         if p > 0 then reduce(p) else
         begin
             same := compare;
-            if proofs then
+            if show and proofs then
             begin
                 if same then putText("    VALID") else putText("    NOT VALID");
                 endLine
@@ -403,14 +407,21 @@ begin
             end
         end
     end;
-    tabulate(if valid then 51 else 45);
-    if valid then putText("QED") else putText("NOT VALID");
-    put(newLine);
-    put(newLine)
+    if show then
+    begin
+        tabulate(if valid then 51 else 45);
+        if valid then putText("QED") else putText("NOT VALID");
+        put(newLine);
+        put(newLine)
+    end;
 end prove;
 
-comment proofs is false to print only the sequent and its result.
+comment
+proofs is false to print only the sequent and its result.
+show is false to print nothing.
 every is false to stop at the first line that is not valid;
+
+show := true;
 proofs := true;
 every := true;
 
@@ -421,8 +432,11 @@ slash := 40;
 blank := 41;
 newLine := 42;
 column := 0;
-putText("Type a sequent, as 2*45/FDPQ-FP, or a blank line to stop.");
-put(newLine);
+if( show ) then
+begin
+    putText("Type a sequent, as 2*45/FDPQ-FP, or a blank line to stop.");
+    put(newLine);
+end;
 
 nextCard:
 readCard;
@@ -460,9 +474,12 @@ end;
 
 if arrow = 0 then
 begin
-    for i := 1 step 1 until cardLength do put(card[i]);
     number := 1;
-    endLine;
+    if( show ) then
+    begin
+        for i := 1 step 1 until cardLength do put(card[i]);
+        endLine;
+    end;
     goto nextCard
 end;
 

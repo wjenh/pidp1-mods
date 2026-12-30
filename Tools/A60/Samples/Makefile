@@ -8,5 +8,6 @@ all:
 
 clean:
 	rm -f *.rim *.ovl *.am1 *.c >/dev/null 2>&1
+	cd Provers; make clean
 
 .PHONY: all clean

@@ -150,6 +150,52 @@ int found;
     }
 }
 
+// Returns true if a device's arguments have the word.
+static bool
+hasArgument(const char *argumentsP, const char *wordP)
+{
+size_t length;
+
+    for( ;; )
+    {
+        length = strcspn(argumentsP, ",");
+        if( (length == strlen(wordP)) && !memcmp(argumentsP, wordP, length) )
+        {
+            return( true );
+        }
+        if( !argumentsP[length] )
+        {
+            return( false );
+        }
+        argumentsP += length + 1;
+    }
+}
+
+// Has c1 buffer what the program writes to host files, if it uses any.
+// The arguments that the program gives the device are kept.
+void
+bufferHostFiles(Compiler *compP)
+{
+Device *deviceP;
+
+    for( deviceP = compP->devicesP; deviceP; deviceP = deviceP->nextP )
+    {
+        if( strcmp(deviceP->nameP, "ufs") )
+        {
+            continue;
+        }
+        if( !deviceP->argumentsP )
+        {
+            deviceP->argumentsP = "buffered";
+        }
+        else if( !hasArgument(deviceP->argumentsP, "buffered") )
+        {
+            // c1 refuses an argument that is given twice.
+            deviceP->argumentsP = arenaPrint(&compP->arena, "%s,buffered", deviceP->argumentsP);
+        }
+    }
+}
+
 // Adds the devices a file's name in the program needs.
 // Reports an error if the program is for Linux and Linux does not have the device.
 void

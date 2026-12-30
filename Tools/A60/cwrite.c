@@ -5165,6 +5165,10 @@ int i;
             addFileDevices(compP, optionsP->channelsP[i].fileNameP);
         }
     }
+    if( optionsP->buffered )
+    {
+        bufferHostFiles(compP);
+    }
     for( deviceP = compP->devicesP; deviceP; deviceP = deviceP->nextP )
     {
         // "open" can also put the console's program on another device.

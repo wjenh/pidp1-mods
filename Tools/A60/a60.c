@@ -17,6 +17,9 @@
 // 29-Dec-2026 wje - v1.3 -strict disallows a string in an if or in parentheses, handle tail recursion properly
 // 29-Dec-2026 Claude - v1.3, -channel puts a channel of the in and out procedures on a device
 // 29-Dec-2026 wje - v1.4 - reset the release numbering back to normal, add latest changes
+// 30-Dec-2026 Claude - outchar no longer computes the length of its string for every character
+// 30-Dec-2026 Claude - -buffered added
+// 30-Dec-2026 wje - v1.5
 
 #include <errno.h>
 #include <limits.h>
@@ -34,7 +37,7 @@
 #include "symbols.h"
 #include "where.h"
 
-#define VERSION "1.4"
+#define VERSION "1.5"
 #define MAX_STACK 65535
 #define MAX_NATIVE_STACK INT_MAX    // with -native
 #define MAX_CALL_STACK 61440        // the most c1 takes, banks 1 to 15
@@ -70,6 +73,7 @@ typedef struct Options
     bool strict;
     bool isLinux;
     bool isNative;                  // isLinux is set too
+    bool buffered;
     bool timing;
     bool wait;
     bool help;
@@ -119,8 +123,8 @@ usage(FILE *outP)
 {
     fprintf(outP,
         "usage: a60 [-o prog] [-S] [-check] [-marked] [-strict] [-stack n] [-callstack n]\n"
-        "           [-channel n=device] [-timing] [-wait] [-linux | -native] [-v] [-w] [-I dir]\n"
-        "           [-O0 | -O | -Os] [-console auto|punch|tty|dcs] [-banks n] [-homebank n]\n"
+        "           [-channel n=device] [-buffered] [-timing] [-wait] [-linux | -native] [-v] [-w]\n"
+        "           [-I dir] [-O0 | -O | -Os] [-console auto|punch|tty|dcs] [-banks n] [-homebank n]\n"
         "           [-map] [-size] [-fsyntax-only] [-dump-symbols] [-dump-tree] [-dump-calls]\n"
         "           file.a60 [file.c ...] [file.am1 ...]\n"
         "       a60 -where address prog\n"
@@ -138,6 +142,8 @@ usage(FILE *outP)
         "                  puts channel n of the in and out procedures on a device, named as in a\n"
         "                  file declaration, e.g. 1=lpt or 0=ufs:data.txt, or on the console\n"
         "                  Options for the device follow a comma, e.g. 2=dcs:2031,noecho\n"
+        "  -buffered       buffers what the program writes to host files, faster for many small writes\n"
+        "                  What is still in a buffer is lost if the PDP-1 is halted and started again\n"
         "  -timing         makes the program print its execution time when it ends\n"
         "  -wait           makes a program that uses the console print 'Waiting...' and wait for\n"
         "                  a return before starting\n"
@@ -227,6 +233,10 @@ readFlag(const char *textP, Options *optionsP)
     else if( !strcmp(textP, "-strict") )
     {
         optionsP->strict = true;
+    }
+    else if( !strcmp(textP, "-buffered") )
+    {
+        optionsP->buffered = true;
     }
     else if( !strcmp(textP, "-timing") )
     {
@@ -658,6 +668,7 @@ WriteOptions writeOptions;
     writeOptions.check = optionsP->check;
     writeOptions.stackWords = optionsP->stackWords;
     writeOptions.callStackWords = optionsP->callStackWords;
+    writeOptions.buffered = optionsP->buffered;
     writeOptions.timing = optionsP->timing;
     writeOptions.wait = optionsP->wait;
     writeOptions.channelsP = optionsP->channelsP;

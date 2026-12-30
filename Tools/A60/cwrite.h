@@ -34,6 +34,7 @@ typedef struct WriteOptions
     bool check;                     // test subscripts and function values
     int stackWords;                 // for activations and arrays
     int callStackWords;             // for c1's recursion stack, or 0 to choose it
+    bool buffered;                  // buffer what is written to host files
     bool timing;                    // print the time the program took
     bool wait;                      // wait for a line first if the program uses the console
     const GivenChannel *channelsP;  // those of -channel

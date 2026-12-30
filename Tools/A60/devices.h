@@ -16,6 +16,7 @@ bool isOnlyPdp1(const char *fileNameP);
 bool isDeviceHeader(const char *headerP);
 void needDevice(Compiler *compP, const char *nameP, const char *argumentsP);
 void addFileDevices(Compiler *compP, const char *fileNameP);
+void bufferHostFiles(Compiler *compP);
 void needFileDevices(Compiler *compP, SourcePos pos, const char *fileNameP);
 
 #endif

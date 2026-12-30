@@ -29,6 +29,9 @@ static FILE *gStreamP;
 #define WRITE_TEXT(textP) fputs(textP, stdout)
 #endif
 
+static const char *gSetP;           // the string outchar used last
+static int gSetLength;              // its length
+
 // Reports a channel that there is not, and gets its file ready if it has one.
 static void
 useChannel(int channel, int direction, int line)
@@ -162,7 +165,14 @@ void
 a_outchar(int channel, const char *setP, int index, int line)
 {
     useChannel(channel, A_OUT, line);
-    if( (index < 1) || (index > a_length(setP)) )
+    // Measuring a long string takes far longer than writing a character.
+    // Every string is a constant, so an address always has the same one.
+    if( setP != gSetP )
+    {
+        gSetP = setP;
+        gSetLength = a_length(setP);
+    }
+    if( (index < 1) || (index > gSetLength) )
     {
         fputs("fault: outchar has no character ", stdout);
         a_putInteger(index);

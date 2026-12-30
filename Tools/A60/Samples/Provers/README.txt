@@ -11,6 +11,14 @@ resolve.a60    resolution with a set of support, Wos, Robinson and Carson, 1965
 prawitz.a60    after Prawitz's "An Improved Proof Procedure", 1960
 maslov.a60     Maslov's inverse method, 1964
 
+THE WANG SOLVER
+
+The Wang solver has two test sets, a short one, wang-tests.txt and the full 200 cited in the original paper.
+It can be run from linux or the pidp-1 as shown below.
+Note that it prints over 4800 lines of results.
+
+THE REST
+
 They include terms.a60, clauses.a60 and formulas.a60.
 Each prints on the console, the typewriter with sense switch 6 on
 and a telnet connection to port 2030 with it off.

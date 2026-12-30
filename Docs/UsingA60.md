@@ -86,8 +86,8 @@ The *Samples* directory has more programs.
 
 ```
 a60 [-o prog] [-S] [-check] [-marked] [-strict] [-stack n] [-callstack n]
-    [-channel n=device] [-timing] [-wait] [-linux | -native] [-v] [-w] [-I dir]
-    [-O0 | -O | -Os] [-console auto|punch|tty|dcs] [-banks n] [-homebank n]
+    [-channel n=device] [-buffered] [-timing] [-wait] [-linux | -native] [-v] [-w]
+    [-I dir] [-O0 | -O | -Os] [-console auto|punch|tty|dcs] [-banks n] [-homebank n]
     [-map] [-size] [-fsyntax-only] [-dump-symbols] [-dump-tree] [-dump-calls]
     file.a60 [file.c ...] [file.am1 ...]
 a60 -where address prog
@@ -111,6 +111,7 @@ A file named `-` is the standard input, and needs `-o`.
   It is 4096 unless given, see *Memory*.
 - **-callstack n** sets the words of c1's recursion stack, see *Memory*.
 - **-channel n=device** puts a channel of the in and out procedures on a device, see *Putting a channel on a device*.
+- **-buffered** buffers what the program writes to files on the Linux host, see *Buffered host files*.
 - **-timing** prints the program's execution time when it ends, see *Timing a program*.
 - **-wait** makes a program that uses the console print `Waiting...`, and wait for a return before it starts.
 - **-linux** makes a program that runs on Linux, see *Programs for Linux*.
@@ -568,6 +569,32 @@ end
 - `open(f, s)` opens a file by a string found as the program runs.
   The program then names the devices it could use, as in `device ufs, drum;`.
 - At most five files are open at one time.
+
+### Buffered host files
+
+Without `-buffered`, everything written to a `ufs:` file is sent to the Linux host immediately.
+With it, the program keeps up to 256 characters in memory for each file and sends them as one write.
+
+```
+a60 -buffered -channel 1=ufs:out.txt prog.a60
+```
+
+A program that writes one character at a time with `outchar` gains the most.
+Each `outchar` to a host file takes about 0.8 ms with the option and 2.2 ms without it.
+
+- The option affects every host file of the program, regardless of whether `-channel`, a declaration,
+  or `open` uses the file.
+- The characters are sent when the buffer is full, when the file is closed, and when the program ends.
+  `stop` and an error that ends the program also send them.
+- Characters not yet sent are lost if the PDP-1 is halted by hand and then started again, or if the emulator is stopped.
+- A write that fails, e.g. on a full disk, is reported when the characters are sent.
+  This can be later than the statement that wrote them.
+- The option adds about 400 words to a program that reads host files and about 1100 words to one that only writes them.
+  Most of the difference is a buffer for each of five files.
+  A program with only one host file can start with `device ufs(1);` to have one buffer.
+- `device ufs(buffered);` in the program does the same as the option.
+- The option does nothing in a program that uses no host file.
+  It also does nothing with `-linux` or `-native`, since Linux always buffers files.
 
 ### Files of records
 

@@ -6,6 +6,7 @@ To compile them all, just type:
 
 make
 
+wangSolver.a60 the original classic the following were based on
 resolve.a60    resolution with a set of support, Wos, Robinson and Carson, 1965
 prawitz.a60    after Prawitz's "An Improved Proof Procedure", 1960
 maslov.a60     Maslov's inverse method, 1964
@@ -17,6 +18,12 @@ These can also be compiled with -linux to run on Linux:
 
 a60 -linux -O resolve.a60
 ./resolve < group.txt
+
+You can also run the entire set on the pidp-1:
+
+a60 -O -wait -timing -channel =0ufs:/opt/pidp1-mods/Tools/A60/Samples/Provers/all.txt resolve.a60
+
+Start it then connect via telnet and see the results.
 
 The programs say what they take from the papers and what is new.
 Prawitz's paper was not available.

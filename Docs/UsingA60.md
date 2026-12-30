@@ -5,7 +5,7 @@ It is not a guide to ALGOL.
 It covers how a program is written and compiled, what a60 adds to the language, and how a program uses the
 emulated devices.
 
-This is version 1.4 and covers a60 v1.2.1\
+This is version 1.5 and covers a60 v1.4\
 It is updated as needed, it is valid for later a60 versions.\
 Edit date 29-Dec-2026
 
@@ -86,7 +86,7 @@ The *Samples* directory has more programs.
 
 ```
 a60 [-o prog] [-S] [-check] [-marked] [-strict] [-stack n] [-callstack n]
-    [-timing] [-wait] [-linux | -native] [-v] [-w] [-I dir]
+    [-channel n=device] [-timing] [-wait] [-linux | -native] [-v] [-w] [-I dir]
     [-O0 | -O | -Os] [-console auto|punch|tty|dcs] [-banks n] [-homebank n]
     [-map] [-size] [-fsyntax-only] [-dump-symbols] [-dump-tree] [-dump-calls]
     file.a60 [file.c ...] [file.am1 ...]
@@ -110,6 +110,7 @@ A file named `-` is the standard input, and needs `-o`.
 - **-stack n** sets the words for recursion and for arrays of computed size.
   It is 4096 unless given, see *Memory*.
 - **-callstack n** sets the words of c1's recursion stack, see *Memory*.
+- **-channel n=device** puts a channel of the in and out procedures on a device, see *Putting a channel on a device*.
 - **-timing** prints the program's execution time when it ends, see *Timing a program*.
 - **-wait** makes a program that uses the console print `Waiting...`, and wait for a return before it starts.
 - **-linux** makes a program that runs on Linux, see *Programs for Linux*.
@@ -244,6 +245,7 @@ These are the Report's:
 `c` is a channel.
 Channels 0 and 1 are the console.
 `channel(n, f)` gives the file `f` the number `n`, so that these procedures can use any text file.
+The `-channel` option does the same without a change to the program.
 
 These are added:
 
@@ -253,6 +255,44 @@ These are added:
 | `land(i, j)`, `lor(i, j)`, `lxor(i, j)`, `lnot(i)` | Return the and, or, exclusive or, and complement of all 18 bits |
 
 A program that declares a procedure with one of these names uses the one it declared.
+
+### Putting a channel on a device
+
+`-channel n=device` gives channel `n` to a device when the program is compiled.
+A program that uses only what the Report has can then read a file and print on the line printer, with no change to it.
+
+```
+a60 -channel 0=ufs:data.txt -channel 1=lpt prog.a60
+```
+
+The effect is that of these lines at the start of the program:
+
+```
+file f "lpt";
+channel(1, f);
+```
+
+- `n` is from 0 to 131071.
+- The device is named as in a file declaration, see *Files*.
+  A name with no device is a file of the Linux host.
+- c1's options for the device follow a comma, as in `-channel 2=dcs:2031,noecho`.
+- `-channel 5=console` lets a program that uses channel 5 use the console.
+- The option can be given more than once, each time with another channel and another device.
+  To use the typewriter or a telnet line for both channel 0 and channel 1, use `-console tty` or `-console dcs`.
+- The option affects the procedures from `inchar` to `outterminator`.
+  READ and WRITE name their file and are not affected.
+- The first use of the channel opens the device.
+  When the device cannot be opened, the program stops with `fault: cannot open` and the line.
+- A channel can be read and written.
+  `tty` and `dcs` do both simultaneously.
+  Any other device is closed and opened again when the program changes from one to the other.
+  A host file that is written and then read is read from its beginning, and one that is read and then written loses
+  what it had.
+- `channel(n, f)` in the program takes the number from the option's device.
+  When the block of `f` ends, channel 0 or 1 is the console again, not the option's device.
+- Error messages and the time that `-timing` prints still go to the console.
+- Each open device counts as one of the five files that can be open.
+- A drum, microtape or disk needs a file name, as in `drum:24-31:name`.
 
 ## The added statements and expressions
 
@@ -519,6 +559,7 @@ end
 | `drum:24-31:name` | a file in c1's file system, here on the drum |
 
 - `in` or `out` after `file` lets a60 refuse the wrong statement.
+- `-channel` puts a channel on a device from the command line, see *Putting a channel on a device*.
 - c1's options for the device go in parentheses after the name, as in `file term "dcs:2031" (noecho);`.
 - The first READ or WRITE opens the file.
   Leaving the block closes it.
@@ -777,6 +818,8 @@ Its primary purpose is to allow a telnet connection to be established before the
 
 - A program uses the console if it names `console`, or reads or writes channel 0, channel 1,
   or a channel that is not a constant.
+  A channel that `-channel` puts on a device is not the console, and one that `-channel` puts on `console` is.
+  When the program also calls `channel`, channels 0 and 1 count as the console.
 - A program with a *.c* or *.am1* file on the command line is assumed to use the console.
 - Output from inside `asm` or from an external procedure with a header is not seen.
 - `-wait` is refused with `-console punch`, the punch has no input.
@@ -970,7 +1013,7 @@ a60 reports each of these at its line in the program.
 - A file on the drum, a microtape, the IBM 1301 disk, or a DCS2 line.
   When the name is not known until the program runs, the program stops with `fault: cannot open`.
 
-a60 also refuses a `.am1` file, and the options `-callstack`, `-where`, `-console`, 
+a60 also refuses a `-channel` with one of these devices, a `.am1` file, and the options `-callstack`, `-where`, `-console`, 
 `-banks`, `-homebank`, `-map` and `-size`.
 
 ### What Linux does not show

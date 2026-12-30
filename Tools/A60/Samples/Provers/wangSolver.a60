@@ -1,0 +1,485 @@
+begin
+comment solver.a60 - Hao Wang's theorem prover for the propositional calculus.
+
+It follows Program I of his "Toward Mechanical Mathematics", IBM Journal of
+Research and Development, January 1960, which he wrote for the IBM 704 in 1958.
+The paper describes that program but does not list it.
+The signs, the rules, their order and the layout of a proof are the paper's.
+
+Each line typed is a card of at most 72 characters.
+It has a sequent, which is formulas, an arrow, and more formulas, with commas
+between the formulas.
+The sequent is a theorem if one of the formulas after the arrow is true
+whenever all of those before it are true.
+These are the signs:
+
+    -  the arrow        F  not         C  and
+    D  or               I  implies     B  is equivalent to
+
+A connective is written before what it connects, so CPQ is P and Q.
+Any other letter is a proposition, and digits can follow it.
+W, X, Y and Z can also follow G, H and K, as in GX.
+Dots can separate the two halves of a formula, as in CFP.FQ.
+They are for the reader, and the program does not need them.
+A label can be first, with a / after it.
+A card with no arrow is printed as it is, and a blank card ends the program.
+
+These cards are from the paper:
+
+    2*45/FDPQ-FP
+    5*21/-ICFP.FQ..BPQ
+    2*31/DP.DQR-DPQ,R
+    7*1/IG2.H2,GX,KX-CH3.K3
+
+In a proof, the number on the right is the line's own, and the number on the
+left is the number of the line that it came from;
+
+integer array card[1:72], line[1:160], idle[1:4000];
+integer array first, source[1:80], low, high[1:5];
+integer cardLength, lineLength, arrow, level, used, column, number, start, i, p;
+integer dot, comma, dash, slash, blank, newLine;
+Boolean proofs, every, valid;
+
+comment moves one character by inchar or outchar.
+c is its place in the string, 1 to 26 for A to Z, 27 to 36 for 0 to 9, and
+43 to 68 for a to z;
+procedure sign(move, channel, c);
+value channel;
+integer channel, c;
+procedure move;
+move(channel, "ABCDEFGHIJKLMNOPQRSTUVWXYZ0123456789.,-/ `NL'abcdefghijklmnopqrstuvwxyz*()+=:;?!<>[]&%$#@_^|~{}'`140'`042'", c);
+
+procedure put(c);
+value c;
+integer c;
+begin
+    sign(outchar, 1, c);
+    column := if c = newLine then 0 else column + 1
+end put;
+
+procedure putText(text);
+string text;
+begin
+    outstring(1, text);
+    column := column + length(text)
+end putText;
+
+procedure putNumber(n);
+value n;
+integer n;
+begin
+    if n > 9 then putNumber(n div 10);
+    put(27 + n - n div 10 * 10)
+end putNumber;
+
+comment leaves at least one blank;
+procedure tabulate(to);
+value to;
+integer to;
+begin
+    put(blank);
+    for column := column while column < to do put(blank)
+end tabulate;
+
+comment ends a line with its number, in the right column;
+procedure endLine;
+begin
+    tabulate(if number > 999 then 56 else if number > 99 then 57 else if number > 9 then 58 else 59);
+    putNumber(number);
+    put(newLine)
+end endLine;
+
+comment reads a card.  Characters after the 72nd are only counted;
+procedure readCard;
+begin
+    integer c;
+    cardLength := 0;
+next:
+    sign(inchar, 0, c);
+    if c != newLine then
+    begin
+        cardLength := cardLength + 1;
+        if cardLength <= 72 then card[cardLength] := if c = 0 then blank else c;
+        goto next
+    end
+end readCard;
+
+Boolean procedure isConnective(c);
+value c;
+integer c;
+isConnective := c = 2 or c = 3 or c = 4 or c = 6 or c = 9;
+
+comment true if d can follow c in the name of a proposition;
+Boolean procedure isSuffix(c, d);
+value c, d;
+integer c, d;
+isSuffix := d >= 27 and d <= 36 or (c = 7 or c = 8 or c = 11) and d >= 23 and d <= 26;
+
+comment the place where the formula at p ends, or 0 if there is none.
+Each connective needs one formula more, except F;
+integer procedure endOf(p);
+value p;
+integer p;
+begin
+    integer q, need, c;
+    q := p - 1;
+    need := 1;
+    for need := need while need > 0 do
+    begin
+        q := q + 1;
+        c := line[q];
+        if isConnective(c) then
+        begin
+            if c != 6 then need := need + 1
+        end
+        else if c <= 26 then
+        begin
+            need := need - 1;
+            for q := q while isSuffix(c, line[q + 1]) do q := q + 1
+        end
+        else if c != dot or q = p then need := q := 0
+    end;
+    endOf := q
+end endOf;
+
+comment the first place from p that has no dot;
+integer procedure pastDots(p);
+value p;
+integer p;
+begin
+    for p := p while line[p] = dot do p := p + 1;
+    pastDots := p
+end pastDots;
+
+comment true if the line from p to last is empty, or is formulas with commas
+between them;
+Boolean procedure isList(p, last);
+value p, last;
+integer p, last;
+begin
+    integer e;
+    isList := true;
+    if p <= last then
+    begin
+again:
+        e := endOf(p);
+        if e = 0 then isList := false
+        else if e != last then
+        begin
+            p := e + 2;
+            if line[e + 1] = comma then goto again;
+            isList := false
+        end
+    end
+end isList;
+
+comment puts a character in the idle section, where lines wait their turn.
+A card has at most 35 connectives with two halves, so at most 36 lines of 107
+characters wait there;
+procedure store(c);
+value c;
+integer c;
+begin
+    used := used + 1;
+    idle[used] := c
+end store;
+
+comment puts a premise in the idle section.
+The digits of before and after are the parts it has on each side of the arrow,
+as reduce numbers them;
+procedure premise(before, after);
+value before, after;
+integer before, after;
+begin
+    procedure side(parts);
+    value parts;
+    integer parts;
+    begin
+        integer digit, part, i;
+        Boolean begun;
+        begun := false;
+        for digit := 1000, 100, 10, 1 do
+        begin
+            part := parts div digit;
+            parts := parts - part * digit;
+            if part > 0 then
+            begin
+                if low[part] <= high[part] then
+                begin
+                    if begun then store(comma);
+                    for i := low[part] step 1 until high[part] do store(line[i]);
+                    begun := true
+                end
+            end
+        end
+    end side;
+
+    level := level + 1;
+    first[level] := used + 1;
+    source[level] := number;
+    side(before);
+    store(dash);
+    side(after)
+end premise;
+
+comment applies the rule for the connective at p, which is the leftmost one.
+The parts of the line are 1, the formulas before this one on its side of the
+arrow, 2 and 3, its halves, 4, the formulas after it on its side, and 5, the
+other side.
+The second premise is stored first, since the last one stored is next.
+The rules are P2a to P6b of the paper;
+procedure reduce(p);
+value p;
+integer p;
+begin
+    integer c, e;
+    Boolean left;
+    c := line[p];
+    left := p < arrow;
+    low[2] := pastDots(p + 1);
+    e := high[2] := endOf(low[2]);
+    if c != 6 then
+    begin
+        low[3] := pastDots(e + 1);
+        e := high[3] := endOf(low[3])
+    end;
+    low[1] := if left then 1 else arrow + 1;
+    high[1] := p - 2;
+    low[4] := e + 2;
+    high[4] := if left then arrow - 1 else lineLength;
+    low[5] := if left then arrow + 1 else 1;
+    high[5] := if left then lineLength else arrow - 1;
+
+    if c = 6 then
+    begin
+        comment F, not;
+        if left then premise(14, 52) else premise(25, 14)
+    end
+    else if c = 3 then
+    begin
+        comment C, and;
+        if left then premise(1234, 5) else
+        begin
+            premise(5, 134);
+            premise(5, 124)
+        end
+    end
+    else if c = 4 then
+    begin
+        comment D, or;
+        if left then
+        begin
+            premise(134, 5);
+            premise(124, 5)
+        end
+        else premise(5, 1234)
+    end
+    else if c = 9 then
+    begin
+        comment I, implies;
+        if left then
+        begin
+            premise(14, 52);
+            premise(134, 5)
+        end
+        else premise(25, 134)
+    end
+    else
+    begin
+        comment B, is equivalent to;
+        if left then
+        begin
+            premise(14, 523);
+            premise(2314, 5)
+        end
+        else
+        begin
+            premise(35, 124);
+            premise(25, 134)
+        end
+    end
+end reduce;
+
+comment moves the last line of the idle section to the array line.
+A comma after its end stops endOf there;
+procedure takeLine;
+begin
+    integer i;
+    lineLength := used - first[level] + 1;
+    used := first[level] - 1;
+    for i := 1 step 1 until lineLength do
+    begin
+        line[i] := idle[used + i];
+        if line[i] = dash then arrow := i
+    end;
+    line[lineLength + 1] := comma;
+    level := level - 1
+end takeLine;
+
+procedure showLine;
+begin
+    integer i;
+    if number > 1 then
+    begin
+        putNumber(source[level + 1]);
+        put(slash)
+    end
+    else for i := 1 step 1 until start - 1 do put(card[i]);
+    for i := 1 step 1 until lineLength do
+    begin
+        put(line[i]);
+        if line[i] = comma then put(blank)
+    end;
+    endLine
+end showLine;
+
+comment the place of the leftmost connective, or 0;
+integer procedure connective;
+begin
+    integer i;
+    connective := 0;
+    for i := 1 step 1 until lineLength do
+        if isConnective(line[i]) then
+        begin
+            connective := i;
+            goto found
+        end;
+found:
+end connective;
+
+comment true if a line with no connectives has the same proposition on both
+sides of its arrow, rule P1;
+Boolean procedure compare;
+begin
+    integer i, j, k, iEnd, jEnd;
+    compare := false;
+    i := 1;
+    for i := i while i < arrow do
+    begin
+        iEnd := endOf(i);
+        j := arrow + 1;
+        for j := j while j <= lineLength do
+        begin
+            jEnd := endOf(j);
+            if jEnd - j = iEnd - i then
+            begin
+                for k := 0 step 1 until iEnd - i do
+                    if line[i + k] != line[j + k] then goto differ;
+                compare := true;
+                goto found
+            end;
+differ:
+            j := jEnd + 2
+        end;
+        i := iEnd + 2
+    end;
+found:
+end compare;
+
+comment proves or disproves the sequent in the idle section;
+procedure prove;
+begin
+    integer p;
+    Boolean same;
+    valid := true;
+    number := 0;
+    for number := number + 1 while level > 0 do
+    begin
+        takeLine;
+        if proofs or number = 1 then showLine;
+        p := connective;
+        if p > 0 then reduce(p) else
+        begin
+            same := compare;
+            if proofs then
+            begin
+                if same then putText("    VALID") else putText("    NOT VALID");
+                endLine
+            end;
+            if not same then
+            begin
+                valid := false;
+                if not every then level := 0
+            end
+        end
+    end;
+    tabulate(if valid then 51 else 45);
+    if valid then putText("QED") else putText("NOT VALID");
+    put(newLine);
+    put(newLine)
+end prove;
+
+comment proofs is false to print only the sequent and its result.
+every is false to stop at the first line that is not valid;
+proofs := true;
+every := true;
+
+dot := 37;
+comma := 38;
+dash := 39;
+slash := 40;
+blank := 41;
+newLine := 42;
+column := 0;
+putText("Type a sequent, as 2*45/FDPQ-FP, or a blank line to stop.");
+put(newLine);
+
+nextCard:
+readCard;
+if cardLength > 72 then
+begin
+    putText("THE CARD IS TOO LONG");
+    put(newLine);
+    goto nextCard
+end;
+
+for i := 1 step 1 until cardLength do
+    if card[i] != blank then goto punched;
+goto finish;
+
+punched:
+start := 1;
+for i := 1 step 1 until cardLength do
+    if card[i] = slash then
+    begin
+        start := i + 1;
+        goto labelled
+    end;
+
+comment the sequent goes to the idle section with no blanks, in capitals;
+labelled:
+level := first[1] := 1;
+source[1] := used := arrow := 0;
+for i := start step 1 until cardLength do
+begin
+    p := card[i];
+    if p >= 43 and p <= 68 then p := p - 42;
+    if p = dash then arrow := i;
+    if p != blank then store(p)
+end;
+
+if arrow = 0 then
+begin
+    for i := 1 step 1 until cardLength do put(card[i]);
+    number := 1;
+    endLine;
+    goto nextCard
+end;
+
+takeLine;
+if isList(1, arrow - 1) and isList(arrow + 1, lineLength) then
+begin
+    comment the line is still in the idle section;
+    level := 1;
+    used := lineLength;
+    prove
+end
+else
+begin
+    putText("NOT A SEQUENT");
+    put(newLine)
+end;
+goto nextCard;
+
+finish:
+end

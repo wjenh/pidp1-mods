@@ -1,0 +1,28 @@
+* P(x,y,z) is that x times y is z, and e is the identity
+axiom P(e,x,x)
+axiom P(x,e,x)
+axiom P(x,y,u) & P(y,z,v) & P(u,z,w) -> P(x,v,w)
+axiom P(x,y,u) & P(y,z,v) & P(x,v,w) -> P(u,z,w)
+support P(x,x,e)
+support P(a,b,c)
+goal P(b,a,c)
+goal ex x1. all x2. ex x3 x4. all x5. (~F(x1,x2,x3) | F(x2,x3,x5)) & (G(x1,x2,x4) | ~G(x2,x4,x5) | ~F(x1,x2,x4))
+* a relation that is transitive, and holds of nothing and itself, goes one way only
+axiom R(x,y) & R(y,z) -> R(x,z)
+axiom ~R(x,x)
+goal R(x,y) -> ~R(y,x)
+new
+* one that is symmetric and transitive, and relates everything to something, is reflexive
+axiom R(x,y) -> R(y,x)
+axiom R(x,y) & R(y,z) -> R(x,z)
+axiom ex y. R(x,y)
+goal R(x,x)
+new
+* if one thing is related to all, each thing has one related to it
+goal (ex y. all x. P(x,y)) -> (all x. ex y. P(x,y))
+* F(y,x) is that y is a member of x
+goal ~(ex x. all y. F(y,x) <-> ~F(y,y))
+axiom all x. Man(x) -> Mortal(x)
+axiom Man(socrates)
+goal Mortal(socrates)
+quit

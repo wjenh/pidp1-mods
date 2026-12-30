@@ -1,0 +1,146 @@
+begin
+    comment C.A.R. Hoare's Quicksort, Partition, and Find
+            CACM Algorithms 63, 64, and 65 (July 1961);
+
+    integer n, k, seed, checks;
+    integer array A[1:500];
+
+    comment Deterministic LCG PRNG suitable for 18-bit integers;
+    integer procedure nextrand;
+    begin
+        seed := (seed * 125 + 1) - ((seed * 125 + 1) % 8192) * 8192;
+        nextrand := seed
+    end nextrand;
+
+    comment Algorithm 63: Partition (Hoare, CACM July 1961)
+            Note: I and J are call-by-name output parameters;
+    procedure partition(A, M, N, I, J);
+    value M, N;
+    integer array A;
+    integer M, N, I, J;
+    begin
+        integer X, F, W;
+        F := M + (N - M) % 2;
+        X := A[F];
+        I := M;
+        J := N;
+    up:
+        for I := I while A[I] < X do I := I + 1;
+    down:
+        for J := J while X < A[J] do J := J - 1;
+        if I <= J then
+        begin
+            W := A[I];
+            A[I] := A[J];
+            A[J] := W;
+            I := I + 1;
+            J := J - 1;
+            if I <= J then goto up
+        end
+    end partition;
+
+    comment Algorithm 64: Quicksort (Hoare, CACM July 1961);
+    procedure quicksort(A, M, N);
+    value M, N;
+    integer array A;
+    integer M, N;
+    begin
+        integer I, J;
+        if M < N then
+        begin
+            partition(A, M, N, I, J);
+            quicksort(A, M, J);
+            quicksort(A, I, N)
+        end
+    end quicksort;
+
+    comment Algorithm 65: Find / Quickselect (Hoare, CACM July 1961);
+    procedure find(A, M, N, K);
+    value M, N, K;
+    integer array A;
+    integer M, N, K;
+    begin
+        integer I, J;
+        if M < N then
+        begin
+            partition(A, M, N, I, J);
+            if K <= J then find(A, M, J, K)
+            else if I <= K then find(A, I, N, K)
+        end
+    end find;
+
+    procedure printnum(x);
+    value x; integer x;
+    begin
+        integer d, div;
+        Boolean started;
+        if x < 0 then
+        begin
+            outstring(1, "-");
+            x := -x
+        end;
+        if x = 0 then outstring(1, "0")
+        else
+        begin
+            started := false;
+            div := 10000;
+            for div := div while div > 0 do
+            begin
+                d := x % div;
+                x := x - d * div;
+                if d > 0 or started then
+                begin
+                    started := true;
+                    if d = 0 then outstring(1, "0")
+                    else if d = 1 then outstring(1, "1")
+                    else if d = 2 then outstring(1, "2")
+                    else if d = 3 then outstring(1, "3")
+                    else if d = 4 then outstring(1, "4")
+                    else if d = 5 then outstring(1, "5")
+                    else if d = 6 then outstring(1, "6")
+                    else if d = 7 then outstring(1, "7")
+                    else if d = 8 then outstring(1, "8")
+                    else outstring(1, "9")
+                end;
+                div := div % 10
+            end
+        end
+    end printnum;
+
+    comment Note: Replace '%' with your compiler's integer division operator
+            if it uses 'div' or '/' instead of '%';
+
+    outstring(1, "Hoare Quicksort (CACM 63-65)`NL'");
+
+    comment Test 1: Algorithm 65 (Find median of 500 elements);
+    n := 500;
+    seed := 137;
+    for k := 1 step 1 until n do A[k] := nextrand;
+
+    find(A, 1, n, 250);
+    outstring(1, "Find(250) median = ");
+    printnum(A[250]);
+    outstring(1,"`NL'");
+
+    comment Test 2: Algorithm 64 (Full Quicksort of 500 elements);
+    seed := 137;
+    for k := 1 step 1 until n do A[k] := nextrand;
+
+    quicksort(A, 1, n);
+
+    checks := 0;
+    for k := 1 step 1 until n - 1 do
+        if A[k] > A[k + 1] then checks := checks + 1;
+
+    outstring(1, "Sorted 500 items, out-of-order pairs = ");
+    printnum(checks);
+    outstring(1,"`NL'");
+    outstring(1, "Min = ");
+    printnum(A[1]);
+    outstring(1, ", Median = ");
+    printnum(A[250]);
+    outstring(1, ", Max = ");
+    printnum(A[500]);
+    outstring(1,"`NL'");
+end
+

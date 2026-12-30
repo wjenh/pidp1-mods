@@ -677,7 +677,7 @@ The PDP-1 has no environment, the program is given its values for `getenv` in on
 When a name is given in more than one way, the value used is the first seen in the order:
 typed at the prompt,
 from `-env`, then from the pragma.
-`getenv` compares the name exactly and returns NULL for a name that has no value
+`getenv` compares the name exactly and returns NULL for a name that has no value.
 Every call for a name returns the same pointer, the program **must not** change the string.\
 There is no `setenv`, `putenv`, `unsetenv` or `environ`.
 

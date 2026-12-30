@@ -154,6 +154,8 @@ typedef enum OptRule
                                 // were made the word copied's
     OPT_RANGE_SAR_ZERO,         // an int's sar of a value 0 or more below
                                 // 2^n made cla (loops.c)
+    OPT_POST_STEP,              // an access through *p++ made through p,
+                                // p's step after it or dropped
     OPT_RULE_COUNT
 } OptRule;
 
@@ -289,6 +291,14 @@ extern int gOptCopyRename;
 // for bank 0, so a static in another bank is gone through.
 // -fcontrol-copy-rename-any-bank sets it.
 extern int gOptCopyRenameAnyBank;
+// Above -O0, an access through *p++, p a word of the function's frame, is
+// made through p before p's step, with no temporary.
+// -fno-post-step clears it.
+extern int gOptPostStep;
+// A test fault that moves the step though p is read before the access is
+// done or AC is needed after it.
+// -fcontrol-post-step-any sets it.
+extern int gOptPostStepAny;
 // Above -O0, an add [0] just before an add or a mul is deleted once the
 // rounds are done, since either makes a -0 operand +0 itself.
 // -fno-add0-next clears it.

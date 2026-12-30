@@ -201,6 +201,9 @@
 // 27-Dec-2026 claude - the same for a function whose __asm names an am1 file's label
 // 27-Dec-2026 wje - v1.11 update
 // 30-Dec-2026 wje - v1.12 update adding env vars at the runtime command prompt
+// 30-Dec-2026 claude - an access through *p++ needs no temporary
+// 30-Dec-2026 claude - the choice to split the printf calls counts each overlay's words
+// 30-Dec-2022 wje - V1.13 update
 
 #include <dirent.h>
 #include <fcntl.h>
@@ -365,7 +368,7 @@ usage(void)
         "          [-fno-range-sar] [-fno-void-exit] [-fno-jda-group]\n"
         "          [-fno-long-sect] [-fno-long-io] [-fno-float-fb]\n"
         "          [-fno-long-sign] [-fno-long-widemul] [-fno-rt-sect]\n"
-        "          [-fno-drop-unnamed] [-fno-long-mul-pow2]\n"
+        "          [-fno-drop-unnamed] [-fno-long-mul-pow2] [-fno-post-step]\n"
         "          [-dump-tree] [-dump-ir] [-interp] [-interp-steps n]\n");
 #endif
     exit(1);
@@ -2367,20 +2370,26 @@ int nextIndex;
     return genAll();
 }
 
-// Compares two of the origin map's addresses, for qsort.
+// Compares two of mapWords' texts, for qsort.
 static int
 compareTexts(const void *aP, const void *bP)
 {
     return strcmp(*(char *const *)aP, *(char *const *)bP);
 }
 
-// Returns a program's words, the distinct addresses of the W lines of the
-// origin map am1 -l wrote at mapP, or -1 when it cannot be read.
+// Returns a program's words by the W lines of the origin map am1 -l wrote at
+// mapP, or -1 when it cannot be read.
+// They are the words in core, the distinct addresses, and the words of each
+// overlay on the drum.
+// Overlays sharing a window share its addresses, so by the addresses alone
+// they would count as the longest of them.
 static long
 mapWords(const char *mapP)
 {
 char line[512];
 char addr[64];
+char ovl[256];
+char key[sizeof(addr) + sizeof(ovl)];
 char **addrsPP;
 size_t count;
 size_t cap;
@@ -2398,11 +2407,13 @@ FILE *fP;
     addrsPP = malloc(cap * sizeof(char *));
     while( addrsPP && fgets(line, sizeof(line), fP) )
     {
-        if( (line[0] != 'W') || (line[1] != ' ') || (sscanf(line + 2, "%63s", addr) != 1) )
+        // "W addr overlay file line", the overlay "-" for a core word.
+        if( (line[0] != 'W') || (line[1] != ' ') || (sscanf(line + 2, "%63s %255s", addr, ovl) != 2) )
         {
             continue;
         }
-        if( count == cap )
+        // An overlay's word adds two texts, its address and its own.
+        if( (count + 2) > cap )
         {
             cap = (cap * 2);
             addrsPP = realloc(addrsPP, cap * sizeof(char *));
@@ -2413,6 +2424,12 @@ FILE *fP;
         }
         addrsPP[count] = treeStrdup(addr);
         count++;
+        if( strcmp(ovl, "-") != 0 )
+        {
+            snprintf(key, sizeof(key), "%s %s", addr, ovl);
+            addrsPP[count] = treeStrdup(key);
+            count++;
+        }
     }
     fclose(fP);
     if( !addrsPP )
@@ -3483,6 +3500,14 @@ int i;
     else if( strcmp(argv[i], "-fcontrol-copy-rename-any-bank") == 0 )
     {
         gOptCopyRenameAnyBank = 1;
+    }
+    else if( strcmp(argv[i], "-fno-post-step") == 0 )
+    {
+        gOptPostStep = 0;
+    }
+    else if( strcmp(argv[i], "-fcontrol-post-step-any") == 0 )
+    {
+        gOptPostStepAny = 1;
     }
     else if( strcmp(argv[i], "-opt-rounds") == 0 )
     {

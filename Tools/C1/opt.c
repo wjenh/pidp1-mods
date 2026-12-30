@@ -85,6 +85,8 @@ int gOptJmpNext = 1;
 int gOptAdd0Next = 1;
 int gOptCopyRename = 1;
 int gOptCopyRenameAnyBank = 0;
+int gOptPostStep = 1;
+int gOptPostStepAny = 0;
 
 #define WORD_MASK 0777777UL
 #define WORD_SIGN 0400000UL
@@ -390,7 +392,7 @@ static const char *const namesPP[OPT_RULE_COUNT] =
     "and-pair-folded", "byte-address-reused", "byte-reloaded",
     "round-dropped", "byte-reload-temp", "skip-jmp-next-deleted",
     "test-threaded", "add0-next-deleted", "copy-renamed",
-    "range-sar-zero"
+    "range-sar-zero", "post-step-moved"
 };
 FnCounts *cP;
 long total;
@@ -5410,6 +5412,288 @@ int deleted;
     return deleted;
 }
 
+// The access through a pointer's old value, *p++.
+
+// Returns nonzero for a word of the function's frame that no pointer,
+// device, break or KEEP may reach.
+// A floating routine's data word may still name it, a use the frame liveness
+// models.
+static int
+stepWord(const DfFunc *dP, int l)
+{
+const DfLoc *lP;
+
+    if( l < DFL_WORDS )
+    {
+        return 0;
+    }
+    lP = &dP->locsP[l];
+    return ( (lP->cls == DFC_OWN) && !lP->fescaped && !lP->noFact && !lP->keepNamed && !lP->isVolatile && !lP->shared );
+}
+
+// Puts the locations live after site into liveP, a frame word by the frame
+// liveness and any other location by the liveness.
+static void
+liveAfter(const DfFunc *dP, int site, DfWord *liveP, DfWord *frameP)
+{
+int b;
+int s;
+int w;
+
+    b = dP->sitesP[site].blockP->id;
+    memcpy(liveP, dP->liveP->outPP[b], (size_t)dP->words * sizeof(DfWord));
+    for( s = dP->blockSiteP[b + 1] - 1; s > site; s-- )
+    {
+        for( w = 0; w < dP->words; w++ )
+        {
+            liveP[w] = ( (liveP[w] & ~dP->sitesP[s].mustP[w]) | dP->sitesP[s].readsP[w] );
+        }
+    }
+    fliveAfter(dP, site, frameP);
+    for( w = 0; w < dP->words; w++ )
+    {
+        liveP[w] = ( (liveP[w] & ~dP->frameP[w]) | (frameP[w] & dP->frameP[w]) );
+    }
+}
+
+// Returns nonzero when the step of p may be moved to after this site, one
+// that surely goes on to the next and neither reads nor writes p.
+static int
+stepPasses(const DfSite *sP, int p)
+{
+const Insn *iP;
+
+    iP = sP->insnP;
+    if( iP->raw || !iP->infoP || iP->isSkip || (iP->flags & INSN_TAIL) || (strcmp(iP->opP, "hlt") == 0) )
+    {
+        return 0;
+    }
+    if( iP->infoP->flags & (OPF_SKIP | OPF_JUMP | OPF_CALL | OPF_IOT) )
+    {
+        return 0;
+    }
+    return ( gOptPostStepAny || (!setHas(sP->readsP, p) && !setHas(sP->mayP, p)) );
+}
+
+// Returns nonzero when the site reads t only as its operand's word, plainly
+// or as the address of an indirection, so that its operand may name another
+// word.
+static int
+stepReads(const Insn *codeP, const DfSite *sP, int t)
+{
+const Insn *iP;
+const Operand *oP;
+
+    iP = sP->insnP;
+    oP = iP->operandP;
+    if( iP->afterSkip || (iP->flags & (INSN_KEEP | INSN_PARK)) || (sP->memLoc != t) || !oP || (oP->kind == OPND_OPAQUE) )
+    {
+        return 0;
+    }
+    if( (iP->infoP->role != ROLE_MEM) || (iP->infoP->flags & OPF_INDIRECT) )
+    {
+        return 0;
+    }
+    if( !oP->indirect && (!(iP->infoP->reads & LOC_MEM) || (iP->infoP->writes & LOC_MEM)) )
+    {
+        return 0;
+    }
+    return !groupNames(codeP, iP);
+}
+
+// Makes the access at site s, idx p / sub [1] / dac t with t read after it,
+// one through p itself with p's step after it.
+// Returns the last site it used, or -1 when it changed nothing.
+static int
+postStepAt(DfFunc *dP, const Insn *codeP, int s, DfWord *liveP, DfWord *frameP)
+{
+const DfSite *pP;
+const DfSite *uP;
+const DfSite *tP;
+unsigned long one;
+const char *nameP;
+char text[128];
+Insn *iP;
+int useLast;
+int uses;
+int last;
+int drop;
+int byIo;
+int p;
+int t;
+int k;
+
+    last = dP->blockSiteP[dP->sitesP[s].blockP->id + 1];
+    if( s + 3 >= last )
+    {
+        return -1;
+    }
+    pP = &dP->sitesP[s];
+    uP = &dP->sitesP[s + 1];
+    tP = &dP->sitesP[s + 2];
+    p = pP->memLoc;
+    t = tP->memLoc;
+    // t is often a word the floating code of the function uses too.
+    // p may not be, since its step is moved, not only its reads renamed.
+    if( !stepWord(dP, p) || dP->locsP[p].escaped || !stepWord(dP, t) || (p == t) || !plainOn(dP, pP, "idx", p) || !plainOn(dP, tP, "dac", t) || (tP->insnP->flags & INSN_PARK) )
+    {
+        return -1;
+    }
+    // Only a pointer's subtract has INSN_ADDR.
+    // An int's may set the overflow flag, which its clear then reads.
+    iP = uP->insnP;
+    if( iP->deleted || iP->raw || !iP->infoP || (strcmp(iP->infoP->nameP, "sub") != 0) || !(iP->flags & INSN_ADDR) || (iP->flags & INSN_KEEP) || !poolBits(iP, &one) || (one != 1) )
+    {
+        return -1;
+    }
+    liveAfter(dP, s + 2, liveP, frameP);
+    if( setHas(liveP, DFL_AC) || !setHas(liveP, t) || groupNames(codeP, pP->insnP) || groupNames(codeP, iP) || groupNames(codeP, tP->insnP) )
+    {
+        return -1;
+    }
+    // Every read of t, up to where t is dead, with p unchanged and unread.
+    drop = !setHas(liveP, p);
+    uses = 0;
+    useLast = -1;
+    for( k = s + 3; setHas(liveP, t); k++ )
+    {
+        if( (k >= last) || !stepPasses(&dP->sitesP[k], p) )
+        {
+            return -1;
+        }
+        if( setHas(dP->sitesP[k].readsP, t) )
+        {
+            if( !stepReads(codeP, &dP->sitesP[k], t) )
+            {
+                return -1;
+            }
+            uses++;
+            useLast = k;
+        }
+        liveAfter(dP, k, liveP, frameP);
+    }
+    if( useLast < 0 )
+    {
+        return -1;
+    }
+    // The step goes to the first place past them where AC is dead, since idx
+    // leaves the new p there.
+    // It is never put inside an unsigned group, whose short form would
+    // delete it.
+    byIo = 0;
+    k = useLast;
+    if( !drop && !gOptPostStepAny )
+    {
+        while( setHas(liveP, DFL_AC) || groupNames(codeP, dP->sitesP[k].insnP) )
+        {
+            k++;
+            if( (k >= last) || !stepPasses(&dP->sitesP[k], p) )
+            {
+                byIo = 1;
+                break;
+            }
+            liveAfter(dP, k, liveP, frameP);
+        }
+    }
+    if( byIo )
+    {
+        // AC is needed all the way, so the value waits in IO while p steps.
+        k = useLast;
+        iP = dP->sitesP[k].insnP;
+        liveAfter(dP, k, liveP, frameP);
+        if( (uses != 1) || setHas(liveP, DFL_IO) || (strcmp(iP->infoP->nameP, "lac") != 0) || !iP->operandP->indirect )
+        {
+            return -1;
+        }
+    }
+    nameP = dP->locsP[p].nameP;
+    for( s += 3; s <= useLast; s++ )
+    {
+        iP = dP->sitesP[s].insnP;
+        if( setHas(dP->sitesP[s].readsP, t) )
+        {
+            snprintf(text, sizeof(text), ( iP->operandP->indirect?"i %s":"%s" ), nameP);
+            runsHolding(iP);
+            emitSetInsn(iP, ( byIo?"lio":iP->opP ), treeStrdup(text));
+        }
+    }
+    pP->insnP->deleted = 1;
+    uP->insnP->deleted = 1;
+    tP->insnP->deleted = 1;
+    if( !drop )
+    {
+        iP = dP->sitesP[k].insnP;
+        runsHolding(iP);
+        iP = emitInsertAfter(iP, "idx", nameP);
+        iP->nodeP = pP->insnP->nodeP;
+        if( byIo )
+        {
+            iP = emitInsertAfter(iP, "lai", NULL);
+            iP->nodeP = pP->insnP->nodeP;
+        }
+    }
+    return k;
+}
+
+// Rewrites each access through a pointer's old value, which the generator
+// writes as idx p / sub [1] / dac t / lac i t, as lac i p with idx p after
+// it.
+// That is 2 words and 20 us fewer, or 1 and 15 us where AC is needed and the
+// value waits in IO, lio i p / idx p / lai.
+// Returns the number of accesses rewritten.
+// Notes:
+// - p and t are words of the function's frame that nothing else reaches, so
+//   no store, call or break sees p's step made late, and an indirection may
+//   go through p in any bank.
+// - Where p is not read again its step is dropped.
+// - It takes the IO liveness of the parking, since the liveness proper has
+//   every call and return read IO.
+// - A word the recursion stack saves around a call is not live for that
+//   alone (gDfFliveStackThrough).
+// - Accesses that overlap, as in *d++ = *s++, wait for the next round, whose
+//   sites name what the code then reads.
+static int
+postSteps(DfFunc *dP, const Insn *codeP)
+{
+DfWord *liveP;
+DfWord *frameP;
+int changed;
+int used;
+int b;
+int s;
+
+    liveP = malloc((size_t)dP->words * sizeof(DfWord));
+    frameP = malloc((size_t)dP->words * sizeof(DfWord));
+    if( !liveP || !frameP )
+    {
+        diagFatal("out of memory");
+    }
+    parkIoLiveness(dP);
+    gDfFliveStackThrough = 1;
+    dfFrameLiveness(dP);
+    gDfFliveStackThrough = 0;
+    changed = 0;
+    for( b = 0; b < dP->flowP->count; b++ )
+    {
+        if( dP->flowP->blocksPP[b]->isAsm )
+        {
+            continue;
+        }
+        for( s = dP->blockSiteP[b]; s < dP->blockSiteP[b + 1]; s++ )
+        {
+            used = postStepAt(dP, codeP, s, liveP, frameP);
+            if( used >= 0 )
+            {
+                changed++;
+                s = used;
+            }
+        }
+    }
+    free(frameP);
+    free(liveP);
+    return changed;
+}
+
 // Runs the passes that only delete, when the rounds end at their cap, until
 // none changes anything.
 // They are the unreached blocks, the dead code, and a skip with its jmp to
@@ -5478,12 +5762,13 @@ int round;
     // - A byte address split again reused, under -O.
     // - A char loaded again.
     // - Last, when clears is set, a jmp sent past a test the range facts
-    //   decide (loopsThread), a zero stored by dzm (zeroDzm), and under -O a
-    //   copy's reads renamed (copyTemps).
+    //   decide (loopsThread), a zero stored by dzm (zeroDzm), under -O a
+    //   copy's reads renamed (copyTemps), and an access through *p++ made
+    //   before p's step (postSteps).
     // Rounds that reach the cap end with tidyAfterCap.
     // The dead code takes a flag clear, and the range facts a cla, only when
     // clears is set (deadCandidate, loopsRanges).
-    if( (gGenOpt != OPT_O0) && (gOptPropagate || gOptDeadCode || gOptConstPair || gOptAndPair || gOptByteReuse || gOptByteReload || gOptJmpNext || gOptCmaCancel || gGenRoundOnce || gOptSymOffset || gOptAddSwap || gOptCse || gLoopsRange || gLoopsInduction || gOptDzm || gOptCopyRename) )
+    if( (gGenOpt != OPT_O0) && (gOptPropagate || gOptDeadCode || gOptConstPair || gOptAndPair || gOptByteReuse || gOptByteReload || gOptJmpNext || gOptCmaCancel || gGenRoundOnce || gOptSymOffset || gOptAddSwap || gOptCse || gLoopsRange || gLoopsInduction || gOptDzm || gOptCopyRename || gOptPostStep) )
     {
         for( round = 0; round < gOptRounds; round++ )
         {
@@ -5603,6 +5888,15 @@ int round;
                 dP = dfBuild(flowP);
                 changed = copyTemps(dP);
                 gFnCounts[OPT_COPY_RENAMED] += changed;
+                dfFree(dP);
+            }
+            // Also in the last rounds only, since the induction variables
+            // take a pointer's idx where it stands as the loop's step.
+            if( (changed == 0) && clears && gOptPostStep )
+            {
+                dP = dfBuild(flowP);
+                changed = postSteps(dP, codeP);
+                gFnCounts[OPT_POST_STEP] += changed;
                 dfFree(dP);
             }
             if( changed == 0 )

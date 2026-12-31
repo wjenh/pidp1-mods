@@ -9,76 +9,10 @@
  * display communication.
  *
  * 20-Apr-2026 wje initial implementation
- * 23-Apr-2026 wje switch to a semaphore for synchronization, more efficient
- * 25-Apr-2026 wje switch from nanosleep() to a spin-wait, the resheculing by Linux is just too unpredictable.
- *    It now uses the spin-wait for all of the short delays, nanosleep() for the 35us dot delay, and lets
- *    rescheduling happen otherwise by the semaphore wait at the end of a display cycle.
- * 26-Apr-2026 wje add more timing, interrupt always on lp hit or edge violation
- * 29-Apr-2026 wje add dual charset control via the parameter instruction
- * 1-May-2026 wje tweak timings to match DEC logic document
- * 4-May-2026 wje finally got vector delay to give a stable display, in conjunction with display driver changes
- * 5-May-2026 wje set stop on an increment edge violation
- * 6-May-2026 wje just a note here, a start or stop of the pdp-1 stops the 340 and reverts to param mode
- * 8-May-2026 wje fix some code formatting, adjust vcontinue delay time, slight refactor to simplify resets
- * 11-May-2026 wje allow character to complete the current word before a lightpen pause is handled
- * 13-May-2026 wje handle case of both deltas 0 in vectors
- * 14-May-2026 wje general cleanup, remove unused code, refactor vcontinue to make it more clear
- * 14-May-2026 wje fix wrong mask in PUT_SUBROUTINE_OP()
- * 16-May-2026 wje adjust timings, main loop is only 1us delay after hsc completion, add interrupt disable
- * 17-Jun-2026 wje fix one timing error in vector, off by 500ns. Fix a few minor bugs and one arm cortex issue.
- * 23-Jun-2026 wje change arm/cortex cpu fencing to be more efficient, was causing display flicker
- * 27-Jun-2026 wje reverted Claude HSC_IMMEDIATE, didn't actually help and increased cpu loading
- * 29-Jun-2026 wje add optional instruction caching
- * 30-Jun-2026 wje add update processing
- * 04-Jul-2026 wje check HSCexecute status, just for completeness
- * 08-Jul-2026 wje just continue for a vector of 0 length, but stop for a vcontinue of 0 length
- * 11-Jul-2026 wje unbreak the last change
- * 12-Jul-2026 wje EMU_CMD_NONE shoud not set stop, breaks resume. Just ignore it.
- * 14-Sep-2026 Claude - vectors end exactly on their endpoint: the brm moves each axis with an
- *    integer accumulator instead of a truncated rate.
- *    The step count is unchanged, so the points per vector, and the time, stay within about 1% in total.
- *    An invisible vector now takes its 1.5 us per step like a visible one (H-340 pp. 3-6, 3-7).
- * 14-Sep-2026 Claude - the first lightpen hit is latched until the 340 is resumed or restarted.
- *    The 340 finishes the current word after a hit.
- * 23-Sep-2026 Claude - while pidp1timing is on, the 340 thread accounts for its own host time (spin,
- *    sleep, fetch wait, display() calls, idle, CPU) and appends one line per window to TIMING_FILE_340.
- * 23-Sep-2026 Claude - a cache hit charges the CPU its cycle through HSCsteal(), so t340cachesize
- *    no longer changes program timing.
- * 24-Sep-2026 Claude - reset340() re-enables the lp and edge interrupts.
- *    A specialinterrupt(0) lasted until pdp1 exited, so a later program that relied on the
- *    break paused at its first hit, forever.
- * 24-Sep-2026 Claude - the thread waits for a running deadline instead of for each delay
- *    from now, so its own work, display() and oversleep no longer add to the modeled time.
- * 24-Sep-2026 Claude - the flags word is set, cleared and read atomically.
- *    The 340 thread sets it and the IOTs clear it, a plain |= or &= on either side could undo the other's change.
- * 26-Sep-2026 Claude - the accounting is switched by displaytiming instead of pidp1timing, so the cycle
- *    report no longer brings a file that grows a line a second.
- * 1-Oct-2026 wje caching removed, no longer useful and it was always a hack.
- * 6-Oct-2026 wje a character instruction termination now triggers a subroutine return,
- *    a vector continue edge violation does the same, an edge stop is no longer undone by an escape in the same word,
- *    an escape is not left over for the next start, a start clears the save.
- * 8-Oct-2026 Claude - the IOT's commands reach this thread through an in-order queue instead of one
- *    slot, which a second IOT overwrote before the thread took the first.
- *    Each RUN carries its own address.
- *    The thread sleeps only when the queue is empty.
- * 10-Oct-2026 Claude - a deposit (DDS) clears the save, so an escape between it and the block's next
- *    save no longer returns at once.
- * 16-Oct-2026 wje - left and right arrow comments reversed in charset 2.
- * 3-Nov-2026 Claude - a resume after a lightpen hit takes the 340's 1.5 us before the display goes on,
- *    in every mode but character.
- * 3-Nov-2026 Claude - an edge sets only its edge flag, never the stop flag, so dss no longer skips at
- *    an edge (H-340 p. 3-4). A vector continue's edge flag is cleared at once, as its RFD does.
- * 7-Nov-2026 Claude - a lightpen hit in increment mode pauses after its nibble, 1.0 us, with the rest of
- *    the word undrawn, and the resume goes on with the next nibble (H-340 p. 3-7).
- * 7-Nov-2026 Claude - curState is declared as States, not Modes.
- * 7-Nov-2026 wje - adjust timing for character mode to match deduced performance.
- *    Note that no actual documentation survives, the timing is a best guess from the typical
- *    way DEC did character generation at the time.
- * 7-Nov-2026 Claude - the 0.5 us setup is charged only before vector, vector continue, increment,
- *    subroutine and slave words, and a dla start no longer charges 1.5 us: on the PDP-1 the 340's
- *    setup delay runs inside the word's own 5 us cycle (H-340 p. 2-9, F17 p. 6-35).
+ * Old history removed, it was getting too long, not needed now.
  * 14-Nov-2026 wje - statically initialize the scale to 1, 0 is not correct.
  * 14-Dec-2026 wje clean up the comments and code
+ * 31-Dec-2026 wje - minor bug, an increment step that doesn't move isn't drawn, it was being drawn.
  */
 
 #include <stdlib.h>
@@ -254,6 +188,9 @@
 #define LEFT 0x4
 #define MOVEY 0x2
 #define DOWN 0x1
+
+// True if the nibble moves the beam, a direction bit without its move bit does nothing
+#define INCMOVES(x) ((x) & (MOVEX | MOVEY))
 
 // These must have values that match the MODE values above!
 typedef enum {
@@ -1101,7 +1038,10 @@ uint64_t idleT0;
                         break;
                     }
 
-                    if( INTENSIFY(incWord) && drawAndCheck(true, curX, curY, curIntensity) )
+                    // The intensify pulse needs the move flip-flop, which only a step that moves sets
+                    // (H-340 p. 3-35), so a step that stays put lights nothing.
+                    if( INTENSIFY(incWord) && INCMOVES(incWord >> incShift) &&
+                        drawAndCheck(true, curX, curY, curIntensity) )
                     {
                         // The nibble's COUNT Y sets the LP flag as a vector's pulse does (H-340
                         // p. 3-7), so the intensify delay never starts: the 340 halts after the

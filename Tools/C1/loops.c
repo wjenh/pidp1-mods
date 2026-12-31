@@ -84,6 +84,8 @@ int gLoopsClaZeroMz = 0;
 int gLoopsSarZero = 1;
 int gLoopsUnsAnchorAny = 0;
 int gLoopsUnsLiveAny = 0;
+int gLoopsUnsScratchAny = 0;
+int gLoopsUnsIoAny = 0;
 int gLoopsMulTwoStep = 1;
 int gLoopsEnter = 1;
 int gLoopsTrade = 1;
@@ -1001,6 +1003,31 @@ int s;
     return live;
 }
 
+// Returns the site the group anchored at site falls into, or -1 for none.
+// The liveness after the group's own last site will not do for what is live
+// after the group, since that may be the jsp __fdiv of a div, which the div
+// skips.
+static int
+unsNextSite(const DfFunc *dP, int site, const UnsGroup *gP)
+{
+const Insn *iP;
+int next;
+
+    next = site;
+    for( iP = dP->sitesP[site].insnP; iP; iP = iP->nextP )
+    {
+        if( (next < dP->siteCount) && (dP->sitesP[next].insnP == iP) )
+        {
+            next++;
+        }
+        if( iP == gP->lastP )
+        {
+            return ( (next < dP->siteCount)?next:-1 );
+        }
+    }
+    return -1;
+}
+
 // Finds what the group anchored at site leaves that the code after it
 // reads, other than its result in AC.
 // Returns nonzero when that is nothing, or only what *leftP names.
@@ -1024,22 +1051,8 @@ int l;
     {
         return 1;
     }
-    // The site the group falls into.
-    // The liveness after the group's own last site will not do, since that
-    // may be the jsp __fdiv of a div, which the div skips.
-    next = site;
-    for( iP = dP->sitesP[site].insnP; iP; iP = iP->nextP )
-    {
-        if( (next < dP->siteCount) && (dP->sitesP[next].insnP == iP) )
-        {
-            next++;
-        }
-        if( iP == gP->lastP )
-        {
-            break;
-        }
-    }
-    if( !iP || (next >= dP->siteCount) )
+    next = unsNextSite(dP, site, gP);
+    if( next < 0 )
     {
         return 0;
     }
@@ -1090,6 +1103,55 @@ int l;
     }
     leftP->io = ( writesIo && unsIoLive(dP, *ioPP, next) );
     return 1;
+}
+
+// Returns nonzero when the B-small form (unsPutBSmall) of the group anchored
+// at site would lose a value still needed, in the words t and u it writes.
+// aP is the word the form's caller stores A in first, or NULL.
+// unsLeaves has taken the frame liveness.
+static int
+unsScratchUsed(const DfFunc *dP, int site, const UnsGroup *gP, const char *bP, const char *aP)
+{
+const char *nameP;
+int next;
+int l;
+
+    if( gLoopsUnsLiveAny || gLoopsUnsScratchAny )
+    {
+        return 0;
+    }
+    // unsLeaves looks at what the group writes as it stands.
+    // Where a rule has deleted the group's own store to t or u, the word may
+    // still hold an earlier value, B's or one the code after the group
+    // reads, such as an address the common subexpressions kept there
+    // (opt.c's heldTemp).
+    if( (strcmp(bP, gP->tP) == 0) || (strcmp(bP, gP->uP) == 0) )
+    {
+        return 1;
+    }
+    next = unsNextSite(dP, site, gP);
+    if( next < 0 )
+    {
+        return 1;
+    }
+    for( l = DFL_WORDS; l < dP->locCount; l++ )
+    {
+        nameP = dP->locsP[l].baseP;
+        if( !nameP || ((strcmp(nameP, gP->tP) != 0) && (strcmp(nameP, gP->uP) != 0)) )
+        {
+            continue;
+        }
+        // The form stores A in t, so t read later for A is served.
+        if( aP && (strcmp(nameP, gP->tP) == 0) && (strcmp(aP, nameP) == 0) )
+        {
+            continue;
+        }
+        if( unsWordLive(dP, next, l) )
+        {
+            return 1;
+        }
+    }
+    return 0;
 }
 
 // Deletes the group's instructions still in the list, its labels left
@@ -1323,6 +1385,18 @@ int s;
     bSmall = ( gP->bSmall || unsSmallRange(&b) );
     atP = prevEntry(dP->flowP->codeP, gP->firstP);
     if( !atP || !unsServes(gP, &a, &b, bSmall) || !unsLeaves(dP, site, gP, ioPP, &left) )
+    {
+        return 0;
+    }
+    // The short / leaves the remainder in IO as the group does, and the
+    // int's % is given a lia.
+    // The others leave there nothing the group left, such as A where the IO
+    // parking made the group's first dac a lia (opt.c's ioPark).
+    if( left.io && (gP->kind != UNS_DIV) && (gP->kind != UNS_MODPOW2) && !gLoopsUnsIoAny )
+    {
+        return 0;
+    }
+    if( ((gP->kind == UNS_ADD) || (gP->kind == UNS_SUB)) && !unsSmallRange(&a) && unsScratchUsed(dP, site, gP, bP, left.aP) )
     {
         return 0;
     }
@@ -4520,8 +4594,8 @@ Insn *iP;
 //   Together at the list's end, a jmp to one would be a jmp to the next word
 //   after a run whose jmp to the sink went, and a skip between two of them
 //   would skip nothing.
-// - The jmps to the sink are kept (INSN_KEEP), unreached or not, so each run
-//   still ends where it did.
+// - The jmps to the sink are kept (INSN_KEEP), unreached or not (INSN_SINK),
+//   so each run still ends where it did.
 static int
 ivRegionCut(IvRegion *gP)
 {
@@ -4608,7 +4682,7 @@ int t;
         for( i = 0; i < gP->runs; i++ )
         {
             gP->markPP[i] = emitInsertAfter(tailsPP[i], "jmp", gP->sinkLabelP);
-            gP->markPP[i]->flags |= INSN_KEEP;
+            gP->markPP[i]->flags |= INSN_KEEP | INSN_SINK;
             gP->markPP[i]->nextP = ( ((i + 1) < gP->runs)?gP->firstPP[i + 1]:gP->sinkP );
         }
     }

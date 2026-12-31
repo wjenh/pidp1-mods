@@ -92,6 +92,14 @@ extern int gLoopsUnsAnchorAny;
 // it still reads of what the group wrote, its temporaries and IO.
 // Its control, -fcontrol-uns-live-any, replaces it whatever is read.
 extern int gLoopsUnsLiveAny;
+// The short + and - of a small B writes two temporaries, so it is put in only
+// where neither holds a value still needed.
+// Its control, -fcontrol-uns-scratch-any, puts it in whatever they hold.
+extern int gLoopsUnsScratchAny;
+// A short +, -, * or step by 1 is put in only where IO is not read after the
+// group.
+// Its control, -fcontrol-uns-io-any, puts it in though IO is read.
+extern int gLoopsUnsIoAny;
 // A multiply by 2^m (2^n + 1) or 2^m (2^n - 1), m at least 1, is made two
 // shift steps around an add or a subtract.
 // -fno-mul-two-step clears it.

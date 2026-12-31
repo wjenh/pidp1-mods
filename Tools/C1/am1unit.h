@@ -12,6 +12,7 @@ struct FuncInfo;
 void unitAddFile(const char *argP);
 int unitCount(void);
 int unitScan(void);
+void unitCheckOutput(const char *outPathP, const char *includeRootP);
 void unitWriteText(FILE *outP);
 int unitReadSymbols(const char *symPathP);
 void unitSetWords(int words);

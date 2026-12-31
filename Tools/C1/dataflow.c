@@ -840,6 +840,13 @@ static const struct FloatRoutine
     { "__fmulm",  3, FLR_LOAD },
     { "__fquom",  3, FLR_LOAD },
     { "__frqum",  3, FLR_LOAD },
+    { "__faddi",  3, FLR_LOADI },
+    { "__fsubi",  3, FLR_LOADI },
+    { "__frsbi",  3, FLR_LOADI },
+    { "__fcmpi",  3, FLR_LOADI },
+    { "__fmuli",  3, FLR_LOADI },
+    { "__fquoi",  3, FLR_LOADI },
+    { "__frqui",  3, FLR_LOADI },
     { NULL,       0, 0 }
 };
 

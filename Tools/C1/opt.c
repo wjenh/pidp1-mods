@@ -26,8 +26,9 @@
 // words result.
 // Every other rewrite is no worse in time or in words, so every level above
 // -O0 takes it.
-// A KEEP instruction is never touched, and an instruction a skip may pass
-// over is never deleted, only rewritten in its one word.
+// A KEEP instruction is never touched where a path reaches it, and an
+// instruction a skip may pass over is never deleted, only rewritten in its
+// one word.
 //
 // The IO parking runs once the rest are done, after the loop passes, which
 // move code.
@@ -56,6 +57,7 @@ int gOptFoldNegZero = 0;
 int gOptDeadIgnoreEscape = 0;
 int gOptCse = 1;
 int gOptCseStaleLoads = 0;
+int gOptCseDeadRuns = 0;
 int gOptIoPark = 1;
 int gOptParkOverIo = 0;
 int gOptParkCoalesce = 1;
@@ -390,7 +392,7 @@ static const char *const namesPP[OPT_RULE_COUNT] =
     "const-offset-folded", "cse-held-reused", "loop-body-entered",
     "loop-trade-taken", "negzero-static-own", "loop-invariant-load",
     "and-pair-folded", "byte-address-reused", "byte-reloaded",
-    "round-dropped", "byte-reload-temp", "skip-jmp-next-deleted",
+    "round-dropped", "float-reload", "float-inline", "byte-reload-temp", "skip-jmp-next-deleted",
     "test-threaded", "add0-next-deleted", "copy-renamed",
     "range-sar-zero", "post-step-moved"
 };
@@ -490,8 +492,13 @@ int i;
     // A block whose label an operand holds as an address counts as
     // reached.
     // So does the block after a halt, since the console's continue runs it.
-    // A function with an __asm statement is left as it is, and so is a block
-    // holding a KEEP instruction.
+    // A function with an __asm statement is left as it is.
+    // A KEEP instruction no path reaches goes with its block, since its
+    // volatile access never happens.
+    // A block left for it could end in a skip whose next word, in a block of
+    // its own, was deleted.
+    // Only the block of a trial's jmp to its sink stays, and it ends in that
+    // jmp.
     for( b = 0; b < flowP->count; b++ )
     {
         if( flowP->blocksPP[b]->isAsm )
@@ -570,7 +577,7 @@ int i;
         keep = 0;
         for( iP = bP->firstP; iP; iP = iP->nextP )
         {
-            if( !iP->deleted && iP->opP && (iP->flags & INSN_KEEP) )
+            if( !iP->deleted && iP->opP && (iP->flags & INSN_SINK) )
             {
                 keep = 1;
             }
@@ -1048,6 +1055,13 @@ setDrop(DfWord *sP, int l)
     sP[l / DF_WORD_BITS] &= ~( (DfWord)1 << (l % DF_WORD_BITS) );
 }
 
+// Returns nonzero when location l is in the set.
+static int
+setHas(const DfWord *sP, int l)
+{
+    return ( (sP[l / DF_WORD_BITS] >> (l % DF_WORD_BITS)) & 1 );
+}
+
 // Returns nonzero when the instruction at sP does nothing but write AC, IO,
 // the overflow flag or the one word its operand names directly, so it may go
 // when none of them is live after it.
@@ -1124,6 +1138,47 @@ int s;
     }
 }
 
+// Marks changed each run whose value one round of the dead code deleted,
+// that is, whose last write of AC it deleted (INSN_DYING).
+static void
+runsDying(void)
+{
+const GenRun *gP;
+const Insn *iP;
+int lost;
+
+    // The first copy of (-p) - (-p), its value unused, may keep the dac of
+    // its first operand, a store no rule may delete.
+    // What is left then has two sites or more and loads all its expression
+    // names, so the common subexpressions would store the -p in AC after it
+    // as the difference.
+    // A write of AC left later in the run gives the value again, so what was
+    // deleted before that write is no part of it.
+    for( gP = genRuns(); gP; gP = gP->nextP )
+    {
+        lost = 0;
+        for( iP = gP->beforeP->nextP; iP; iP = iP->nextP )
+        {
+            if( iP->flags & INSN_DYING )
+            {
+                lost = 1;
+            }
+            else if( !iP->deleted && (iP->raw || (iP->infoP && (iP->infoP->writes & (LOC_AC | LOC_ALL)))) )
+            {
+                lost = 0;
+            }
+            if( iP == gP->lastP )
+            {
+                break;
+            }
+        }
+        if( lost )
+        {
+            genRunChanged(gP);
+        }
+    }
+}
+
 // Runs one round of the dead code, each block walked back from what is live
 // at its end.
 // An instruction none of whose writes is live is deleted and left out of
@@ -1139,6 +1194,7 @@ DfWord *liveP;
 DfWord live;
 int ignoreOv;
 int deleted;
+int dying;
 int words;
 int dead;
 int b;
@@ -1156,6 +1212,7 @@ int w;
     // which only takes reads away, so they can only be larger than the true
     // sets, a store kept, never one wrongly deleted.
     deleted = 0;
+    dying = 0;
     for( b = 0; b < flowP->count; b++ )
     {
         if( flowP->blocksPP[b]->isAsm )
@@ -1193,6 +1250,11 @@ int w;
                 if( dead )
                 {
                     sP->insnP->deleted = 1;
+                    if( setHas(sP->mayP, DFL_AC) )
+                    {
+                        sP->insnP->flags |= INSN_DYING;
+                        dying++;
+                    }
                     deleted++;
                     continue;
                 }
@@ -1204,6 +1266,17 @@ int w;
         }
     }
     free(liveP);
+    if( dying > 0 )
+    {
+        if( !gOptCseDeadRuns )
+        {
+            runsDying();
+        }
+        for( s = 0; s < dP->siteCount; s++ )
+        {
+            dP->sitesP[s].insnP->flags &= ~INSN_DYING;
+        }
+    }
     return deleted;
 }
 
@@ -1212,13 +1285,6 @@ int w;
 // later in its block, with nothing between touching IO, is kept in IO, the
 // store made lia and each load lai, 5 us saved at each, and the word, when
 // no other value uses it, is left to share its slot.
-
-// Returns nonzero when location l is in the set.
-static int
-setHas(const DfWord *sP, int l)
-{
-    return ( (sP[l / DF_WORD_BITS] >> (l % DF_WORD_BITS)) & 1 );
-}
 
 // Returns nonzero when the instruction at sP is a plain direct one of
 // mnemonic opP naming location l, with no KEEP, no skip before it, and not
@@ -2096,8 +2162,6 @@ const GenRun *gP;
 
     // gS[i].b's address, add [c_gS] the last of the run gS + 3i and add [01]
     // after it, folded to add [c_gS+01], would be reused as gS[i].a's.
-    // A run so marked stays marked when a loop pass's trial (loops.c) takes
-    // its code back, which costs only a reuse.
     for( gP = genRuns(); gP; gP = gP->nextP )
     {
         if( inRun(gP, iP) != inRun(gP, jP) )
@@ -2208,6 +2272,123 @@ int rounds;
     return ( rounds && pairFree(codeP, iP, jP) );
 }
 
+// The most words a function may have with its doubles' loads and stores
+// inline, half a bank.
+#define FLOAT_INLINE_MAX 2048
+
+// Returns the data word of a call of one of float.am1's loads or stores,
+// or NULL.
+static Insn *
+floatData(Insn *iP)
+{
+    iP = nextEntry(iP);
+    return ( (iP && iP->opP && (iP->opP[0] == '\0') && !iP->raw && iP->argP)?iP:NULL );
+}
+
+// Returns nonzero for a store of FA, then a load of FA with the same object
+// as the same type, which finds in FA what it would load.
+// __ffst leaves FA rounded, as __ffld would load it.
+static int
+floatReload(const Insn *codeP, Insn *iP, Insn *jP)
+{
+const Insn *toP;
+const Insn *fromP;
+
+    if( !smallPlain(iP) || !smallPlain(jP)
+        || !((floatJsp(iP, "fst") && floatJsp(jP, "fld")) || (floatJsp(iP, "ffst") && floatJsp(jP, "ffld"))) )
+    {
+        return 0;
+    }
+    toP = floatData(iP);
+    fromP = floatData(jP);
+    if( !toP || !fromP || ((toP->flags | fromP->flags) & INSN_KEEP)
+        || (!gGenFloatReloadAny && (strcmp(toP->argP, fromP->argP) != 0)) )
+    {
+        return 0;
+    }
+    return pairFree(codeP, iP, jP);
+}
+
+// Makes each load of FA with a double named in memory, and each such store
+// of FA, its six words, `lac x; dac __faE` and the two words after.
+// FA is a double's three words, so that is all __fld and __fst do.
+// A function this would take past FLOAT_INLINE_MAX words keeps its calls,
+// since a function must fit in a bank.
+// Returns the number made so.
+static int
+floatInline(Insn *codeP)
+{
+Insn *iP;
+Insn *dataP;
+Insn *atP;
+const char *fromP;
+const char *toP;
+char far[16];
+char object[256];
+char near[256];
+int load;
+int count;
+int words;
+int k;
+
+    markSkipped(codeP);
+    words = 0;
+    for( iP = codeP; iP; iP = iP->nextP )
+    {
+        if( iP->opP && !iP->deleted && !iP->commentP )
+        {
+            words++;
+            // Six words for the call's two.
+            words += ( (floatJsp(iP, "fld") || floatJsp(iP, "fst"))?4:0 );
+        }
+    }
+    if( words > FLOAT_INLINE_MAX )
+    {
+        return 0;
+    }
+    count = 0;
+    for( iP = codeP; iP; iP = iP->nextP )
+    {
+        if( !smallPlain(iP) )
+        {
+            continue;
+        }
+        load = floatJsp(iP, "fld");
+        if( !load && !floatJsp(iP, "fst") )
+        {
+            continue;
+        }
+        dataP = floatData(iP);
+        if( !dataP || (dataP->flags & INSN_KEEP) || (strlen(dataP->argP) >= (sizeof(near) - 8)) )
+        {
+            continue;
+        }
+        atP = dataP;
+        for( k = 0; k < 3; k++ )
+        {
+            // FA's words are __faE, __faH and __faL, or the break level's
+            // copies of them.
+            snprintf(far, sizeof(far), "%sfa%c", (iP->operandP->baseP[2] == 'B')?"__B":"__", "EHL"[k]);
+            strcpy(object, dataP->argP);
+            strcpy(near, object);
+            if( k > 0 )
+            {
+                snprintf(near, sizeof(near), "%.240s+0%o", object, k);
+                irNoteOffset(treeStrdup(near), treeStrdup(object), k);
+            }
+            fromP = load?near:far;
+            toP = load?far:near;
+            atP = emitInsertAfter(atP, "lac", fromP);
+            atP = emitInsertAfter(atP, "dac", toP);
+        }
+        iP->deleted = 1;
+        dataP->deleted = 1;
+        iP = atP;
+        count++;
+    }
+    return count;
+}
+
 // Folds the pairs one after another in a block.
 // With offsets set, it folds only an address and a member's offset
 // (gOptSymOffset).
@@ -2224,8 +2405,9 @@ int s;
 
     // The pairs are a constant load and an operation on a constant
     // (gOptConstPair), two ands of constants and an and [0] alone
-    // (gOptAndPair), `cma; cma` (gOptCmaCancel), and a rounding before another
-    // (gGenRoundOnce, gen.h).
+    // (gOptAndPair), `cma; cma` (gOptCmaCancel), a rounding before another
+    // (gGenRoundOnce, gen.h), and FA loaded with what was just stored from it
+    // (gGenFloatReload).
     // The rounds fold an address and a member's offset only once the common
     // subexpressions have taken what they will, since a fold across a run's
     // edge leaves it no run (runsSplit).
@@ -2262,6 +2444,13 @@ int s;
                 iP->deleted = 1;
                 jP->deleted = 1;
                 gFnCounts[OPT_CMA_CANCELED]++;
+            }
+            else if( gGenFloatReload && floatReload(codeP, iP, jP) )
+            {
+                // FA still holds the value.
+                floatData(jP)->deleted = 1;
+                jP->deleted = 1;
+                gFnCounts[OPT_FLOAT_RELOAD]++;
             }
             else if( gGenRoundOnce && roundPair(codeP, iP, jP) )
             {
@@ -5807,7 +5996,7 @@ int round;
             {
                 changed = skipJumpNext(codeP);
             }
-            if( (changed == 0) && (gOptConstPair || gOptAndPair || gOptCmaCancel || gGenRoundOnce) )
+            if( (changed == 0) && (gOptConstPair || gOptAndPair || gOptCmaCancel || gGenRoundOnce || gGenFloatReload) )
             {
                 dP = dfBuild(flowP);
                 changed = smallFolds(dP, codeP, 0);
@@ -5977,6 +6166,11 @@ int changes;
     {
         gFnCounts[OPT_ADD0_NEXT] += add0Next(codeP);
     }
+    // After every rule that knows __fld and __fst by name.
+    if( (gGenOpt == OPT_SPEED) && gGenFloatInline )
+    {
+        gFnCounts[OPT_FLOAT_INLINE] += floatInline(codeP);
+    }
     cseDropTemps(codeP);
     countsRecord(nameP);
 }
@@ -5988,6 +6182,7 @@ struct OptSnap
     int count;
     Insn **insnsPP;             // every entry of the list, in order
     Insn *savedP;               // and what each held
+    char *changedP;             // each run's changed mark, in genRuns' order
     long counts[OPT_RULE_COUNT];
     int cseTemps;
     int temps;
@@ -5997,6 +6192,7 @@ struct OptSnap
 OptSnap *
 optSnapTake(Insn *codeP)
 {
+const GenRun *gP;
 OptSnap *sP;
 Insn *iP;
 int n;
@@ -6022,6 +6218,19 @@ int n;
         sP->insnsPP[n] = iP;
         sP->savedP[n] = *iP;
     }
+    for( n = 0, gP = genRuns(); gP; gP = gP->nextP )
+    {
+        n++;
+    }
+    sP->changedP = malloc((size_t)(n + 1));
+    if( !sP->changedP )
+    {
+        diagFatal("out of memory");
+    }
+    for( n = 0, gP = genRuns(); gP; gP = gP->nextP, n++ )
+    {
+        sP->changedP[n] = (char)gP->changed;
+    }
     memcpy(sP->counts, gFnCounts, sizeof(gFnCounts));
     sP->cseTemps = gCseTemps;
     sP->temps = genTempCount();
@@ -6029,7 +6238,8 @@ int n;
 }
 
 // Puts the list back as the snapshot found it, each entry's contents, its
-// link included, so every entry a rewrite added falls out of the list.
+// link included, so every entry a rewrite added falls out of the list, and
+// the runs' changed marks.
 void
 optSnapRestore(OptSnap *sP)
 {
@@ -6039,6 +6249,7 @@ int n;
     {
         *sP->insnsPP[n] = sP->savedP[n];
     }
+    genRunsRestore(sP->changedP);
     memcpy(gFnCounts, sP->counts, sizeof(gFnCounts));
     gCseTemps = sP->cseTemps;
     genTempReset(sP->temps);
@@ -6050,5 +6261,6 @@ optSnapFree(OptSnap *sP)
 {
     free(sP->insnsPP);
     free(sP->savedP);
+    free(sP->changedP);
     free(sP);
 }

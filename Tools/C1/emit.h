@@ -29,8 +29,9 @@ typedef struct AsmUse
 enum
 {
     INSN_KEEP = 01,             // it reads or writes a volatile object, so
-                                // no rule deletes, merges or moves it, and the
-                                // words it names are never a fact
+                                // no rule deletes, merges or moves it where a
+                                // path reaches it, and the words it names are
+                                // never a fact
     INSN_TAIL = 02,             // a tail call's jmp to a function's entry,
                                 // written as a call when banks.c finds the
                                 // callee in an automatic overlay
@@ -40,10 +41,15 @@ enum
     INSN_FACTORED = 010,        // a word of a routine factor.c made, or a
                                 // call of one, which no later round takes
                                 // for a copy
-    INSN_ADDR = 020             // an add or subtract of pointer arithmetic,
+    INSN_ADDR = 020,            // an add or subtract of pointer arithmetic,
                                 // which within C's rules never overflows,
                                 // so the facts take it as leaving the
                                 // overflow flag as it was
+    INSN_DYING = 040,           // a write of AC the round of the dead code
+                                // under way deleted (opt.c's runsDying)
+    INSN_SINK = 0100            // the jmp to the sink that ends a run of a
+                                // loop's trial (loops.c's ivRegionCut), whose
+                                // block stays though no path reaches it
 };
 
 // The operation an 18-bit unsigned group computes.
@@ -120,7 +126,7 @@ typedef struct Insn
                                 // rewritten, merged or deleted
     AsmUse *usesP;              // the C objects a raw word names
     int flags;                  // INSN_KEEP, INSN_TAIL, INSN_PARK,
-                                // INSN_FACTORED, INSN_ADDR
+                                // INSN_FACTORED, INSN_ADDR, INSN_DYING
     const char *commentP;       // a comment's text, written after "// "
     const OpInfo *infoP;        // its opcode's row, or NULL for a label,
                                 // a comment or an __asm line

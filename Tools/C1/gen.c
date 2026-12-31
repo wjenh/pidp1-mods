@@ -64,7 +64,7 @@
 // No -0 is ever made +0 in it, and its shifts are logical.
 //
 // A float, double or long double is computed in float.am1's register FA,
-// unpacked, as an int is in AC.
+// which holds a double's three words, as an int is in AC.
 // FB holds a second operand.
 // Each operation is a jsp into float.am1, with an operand in memory named
 // by the word after the jsp.
@@ -147,6 +147,12 @@ int gGenRoundDropAll = 0;
 int gGenRoundPairAny = 0;
 int gGenFloatSign = 1;
 int gGenFsignWrongWord = 0;
+int gGenFloatCopy = 1;
+int gGenFloatCopyShort = 0;
+int gGenFloatReload = 1;
+int gGenFloatReloadAny = 0;
+int gGenFloatInline = 1;
+int gGenFloatPtr = 1;
 int gGenVarShift = 1;
 int gGenVarShiftOffByOne = 0;
 int gGenLmodPow2 = 1;
@@ -556,6 +562,20 @@ GenRun *gP;
         {
             gP->changed = 1;
         }
+    }
+}
+
+// Puts back the changed marks of the current function's runs, one a run in
+// genRuns' order, as opt.c's snapshot of the code saved them.
+void
+genRunsRestore(const char *changedP)
+{
+GenRun *gP;
+int n;
+
+    for( n = 0, gP = gRunsP; gP; gP = gP->nextP, n++ )
+    {
+        gP->changed = changedP[n];
     }
 }
 
@@ -3695,6 +3715,81 @@ int f27;
     floatCallAt(f27?"__ffld":"__fld", nameP, 0, f27?FL_F27:0);
 }
 
+// Copies a floating value to the object of type toTypeP named toP, word by
+// word and not through FA, when nothing wants the value after the store.
+// The value is one of the same format named in memory, or a constant.
+// At the default and -Os it does so only where the words are no more than
+// the calls' four, as a zero's and a float's are.
+// Returns 1 when it did, else 0 with nothing generated.
+static int
+genFloatCopy(const char *toP, Type *toTypeP, Node *nP)
+{
+FloatAt at;
+unsigned long words[3];
+const char *fromP;
+int f27;
+int count;
+int cost;
+int k;
+
+    if( (gGenOpt == OPT_O0) || !gGenFloatCopy || (toTypeP->quals & Q_VOLATILE) || genHasVolatile(nP) )
+    {
+        return 0;
+    }
+    nP = strip(nP);
+    f27 = isFloat27(toTypeP);
+    count = f27?2:3;
+    fromP = NULL;
+    cost = 2 * count;
+    if( nP->kind == N_CONST )
+    {
+        if( isFloat27(nP->typeP) != f27 )
+        {
+            return 0;
+        }
+        taFloatWords(nP->bits, f27?TA_F27:TA_F35, words);
+        for( k = 0; k < count; k++ )
+        {
+            cost -= (words[k] == 0);
+        }
+    }
+    else
+    {
+        if( (nP->kind != N_IDENT) && (nP->kind != N_DEREF) && (nP->kind != N_MEMBER) && (nP->kind != GN_OPERAND) )
+        {
+            return 0;
+        }
+        if( !floatAtOf(nP, &at) || at.indirect || (at.isFloat27 != f27) )
+        {
+            return 0;
+        }
+        fromP = at.wordP;
+    }
+    if( (cost > 4) && (gGenOpt != OPT_SPEED) )
+    {
+        return 0;
+    }
+    // -fcontrol-float-copy-short leaves the last word out.
+    for( k = 0; k < (count - gGenFloatCopyShort); k++ )
+    {
+        if( fromP )
+        {
+            emitOp("lac", offsetText(fromP, k));
+        }
+        else if( words[k] == 0 )
+        {
+            emitOp("dzm", offsetText(toP, k));
+            continue;
+        }
+        else
+        {
+            loadBits(words[k]);
+        }
+        emitOp("dac", offsetText(toP, k));
+    }
+    return 1;
+}
+
 // Takes count temporaries in a row and returns the first.
 // Each is released by a tempFree call.
 static const char *
@@ -3752,10 +3847,43 @@ floatFb(void)
     return ( (gGenOpt != OPT_O0) && gGenFloatFb );
 }
 
+// Returns nonzero when an operand in memory whose address is computed is
+// taken from there, not moved through FA to a temporary.
+// It is above -O0 unless -fno-float-ptr is given.
+static int
+floatPtr(void)
+{
+    return ( floatFb() && gGenFloatPtr );
+}
+
+// Computes the address of the floating object nP, such as a[i] or p->x, and
+// sets *atP to say where it is, *lvP its lvalue, which lvFree then frees.
+// Returns 0 with nothing generated for any other expression.
+static int
+floatAtLv(Node *nP, FloatAt *atP, LVal *lvP)
+{
+    nP = strip(nP);
+    // A float widened is widened exactly by its loader.
+    while( ((nP->kind == N_CONV) || (nP->kind == N_CAST)) && (nP->op == CV_F2F) && !isFloat27(nP->typeP) && isFloat27(nP->aP->typeP) )
+    {
+        nP = strip(nP->aP);
+    }
+    if( !floatPtr() || ((nP->kind != N_DEREF) && (nP->kind != N_MEMBER)) || !genLvalue(nP, lvP) )
+    {
+        return 0;
+    }
+    atP->wordP = lvP->nameP;
+    atP->indirect = (lvP->kind == LV_INDIRECT);
+    atP->isFloat27 = isFloat27(nP->typeP);
+    return 1;
+}
+
 // Sets FA to FA op the operand in memory, by the routine named, which takes
 // FB, as __fadd does.
 // With floatFb and a double by name, it is jsp OPm A, as with __faddm, and
-// the operation loads the double as FB itself.
+// the operation takes the double as FB itself.
+// With floatPtr and a double through a pointer it is jsp OPi P in the same
+// way.
 // Otherwise FB is loaded first.
 static void
 floatOpAt(const char *routineP, FloatAt *atP, int sec)
@@ -3763,6 +3891,11 @@ floatOpAt(const char *routineP, FloatAt *atP, int sec)
     if( floatFb() && !atP->isFloat27 && !atP->indirect )
     {
         floatCallAt(textOf("%sm", routineP), atP->wordP, 0, sec);
+        return;
+    }
+    if( floatPtr() && !atP->isFloat27 && atP->indirect )
+    {
+        floatCallAt(routineP, atP->wordP, 1, sec);
         return;
     }
     floatLoadAt(atP, 1);
@@ -3774,11 +3907,14 @@ floatOpAt(const char *routineP, FloatAt *atP, int sec)
 // b comes from memory when it is there.
 // Otherwise, except for compare, a comes from memory and the operation is
 // reversed.
+// An object whose address must be computed comes next, in the same order,
+// its address computed first (floatAtLv).
 // Otherwise b is computed first into a temporary.
 static void
 genFloatOp(NodeKind kind, int compare, Node *aP, Node *bP)
 {
 FloatAt at;
+LVal lv;
 const char *tP;
 const char *routineP;
 int sec;
@@ -3797,13 +3933,29 @@ int sec;
         floatOpAt(floatRoutine(kind, 1, &sec), &at, sec);
         return;
     }
+    if( floatAtLv(bP, &at, &lv) )
+    {
+        genFloat(aP, 1);
+        floatOpAt(routineP, &at, sec);
+        lvFree(&lv);
+        return;
+    }
+    if( !compare && floatAtLv(aP, &at, &lv) )
+    {
+        genFloat(bP, 1);
+        floatOpAt(floatRoutine(kind, 1, &sec), &at, sec);
+        lvFree(&lv);
+        return;
+    }
     tP = tempWords(3);
     genFloat(bP, 1);
     floatCallAt("__fst", tP, 0, 0);
     genFloat(aP, 1);
-    floatCallAt("__flb", tP, 0, 0);
+    at.wordP = tP;
+    at.indirect = 0;
+    at.isFloat27 = 0;
+    floatOpAt(routineP, &at, sec);
     tempFreeWords(3);
-    floatCall(routineP, sec);
 }
 
 // Sets AC to -1, 0 or 1 as the floating x is less than, equal to or
@@ -3882,7 +4034,7 @@ int middle;
 }
 
 // Sets AC to 0 when the floating value is 0, nonzero otherwise, from its
-// word in memory (floatWordLoad), else from FA's top limb.
+// word in memory (floatWordLoad), else from FA's middle word.
 static void
 genFloatTruth(Node *nP)
 {
@@ -3891,7 +4043,7 @@ genFloatTruth(Node *nP)
         return;
     }
     genFloat(nP, 1);
-    emitOp("lac", "__fa2");
+    emitOp("lac", "__faH");
 }
 
 // Sets AC's sign exactly when the floating nP is below 0, or with above
@@ -3899,32 +4051,19 @@ genFloatTruth(Node *nP)
 static void
 floatSignWord(Node *nP, int above)
 {
-    // In memory, its word (floatWordLoad) is made its complement for above
-    // unless +0.
-    // A positive word is then negative, and a negative one positive or +0.
-    if( floatWordLoad(nP) )
+    // FA holds a double's words, so its middle word serves as one in memory
+    // does (floatWordLoad).
+    if( !floatWordLoad(nP) )
     {
-        if( above )
-        {
-            emitSkip("sza", NULL);
-            emitOp("cma", NULL);
-        }
-        return;
+        genFloat(nP, 1);
+        emitOp("lac", "__faH");
     }
-    // In FA, __faS is 0 or 1 for negative, and __fa2 0 for zero alone, 1
-    // otherwise.
-    // __faS is rotated to bit 0.
-    // For above, __faS - __fa2 is -1 exactly when the value is positive,
-    // since 0 - 0 is +0.
-    genFloat(nP, 1);
-    emitOp("lac", "__faS");
+    // For above, the word is made its complement unless +0.
+    // A positive word is then negative, and a negative one positive or +0.
     if( above )
     {
-        emitOp("sub", "__fa2");
-    }
-    else
-    {
-        emitOp("rar", "1s");
+        emitSkip("sza", NULL);
+        emitOp("cma", NULL);
     }
 }
 
@@ -3992,9 +4131,9 @@ floatToAC(Type *toP)
 {
     if( isBoolType(toP) )
     {
-        // A compound assignment to a _Bool, where FA's top limb is 0
+        // A compound assignment to a _Bool, where FA's middle word is 0
         // exactly when its value is.
-        emitOp("lac", "__fa2");
+        emitOp("lac", "__faH");
         emitSkip("sza", NULL);
         emitOp("law", "01");
         return;
@@ -4018,7 +4157,7 @@ floatToAC(Type *toP)
     convertAC(typeBasic(TY_INT), toP, 0);
 }
 
-// Rounds FA to a float's 27 bits, __frn0's one rounding.
+// Rounds FA to a float's 27 bits, __frnd's one rounding.
 // -fcontrol-frnd-drop-all writes none.
 static void
 floatRound(void)
@@ -4102,14 +4241,20 @@ Node *sP;
     return 0;
 }
 
-// Generates lhs = rhs, both floating, the value stored left in FA.
+// Generates lhs = rhs, both floating, the value stored left in FA when
+// want is set.
 static void
-genFloatAssign(Node *nP)
+genFloatAssign(Node *nP, int want)
 {
 LVal lv;
 
     if( !genLvalue(nP->aP, &lv) )
     {
+        return;
+    }
+    if( !want && (lv.kind == LV_DIRECT) && genFloatCopy(lv.nameP, nP->aP->typeP, nP->bP) )
+    {
+        lvFree(&lv);
         return;
     }
     if( !genFloatToStore(nP->bP, nP->aP->typeP) )
@@ -4122,6 +4267,8 @@ LVal lv;
 
 // Generates lhs op= rhs when the operation's type is floating.
 // rhs goes first, into a temporary unless it is in memory.
+// Under floatPtr a floating lhs is then taken from memory, the operation
+// reversed, with no temporary.
 // The result is left in FA, or for an integer lhs in AC, or AC and IO.
 static void
 genFloatOpAssign(Node *nP)
@@ -4141,6 +4288,18 @@ int sec;
     tP = NULL;
     if( !floatAtOf(nP->bP, &at) )
     {
+        if( floatPtr() && isFloatType(lhsTypeP) )
+        {
+            genFloat(nP->bP, 1);
+            at.wordP = lv.nameP;
+            at.indirect = (lv.kind == LV_INDIRECT);
+            at.isFloat27 = isFloat27(lhsTypeP);
+            routineP = floatRoutine((NodeKind)nP->op, 1, &sec);
+            floatOpAt(routineP, &at, sec);
+            floatStoreLv(&lv, lhsTypeP);
+            lvFree(&lv);
+            return;
+        }
         tP = tempWords(3);
         genFloat(nP->bP, 1);
         floatCallAt("__fst", tP, 0, 0);
@@ -4165,15 +4324,7 @@ int sec;
         floatFromAC(lhsTypeP);
     }
     routineP = floatRoutine((NodeKind)nP->op, 0, &sec);
-    if( tP )
-    {
-        floatLoadAt(&at, 1);
-        floatCall(routineP, sec);
-    }
-    else
-    {
-        floatOpAt(routineP, &at, sec);
-    }
+    floatOpAt(routineP, &at, sec);
     if( isFloatType(lhsTypeP) )
     {
         floatStoreLv(&lv, lhsTypeP);
@@ -4344,7 +4495,7 @@ LVal lv;
         }
         break;
     case N_ASSIGN:
-        genFloatAssign(nP);
+        genFloatAssign(nP, want);
         break;
     case N_OPASSIGN:
         genFloatOpAssign(nP);
@@ -7206,6 +7357,23 @@ genArg(Node *argP)
     }
 }
 
+// Copies a floating argument of a direct call to its parameter's words
+// (genFloatCopy).
+// Returns 1 when it did, else 0 with nothing generated.
+static int
+copyFloatArg(CallTo *toP, int i, Node *argP)
+{
+    if( !toP->calleeP || (i >= toP->fixed) || !isFloat(argP) || !genFloatCopy(callParam(toP, (i + 1)), argP->typeP, argP) )
+    {
+        return 0;
+    }
+    if( !gNoteOff )
+    {
+        progNoteArg(toP->calleeP, (i + 1), 0, 0UL);
+    }
+    return 1;
+}
+
 // Returns nonzero when the argument is one c1 passes, a one-word value or
 // a struct, and reports it otherwise.
 static int
@@ -7538,8 +7706,11 @@ int j;
                 {
                 }
             }
-            genArg(argsPP[pick]);
-            storeArg(toP, pick, argsPP[pick], NULL, slotP[pick]);
+            if( !copyFloatArg(toP, pick, argsPP[pick]) )
+            {
+                genArg(argsPP[pick]);
+                storeArg(toP, pick, argsPP[pick], NULL, slotP[pick]);
+            }
             state[pick] = 2;
             continue;
         }
@@ -9957,6 +10128,10 @@ int k;
         }
         else if( isFloatType(iP->typeP) && iP->valueP )
         {
+            if( genFloatCopy(offsetText(nameP, word), iP->typeP, iP->valueP) )
+            {
+                continue;
+            }
             if( !genFloatToStore(iP->valueP, iP->typeP) )
             {
                 genExpr(iP->valueP, 1);
@@ -10089,6 +10264,10 @@ const char *nameP;
     if( (typeP->kind == TY_ARRAY) || typeIsStructOrUnion(typeP) )
     {
         genAggregateInit(nameP, typeP, initP);
+        return;
+    }
+    if( isFloatType(typeP) && genFloatCopy(nameP, typeP, initP) )
+    {
         return;
     }
     if( !(isFloatType(typeP) && genFloatToStore(initP, typeP)) )
@@ -13596,6 +13775,13 @@ static const SectEntry gFloatOpEntries[] =
     { "__fmulm", "C1_FMMUL" },
     { "__fquom", "C1_FMQUO" },
     { "__frqum", "C1_FMRQU" },
+    { "__faddi", "C1_FIADD" },
+    { "__fsubi", "C1_FISUB" },
+    { "__frsbi", "C1_FIRSB" },
+    { "__fcmpi", "C1_FICMP" },
+    { "__fmuli", "C1_FIMUL" },
+    { "__fquoi", "C1_FIQUO" },
+    { "__frqui", "C1_FIRQU" },
     { NULL, NULL }
 };
 
@@ -13776,8 +13962,9 @@ int i;
 // An entry in two sections names both flags.
 static const SectEntry gFloatFlEntries[] =
 {
-    { "__fmul", "" }, { "__fmulm", "" },
+    { "__fmul", "" }, { "__fmulm", "" }, { "__fmuli", "" },
     { "__fquo", "" }, { "__frqu", "" }, { "__fquom", "" }, { "__frqum", "" },
+    { "__fquoi", "" }, { "__frqui", "" },
     { "__ffld", "" }, { "__ffldi", "" }, { "__fflb", "" }, { "__fflbi", "" },
     { "__ffst", "" }, { "__ffsti", "" }, { "__frnd", "" },
     { "__fltou", "" }, { "__fltof", "" }, { "__fitof", "" },
@@ -13787,8 +13974,9 @@ static const SectEntry gFloatFlEntries[] =
 };
 static const int gFloatFlBits[] =
 {
-    FL_MUL, FL_MUL,
+    FL_MUL, FL_MUL, FL_MUL,
     FL_DIV, FL_DIV, FL_DIV, FL_DIV,
+    FL_DIV, FL_DIV,
     FL_F27, FL_F27, FL_F27, FL_F27,
     FL_F27, FL_F27, FL_F27,
     (FL_FROMI | FL_FROMUL), FL_FROMI, FL_FROMI,
@@ -14495,7 +14683,7 @@ int k;
     // (float.am1).
     if( gProgram.needFloat )
     {
-        sigAdd(runsP, &count, wordsP, "__faS", 10);
+        sigAdd(runsP, &count, wordsP, "__faE", 6);
         sigAdd(runsP, &count, wordsP, "__fi", 6);
     }
     // A long's operands, __la to __lb1 (long.am1), which the code may have

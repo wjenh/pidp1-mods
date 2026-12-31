@@ -142,6 +142,10 @@ typedef enum OptRule
                                 // it
     OPT_ROUND_DROPPED,          // jsp __frnd before another rounding, or
                                 // a store that rounds, deleted
+    OPT_FLOAT_RELOAD,           // jsp __fld of the double jsp __fst has
+                                // just stored, or a float's, deleted
+    OPT_FLOAT_INLINE,           // jsp __fld or __fst of a named double
+                                // made its six words, under -O
     OPT_BYTE_RELOAD_TEMP,       // a char loaded again made lac t of a
                                 // temporary, under -O
     OPT_SKIP_JMP_NEXT,          // a skip and the jmp it passes over, to
@@ -202,6 +206,9 @@ extern int gOptDeadIgnoreEscape;
 // the propagation deleted in it does not hold, so a value is reused
 // after the word it was computed from changed.
 extern int gOptCseStaleLoads;
+// Control: a run whose value the dead code deleted still takes part, so what
+// is left of it is reused as the value.
+extern int gOptCseDeadRuns;
 // The IO parking.
 // -fno-io-park clears it.
 // Its control takes a read or a write of IO between the store and a load

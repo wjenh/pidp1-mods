@@ -15,6 +15,7 @@
 #include <stdio.h>
 #include <stdlib.h>
 #include <string.h>
+#include <sys/stat.h>
 
 #include "am1unit.h"
 #include "diag.h"
@@ -52,6 +53,27 @@ typedef struct Am1Unit
     int words;
     char *namesP;
 } Am1Unit;
+
+// A file am1 reads for the unit, by its path and by the name a message
+// gives it.
+typedef struct UnitSource
+{
+    const char *pathP;
+    const char *showP;
+    dev_t dev;
+    ino_t ino;
+} UnitSource;
+
+// Every file am1 reads for the unit, each once, and the program's output
+// they are compared with.
+typedef struct SourceList
+{
+    UnitSource *sourcesP;
+    int count;
+    int cap;
+    const char *outPathP;
+    struct stat out;
+} SourceList;
 
 static Am1Unit gUnit;
 
@@ -347,6 +369,195 @@ int i;
         refused += scanFile(i);
     }
     return ( refused > 0 );
+}
+
+// Adds a file to the list unless it is there already, and stops c1 when it
+// is the program's output.
+// includerP is the name of the file that includes it, or NULL for one given
+// on the command line.
+// Returns 0 when there is no such file, else 1.
+// Notes:
+// - Files are compared by device and inode, so another spelling of the path,
+//   a symbolic link and a hard link are all the same file.
+static int
+sourceAdd(SourceList *listP, const char *pathP, const char *showP, const char *includerP)
+{
+struct stat info;
+UnitSource *sourceP;
+int i;
+
+    if( (stat(pathP, &info) != 0) || !S_ISREG(info.st_mode) )
+    {
+        return 0;
+    }
+    if( (info.st_dev == listP->out.st_dev) && (info.st_ino == listP->out.st_ino) )
+    {
+        if( includerP )
+        {
+            diagFatal("the output %s is included by %s, name another output with -o", listP->outPathP, includerP);
+        }
+        diagFatal("the output %s is an am1 file this program reads, name another output with -o", listP->outPathP);
+    }
+    for( i = 0; i < listP->count; i++ )
+    {
+        if( (info.st_dev == listP->sourcesP[i].dev) && (info.st_ino == listP->sourcesP[i].ino) )
+        {
+            return 1;
+        }
+    }
+    if( listP->count >= listP->cap )
+    {
+        listP->cap = (listP->cap * 2) + 64;
+        listP->sourcesP = realloc(listP->sourcesP, (size_t)listP->cap * sizeof(UnitSource));
+        if( !listP->sourcesP )
+        {
+            diagFatal("out of memory");
+        }
+    }
+    sourceP = &listP->sourcesP[listP->count];
+    sourceP->pathP = pathP;
+    sourceP->showP = showP;
+    sourceP->dev = info.st_dev;
+    sourceP->ino = info.st_ino;
+    listP->count++;
+    return 1;
+}
+
+// Returns the file name of an #include or #includeonce line, its closing
+// quote or bracket cut off, or NULL for any other line.
+// *angledP is set for the <FILE> form.
+static char *
+includeName(char *lineP, int *angledP)
+{
+char *pP;
+char *endP;
+size_t len;
+
+    for( pP = lineP + 1; blank(*pP); pP++ )
+    {
+    }
+    for( len = 0; nameChar(pP[len]); len++ )
+    {
+    }
+    if( !((len == 7) && (strncmp(pP, "include", 7) == 0)) && !((len == 11) && (strncmp(pP, "includeonce", 11) == 0)) )
+    {
+        return NULL;
+    }
+    for( pP += len; blank(*pP); pP++ )
+    {
+    }
+    if( (*pP != '"') && (*pP != '<') )
+    {
+        return NULL;
+    }
+    *angledP = ( *pP == '<' );
+    pP++;
+    endP = strchr(pP, *angledP?'>':'"');
+    if( !endP )
+    {
+        return NULL;
+    }
+    *endP = '\0';
+    return pP;
+}
+
+// Adds each file that the list's file at index includes, found as am1 finds
+// it.
+// Notes:
+// - An #include that an #if leaves out is followed too, since its file is
+//   still the user's source.
+static void
+sourceIncludes(SourceList *listP, int index, const char *includeRootP)
+{
+char line[UNIT_LINE_MAX];
+const char *pathP;
+const char *showP;
+const char *slashP;
+char *nameP;
+char *foundP;
+char *pP;
+FILE *inP;
+size_t dirLen;
+size_t size;
+size_t len;
+int inComment;
+int directive;
+int angled;
+
+    pathP = listP->sourcesP[index].pathP;
+    showP = listP->sourcesP[index].showP;
+    inP = fopen(pathP, "r");
+    if( !inP )
+    {
+        return;
+    }
+    slashP = strrchr(pathP, '/');
+    dirLen = ( slashP?(size_t)((slashP - pathP) + 1):0 );
+    inComment = 0;
+    directive = 0;
+    while( fgets(line, sizeof(line), inP) )
+    {
+        len = strcspn(line, "\r\n");
+        line[len] = '\0';
+        for( pP = line; blank(*pP); pP++ )
+        {
+        }
+        if( !directive && ((*pP != '#') || inComment) )
+        {
+            stripComments(line, &inComment);
+            continue;
+        }
+        // A line that continues a directive is part of it.
+        nameP = ( directive?NULL:includeName(pP, &angled) );
+        directive = ( (len > 0) && (line[len - 1] == '\\') );
+        if( !nameP )
+        {
+            continue;
+        }
+        if( *nameP == '/' )
+        {
+            foundP = treeStrdup(nameP);
+            sourceAdd(listP, foundP, foundP, showP);
+            continue;
+        }
+        size = dirLen + strlen(includeRootP) + strlen(nameP) + 2;
+        foundP = treeAlloc(size);
+        snprintf(foundP, size, "%.*s%s", (int)dirLen, pathP, nameP);
+        if( angled || !sourceAdd(listP, foundP, foundP, showP) )
+        {
+            snprintf(foundP, size, "%s/%s", includeRootP, nameP);
+            sourceAdd(listP, foundP, foundP, showP);
+        }
+    }
+    fclose(inP);
+}
+
+// Stops c1 when its output, outPathP, is one of the am1 files or a file one
+// of them includes, which writing the program would destroy.
+// includeRootP is am1's include directory.
+void
+unitCheckOutput(const char *outPathP, const char *includeRootP)
+{
+SourceList list;
+int i;
+
+    memset(&list, 0, sizeof(list));
+    list.outPathP = outPathP;
+    // An output that does not exist yet is no file am1 reads.
+    if( (gUnit.fileCount == 0) || (stat(outPathP, &list.out) != 0) )
+    {
+        return;
+    }
+    for( i = 0; i < gUnit.fileCount; i++ )
+    {
+        sourceAdd(&list, gUnit.pathsPP[i], gUnit.argsPP[i], NULL);
+    }
+    // The list grows as the includes are found, until no file adds one.
+    for( i = 0; i < list.count; i++ )
+    {
+        sourceIncludes(&list, i, includeRootP);
+    }
+    free(list.sourcesP);
 }
 
 // Writes the unit as am1 reads it, an #include of each file, then the

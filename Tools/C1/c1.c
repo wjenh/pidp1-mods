@@ -34,6 +34,7 @@
 // symbol table.
 // An __asm block names those labels as normally done in am1 and the unit goes in the bank of
 // the first function placed whose __asm names one.
+// prog.am1 cannot be one of them, or a file one of them includes.
 //
 // A package is a library in addition to the standard C library,
 // a directory of .c files under the Usr tree's lib directory,
@@ -203,7 +204,12 @@
 // 30-Dec-2026 wje - v1.12 update adding env vars at the runtime command prompt
 // 30-Dec-2026 claude - an access through *p++ needs no temporary
 // 30-Dec-2026 claude - the choice to split the printf calls counts each overlay's words
+// 30-Dec-2026 claude - a short unsigned operation keeps the temporaries and IO that later code reads
 // 30-Dec-2022 wje - V1.13 update
+// 30-Dec-2026 claude - what is left of an unused expression is not reused as its value,
+//     an output that is an am1 file the program reads is refused,
+//     a volatile read in code that never runs is deleted with that code
+// 31-Dec-2026 wje/claude - rewrite of the floating point package, about twice as fast now
 
 #include <dirent.h>
 #include <fcntl.h>
@@ -369,6 +375,8 @@ usage(void)
         "          [-fno-long-sect] [-fno-long-io] [-fno-float-fb]\n"
         "          [-fno-long-sign] [-fno-long-widemul] [-fno-rt-sect]\n"
         "          [-fno-drop-unnamed] [-fno-long-mul-pow2] [-fno-post-step]\n"
+        "          [-fno-float-copy] [-fno-float-reload] [-fno-float-inline]\n"
+        "          [-fno-float-ptr]\n"
         "          [-dump-tree] [-dump-ir] [-interp] [-interp-steps n]\n");
 #endif
     exit(1);
@@ -3105,6 +3113,14 @@ int i;
     {
         gLoopsUnsLiveAny = 1;
     }
+    else if( strcmp(argv[i], "-fcontrol-uns-scratch-any") == 0 )
+    {
+        gLoopsUnsScratchAny = 1;
+    }
+    else if( strcmp(argv[i], "-fcontrol-uns-io-any") == 0 )
+    {
+        gLoopsUnsIoAny = 1;
+    }
     else if( strcmp(argv[i], "-fcontrol-factor-ac-dead") == 0 )
     {
         gFactorAcDead = 1;
@@ -3172,6 +3188,10 @@ int i;
     else if( strcmp(argv[i], "-fcontrol-cse-stale-loads") == 0 )
     {
         gOptCseStaleLoads = 1;
+    }
+    else if( strcmp(argv[i], "-fcontrol-cse-dead-runs") == 0 )
+    {
+        gOptCseDeadRuns = 1;
     }
     else if( strcmp(argv[i], "-fcontrol-cse-no-kill") == 0 )
     {
@@ -3428,6 +3448,30 @@ int i;
     else if( strcmp(argv[i], "-fcontrol-fsign-wrong-word") == 0 )
     {
         gGenFsignWrongWord = 1;
+    }
+    else if( strcmp(argv[i], "-fno-float-copy") == 0 )
+    {
+        gGenFloatCopy = 0;
+    }
+    else if( strcmp(argv[i], "-fcontrol-float-copy-short") == 0 )
+    {
+        gGenFloatCopyShort = 1;
+    }
+    else if( strcmp(argv[i], "-fno-float-reload") == 0 )
+    {
+        gGenFloatReload = 0;
+    }
+    else if( strcmp(argv[i], "-fcontrol-float-reload-any") == 0 )
+    {
+        gGenFloatReloadAny = 1;
+    }
+    else if( strcmp(argv[i], "-fno-float-ptr") == 0 )
+    {
+        gGenFloatPtr = 0;
+    }
+    else if( strcmp(argv[i], "-fno-float-inline") == 0 )
+    {
+        gGenFloatInline = 0;
     }
     else if( strcmp(argv[i], "-fno-varshift") == 0 )
     {
@@ -3827,7 +3871,9 @@ const char *outP;
 const char *textP;
 const char *sizeNameP;
 char *basePathP;
+char *am1PathP;
 char *endP;
+size_t len;
 long home;
 int letter;
 int fileCount;
@@ -4119,6 +4165,11 @@ int i;
     {
         return 0;
     }
+    basePathP = baseName(outP, files[0]);
+    len = strlen(basePathP) + 8;
+    am1PathP = treeAlloc(len);
+    snprintf(am1PathP, len, "%s.am1", basePathP);
+    unitCheckOutput(am1PathP, setting("C1_AM1INCLUDE", C1_AM1_INCLUDE));
     // The am1 files' labels are known before any code is generated, by the
     // printf trials too, which run in children sharing no trial directory.
     if( (unitCount() > 0) && unitMeasure() )
@@ -4127,7 +4178,6 @@ int i;
     }
     // argv[0] for the library, before any build compiles it.
     gArgsNameP = argsName(outP, files[0]);
-    basePathP = baseName(outP, files[0]);
     sizeNameP = ( outP?outP:basePathP );
     // Whether the printf calls are split decides how the library is
     // compiled, so it comes first.

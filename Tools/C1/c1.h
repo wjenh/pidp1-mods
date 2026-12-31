@@ -2,6 +2,7 @@
 #define C1_H
 // This only defines the current version number
 
-#define C1VERSION "c1 version 1.13 30-Dec-2026"
+// Major version number now 2, complete floating point package was rewritten
+#define C1VERSION "c1 version 2.00 31-Dec-2026"
 
 #endif

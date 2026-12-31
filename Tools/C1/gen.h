@@ -890,6 +890,20 @@ extern int gGenFloatSign;   // -fno-float-sign, a floating value's sign and
                             // zero tested by the package, not by its words
 extern int gGenFsignWrongWord;  // a test fault, a double's first word
                                 // tested, not its middle one
+extern int gGenFloatCopy;   // -fno-float-copy, a floating value copied
+                            // from one object to another through FA
+extern int gGenFloatCopyShort;  // a test fault, such a copy leaving its
+                                // last word out
+extern int gGenFloatReload; // -fno-float-reload, FA loaded with the object
+                            // just stored from it
+extern int gGenFloatReloadAny;  // a test fault, a load after a store
+                                // deleted whatever it names
+extern int gGenFloatPtr;    // -fno-float-ptr, a floating operand whose
+                            // address is computed, and a compound
+                            // assignment's object, moved through FA
+extern int gGenFloatInline; // -fno-float-inline, a double named in memory
+                            // loaded and stored by __fld and __fst under
+                            // -O also
 extern int gGenVarShift;    // -fno-varshift, a shift by a count not
                             // constant counting in AC, as at -O0, not by
                             // isp
@@ -993,13 +1007,15 @@ typedef struct GenRun
     const Symbol **symsPP;
     const char **namesPP;
     int names;
-    int changed;                // a fold across its edge made its code
-                                // compute another value (opt.c's
-                                // symOffset), so it is not a run
+    int changed;                // its code no longer computes its value, by
+                                // a fold across its edge (opt.c's
+                                // runsSplit) or the dead code (runsDying),
+                                // so it is not a run
     struct GenRun *nextP;
 } GenRun;
 const GenRun *genRuns(void);
 void genRunChanged(const GenRun *rP);
+void genRunsRestore(const char *changedP);
 
 // A loop statement as genLoop wrote it, its node and its labels, the
 // body's first, the step's (continue's), the test's and the one after the

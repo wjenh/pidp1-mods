@@ -1,13 +1,8 @@
 // float.am1 -- c1's run-time for float and double.
-// The arithmetic follows FOCAL's method (FunStuff/Focal/fparith.ac), and
-// every result is FOCAL's.
-// That covers the add, multiply, divide and compare, the limb helpers and
-// the rounding.
-// Its instructions are c1's, tuned for time and words with the PDP-1D's
-// instructions, and its labels are c1's.
-// An error condition gives the largest value instead of FOCAL's ? codes.
-// The float format, the loads and stores, and the conversions to and from
-// the integer types are c1's.
+// It holds the loads and stores of both formats, the arithmetic, the compare
+// and the conversions to and from the integer types.
+// Every result is the exact rounded once to 35 bits, half away from
+// zero.
 // Needs bank 0 and extend mode on.
 //
 // A double in memory is three words:
@@ -24,69 +19,74 @@
 // No result is ever -0.
 //
 // A floating value is computed in FA, a run-time register.
-// FA holds the value unpacked into its sign, 0 or 1 for negative, its
-// exponent, and M as three 17-bit limbs, the top limb 1.
-// For zero all five words are 0.
-// FB is the second operand.
+// FA is a double's three words as memory has them, __faE, __faH and __faL.
+// FB, __fbE to __fbL, is the second operand.
 // c1's code leaves every floating value in FA, as it leaves an int value
 // in AC.
-// FA is zero exactly when __fa2 is 0, which c1's code reads for a truth
-// test.
-// Every result is the exact one rounded once to 35 bits, half away from
-// zero.
+// FA is zero exactly when __faH is +0, and negative exactly when __faH's top
+// bit is 1.
+// c1's code reads __faH for a truth test or a sign test.
+// A load copies the three words as they are.
+// A double whose h is neither 0 nor has M's leading 1 is no value a result
+// can have.
+// Arithmetic on one ends, but gives no defined answer.
 // A float result is rounded again to 27 bits where it is stored, by
 // __frnd, __ffst and __ffsti.
 // Below its type's range a result is zero.
-// Above its type's range a result is the largest value with the result's
-// sign.
-// Division by zero also gives the largest value, except that 0 / 0 gives
-// 0.
-// A conversion to an integer type out of its range also gives the largest
-// value.
+// Above its type's range a result is the largest value with the result's sign.
+// Division by zero also gives the largest value, except that 0 / 0 gives 0.
+// A conversion to an integer type out of its range also gives the largest value.
+//
+// Three facts of the 18-bit add carry the arithmetic.
+// - An add whose sum would be 0777777 leaves 0.
+//   A limb sum that can reach 0777777 is therefore tested for 0.
+// - Two 17-bit limbs are added with the top bit of one set to 1.
+//   The sum's top bit is then 0 exactly on a carry, and the end-around carry
+//   has already added 1.
+//   The add and subtract round, and borrow, by that 1.
+// - mul leaves twice the product, so the remainder q (2 b) in AC and IO is
+//   what div takes next as it is.
 //
 // Under C1_FPCHECK, c1's -fpcheck, each of the three conditions stops in
 // __fault instead, at the jsp that entered the package.
 // The codes are 3 for an overflow, 4 for a division by zero and 5 for a
 // conversion out of range.
-// Without it, a program that reaches <fenv.h>'s flags defines C1_FENV, the
+// Without it, a program that uses <fenv.h>'s flags defines C1_FENV, the
 // full address of the library's __c1_fexc (Lib/fenv.c).
 // Each condition then raises its flag there.
 // The flags are FE_OVERFLOW 010, FE_DIVBYZERO 4 for a nonzero value over
 // zero, and FE_INVALID 1 for a conversion and for 0 / 0.
-// c1 defines C1_FPJ, the stops' code, whenever -fpcheck is on, and
-// C1_FPCHECK only when the program does not reach signal.
-// A program that does reach signal defines C1_SIGNAL (signal.am1).
-// Each condition then takes the path that gives the largest value, with
-// its flag set under C1_FENV, and __fret raises SIGFPE.
+// c1 defines C1_FPJ, the stops' code, whenever -fpcheck is on and
+// C1_FPCHECK only when the program does not call signal.
+// A program that does call signal defines C1_SIGNAL (signal.am1).
+// Each condition then takes the path that gives the largest value with
+// its flag set under C1_FENV and __fret raises SIGFPE.
 // Under SIG_DFL with -fpcheck the program stops there with the code.
 //
-// Every entry is called by jsp, from any bank, and leaves the overflow
-// flag clear.
+// Every entry is called by jsp from any bank.
+// The overflow flag is clear at every call, as c1's code keeps it, and is
+// clear on return.
+// No entry preserves AC or IO.
 // An operand A or P is the word after the jsp, a full address, which the
 // entry steps over.
 // Above -O0, unless -fno-float-fb, c1 also defines C1_FSECT and, for each
 // operation entry its code calls, the entry's name.
 // C1_FOADD names __fadd, which takes FB, and C1_FMADD names __faddm A,
 // which takes the double at A as FB itself.
-// Only those entries are then assembled, and __fmb when a C1_FM.. entry
-// is.
-// Without C1_FSECT every C1_FO.. name is defined and no C1_FM.. name.
+// C1_FIADD names __faddi P, which takes the double at the address in P.
+// Only those entries are then assembled.
+// Without C1_FSECT every C1_FO.. name is defined and no C1_FM.. or C1_FI..
+// name.
 // Sections a program does not use are left out by C1_FMUL, C1_FDIV, C1_F27
 // for the float format, C1_FFROMI, C1_FFROMUL, C1_FTOI, C1_FTOU and
 // C1_FTOUL.
-// The decimal conversions the library's strtod and printf call are
-// fconv.am1's, which names nothing here.
-// fconv.am1 has a separate FA and copies of the routines it calls.
+// The decimal conversions the library's strtod and printf call are fconv.am1.
+// Fconv.am1 has a separate FA and arithmetic.
 // Neither the package nor its words are reentrant.
-// A break handler that uses floating values gets a separate copy
-// (C1_BRKCOPY).
-// 16-Dec-2026 claude - comments cleaned for the release.
-// 18-Dec-2026 claude - __fltof's header says which values c1 gives it.
-// 19-Dec-2026 claude - comments cleaned for the release.
-// 23-Dec-2026 claude - the home bank, the address of a data word written with its bank.
+// A break handler that uses floating values gets a separate copy.
+// c1 renames each label of that copy, a label starts its line and ends in a comma.
 
-// The operation entries' names, defined once though the break level
-// pastes a second copy of this file.
+// The operation entry names, defined once though the break level, pastes a second copy of this file.
 #ifndef C1_FODEFS
 #define C1_FODEFS
 #ifndef C1_FSECT
@@ -98,17 +98,21 @@
 #define C1_FOQUO
 #define C1_FORQU
 #endif
-#if defined(C1_FMADD) || defined(C1_FMSUB) || defined(C1_FMRSB) || defined(C1_FMCMP) || defined(C1_FMMUL) || defined(C1_FMQUO) || defined(C1_FMRQU)
-#define C1_FMB
-#endif
-// Under C1_FGSECT, c1 defines the name of each load, store, __fneg and
-// __fzro the code names.
-// The name of each shared core is derived from the entries that reach it,
-// as C1_FMB is.
+// Under C1_FGSECT, c1 defines the name of each load, store, __fneg and __fzro the code names.
 // Without C1_FGSECT every one is defined.
 // Under C1_FG2, c1 defines in the same way the names of __fone and of the
 // entries within the float format's and the conversions' sections.
 // Without C1_FG2, each is defined with its section.
+#ifndef C1_FGSECT
+#define C1_FLD
+#define C1_FLDI
+#define C1_FLB
+#define C1_FLBI
+#define C1_FST
+#define C1_FSTI
+#define C1_FNEG
+#define C1_FZRO
+#endif
 #ifndef C1_FG2
 #ifdef C1_F27
 #define C1_FFLD
@@ -129,292 +133,443 @@
 #endif
 #define C1_FONE
 #endif
-#if defined(C1_FFLD) || defined(C1_FFLDI)
-#define C1_FCUFA
+// The name of each shared part is derived from the entries that reach it.
+#if defined(C1_FOSUB) || defined(C1_FMSUB) || defined(C1_FISUB)
+#define C1_FCSUB
 #endif
-#if defined(C1_FFLB) || defined(C1_FFLBI)
-#define C1_FCUFB
+#if defined(C1_FORSB) || defined(C1_FMRSB) || defined(C1_FIRSB)
+#define C1_FCRSB
+#endif
+#if defined(C1_FOADD) || defined(C1_FMADD) || defined(C1_FIADD) || defined(C1_FCSUB) || defined(C1_FCRSB)
+#define C1_FCADD
+#endif
+#if defined(C1_FOCMP) || defined(C1_FMCMP) || defined(C1_FICMP)
+#define C1_FCCMP
 #endif
 #if defined(C1_FFST) || defined(C1_FFSTI)
 #define C1_FCPFA
 #endif
-#if defined(C1_FFST) || defined(C1_FFSTI) || defined(C1_FRND)
+#if defined(C1_FCPFA) || defined(C1_FRND)
 #define C1_FCRN0
+#endif
+// The rounding and packing of a result.
+#if defined(C1_FCADD) || defined(C1_FMUL) || defined(C1_FDIV)
+#define C1_FCPAK
+#endif
+// The one place down of a sum or product past 2^35.
+#if defined(C1_FCADD) || defined(C1_FMUL)
+#define C1_FCDWN
 #endif
 #if defined(C1_FLTOF) || defined(C1_FFROMUL)
 #define C1_FCLT0
 #endif
-#ifdef C1_FFTOI
-#define C1_FCTOI
+#if defined(C1_FCADD) || defined(C1_FITOF) || defined(C1_FCLT0)
+#define C1_FCNRM
 #endif
 #if defined(C1_FFTOL) || defined(C1_FTOUL)
-#define C1_FCTOL
+#define C1_FCTLM
 #endif
-#if defined(C1_FOSUB) || defined(C1_FMSUB) || !defined(C1_FG2)
-#define C1_FCSUB
+#if defined(C1_FTOU) || defined(C1_FCTLM)
+#define C1_FCRSH
 #endif
-#ifdef C1_FGSECT
-#if defined(C1_FOADD) || defined(C1_FMADD) || defined(C1_FOSUB) || defined(C1_FMSUB) || defined(C1_FORSB) || defined(C1_FMRSB)
-#define C1_FCADD
+#if defined(C1_FCADD) || defined(C1_FCRSH) || defined(C1_FFTOI)
+#define C1_FCTAB
 #endif
-#if defined(C1_FOCMP) || defined(C1_FMCMP)
-#define C1_FCCMP
-#endif
-#if defined(C1_FCADD) || defined(C1_FORQU) || defined(C1_FMRQU)
-#define C1_FCSWP
-#endif
-#if defined(C1_FORSB) || defined(C1_FMRSB) || defined(C1_FNEG)
-#define C1_FCNEG
-#endif
-#if defined(C1_FCADD) || defined(C1_FDIV)
-#define C1_FCXSR
-#endif
-#if defined(C1_FCADD) || defined(C1_FMUL)
-#define C1_FCXD1
-#endif
-#if defined(C1_FCADD) || defined(C1_FMUL) || defined(C1_FDIV)
-#define C1_FCXFN
-#endif
-#if defined(C1_FCXSR) || defined(C1_FCTOI) || defined(C1_FCTOL) || defined(C1_FTOU)
-#define C1_FCMKR
-#endif
-#if defined(C1_FLD) || defined(C1_FLB) || defined(C1_FST) || defined(C1_FFLD) || defined(C1_FFLB) || defined(C1_FFST)
-#define C1_FCADR
-#endif
-#if defined(C1_FLDI) || defined(C1_FLBI) || defined(C1_FSTI) || defined(C1_FFLDI) || defined(C1_FFLBI) || defined(C1_FFSTI)
-#define C1_FCADI
-#endif
-#if defined(C1_FLD) || defined(C1_FLDI)
-#define C1_FCUDA
-#endif
-#if defined(C1_FLB) || defined(C1_FLBI) || defined(C1_FMB)
-#define C1_FCUDB
-#endif
-#if defined(C1_FST) || defined(C1_FSTI)
-#define C1_FCPDA
-#endif
-#if defined(C1_FZRO) || defined(C1_FCUFA) || defined(C1_FCRN0) || defined(C1_FCXFN) || defined(C1_FCLT0) || defined(C1_FITOF)
-#define C1_FCZA
-#endif
-#else
-#define C1_FLD
-#define C1_FLDI
-#define C1_FLB
-#define C1_FLBI
-#define C1_FST
-#define C1_FSTI
-#define C1_FNEG
-#define C1_FZRO
-#define C1_FCADD
-#define C1_FCCMP
-#define C1_FCSWP
-#define C1_FCNEG
-#define C1_FCXSR
-#define C1_FCXD1
-#define C1_FCXFN
-#define C1_FCMKR
-#define C1_FCADR
-#define C1_FCADI
-#define C1_FCUDA
-#define C1_FCUDB
-#define C1_FCPDA
+#if defined(C1_FZRO) || defined(C1_FCPAK) || defined(C1_FCRN0) || defined(C1_FCNRM)
 #define C1_FCZA
 #endif
 #endif
 
-// The entries.
+// Loads and stores.
 
 // __fld A, __fldi P -- load FA with the double at A, or at the address in
 // P.
 // AC and IO are not preserved.
-#ifdef C1_FLD
-__fld,
-    dac __frt
-    jsp __fadr
-    jsp __fuda
-    jmp __fret
-#endif
-
 #ifdef C1_FLDI
 __fldi,
     dac __frt
-    jsp __fadi
-    jsp __fuda
-    jmp __fret
+    lac i __frt
+    dac __fp
+    lac i __fp
+    dac __fp
+    idx __frt
+#ifdef C1_FLD
+    jmp __fld1
+#endif
+#endif
+#ifdef C1_FLD
+__fld,
+    dac __frt
+    lac i __frt
+    dac __fp
+    idx __frt
+#endif
+#if defined(C1_FLD) || defined(C1_FLDI)
+__fld1,
+    lac i __fp
+    dac __faE
+    idx __fp
+    lac i __fp
+    dac __faH
+    idx __fp
+    lac i __fp
+    dac __faL
+    jmp i __frt
 #endif
 
 // __flb A, __flbi P -- load FB with the double at A, or at the address in
 // P.
 // AC and IO are not preserved.
-#ifdef C1_FLB
-__flb,
-    dac __frt
-    jsp __fadr
-    jsp __fudb
-    jmp __fret
-#endif
-
 #ifdef C1_FLBI
 __flbi,
     dac __frt
-    jsp __fadi
-    jsp __fudb
-    jmp __fret
+    lac i __frt
+    dac __fp
+    lac i __fp
+    dac __fp
+    idx __frt
+#ifdef C1_FLB
+    jmp __flb1
+#endif
+#endif
+#ifdef C1_FLB
+__flb,
+    dac __frt
+    lac i __frt
+    dac __fp
+    idx __frt
+#endif
+#if defined(C1_FLB) || defined(C1_FLBI)
+__flb1,
+    lac i __fp
+    dac __fbE
+    idx __fp
+    lac i __fp
+    dac __fbH
+    idx __fp
+    lac i __fp
+    dac __fbL
+    jmp i __frt
 #endif
 
 // __fst A, __fsti P -- store FA as the double at A, or at the address in
 // P.
-// AC and IO are not preserved.
-#ifdef C1_FST
-__fst,
-    dac __frt
-    jsp __fadr
-    jsp __fpda
-    jmp __fret
-#endif
-
+// FA is preserved, AC and IO are not.
 #ifdef C1_FSTI
 __fsti,
     dac __frt
-    jsp __fadi
-    jsp __fpda
-    jmp __fret
+    lac i __frt
+    dac __fp
+    lac i __fp
+    dac __fp
+    idx __frt
+#ifdef C1_FST
+    jmp __fst1
+#endif
+#endif
+#ifdef C1_FST
+__fst,
+    dac __frt
+    lac i __frt
+    dac __fp
+    idx __frt
+#endif
+#if defined(C1_FST) || defined(C1_FSTI)
+__fst1,
+    lac __faE
+    dac i __fp
+    idx __fp
+    lac __faH
+    dac i __fp
+    idx __fp
+    lac __faL
+    dac i __fp
+    jmp i __frt
 #endif
 
 #ifdef C1_F27
-// __ffld A, __ffldi P, __fflb A, __fflbi P -- load FA, or FB, with the
-// float at A, or at the address in P.
+// __ffld A, __ffldi P -- load FA with the float at A, or at the address in
+// P.
+// M is the hidden 1, the 26 stored bits, then eight zero bits.
+// A float that is not zero has a first word that is not zero, since
+// e + 256 is at least 1.
+// That word alone therefore tells zero.
 // AC and IO are not preserved.
-#ifdef C1_FFLD
-__ffld,
-    dac __frt
-    jsp __fadr
-    jsp __fufa
-    jmp __fret
-#endif
-
 #ifdef C1_FFLDI
 __ffldi,
     dac __frt
-    jsp __fadi
-    jsp __fufa
-    jmp __fret
+    lac i __frt
+    dac __fp
+    lac i __fp
+    dac __fp
+    idx __frt
+#ifdef C1_FFLD
+    jmp __fgl1
 #endif
-
-#ifdef C1_FFLB
-__fflb,
+#endif
+#ifdef C1_FFLD
+__ffld,
     dac __frt
-    jsp __fadr
-    jsp __fufb
-    jmp __fret
+    lac i __frt
+    dac __fp
+    idx __frt
+#endif
+#if defined(C1_FFLD) || defined(C1_FFLDI)
+__fgl1,
+    lac i __fp
+    sza i                   // skip unless zero
+    jmp __fgl2
+    dac __ft
+    and [0400000]
+    ior [0200000]           // the sign and the hidden 1
+    dac __faH
+    lac __ft
+    rar 8s
+    and [0777]
+    sub [0d256]
+    dac __faE
+    idx __fp
+    lio i __fp
+    lac __ft
+    // Eight places left, AC's low 16 bits are h's, and IO's top 10 are l's.
+    rcl 8s
+    and [0177777]
+    ior __faH
+    dac __faH
+    lai
+    and [0777400]
+    dac __faL
+    jmp i __frt
+__fgl2,
+    dac __faE
+    dac __faH
+    dac __faL
+    jmp i __frt
 #endif
 
+// __fflb A, __fflbi P -- load FB with the float at A, or at the address in
+// P, as __ffld loads FA.
+// AC and IO are not preserved.
 #ifdef C1_FFLBI
 __fflbi,
     dac __frt
-    jsp __fadi
-    jsp __fufb
-    jmp __fret
+    lac i __frt
+    dac __fp
+    lac i __fp
+    dac __fp
+    idx __frt
+#ifdef C1_FFLB
+    jmp __fgb1
+#endif
+#endif
+#ifdef C1_FFLB
+__fflb,
+    dac __frt
+    lac i __frt
+    dac __fp
+    idx __frt
+#endif
+#if defined(C1_FFLB) || defined(C1_FFLBI)
+__fgb1,
+    lac i __fp
+    sza i                   // skip unless zero
+    jmp __fgb2
+    dac __ft
+    and [0400000]
+    ior [0200000]
+    dac __fbH
+    lac __ft
+    rar 8s
+    and [0777]
+    sub [0d256]
+    dac __fbE
+    idx __fp
+    lio i __fp
+    lac __ft
+    rcl 8s
+    and [0177777]
+    ior __fbH
+    dac __fbH
+    lai
+    and [0777400]
+    dac __fbL
+    jmp i __frt
+__fgb2,
+    dac __fbE
+    dac __fbH
+    dac __fbL
+    jmp i __frt
 #endif
 
 // __ffst A, __ffsti P -- round FA to float, then store it as a float at A,
 // or at the address in P.
 // AC and IO are not preserved.
-#ifdef C1_FFST
-__ffst,
-    dac __frt
-#ifdef C1_FPJ
-    dac __fj
-#endif
-    jsp __fadr
-    jsp __frn0
-    jsp __fpfa
-    jmp __fret
-#endif
-
 #ifdef C1_FFSTI
 __ffsti,
     dac __frt
 #ifdef C1_FPJ
     dac __fj
 #endif
-    jsp __fadi
-    jsp __frn0
-    jsp __fpfa
+    lac i __frt
+    dac __fp
+    lac i __fp
+    dac __fp
+    idx __frt
+#ifdef C1_FFST
+    jmp __fgs1
+#endif
+#endif
+#ifdef C1_FFST
+__ffst,
+    dac __frt
+#ifdef C1_FPJ
+    dac __fj
+#endif
+    lac i __frt
+    dac __fp
+    idx __frt
+#endif
+#ifdef C1_FCPFA
+__fgs1,
+    jsp __fgrn
+    lac __faH
+    sza i                   // skip unless zero
+    jmp __fgs2
+    // Eight places right, AC's low 8 bits are M's bits 33 to 26, and IO is
+    // bits 25 to 8.
+    lio __faL
+    scr 8s
+    and [0377]
+    dac __ft
+    lac __fge
+    ral 8s
+    ior __ft
+    dac __ft
+    lac __faH
+    and [0400000]
+    ior __ft
+    dac i __fp
+    idx __fp
+    dio i __fp
+    jmp __fret
+__fgs2,
+    dac i __fp
+    idx __fp
+    dzm i __fp
     jmp __fret
 #endif
 
 // __frnd -- rounds FA to float.
-// AC is not preserved, IO is preserved.
+// AC and IO are not preserved.
 #ifdef C1_FRND
 __frnd,
     dac __frt
 #ifdef C1_FPJ
     dac __fj
 #endif
-    jsp __frn0
+    jsp __fgrn
     jmp __fret
 #endif
-#endif
 
-// __fzro -- sets FA to 0.
+// __fgrn -- rounds FA to float's 27 bits, half away from zero, as M + 2^7
+// with its low 8 bits cleared.
+// Above float's range FA becomes the largest float with FA's sign, and
+// below it 0.
+// Exit:  __fge = e + 256, unless FA is zero.
 // AC is not preserved, IO is preserved.
-#ifdef C1_FZRO
-__fzro,
-    dac __frt
-    jsp __fzA
-    jmp __fret
+// Called via jsp.
+#ifdef C1_FCRN0
+__fgrn, dap __fgrx
+    lac __faH
+    sza i                   // skip unless zero
+    jmp __fgrx
+    lac __faL
+    and [0200]
+    sza i                   // skip to round up
+    jmp __fgr1
+    lac __faL
+    and [0777400]
+    add [0400]              // past 2^18 the end-around carry leaves 1
+    dac __faL
+    sas [1]                 // skip on the carry
+    jmp __fgr2
+    dzm __faL
+    lac __faH
+    and [0400000]
+    dac __ft
+    lac __faH
+    and [0377777]
+    add [1]
+    sma                     // skip on 2^17
+    jmp __fgr4
+    // M was within 2^7 of 2^35 and is now 2^35, which is 2^34 one place up.
+    idx __faE
+    lac [0200000]
+__fgr4,
+    ior __ft
+    dac __faH
+    jmp __fgr2
+__fgr1,
+    lac __faL
+    and [0777400]
+    dac __faL
+__fgr2,
+    lac __faE
+    add [0d256]
+    sma sza i               // skip if positive, e at least -255
+    jmp __fgr3
+    dac __fge
+    sub [0d511]
+    sma sza                 // skip if e <= 255
+    jmp __fgrb
+__fgrx, jmp .
+__fgr3,
+    dzm __faE
+    dzm __faH
+    dzm __faL
+    jmp __fgrx
+__fgrb,
+#ifdef C1_FPCHECK
+    jmp __fover
+#else
+#if defined(C1_FENV) || defined(C1_SIGNAL)
+    jsp __fexo              // FE_OVERFLOW
+#endif
+    law 0d255
+    dac __faE
+    law 0d511
+    dac __fge
+    lac __faH
+    ior [0377777]
+    dac __faH
+    lac [0777400]
+    dac __faL
+    jmp __fgrx
+#endif
+#endif
 #endif
 
-// __fadd, __fsub -- set FA to FA + FB, or to FA - FB.
+// __fneg -- negates FA.
+// Zero stays +0.
+// AC is not preserved, IO is preserved.
+#ifdef C1_FNEG
+__fneg,
+    dac __frt
+    lac __faH
+    sza i                   // skip unless zero
+    jmp i __frt
+    xor [0400000]
+    dac __faH
+    jmp i __frt
+#endif
+
+// Add and subtract.
+
+#ifdef C1_FCADD
+// __frsb -- sets FA to FB - FA, as -FA + FB.
+// __frsbm A, __frsbi P -- do the same with FB the double at A, or at the
+// address in P.
 // FB is not preserved.
-// __faddm A, __fsubm A -- do the same with FB the double at A.
-// AC and IO are not preserved.
-#ifdef C1_FOADD
-__fadd,
-    dac __frt
-#ifdef C1_FPJ
-    dac __fj
-#endif
-    jsp __fad0
-    jmp __fret
-#endif
-
-#ifdef C1_FMADD
-__faddm,
-    dac __frt
-#ifdef C1_FPJ
-    dac __fj
-#endif
-    jsp __fmb
-    jsp __fad0
-    jmp __fret
-#endif
-
-#ifdef C1_FOSUB
-__fsub,
-    dac __frt
-#ifdef C1_FPJ
-    dac __fj
-#endif
-    jsp __fsb0
-    jmp __fret
-#endif
-
-#ifdef C1_FMSUB
-__fsubm,
-    dac __frt
-#ifdef C1_FPJ
-    dac __fj
-#endif
-    jsp __fmb
-    jsp __fsb0
-    jmp __fret
-#endif
-
-// __frsb -- sets FA to FB - FA.
-// FB is not preserved.
-// __frsbm A -- does the same with FB the double at A.
 // AC and IO are not preserved.
 #ifdef C1_FORSB
 __frsb,
@@ -422,58 +577,556 @@ __frsb,
 #ifdef C1_FPJ
     dac __fj
 #endif
-    jsp __fng0
-    jsp __fad0
-    jmp __fret
+    lac [__fbE:.]
+    dac __fp
+#if defined(C1_FIRSB) || defined(C1_FMRSB)
+    jmp __fad9
 #endif
-
+#endif
+#ifdef C1_FIRSB
+__frsbi,
+    dac __frt
+#ifdef C1_FPJ
+    dac __fj
+#endif
+    lac i __frt
+    dac __fp
+    lac i __fp
+    dac __fp
+    idx __frt
+#ifdef C1_FMRSB
+    jmp __fad9
+#endif
+#endif
 #ifdef C1_FMRSB
 __frsbm,
     dac __frt
 #ifdef C1_FPJ
     dac __fj
 #endif
-    jsp __fmb
-    jsp __fng0
-    jsp __fad0
-    jmp __fret
+    lac i __frt
+    dac __fp
+    idx __frt
+#endif
+#ifdef C1_FCRSB
+__fad9,
+    lac __faH
+    sza i                   // skip unless zero
+    jmp __fad0
+    xor [0400000]
+    dac __faH
+    jmp __fad0
 #endif
 
-// __fneg -- negates FA.
-// AC is not preserved, IO is preserved.
-#ifdef C1_FNEG
-__fneg,
+// __fsub -- sets FA to FA - FB.
+// __fsubm A, __fsubi P -- do the same with FB the double at A, or at the
+// address in P.
+// FB is not preserved.
+// AC and IO are not preserved.
+#ifdef C1_FOSUB
+__fsub,
     dac __frt
-    jsp __fng0
+#ifdef C1_FPJ
+    dac __fj
+#endif
+    lac [__fbE:.]
+    dac __fp
+#if defined(C1_FISUB) || defined(C1_FMSUB)
+    jmp __fsb0
+#endif
+#endif
+#ifdef C1_FISUB
+__fsubi,
+    dac __frt
+#ifdef C1_FPJ
+    dac __fj
+#endif
+    lac i __frt
+    dac __fp
+    lac i __fp
+    dac __fp
+    idx __frt
+#ifdef C1_FMSUB
+    jmp __fsb0
+#endif
+#endif
+#ifdef C1_FMSUB
+__fsubm,
+    dac __frt
+#ifdef C1_FPJ
+    dac __fj
+#endif
+    lac i __frt
+    dac __fp
+    idx __frt
+#endif
+#ifdef C1_FCSUB
+__fsb0,
+    lac __faE
+    sub i __fp
+    dac __fd
+    idx __fp
+    lac i __fp
+    sza i                   // skip unless FB is zero
     jmp __fret
+    xor [0400000]
+    jmp __fad1
 #endif
 
-// __fcmp -- compares FA with FB, and preserves both.
-// Exit:  AC = -1, 0 or 1 as FA is less than, equal to or greater than FB.
+// __fadd -- sets FA to FA + FB.
+// __faddm A, __faddi P -- do the same with FB the double at A, or at the
+// address in P.
+// FB is not preserved.
+// AC and IO are not preserved.
+#ifdef C1_FOADD
+__fadd,
+    dac __frt
+#ifdef C1_FPJ
+    dac __fj
+#endif
+    lac [__fbE:.]
+    dac __fp
+#if defined(C1_FIADD) || defined(C1_FMADD)
+    jmp __fad0
+#endif
+#endif
+#ifdef C1_FIADD
+__faddi,
+    dac __frt
+#ifdef C1_FPJ
+    dac __fj
+#endif
+    lac i __frt
+    dac __fp
+    lac i __fp
+    dac __fp
+    idx __frt
+#ifdef C1_FMADD
+    jmp __fad0
+#endif
+#endif
+#ifdef C1_FMADD
+__faddm,
+    dac __frt
+#ifdef C1_FPJ
+    dac __fj
+#endif
+    lac i __frt
+    dac __fp
+    idx __frt
+#endif
+
+// The add itself, FB at the full address in __fp.
+// d is FA's exponent less FB's, and FB is read once from where it lies.
+__fad0,
+    lac __faE
+    sub i __fp
+    dac __fd
+    idx __fp
+    lac i __fp
+    sza i                   // skip unless FB is zero
+    jmp __fret
+__fad1,
+    dac __fbH
+    idx __fp
+    lac __faH
+    sza i                   // skip unless FA is zero
+    jmp __fadz
+    lac __fd
+    spa                     // skip unless FB is the larger
+    jmp __fadw
+    sza i
+    jmp __fade
+__fado,
+    // FA has the larger exponent, by d in AC, 1 or more.
+    // FB's M moves right d places, so that its bits fall one place above a
+    // rounding bit.
+    // A shift of d - 1 does it, since FB's words are one place down already.
+    sub [0d10]
+    sma                     // skip if d is under 10
+    jmp __fadf
+    add [__fwsh+0d9]
+    dap __fadx
+    lac __fbH
+    and [0377777]
+    lio i __fp
+__fadx, xct .
+__fads,
+    // FB is now fhi, 17 bits, over flo, the rounding bit and 17 bits.
+    dac __fhi
+    rir 1s
+    dio __flo
+    lac __faH
+    and [0400000]
+    dac __fsg
+    xor __fbH
+    spa                     // skip if the signs are the same
+    jmp __fadd1
+    // The same sign.
+    // FA's low 17 bits and flo add, the rounding bit rounding the sum.
+    lac __faH
+    lio __faL
+    rcl 1s
+    dac __fah               // the leading 1 on top, then 17 bits
+    rir 1s
+    lai
+    and [0377777]
+    add __flo
+    lio __flo
+    spi                     // skip if the rounding bit is 0
+    jmp __fad3
+    sma                     // skip on a carry
+    jmp __fad4
+    and [0377777]
+__fad2,
+    // A carry, AC the low limb.
+    dac __fl
+    lac __fah
+    add __fhi
+    sma                     // skip if below 2^35
+    jmp __fad6
+    add [1]
+    spa                     // skip if the sum was 0777777, made 0
+    jmp __fpk0
+    law i 0
+    jmp __fpk0
+__fad3,
+    // The rounding bit was on top of flo, so a sum with its top bit 0
+    // carried and has its 1 already.
+    sma
+    jmp __fad2
+    and [0377777]
+    add [1]
+__fad4,
+    // No carry, AC the low limb.
+    dac __fl
+    lac __fah
+    add __fhi
+    spa                     // skip if past 2^35, or 0777777 made 0
+    jmp __fpk0
+    sza i
+    jmp __fad5
+    sub [1]
+    jmp __fad6
+__fad5,
+    law i 0
+    jmp __fpk0
+__fad6,
+    // Past 2^35, AC what is above it.
+    // Its rounding bit is fl's low bit, not flo's, which has rounded already
+    // when it is 1.
+    dac __fh
+    lac __flo
+    spa
+    jmp __fpd2
+    jmp __fpd1
+__fadz,
+    // FA is zero, so the sum is FB, its exponent FA's word less d.
+    lac __faE
+    sub __fd
+    dac __faE
+    lac __fbH
+    dac __faH
+    lac i __fp
+    dac __faL
+    jmp __fret
+__fadw,
+    // FB has the larger exponent, so they are exchanged.
+    // Only FB's h and l are needed from here.
+    cma
+    dac __fd
+    add __faE
+    dac __faE
+    lac __faH
+    lio __fbH
+    dac __fbH
+    dio __faH
+    lio __faL
+    lac i __fp
+    dac __faL
+    dio __fbL
+    lac [__fbL:.]
+    dac __fp
+    lac __fd
+    jmp __fado
+__fadf,
+    // AC is d - 10.
+    sub [0d10]
+    sma                     // skip if d is under 20
+    jmp __fadj
+    add [__fwsh+0d10]
+    dap __fady
+    lac __fbH
+    and [0377777]
+    lio i __fp
+    scr 9s
+__fady, xct .
+    jmp __fads
+__fadj,
+    // AC is d - 20.
+    // 37 or more places apart, FB changes nothing FA rounds to.
+    sub [0d17]
+    sma
+    jmp __fret
+    // FB moves 17 places right first, and any 1 that leaves is kept as a low
+    // 1, which is below every bit the rounding tells apart.
+    lac __fbH
+    lio i __fp
+    and [0377777]
+    rcl 1s
+    sni                     // skip if a 1 leaves
+    jmp __fad7
+    ior [1]
+__fad7,
+    dac __fbL
+    lac [__fbL:.]
+    dac __fp
+    lac __fbH
+    and [0400000]
+    dac __fbH
+    lac __fd
+    sub [0d17]
+    dac __fd
+    jmp __fado
+__fade,
+    // The same exponent.
+    lac __fbH
+    lio i __fp
+    rcl 1s
+    dac __fhi               // the leading 1 on top
+    rir 1s
+    lai
+    and [0377777]
+    dac __flo
+    lac __faH
+    lio __faL
+    rcl 1s
+    dac __fah
+    rir 1s
+    lai
+    and [0377777]
+    dac __fl
+    lac __faH
+    and [0400000]
+    dac __fsg
+    xor __fbH
+    spa                     // skip if the signs are the same
+    jmp __fae1
+    // The sum is past 2^35, and its low bit rounds it.
+    // 1 is added to it here, by flo's top bit, and __fpd2 drops the bit.
+    lac __flo
+    ior [0400000]
+    add __fl
+    sma                     // skip without a carry
+    jmp __fae2
+    and [0377777]
+    add [1]
+    dac __fl
+    lac __fah
+    add __fhi
+    sza i                   // skip unless the sum was 0777777, made 0
+    law i 0
+    sub [1]
+    dac __fh
+    jmp __fpd2
+__fae2,
+    dac __fl
+    lac __fah
+    add __fhi
+    sza i
+    law i 0
+    dac __fh
+    jmp __fpd2
+__fae1,
+    // The signs differ, and the difference is exact.
+    lac __fl
+    sub __flo
+    dac __fl
+    lac __fah
+    sub __fhi
+    dac __fh
+    sza i                   // skip unless the top limbs are equal
+    jmp __fae4
+    sma                     // skip if FB is the larger
+    jmp __fae5
+__fae3,
+    // FB is the larger, so both limbs and the sign are reversed.
+    lac __fsg
+    xor [0400000]
+    dac __fsg
+    lac __fl
+    cma
+    dac __fl
+    lac __fh
+    cma
+    add [0]                 // -0 made +0
+    dac __fh
+    jmp __fae5
+__fae4,
+    lac __fl
+    sza i                   // skip unless they cancel
+    jmp __fpz
+    spa
+    jmp __fae3
+__fae5,
+    // A negative low limb borrows from the top one.
+    lac __fl
+    add [0]
+    dac __fl
+    sma                     // skip if negative
+    jmp __fae6
+    add [0400000]
+    dac __fl
+    lac __fh
+    sub [1]
+    dac __fh
+__fae6,
+    law 1
+    dac __fd                // nothing lies below the rounding bit
+    dzm __flo
+    jmp __fadn
+__fadd1,
+    // The signs differ, and FA is the larger by d places.
+    // FB's bits below the rounding bit are not in flo, and __fadt and __fadu
+    // read them where the answer turns on them.
+    lac __faH
+    lio __faL
+    rcl 1s
+    dac __fah
+    rir 1s
+    lai
+    and [0377777]
+    sub __flo
+    lio __flo
+    spi                     // skip if the rounding bit is 0
+    jmp __fadd2
+    sma                     // skip on a borrow
+    jmp __fadd4
+    add [0400000]
+__fadd3,
+    // A borrow, AC the low limb.
+    dac __fl
+    lac __fah
+    sub __fhi
+    sub [1]
+    jmp __fadd5
+__fadd2,
+    sma
+    jmp __fadd3
+    and [0377777]
+__fadd4,
+    dac __fl
+    lac __fah
+    sub __fhi
+__fadd5,
+    dac __fh
+    sma                     // skip if still at least 2^34
+    jmp __fadn
+    lac __flo
+    spa
+    jmp __fadd6
+    lac __fl
+    sza
+    jmp __fpk1
+    lac __fh
+    sas [0400000]           // skip on exactly 2^34
+    jmp __fpk1
+    // FB's bits below may take it under 2^34, to one place more.
+    jsp __fadt
+    sza i
+    jmp __fpk1
+    jsp __fadu
+    sza i
+    jmp __fpk1
+    law i 0
+    dac __fh
+    lac [0377777]
+    dac __fl
+    lac __faE
+    sub [1]
+    dac __faE
+    jmp __fprg
+__fadd6,
+    // The subtract took the rounding bit's whole 1, so an exact half goes
+    // back up.
+    jsp __fadt
+    sza
+    jmp __fpk1
+    jsp __fpin
+    jmp __fpk1
+__fadn,
+    // Below 2^34, so one place up with the rounding bit brought in, less 1
+    // when what is below it is more than half.
+    lac __faE
+    sub [1]
+    dac __faE
+    lac __fl
+    lio __flo
+    rcl 1s
+    dac __fl                // the low 18 bits
+    law 1
+    sad __fd                // skip unless d is 1
+    jmp __fnrm
+    jsp __fadu
+    sza i
+    jmp __fnrm
+    lac __fl
+    sza i
+    jmp __fad8
+    sub [1]
+    dac __fl
+    jmp __fnrm
+__fad8,
+    law i 0
+    dac __fl
+    lac __fh
+    sub [1]
+    dac __fh
+    jmp __fnrm
+
+// __fadt -- returns FB's bits below the rounding bit.
+// Exit:  AC = the bits, in place, 0 for none.
+//        __ft = the address of their mask.
 // AC is the result, IO is preserved.
-#ifdef C1_FOCMP
-__fcmp,
-    dac __frt
-    jsp __fcm0
-    jmp __fret
-#endif
+// Called via jsp.
+__fadt, dap __fadtx
+    lac __fd
+    add [__fwmk:.]
+    dac __ft
+    lac i __ft
+    and i __fp
+__fadtx, jmp .
 
-// __fcmpm A -- compares FA with the double at A, loaded as FB, and
-// preserves both.
-// Exit:  AC as for __fcmp.
-// AC is the result, IO is not preserved.
-#ifdef C1_FMCMP
-__fcmpm,
-    dac __frt
-    jsp __fmb
-    jsp __fcm0
-    jmp __fret
+// __fadu -- tells whether FB's bits below the rounding bit are more than
+// half of it.
+// Exit:  AC = 1 when they are, else 0.
+// AC is the result, IO is preserved.
+// Called via jsp.
+__fadu, dap __fadux
+    lac __fd
+    add [__fwmk:.]
+    dac __ft
+    lac i __ft
+    and i __fp
+    dac __ft2
+    lac __ft
+    sub [1]
+    dac __ft
+    lac i __ft
+    and __ft2               // the bits below the half
+    sza i
+    jmp __fadux
+    xor __ft2               // the half itself
+    sza
+    law 1
+__fadux, jmp .
 #endif
 
 #ifdef C1_FMUL
 // __fmul -- sets FA to FA * FB.
 // FB is preserved.
-// __fmulm A -- does the same with FB the double at A.
+// __fmulm A, __fmuli P -- do the same with FB the double at A, or at the
+// address in P.
 // AC and IO are not preserved.
 #ifdef C1_FOMUL
 __fmul,
@@ -481,26 +1134,278 @@ __fmul,
 #ifdef C1_FPJ
     dac __fj
 #endif
-    jsp __fmu0
-    jmp __fret
+    lac [__fbE:.]
+    dac __fp
+#if defined(C1_FIMUL) || defined(C1_FMMUL)
+    jmp __fmu0
 #endif
-
+#endif
+#ifdef C1_FIMUL
+__fmuli,
+    dac __frt
+#ifdef C1_FPJ
+    dac __fj
+#endif
+    lac i __frt
+    dac __fp
+    lac i __fp
+    dac __fp
+    idx __frt
+#ifdef C1_FMMUL
+    jmp __fmu0
+#endif
+#endif
 #ifdef C1_FMMUL
 __fmulm,
     dac __frt
 #ifdef C1_FPJ
     dac __fj
 #endif
-    jsp __fmb
-    jsp __fmu0
-    jmp __fret
+    lac i __frt
+    dac __fp
+    idx __frt
 #endif
+
+// The multiply itself, FB at the full address in __fp.
+// (2^34 + a)(2^34 + b) is 2^68 + 2^34 (a + b) + a b, a and b each two
+// 17-bit limbs.
+// It is summed a 17-bit column at a time, each column's carries into the
+// next.
+// Each limb product comes from mul one place left in AC and IO, so AC is its
+// high limb, and rir 1s leaves its low limb in IO.
+// The lowest limb of a b is not formed, since it carries into nothing and
+// the rounding reads only the top bit of the limb above it.
+__fmu0,
+    lac __faH
+    sza i                   // skip unless zero
+    jmp __fret
+    lac __faE
+    add i __fp
+    dac __faE
+    idx __fp
+    lac i __fp
+    sza i
+    jmp __fpz
+    dac __ft
+    xor __faH
+    and [0400000]
+    dac __fsg
+    lac __faH
+    lio __faL
+    rcl 1s
+    and [0377777]
+    dac __fma1
+    rir 1s
+    lai
+    and [0377777]
+    dac __fma0
+    idx __fp
+    lio i __fp
+    lac __ft
+    rcl 1s
+    and [0377777]
+    dac __fmb1
+    rir 1s
+    lai
+    and [0377777]
+    dac __fmb0
+    mul __fma0
+    dac __fmx               // a0 b0's high limb
+    lac __fma1
+    mul __fmb1
+    dac __fmh1
+    rir 1s
+    dio __fml1
+    lac __fma1
+    mul __fmb0
+    dac __fmh2
+    rir 1s
+    dio __fml2
+    lac __fma0
+    mul __fmb1
+    dac __fmh3
+    // The column that rounds.
+    // IO counts its carries as a 1 rotated left, so 1, 2 or 4.
+    rir 1s
+    lai
+    lio [1]
+    add __fmx
+    sma                     // skip on a carry
+    jmp __fmu1
+    and [0377777]
+    ril 1s
+__fmu1,
+    add __fml2
+    sma
+    jmp __fmu2
+    and [0377777]
+    ril 1s
+__fmu2,
+    dac __fmx
+    // M's low limb.
+    // The carries and the two high limbs are at most 2^18 - 2, so they add
+    // with one test, and IO counts the carries from here.
+    sir 1s
+    lai
+    add __fmh2
+    add __fmh3
+    cli
+    sma
+    jmp __fmu3
+    and [0377777]
+    lio [1]
+__fmu3,
+    add __fma0
+    sma
+    jmp __fmu4
+    and [0377777]
+    swp
+    add [1]
+    swp
+__fmu4,
+    add __fmb0
+    sma
+    jmp __fmu5
+    and [0377777]
+    swp
+    add [1]
+    swp
+__fmu5,
+    add __fml1
+    sma
+    jmp __fmu6
+    and [0377777]
+    swp
+    add [1]
+    swp
+__fmu6,
+    dac __fl
+    // M's high limb, its carries again 1, 2 or 4 in IO.
+    lai
+    lio [1]
+    add __fma1
+    sma
+    jmp __fmu7
+    and [0377777]
+    ril 1s
+__fmu7,
+    add __fmb1
+    sma
+    jmp __fmu8
+    and [0377777]
+    ril 1s
+__fmu8,
+    add __fmh1
+    sma
+    jmp __fmu9
+    and [0377777]
+    ril 1s
+__fmu9,
+    dac __fh
+    lai
+    sas [1]                 // skip without a carry
+    jmp __fmua
+    // Below 2^69, so the leading 1 is the 2^68, and the column below rounds.
+    lac __faE
+    sub [1]
+    dac __faE
+    lac __fh
+    ior [0400000]
+    dac __fh
+    lac __fmx
+    and [0200000]
+    jmp __fprn
+__fmua,
+    // Past 2^69, so one place down.
+    // AC is 2 or 4, and a 4 leaves a 1 below the leading 1.
+    sub [2]
+    sza
+    lac [0400000]
+    ior __fh
+    dac __fh
+    lac __faE
+    add [0d2048]
+    spa                     // skip unless below the range
+    jmp __fpz
+    sub [0d4096]
+    sma                     // skip unless above it
+    jmp __fpbg
+    lac __faE
+    sub [1]
+    dac __faE               // __fpd2 adds it back
+    jmp __fpd1
 #endif
 
 #ifdef C1_FDIV
-// __fquo, __frqu -- set FA to FA / FB, or to FB / FA.
-// __frqu leaves FA's entry value in FB.
-// __fquom A, __frqum A -- do the same with FB the double at A.
+// __frqu -- sets FA to FB / FA, and leaves FA's entry value in FB.
+// __frqum A, __frqui P -- do the same with FB the double at A, or at the
+// address in P.
+// AC and IO are not preserved.
+#ifdef C1_FORQU
+__frqu,
+    dac __frt
+#ifdef C1_FPJ
+    dac __fj
+#endif
+    lac [__fbE:.]
+    dac __fp
+#if defined(C1_FIRQU) || defined(C1_FMRQU)
+    jmp __fdv9
+#endif
+#endif
+#ifdef C1_FIRQU
+__frqui,
+    dac __frt
+#ifdef C1_FPJ
+    dac __fj
+#endif
+    lac i __frt
+    dac __fp
+    lac i __fp
+    dac __fp
+    idx __frt
+#ifdef C1_FMRQU
+    jmp __fdv9
+#endif
+#endif
+#ifdef C1_FMRQU
+__frqum,
+    dac __frt
+#ifdef C1_FPJ
+    dac __fj
+#endif
+    lac i __frt
+    dac __fp
+    idx __frt
+#endif
+#if defined(C1_FORQU) || defined(C1_FMRQU) || defined(C1_FIRQU)
+__fdv9,
+    lac i __fp
+    lio __faE
+    dac __faE
+    dio __fbE
+    idx __fp
+    lac i __fp
+    lio __faH
+    dac __faH
+    dio __fbH
+    idx __fp
+    lac i __fp
+    lio __faL
+    dac __faL
+    dio __fbL
+    lac [__fbE:.]
+    dac __fp
+#if defined(C1_FOQUO) || defined(C1_FMQUO) || defined(C1_FIQUO)
+    jmp __fdv0
+#endif
+#endif
+
+// __fquo -- sets FA to FA / FB.
+// FB is preserved.
+// __fquom A, __fquoi P -- do the same with FB the double at A, or at the
+// address in P.
+// For FB zero FA is the largest double with FA's sign, and 0 / 0 is 0.
 // AC and IO are not preserved.
 #ifdef C1_FOQUO
 __fquo,
@@ -508,46 +1413,1031 @@ __fquo,
 #ifdef C1_FPJ
     dac __fj
 #endif
-    jsp __fdv0
-    jmp __fret
+    lac [__fbE:.]
+    dac __fp
+#if defined(C1_FIQUO) || defined(C1_FMQUO)
+    jmp __fdv0
 #endif
-
+#endif
+#ifdef C1_FIQUO
+__fquoi,
+    dac __frt
+#ifdef C1_FPJ
+    dac __fj
+#endif
+    lac i __frt
+    dac __fp
+    lac i __fp
+    dac __fp
+    idx __frt
+#ifdef C1_FMQUO
+    jmp __fdv0
+#endif
+#endif
 #ifdef C1_FMQUO
 __fquom,
     dac __frt
 #ifdef C1_FPJ
     dac __fj
 #endif
-    jsp __fmb
-    jsp __fdv0
+    lac i __frt
+    dac __fp
+    idx __frt
+#endif
+
+// The divide itself, FB at the full address in __fp.
+// The quotient's leading 1 comes from a compare of the magnitudes, MA and
+// MB, and each of two steps gives 17 bits more.
+// The remainder against MB then rounds it.
+// MB is 2^18 vh + 2 vw and its low bit, which is vb's top bit.
+// The partial remainder is held the same way in rh, rw and r0.
+__fdv0,
+    lac __faE
+    sub i __fp
+    dac __fd
+    idx __fp
+    lac i __fp
+    sza i                   // skip unless zero
+    jmp __fdvb
+    and [0377777]
+    ior [0200000]           // there in every result, and without it __fdst can loop
+    dac __fdvh
+    lac __faH
+    sza i
+    jmp __fret              // 0 over anything is 0
+    xor i __fp
+    and [0400000]
+    dac __fsg
+    lac __fd
+    dac __faE
+    idx __fp
+    lac i __fp
+    rar 1s
+    dac __fdvl
+    and [0377777]
+    dac __fdvw
+    lac __faH
+    and [0377777]
+    dac __fdah
+    sub __fdvh
+    sza i                   // skip unless the top 17 bits are equal
+    jmp __fdv2
+    spa                     // skip if MA is the larger
+    jmp __fdv4
+__fdv1,
+    // MA is at least MB, so the quotient is 1 or more.
+    idx __faE
+    lac __fdah
+    lio __faL
+    jmp __fdv5
+__fdv2,
+    // The low words decide, as 18-bit magnitudes.
+    lac __faL
+    xor i __fp
+    spa                     // skip if their top bits are the same
+    jmp __fdv3
+    lac __faL
+    sub i __fp
+    sma
+    jmp __fdv1
+    jmp __fdv4
+__fdv3,
+    lac __faL
+    spa
+    jmp __fdv1
+__fdv4,
+    lac __fdah              // MA is the less, so it is doubled
+    lio __faL
+    rcl 1s
+__fdv5,
+    // The remainder after the leading 1 is what is here less MB.
+    dac __fdrh
+    rir 1s
+    dio __fdrw
+    lai
+    xor __fdvl
+    and [0400000]
+    dac __fdr0
+    lac __fdvl
+    ior __fdrw
+    xor __fdrw
+    and [0400000]           // 1 when MB's low bit borrows
+    ior __fdvw
+    dac __ft
+    lac __fdrw
+    and [0377777]
+    sub __ft
+    lio __ft
+    spi                     // skip without that borrow
+    jmp __fdv7
+    sma                     // skip on a borrow
+    jmp __fdv8
+    add [0400000]
+__fdv6,
+    dac __fdrw
+    lac __fdrh
+    sub __fdvh
+    sub [1]
+    jmp __fdva
+__fdv7,
+    sma
+    jmp __fdv6
+    and [0377777]
+__fdv8,
+    dac __fdrw
+    lac __fdrh
+    sub __fdvh
+__fdva,
+    dac __fdrh
+    jsp __fdst
+    ior [0400000]
+    dac __fh
+    jsp __fdst
+    dac __fl
+    // Round up when twice the remainder is at least MB.
+    // The top limbs decide unless twice rh is vh or vh - 1.
+    lac __fdvh
+    sub __fdrh
+    dac __ft
+    lac __fdrh
+    sub __ft
+    sza i
+    jmp __fdvc
+    sma
+    jmp __fdvd
+    add [1]
+    sza
+    jmp __fprg
+    lac __fdrw
+    and [0200000]
+    sza i
+    jmp __fprg
+    jmp __fdve
+__fdvc,
+    lac __fdrw
+    and [0200000]
+    sza
+    jmp __fdvd
+__fdve,
+    lac __fdrw
+    ral 1s
+    and [0377776]
+    dac __ft
+    lac __fdr0
+    ral 1s
+    ior __ft
+    sub __fdvw
+    spa
+    jmp __fprg
+    sza
+    jmp __fdvd
+    lac __fdvl
+    spa
+    jmp __fprg
+__fdvd,
+    law 1
+    jmp __fprn
+__fdvb,
+    // Division by zero.
+#ifdef C1_FPCHECK
+    jmp __fdvz
+#else
+    lac __faH
+#if defined(C1_FENV) || defined(C1_SIGNAL)
+    sza i                   // skip unless zero, 0 / 0 is 0 and invalid
+    jmp __fdvn
+    jsp __fexz              // FE_DIVBYZERO
+    lac __faH
+    jmp __fpmx
+__fdvn,
+#ifdef C1_SIGNAL
+    jsp __fexd              // FE_INVALID, -fpcheck's division by zero
+#else
+    jsp __fexi              // FE_INVALID
+#endif
+    jmp __fpz
+#else
+    sza i                   // skip unless zero, 0 / 0 is 0
+    jmp __fpz
+    jmp __fpmx
+#endif
+#endif
+
+// __fdst -- does one step of the divide, a 17-bit limb of the remainder
+// times 2^17 over MB.
+// Exit:  AC = the limb, and rh, rw and r0 = the remainder after it.
+// The estimate from the top limbs is never too small, and at most 2 too
+// large.
+// AC is the result, IO is not preserved.
+// Called via jsp.
+__fdst, dap __fdstx
+    lio __fdrw
+    ril 1s
+    lac __fdrh
+    div __fdvh
+    jmp __fds8              // no skip, since rh is vh
+    dac __fdq
+__fds1,
+    dio __ft                // the estimate's remainder
+    mul __fdvw
+    dac __ft2
+    rir 1s
+    dio __ft3
+    lac __fdr0
+    rar 1s
+    sub __ft3
+    sma                     // skip on a borrow
+    jmp __fds2
+    add [0400000]
+    dac __fdrw
+    lac __ft
+    sub __ft2
+    sub [1]
+    jmp __fds3
+__fds2,
+    dac __fdrw
+    lac __ft
+    sub __ft2
+__fds3,
+    dac __fdrh
+    lac __fdvl
+    spa                     // skip if MB is even
+    jmp __fds5
+    dzm __fdr0
+__fds4,
+    lac __fdrh
+    spa                     // skip unless the estimate was too large
+    jmp __fds9
+    lac __fdq
+__fdstx, jmp .
+__fds5,
+    // MB is odd, so the limb itself, one place down, comes off as well.
+    lac __fdq
+    rar 1s
+    dac __ft3
+    and [0400000]
+    dac __fdr0
+    lac __fdrw
+    sub __ft3
+    lio __ft3
+    spi                     // skip unless its low bit borrows
+    jmp __fds7
+    sma                     // skip on a borrow
+    jmp __fdsa
+    add [0400000]
+__fds6,
+    dac __fdrw
+    lac __fdrh
+    sub [1]
+    dac __fdrh
+    jmp __fds4
+__fds7,
+    sma
+    jmp __fds6
+    and [0377777]
+__fdsa,
+    dac __fdrw
+    jmp __fds4
+__fds8,
+    // The largest limb, whose remainder is rh + rw.
+    lac __fdrh
+    add __fdrw
+    lia
+    lac [0377777]
+    dac __fdq
+    jmp __fds1
+__fds9,
+    // One less, and MB goes back into the remainder.
+    lac __fdq
+    sub [1]
+    dac __fdq
+    lac __fdr0
+    and __fdvl
+    ral 1s                  // 1 when both low bits are 1
+    add __fdrw
+    dac __fdrw
+    lac __fdr0
+    xor __fdvl
+    and [0400000]
+    dac __fdr0
+    lac __fdrw
+    spa                     // skip unless that carried
+    jmp __fdsb
+    add __fdvw
+    sma                     // skip on a carry
+    jmp __fdsd
+    and [0377777]
+    jmp __fdsc
+__fdsb,
+    lac __fdvw
+__fdsc,
+    dac __fdrw
+    lac __fdrh
+    add [1]
+    add __fdvh
+    dac __fdrh
+    jmp __fds4
+__fdsd,
+    dac __fdrw
+    lac __fdrh
+    add __fdvh
+    dac __fdrh
+    jmp __fds4
+#endif
+
+// __fcmp -- compares FA with FB, and preserves both.
+// __fcmpm A, __fcmpi P -- compare FA with the double at A, or at the
+// address in P, and preserve FA.
+// The packed words are in order, from the first that differs.
+// Exit:  AC = -1, 0 or 1 as FA is less than, equal to or greater than the
+//        other.
+// AC is the result, IO is preserved.
+#ifdef C1_FOCMP
+__fcmp,
+    dac __frt
+    lac [__fbE:.]
+    dac __fp
+#if defined(C1_FICMP) || defined(C1_FMCMP)
+    jmp __fkm0
+#endif
+#endif
+#ifdef C1_FICMP
+__fcmpi,
+    dac __frt
+    lac i __frt
+    dac __fp
+    lac i __fp
+    dac __fp
+    idx __frt
+#ifdef C1_FMCMP
+    jmp __fkm0
+#endif
+#endif
+#ifdef C1_FMCMP
+__fcmpm,
+    dac __frt
+    lac i __frt
+    dac __fp
+    idx __frt
+#endif
+#ifdef C1_FCCMP
+__fkm0,
+    lac __faE
+    sub i __fp
+    dac __ft
+    idx __fp
+    lac __faH
+    sza i                   // skip unless zero
+    jmp __fkm5
+    lac i __fp
+    sza i
+    jmp __fkm4              // FB is 0, so FA's sign decides
+    xor __faH
+    spa                     // skip if the signs are the same
+    jmp __fkm4
+    lac __ft
+    sza
+    jmp __fkm1
+    lac __faH
+    sub i __fp
+    sza                     // two negative words are in their magnitudes' order too
+    jmp __fkm1
+    idx __fp
+    lac __faL
+    xor i __fp
+    spa                     // skip if the low words' top bits are the same
+    jmp __fkm3
+    lac __faL
+    sub i __fp
+    sza i
+    jmp __fret
+__fkm1,
+    // AC is the magnitudes' difference, reversed when FA is negative.
+    xor __faH
+__fkm2,
+    spa
+    jmp __fkm7
+    law 1
+    jmp __fret
+__fkm7,
+    law i 1
+    jmp __fret
+__fkm3,
+    lac i __fp              // its top bit is 1 when FA is the less
+    jmp __fkm1
+__fkm4,
+    lac __faH
+    jmp __fkm2
+__fkm5,
+    // FA is 0, so the result is 0 or the opposite of FB's sign.
+    lac i __fp
+    sza i
+    jmp __fret
+    cma
+    jmp __fkm2
+#endif
+
+// Conversions with the integer types.
+
+#ifdef C1_FFROMI
+// __fitof -- sets FA to the int in __fi, exactly.
+// -0 gives 0.
+// A char, whose top bit is 0, converts as an int does.
+// AC and IO are not preserved.
+#ifdef C1_FITOF
+__fitof,
+    dac __frt
+    dzm __fsg
+    lac __fi
+    sma                     // skip if negative
+    jmp __ftf1
+    lac [0400000]
+    dac __fsg
+    lac __fi
+    cma
+__ftf1,
+    sza i                   // skip unless zero
+    jmp __fpz
+    dac __fh
+    dzm __fl
+    law 0d17
+    dac __faE
+    jmp __fnrm
+#endif
+
+#ifdef C1_FFROMUL
+// __fltou -- sets FA to the unsigned long in __fi and __fi1.
+// Below 2^35 it converts as a long.
+// From 2^35 it is halved, its low bit dropped, and the exponent raised by
+// one.
+// An odd value therefore truncates toward 0, to the nearest lower double,
+// as c1 folds it (targetfloat.c's taFloatFromInt).
+// AC and IO are not preserved.
+__fltou,
+    dac __frt
+    lac __fi
+    sma                     // skip from 2^35
+    jmp __ftf2
+    lio __fi1
+    rcr 1s
+    and [0377777]
+    dac __faH
+    dio __faL
+    law 0d36
+    dac __faE
     jmp __fret
 #endif
 
-#ifdef C1_FORQU
-__frqu,
+// __fltof -- sets FA to the long in __fi and __fi1 (high, low), exactly.
+// -0 gives 0.
+// c1 calls it for a long, and for an unsigned int as a long whose high word
+// is 0.
+// An unsigned long goes to __fltou.
+// AC and IO are not preserved.
+#ifdef C1_FLTOF
+__fltof,
+    dac __frt
+    lac __fi
+    sma                     // skip if negative
+    jmp __ftf2
+    cma
+    dac __fh
+    lac __fi1
+    cma
+    dac __fl
+    lac [0400000]
+    jmp __ftf3
+#endif
+#ifdef C1_FCLT0
+__ftf2,
+    dac __fh
+    lac __fi1
+    dac __fl
+    cla
+__ftf3,
+    dac __fsg
+    lac __fh
+    ior __fl
+    sza i                   // skip unless zero
+    jmp __fpz
+    law 0d35
+    dac __faE
+    jmp __fnrm
+#endif
+#endif
+
+// Normalizes the 36-bit M in fh and fl, not zero and its top bit 0, into FA
+// with fsg's sign and __faE's exponent, lowered a place for each it moves.
+// Reached by jmp, and leaves by __fret.
+#ifdef C1_FCNRM
+__fnrm,
+    lac __fh
+    lio __fl
+__fnr1,
+    dac __fh
+    and [0200000]
+    sza                     // skip unless M's leading 1 is in place
+    jmp __fnr5
+    lac __fh
+    and [0377000]
+    sza                     // skip if AC's bits 1 to 8 are clear
+    jmp __fnr2
+    lac __faE
+    sub [0d8]
+    dac __faE
+    lac __fh
+    scl 8s
+    sza                     // skip if only the low word is left
+    jmp __fnr1
+    sni                     // skip unless no bit is, which no result has
+    jmp __fpz
+    jmp __fnr1
+__fnr2,
+    lac __fh
+    and [0360000]
+    sza
+    jmp __fnr3
+    lac __faE
+    sub [4]
+    dac __faE
+    lac __fh
+    scl 4s
+    dac __fh
+__fnr3,
+    lac __fh
+    and [0300000]
+    sza
+    jmp __fnr4
+    lac __faE
+    sub [2]
+    dac __faE
+    lac __fh
+    scl 2s
+    dac __fh
+__fnr4,
+    lac __fh
+    and [0200000]
+    sza
+    jmp __fnr5
+    lac __faE
+    sub [1]
+    dac __faE
+    lac __fh
+    scl 1s
+    dac __fh
+__fnr5,
+    lac __fh
+    ior __fsg
+    dac __faH
+    dio __faL
+    lac __faE
+    add [0d2048]
+    spa                     // skip if e >= -2048
+    jmp __fpz
+    jmp __fret
+#endif
+
+#ifdef C1_FTOI
+// __fftoi -- returns FA truncated toward zero as an int.
+// Above 2^17 - 1 in size it returns the largest int with FA's sign.
+// FA is preserved.
+// Exit:  AC = the int.
+// AC is the result, IO is not preserved.
+#ifdef C1_FFTOI
+__fftoi,
     dac __frt
 #ifdef C1_FPJ
     dac __fj
 #endif
-    jsp __fswp
-    jsp __fdv0
+    lac __faH
+    sza i                   // skip unless zero
+    jmp __fret
+    lac __faE
+    sma sza                 // skip if below 1 in size
+    jmp __fti1
+    cla
+    jmp __fret
+__fti1,
+    sub [0d17]
+    sma sza                 // skip if e <= 17, below 2^17 in size
+    jmp __ftib
+    // M's top 17 bits move right 17 - e places, 0 to 16.
+    // A count of 0 is -0 here, and the subtract takes it as 0.
+    cma
+    sub [0d10]
+    sma                     // skip if under 10
+    jmp __fti4
+    add [__fwsh+0d10]
+    dap __fti5
+    lac __faH
+    and [0377777]
+__fti5, xct .
+    lia
+    lac __faH
+    spa                     // skip unless negative
+    jmp __fti2
+    lai
+    jmp __fret
+__fti2,
+    lai
+    cma
+    jmp __fret
+__fti4,
+    add [__fwsh+1]
+    dap __fti5
+    lac __faH
+    and [0377777]
+    scr 9s
+    jmp __fti5
+__ftib,
+#ifdef C1_FPCHECK
+    jmp __frng
+#else
+#if defined(C1_FENV) || defined(C1_SIGNAL)
+    jsp __fexi              // FE_INVALID
+#endif
+    lac __faH
+    spa
+    jmp __fti3
+    lac [0377777]
+    jmp __fret
+__fti3,
+    lac [0400000]           // -(2^17 - 1)
     jmp __fret
 #endif
+#endif
+#endif
 
-#ifdef C1_FMRQU
-__frqum,
+#ifdef C1_FTOU
+// __fftou -- returns FA truncated toward zero as an unsigned.
+// FA is preserved.
+// Its magnitude n is taken as 18 bits, and above 2^18 - 1 in size as the
+// largest.
+// A negative one is then taken modulo 2^18, as 2^18 - n.
+// One past the range therefore gives 1, as c1 folds it (targetfloat.c's
+// taFloatToInt).
+// Exit:  AC = the unsigned.
+// AC is the result, IO is not preserved.
+__fftou,
     dac __frt
 #ifdef C1_FPJ
     dac __fj
 #endif
-    jsp __fmb
-    jsp __fswp
-    jsp __fdv0
+    lac __faH
+    sza i                   // skip unless zero
+    jmp __fret
+    and [0377777]
+    dac __fh
+    lac __faE
+    sma sza                 // skip if below 1 in size
+    jmp __ftu1
+    cla
+    jmp __fret
+__ftu1,
+    sub [0d18]
+    sma sza                 // skip if e <= 18, below 2^18 in size
+    jmp __ftub
+    sza                     // skip if e is 18
+    jmp __ftu2
+    lac __faH
+    lio __faL
+    rcl 1s                  // M's top 18 bits
+    jmp __ftu3
+__ftu2,
+    add [1]
+    cma
+    dac __fd                // 17 - e, as for an int
+    jsp __fwrs
+__ftu3,
+    lia
+    lac __faH
+    spa                     // skip unless negative
+    jmp __ftu4
+    lai
+    jmp __fret
+__ftu4,
+    // 2^18 - n as ~(n - 1), n 1 or more.
+    // __fret clears the flag the subtract sets from 0400000.
+    lai
+    sub [1]
+    cma
+    jmp __fret
+__ftub,
+#ifdef C1_FPCHECK
+    jmp __frng
+#else
+#if defined(C1_FENV) || defined(C1_SIGNAL)
+    jsp __fexi              // FE_INVALID
+#endif
+    lac __faH
+    spa
+    jmp __ftu5
+    law i 0
+    jmp __fret
+__ftu5,
+    law 1                   // -(2^18 - 1) modulo 2^18
     jmp __fret
 #endif
 #endif
 
-// __fret -- returns from every entry, reached by jmp.
+#ifdef C1_FTOI
+// __fftol -- returns FA truncated toward zero as a long.
+// Above 2^35 - 1 in size it returns the largest long with FA's sign.
+// FA is preserved.
+// Exit:  AC = the high word, IO = the low word.
+// AC and IO are the result, neither is preserved.
+#ifdef C1_FFTOL
+__fftol,
+    dac __frt
+#ifdef C1_FPJ
+    dac __fj
+#endif
+    lac __faH
+    sza i                   // skip unless zero
+    jmp __ftl1
+    lac __faE
+    sma sza                 // skip if below 1 in size
+    jmp __ftl2
+__ftl1,
+    cla
+    cli
+    jmp __fret
+__ftl2,
+    sub [0d35]
+    sma sza                 // skip if e <= 35
+    jmp __ftlb
+    cma
+    dac __fd
+    jsp __ftlm
+    dac __fh
+    lac __faH
+    spa                     // skip unless negative
+    jmp __ftl3
+    lac __fh
+    jmp __fret
+__ftl3,
+    lai
+    cma
+    lia
+    lac __fh
+    cma
+    jmp __fret
+__ftlb,
+#ifdef C1_FPCHECK
+    jmp __frng
+#else
+#if defined(C1_FENV) || defined(C1_SIGNAL)
+    jsp __fexi              // FE_INVALID
+#endif
+    lac __faH
+    spa
+    jmp __ftl4
+    lac [0377777]
+    lio [0777777]
+    jmp __fret
+__ftl4,
+    lac [0400000]           // -(2^35 - 1)
+    cli
+    jmp __fret
+#endif
+#endif
+
+#ifdef C1_FTOUL
+// __fftoul -- returns FA truncated toward zero as an unsigned long.
+// FA is preserved.
+// Its magnitude n is taken as 36 bits, and above 2^36 - 1 in size as the
+// largest.
+// A negative one is then taken modulo 2^36, as 2^36 - n.
+// One past the range therefore gives 1, as c1 folds it (targetfloat.c's
+// taFloatToInt).
+// Exit:  AC = the high word, IO = the low word.
+// AC and IO are the result, neither is preserved.
+__fftoul,
+    dac __frt
+#ifdef C1_FPJ
+    dac __fj
+#endif
+    lac __faH
+    sza i                   // skip unless zero
+    jmp __ftw1
+    lac __faE
+    sma sza                 // skip if below 1 in size
+    jmp __ftw2
+__ftw1,
+    cla
+    cli
+    jmp __fret
+__ftw2,
+    sub [0d36]
+    sma sza                 // skip if e <= 36
+    jmp __ftwb
+    sza                     // skip if e is 36
+    jmp __ftw3
+    lac __faH
+    lio __faL
+    and [0377777]
+    rcl 1s                  // twice M
+    jmp __ftw4
+__ftw3,
+    add [1]
+    cma
+    dac __fd                // 35 - e, as for a long
+    jsp __ftlm
+__ftw4,
+    dac __fh
+    lac __faH
+    spa                     // skip unless negative
+    jmp __ftw5
+    lac __fh
+    jmp __fret
+__ftw5,
+    // 2^36 - n as ~(n - 1), n 1 or more.
+    // The low word is less 1, or 0777777 with the high word less 1 when it
+    // is 0.
+    // __fret clears the flag a subtract sets.
+    lai
+    sza i                   // skip unless the low word is 0
+    jmp __ftw6
+    sub [1]
+    cma
+    lia
+    lac __fh
+    cma
+    jmp __fret
+__ftw6,
+    lac __fh
+    sub [1]
+    cma                     // the low word's complement is 0, as IO is
+    jmp __fret
+__ftwb,
+#ifdef C1_FPCHECK
+    jmp __frng
+#else
+#if defined(C1_FENV) || defined(C1_SIGNAL)
+    jsp __fexi              // FE_INVALID
+#endif
+    lac __faH
+    spa
+    jmp __ftw7
+    law i 0
+    lio [0777777]
+    jmp __fret
+__ftw7,
+    cla
+    lio [1]                 // -(2^36 - 1) modulo 2^36
+    jmp __fret
+#endif
+#endif
+#endif
+
+// __ftlm -- returns M moved right __fd places, 0 to 34.
+// __fwrs -- returns fh and fl moved right __fd places, 0 to 18, fh's top bit
+// 0.
+// A count of 0 can be -0.
+// Exit:  AC and IO = the two words.
+//        fh, fl and __fd are not preserved.
+// AC and IO are the result, neither is preserved.
+// Called via jsp.
+#ifdef C1_FCTLM
+__ftlm, dap __fwrx
+    lac __faH
+    and [0377777]
+    dac __fh
+    lac __faL
+    dac __fl
+    lac __fd
+    sub [0d18]
+    spa                     // skip if 18 or more
+    jmp __fwr1
+    dac __fd                // 18 places by moving a word
+    lac __fh
+    dac __fl
+    dzm __fh
+    jmp __fwr1
+#endif
+#ifdef C1_FCRSH
+__fwrs, dap __fwrx
+__fwr1,
+    lac __fd
+    sub [0d10]
+    sma                     // skip if under 10
+    jmp __fwr3
+    add [__fwsh+0d10]
+    dap __fwr2
+    lac __fh
+    lio __fl
+__fwr2, xct .
+__fwrx, jmp .
+__fwr3,
+    add [__fwsh+1]
+    dap __fwr2
+    lac __fh
+    lio __fl
+    scr 9s
+    jmp __fwr2
+#endif
+
+// The results' common ends, each reached by jmp and leaving by __fret.
+// A result's M is fh and fl, fh 18 bits with the leading 1 on top and fl 17
+// bits.
+// Its sign is fsg and its exponent __faE.
+
+#ifdef C1_FCDWN
+// __fpd1 -- halves the 36-bit M 2^35 + fh and fl, rounded up on its low bit.
+// __fpd2 does the same once the 1 that rounds has been added.
+__fpd1,
+    jsp __fpin
+__fpd2,
+    lac __fl
+    ral 1s
+    lia
+    lac __fh
+    rcr 2s
+    and [0177777]
+    ior [0200000]
+    ior __fsg
+    dac __faH
+    dio __faL
+    idx __faE
+    sad [0d2048]            // skip unless above the range
+    jmp __fpbg
+    jmp __fret
+
+// __fpin -- adds 1 to fh and fl, which reach 0777777 but do not carry out.
+// AC is not preserved, IO is preserved.
+// Called via jsp.
+__fpin, dap __fpinx
+    idx __fl
+    sma                     // skip on a carry
+    jmp __fpinx
+    dzm __fl
+    lac __fh
+    add [1]
+    sza i                   // skip unless the sum was 0777777, made 0
+    law i 0
+    dac __fh
+__fpinx, jmp .
+#endif
+
+#ifdef C1_FCPAK
+// __fprn -- rounds M up when AC is not 0, then goes on as __fprg.
+__fprn,
+    sza i
+    jmp __fprg
+    idx __fl
+    sma                     // skip on a carry
+    jmp __fprg
+    dzm __fl
+    lac __fh
+    add [1]
+    dac __fh
+    spa                     // skip on 0777777, made 0, or 2^18, made 1
+    jmp __fprg
+    sza
+    jmp __fpr1
+    law i 0
+    dac __fh
+    jmp __fprg
+__fpr1,
+    lac [0400000]           // M was 2^35 - 1 and is now 2^34, one place up
+    dac __fh
+    idx __faE
+
+// __fprg -- packs M into FA when __faE is in the range.
+// Above the range FA is the largest double with fsg's sign, and below it
+// zero.
+__fprg,
+    lac __faE
+    add [0d2048]
+    and [0770000]
+    sza i                   // skip unless out of the range
+    jmp __fpk1
+    lac __faE
+    spa
+    jmp __fpz
+    jmp __fpbg
+#endif
+
+#ifdef C1_FCADD
+// __fpk0 -- packs M into FA, fh in AC.
+// __fpk1 -- packs M into FA.
+__fpk0,
+    dac __fh
+#endif
+#ifdef C1_FCPAK
+__fpk1,
+    lac __fl
+    ior __fsg
+    ral 1s
+    lia
+    lac __fh
+    rcr 1s
+    dac __faH
+    dio __faL
+#endif
+
+// __fret -- returns from every entry that can raise or that leaves the
+// overflow flag set, reached by jmp.
 // AC and IO are preserved.
 // The limb arithmetic carries through 2^17, which sets the overflow flag.
 // c1's code reads the flag, in a compare's szo, so it is cleared here.
@@ -589,614 +2479,40 @@ __fret1,
     nop
     jmp i __frt
 
-// Loads and stores.
-
-// __fadr -- sets __fp to the word after the jsp whose return address is in
-// __frt, and moves __frt past it.
+// __fzro -- sets FA to 0.
 // AC is not preserved, IO is preserved.
-// Called via jsp, as are all the routines below.
-#ifdef C1_FCADR
-__fadr, dap __fadrx
-    lac i __frt
-    dac __fp
-    idx __frt
-__fadrx, jmp .
+#ifdef C1_FZRO
+__fzro,
+    dac __frt
 #endif
-
-// __fadi -- sets __fp to the address in the word that the word after the
-// jsp names, and moves __frt past it.
-// AC is not preserved, IO is preserved.
-#ifdef C1_FCADI
-__fadi, dap __fadix
-    lac i __frt
-    dac __fp
-    lac i __fp
-    dac __fp
-    idx __frt
-__fadix, jmp .
-#endif
-
-// __fuda -- loads FA with the double at the full address in __fp, and
-// moves __fp on.
-// AC and IO are not preserved.
-#ifdef C1_FCUDA
-__fuda, dap __fudax
-    lac i __fp              // e
-    dac __faE
-    idx __fp
-    lac i __fp              // h
-    dac __fw0
-    idx __fp
-    lio i __fp              // l
-    lac __fw0
-    // AC:IO is the sign, the top limb's bit, then M's 34 bits below it.
-    // One place left, AC is the top limb's bit and the middle limb, and IO
-    // the low limb and the sign.
-    rcl 1s
-    and [0377777]
-    dac __fa1
-    cla
-    rcr 1s                  // AC = the sign in bit 0, IO = the low limb
-    dio __fa0
-    ral 1s
-    dac __faS
-    lac __fw0               // the top limb is 1, or 0 for zero
-    sza
-    law 1
-    dac __fa2
-__fudax, jmp .
-#endif
-
-// __fudb -- loads FB with the double at the full address in __fp, as
-// __fuda loads FA.
-// AC and IO are not preserved.
-#ifdef C1_FCUDB
-__fudb, dap __fudbx
-    lac i __fp
-    dac __fbE
-    idx __fp
-    lac i __fp
-    dac __fw0
-    idx __fp
-    lio i __fp
-    lac __fw0
-    rcl 1s
-    and [0377777]
-    dac __fb1
-    cla
-    rcr 1s
-    dio __fb0
-    ral 1s
-    dac __fbS
-    lac __fw0
-    sza
-    law 1
-    dac __fb2
-__fudbx, jmp .
-#endif
-
-#ifdef C1_FMB
-// __fmb -- loads FB with the double at the full address in the word after
-// the jsp whose return address is in __frt, and moves __frt past it.
-// It does __fadr's work, then enters __fudb past its dap, with __fudb's
-// exit set to return to __fmb's caller.
-// AC and IO are not preserved.
-__fmb, dap __fudbx
-    lac i __frt
-    dac __fp
-    idx __frt
-    jmp __fudb+1
-#endif
-
-// __fpda -- stores FA as the double at the full address in __fp.
-// AC and IO are not preserved.
-#ifdef C1_FCPDA
-__fpda, dap __fpdax
-    lac __fa2
-    sza i                   // skip unless zero
-    jmp __fpdaz
-    lac __faE
-    dac i __fp
-    idx __fp
-    // AC:IO = fa1, then fa0 one place left with the sign below it.
-    // One place right, AC is the sign, 0 and fa1's top 16 bits, and IO is
-    // l.
-    lac __fa0
-    ral 1s                  // fa0's bit 0 is 0, so bit 17 is 0
-    ior __faS
-    dac __fw0
-    lio __fw0
-    lac __fa1
-    rcr 1s
-    ior [0200000]           // the top limb's 1
-    dac i __fp
-    idx __fp
-    dio i __fp
-    jmp __fpdax
-__fpdaz,
-    dzm i __fp
-    idx __fp
-    dzm i __fp
-    idx __fp
-    dzm i __fp
-__fpdax, jmp .
-#endif
-
-#ifdef C1_F27
-// __fufa -- loads FA with the float at the full address in __fp.
-// M is the hidden 1, the 26 stored bits, then eight zero bits.
-// A float that is not zero has a first word that is not zero, since
-// e + 256 is at least 1.
-// That word alone therefore tells zero.
-// A first word of 0 with a second that is not, which no store writes,
-// reads as 0.
-// AC and IO are not preserved.
-#ifdef C1_FCUFA
-__fufa, dap __fufax
-    lac i __fp
-    sza i                   // skip unless zero
-    jmp __fufaz
-    dac __fw0
-    ral 1s
-    and [1]
-    dac __faS
-    lac __fw0
-    rar 8s
-    and [0777]
-    sub [0d256]
-    dac __faE
-    idx __fp
-    lac __fw0
-    and [0377]              // M's bits 33 to 26
-    lio i __fp              // the second word, M's bits 25 to 8
-    rcl 9s                  // AC = M's bits 33 to 17
-    dac __fa1
-    rir 1s
-    dio __fa0               // M's bits 16 to 8, then eight zeros
-    law 1
-    dac __fa2
-    jmp __fufax
-__fufaz,
-    jsp __fzA
-__fufax, jmp .
-#endif
-
-// __fufb -- loads FB with the float at the full address in __fp, as
-// __fufa loads FA.
-// AC and IO are not preserved.
-#ifdef C1_FCUFB
-__fufb, dap __fufbx
-    lac i __fp
-    sza i                   // skip unless zero
-    jmp __fufbz
-    dac __fw0
-    ral 1s
-    and [1]
-    dac __fbS
-    lac __fw0
-    rar 8s
-    and [0777]
-    sub [0d256]
-    dac __fbE
-    idx __fp
-    lac __fw0
-    and [0377]
-    lio i __fp
-    rcl 9s
-    dac __fb1
-    rir 1s
-    dio __fb0
-    law 1
-    dac __fb2
-    jmp __fufbx
-__fufbz,
-    dzm __fbS
-    dzm __fbE
-    dzm __fb2
-    dzm __fb1
-    dzm __fb0
-__fufbx, jmp .
-#endif
-
-// __fpfa -- stores FA as the float at the full address in __fp.
-// FA must hold a float, with its low 8 bits 0 and its exponent in float's
-// range.
-// AC and IO are not preserved.
-#ifdef C1_FCPFA
-__fpfa, dap __fpfax
-    lac __fa2
-    sza i                   // skip unless zero
-    jmp __fpfaz
-    lac __faS
-    ral 9s
-    add [0d256]
-    add __faE               // the sign, then e + 256 in nine bits
-    ral 8s
-    dac __fw0
-    // AC:IO = 0, M's bits 33 to 0, 0.
-    // Nine places right, AC is M's bits 33 to 26 and IO bits 25 to 8.
-    lac __fa1
-    lio __fa0
-    ril 1s
-    scr 9s
-    ior __fw0
-    dac i __fp
-    idx __fp
-    dio i __fp
-    jmp __fpfax
-__fpfaz,
-    dzm i __fp
-    idx __fp
-    dzm i __fp
-__fpfax, jmp .
-#endif
-
-// __frn0 -- rounds FA to float's 27 bits, half away from zero, as M + 2^7
-// with its low 8 bits cleared.
-// Above float's range FA becomes the largest float with FA's sign, and
-// below it 0.
-// AC is not preserved, IO is preserved.
-#ifdef C1_FCRN0
-__frn0, dap __frn0x
-    lac __fa2
-    sza i                   // skip unless zero
-    jmp __frn0x
-    lac __fa0
-    add [0200]
-    dac __fa0
-    sma                     // skip on a carry past 2^17
-    jmp __frn1
-    and [0377777]
-    dac __fa0
-    idx __fa1
-    sma                     // skip on a carry past 2^17
-    jmp __frn1
-    // M was within 2^7 of 2^35 and is now 2^35, which is 2^34 one place up.
-    dzm __fa1
-    idx __faE
-__frn1,
-    lac __fa0
-    and [0377400]
-    dac __fa0
-    lac __faE
-    sub [0d255]
-    sma sza                 // skip if e <= 255
-    jmp __frnbg
-    lac __faE
-    add [0d255]
-    spa                     // skip if e >= -255
-    jmp __frnz
-    jmp __frn0x
-__frnz,
-    jsp __fzA
-    jmp __frn0x
-__frnbg,
-#ifdef C1_FPCHECK
-    jmp __fover
-#else
-#if defined(C1_FENV) || defined(C1_SIGNAL)
-    jsp __fexo              // FE_OVERFLOW
-#endif
-    law 0d255
-    dac __faE
-    lac [0377777]
-    dac __fa1
-    lac [0377400]
-    dac __fa0
-#endif
-__frn0x, jmp .
-#endif
-#endif
-
-// The arithmetic, FOCAL's method.
-
-// __fzA -- sets FA to 0.
-// AC is not preserved, IO is preserved.
 #ifdef C1_FCZA
-__fzA, dap __fzAx
-    dzm __faS
+// __fpz -- sets FA to 0, and returns by __fret.
+__fpz,
     dzm __faE
-    dzm __fa2
-    dzm __fa1
-    dzm __fa0
-__fzAx, jmp .
+    dzm __faH
+    dzm __faL
+    jmp __fret
 #endif
 
-// __fswp -- exchanges FA and FB.
-// AC and IO are not preserved.
-#ifdef C1_FCSWP
-__fswp, dap __fswpx
-    lac __faS
-    lio __fbS
-    dac __fbS
-    dio __faS
-    lac __faE
-    lio __fbE
-    dac __fbE
-    dio __faE
-    lac __fa2
-    lio __fb2
-    dac __fb2
-    dio __fa2
-    lac __fa1
-    lio __fb1
-    dac __fb1
-    dio __fa1
-    lac __fa0
-    lio __fb0
-    dac __fb0
-    dio __fa0
-__fswpx, jmp .
-#endif
-
-// __fng0 -- negates FA.
-// Zero stays +0.
-// AC is not preserved, IO is preserved.
-#ifdef C1_FCNEG
-__fng0, dap __fng0x
-    lac __fa2
-    sza i                   // skip unless zero
-    jmp __fng0x
-    lac __faS
-    xor [1]
-    dac __faS
-__fng0x, jmp .
-#endif
-
-// __flad -- adds __fadA + __fadB + __fadI as a 17-bit limb.
-// Exit:  AC = the limb, __fadI = the carry out, 0 or 1.
-//        __fadA and __fadB are preserved.
-// AC is the result, IO is not preserved.
-// A + B + I can be 2^18 - 1, which one add would turn from -0 into +0, so
-// the carry is added in a second step.
-// A limb subtract is this add, a - b - borrow + 2^17 = a + (b xor 0377777)
-// + carry.
-// The carry starts at 1, and a carry out means no borrow.
-#ifdef C1_FCXSR
-__flad, dap __fladx
-    lac __fadA
-    add __fadB              // at most 0777776, a valid pattern
-    sma                     // skip if past 2^17
-    jmp __flad1
-    and [0377777]           // at most 0377776, so the carry cannot carry again
-    add __fadI
-    lio [1]
-    jmp __flad2
-__flad1,
-    add __fadI              // at most 0400000, 2^17, which reads negative
-    cli
-    sma                     // skip on 2^17
-    jmp __flad2
-    cla
-    lio [1]
-__flad2,
-    dio __fadI
-__fladx, jmp .
-#endif
-
-#if defined(C1_FMUL) || defined(C1_FDIV)
-// __flac -- adds IO to __fps, and counts each carry past 17 bits in
-// __fpc.
-// AC is not preserved, IO is preserved.
-__flac, dap __flacx
-    lai
-    add __fps               // at most 0777776
-    sma
-    jmp __flac1
-    and [0377777]
-    dac __fps
-    idx __fpc
-    jmp __flacx
-__flac1,
-    dac __fps
-__flacx, jmp .
-#endif
-
-// __fmkr -- sets __fmkA and __fmkB to the shift instructions for a count
-// of 0 to 18 in __fmkC.
-// Executed __fmkA then __fmkB, they shift AC:IO right by that count.
-// AC is not preserved, IO is preserved.
-#ifdef C1_FCMKR
-__fmkr, dap __fmkrx
-    lac [scr]
-    dac __fmkO
-    lac __fmkC
-    sub [0d9]
-    spa                     // skip if 9 or more
-    jmp __fmkr1
-    dac __fmkt
-    lac __fmkO
-    ior [0777]              // a count of 9
-    dac __fmkB
-    lac __fmkt
-    jmp __fmkr2
-__fmkr1,
-    lac __fmkO
-    dac __fmkB
-    lac __fmkC
-__fmkr2,
-    add [__flm:.]
-    dac __fmkt
-    lac i __fmkt
-    ior __fmkO
-    dac __fmkA
-__fmkrx, jmp .
-#endif
-
-// __fxsr -- shifts x4..x0 right by __fxR, 0 to 16.
-// Any bit shifted out of x0 is jammed into x0's low bit, which only has to
-// be nonzero below every bit rounding reads.
-// AC and IO are not preserved.
-#ifdef C1_FCXSR
-__fxsr, dap __fxsrx
-    lac __fxR
-    sza i                   // skip unless zero
-    jmp __fxsrx
-    add [__flm:.]
-    dac __fxsrp
-    lac i __fxsrp
-    and __fx0
-    dac __fxsrj             // the bits about to leave x0
-    lac __fxR
-    dac __fmkC
-    jsp __fmkr
-    // Each limb from the pair it straddles, AC the upper, IO the lower in
-    // its top 17 bits.
-    // After the shift IO's top 17 bits are the new lower limb, brought down
-    // into AC by rcl.
-    lac __fx1
-    lio __fx0
-    ril 1s
-    xct __fmkA
-    xct __fmkB
-    cla
-    rcl 9s
-    rcl 8s
-    dac __fx0
-    lac __fx2
-    lio __fx1
-    ril 1s
-    xct __fmkA
-    xct __fmkB
-    cla
-    rcl 9s
-    rcl 8s
-    dac __fx1
-    lac __fx3
-    lio __fx2
-    ril 1s
-    xct __fmkA
-    xct __fmkB
-    cla
-    rcl 9s
-    rcl 8s
-    dac __fx2
-    lac __fx4
-    lio __fx3
-    ril 1s
-    xct __fmkA
-    xct __fmkB
-    dac __fx4
-    cla
-    rcl 9s
-    rcl 8s
-    dac __fx3
-    lac __fxsrj
-    sza i                   // skip unless zero
-    jmp __fxsrx
-    lac __fx0
-    ior [1]
-    dac __fx0
-__fxsrx, jmp .
-#endif
-
-// __fxd1 -- shifts x4..x2 one place down, and raises the exponent by one.
-// x4 is 2 or 3 on entry and 1 after.
-// It is __fxsr by 1 for the one case that needs it, a sum or product past
-// 2^35.
-// The bit that leaves x2 becomes x1's top bit, and x1's other bits 0, since
-// rounding reads x1's top bit alone.
-// x0 is unchanged.
-// AC and IO are not preserved.
-#ifdef C1_FCXD1
-__fxd1, dap __fxd1x
-    lac __fx3
-    lio __fx2
-    ril 1s                  // IO = x2 in its top 17 bits
-    scr 1s                  // IO = x3's low bit, x2's 17 bits
-    cla
-    rcl 9s
-    rcl 8s                  // AC = the new x2, IO's bit 0 = the bit that left
-    dac __fx2
-    rir 1s
-    dio __fx1               // 0200000 when a one left x2, else 0
-    lac __fx4
-    lio __fx3
-    ril 1s
-    scr 1s
-    cla
-    rcl 9s
-    rcl 8s
-    dac __fx3
-    law 1
-    dac __fx4
-    idx __fxE
-__fxd1x, jmp .
-#endif
-
-// __fxfn -- sets FA to the working number, rounded on x1's top bit, half
-// away from zero, then checked against the range.
-// Above the range FA is the largest double with the result's sign, and
-// below it zero.
-// x4 must be 1.
-// AC is not preserved, IO is preserved.
-#ifdef C1_FCXFN
-__fxfn, dap __fxfnx
-    lac __fx1
-    and [0200000]
-    sza i                   // skip if the bit is set
-    jmp __fxfn1
-    idx __fx2
-    sma                     // skip if it reached 2^17
-    jmp __fxfn1
-    dzm __fx2
-    idx __fx3
-    sma
-    jmp __fxfn1
-    // M was 2^35 - 1 and is now 2^35, which is 2^34 one place up.
-    dzm __fx3
-    idx __fxE
-__fxfn1,
-    lac __fxE
-    sub [0d2047]
-    sma sza                 // skip if e <= 2047
-    jmp __fxfnb
-    lac __fxE
-    add [0d2048]
-    spa                     // skip if e >= -2048
-    jmp __fxfnz
-    lac __fxS
-    dac __faS
-    lac __fxE
-    dac __faE
-    lac __fx4
-    dac __fa2
-    lac __fx3
-    dac __fa1
-    lac __fx2
-    dac __fa0
-    jmp __fxfnx
-__fxfnz,
-    jsp __fzA
-    jmp __fxfnx
-__fxfnb,
+#ifdef C1_FCPAK
+// __fpbg -- takes an overflow of a double result, fsg its sign.
+// __fpmx -- sets FA to the largest double with the sign in AC.
+__fpbg,
 #ifdef C1_FPCHECK
     jmp __fover
 #else
 #if defined(C1_FENV) || defined(C1_SIGNAL)
     jsp __fexo              // FE_OVERFLOW
 #endif
-    lac __fxS
-    dac __faS
-    jsp __fbig
-#endif
-__fxfnx, jmp .
-#endif
-
-#ifdef C1_FCXFN
-#if !defined(C1_FPCHECK) || defined(C1_FDIV)
-// __fbig -- sets FA's magnitude to the largest double's, and keeps its
-// sign.
-// AC is not preserved, IO is preserved.
-__fbig, dap __fbigx
+    lac __fsg
+__fpmx,
+    ior [0377777]
+    dac __faH
+    law i 0
+    dac __faL
     law 0d2047
     dac __faE
-    law 1
-    dac __fa2
-    lac [0377777]
-    dac __fa1
-    dac __fa0
-__fbigx, jmp .
+    jmp __fret
 #endif
 #endif
 
@@ -1206,6 +2522,7 @@ __fbigx, jmp .
 // C1_FENV is __c1_fexc's full address.
 // Each flag has an entry, since jsp leaves its return address in AC.
 // AC is not preserved, IO is preserved.
+// Called via jsp.
 // Under C1_SIGNAL (signal.am1) each also leaves the condition pending in
 // __fsgk as -fpcheck's code, for __fret to raise SIGFPE with.
 // The codes are 3 for an overflow, 4 for a division by zero and 5 for a
@@ -1248,1125 +2565,6 @@ __fex1,
 __fexx, jmp .
 #endif
 
-// __fad0, __fsb0 -- set FA to FA + FB (__fad0) or FA - FB (__fsb0),
-// rounded once, half away from zero.
-// FB is not preserved.
-// AC and IO are not preserved.
-#ifdef C1_FCADD
-#ifdef C1_FCSUB
-__fsb0, dap __fad0x
-    lac __fbS
-    xor [1]
-    dac __fbS               // a zero FB's sign is never read
-    jmp __fadg
-#endif
-__fad0, dap __fad0x
-__fadg,
-    lac __fb2
-    sza i                   // skip unless zero
-    jmp __fad0x             // FB is zero, so FA is kept
-    lac __fa2
-    sza i
-    jmp __fadb              // FA is zero, so the sum is FB
-    // Order them so |FA| >= |FB|, by exponent, then by magnitude.
-    lac __faE
-    sub __fbE
-    spa                     // skip if not negative
-    jmp __fadw
-    sza                     // skip if zero
-    jmp __fado
-    lac __fa1
-    sub __fb1
-    spa
-    jmp __fadw
-    sza
-    jmp __fado
-    lac __fa0
-    sub __fb0
-    spa
-    jmp __fadw
-    jmp __fado
-__fadb,
-    jsp __fswp
-    jmp __fad0x
-__fadw,
-    jsp __fswp
-__fado,
-    // 37 or more places apart, FB changes nothing FA rounds to.
-    lac __faE
-    sub __fbE
-    dac __fadq
-    sub [0d37]
-    sma                     // skip if under 37
-    jmp __fad0x
-    // FB in x4..x2 above two zero guard limbs, then shifted right by d.
-    lac __fb2
-    dac __fx4
-    lac __fb1
-    dac __fx3
-    lac __fb0
-    dac __fx2
-    dzm __fx1
-    dzm __fx0
-__fadl,
-    lac __fadq
-    sub [0d17]
-    spa                     // skip if 17 or more
-    jmp __fadt
-    dac __fadq
-    // A whole limb down.
-    // What leaves x0 is still a zero guard limb.
-    lac __fx1
-    dac __fx0
-    lac __fx2
-    dac __fx1
-    lac __fx3
-    dac __fx2
-    lac __fx4
-    dac __fx3
-    dzm __fx4
-    jmp __fadl
-__fadt,
-    lac __fadq
-    dac __fxR
-    jsp __fxsr
-    lac __faS
-    dac __fxS
-    lac __faE
-    dac __fxE
-    lac __faS
-    sub __fbS
-    sza i                   // skip if the signs differ
-    jmp __fads
-    // The signs differ, so x = FA - x, never negative.
-    // FA's guard limbs are 0.
-    // Each limb is by __flad, x's complemented, the carry starting at 1.
-    // The top limb's carry is not read, since x is never negative.
-    law 1
-    dac __fadI
-    dzm __fadA
-    lac __fx0
-    xor [0377777]
-    dac __fadB
-    jsp __flad
-    dac __fx0
-    lac __fx1               // __fadA is still 0
-    xor [0377777]
-    dac __fadB
-    jsp __flad
-    dac __fx1
-    lac __fa0
-    dac __fadA
-    lac __fx2
-    xor [0377777]
-    dac __fadB
-    jsp __flad
-    dac __fx2
-    lac __fa1
-    dac __fadA
-    lac __fx3
-    xor [0377777]
-    dac __fadB
-    jsp __flad
-    dac __fx3
-    lac __fa2
-    dac __fadA
-    lac __fx4
-    xor [0377777]
-    dac __fadB
-    jsp __flad
-    dac __fx4
-__fadn,
-    // Up until x4 is 1, a limb at a time while x4 and x3 are 0, then bits.
-    lac __fx4
-    sza                     // skip if zero
-    jmp __fadf
-    lac __fx3
-    sza
-    jmp __fadb1
-    lac __fx2
-    ior __fx1
-    ior __fx0
-    sza i                   // skip unless zero
-    jmp __fadu
-    lac __fx2
-    dac __fx3
-    lac __fx1
-    dac __fx2
-    lac __fx0
-    dac __fx1
-    dzm __fx0
-    lac __fxE
-    sub [0d17]
-    dac __fxE
-    jmp __fadn
-__fadu,
-    jsp __fzA               // all zero, so they canceled
-    jmp __fad0x
-__fadb1,
-    // One place up, each limb taking the top bit of the one below.
-    // scl keeps AC's sign, 0, and drops the bit that would move into it.
-    lac __fx4
-    lio __fx3
-    ril 1s
-    scl 1s
-    dac __fx4
-    lac __fx3
-    lio __fx2
-    ril 1s
-    scl 1s
-    dac __fx3
-    lac __fx2
-    lio __fx1
-    ril 1s
-    scl 1s
-    dac __fx2
-    lac __fx1
-    lio __fx0
-    ril 1s
-    scl 1s
-    dac __fx1
-    lac __fx0
-    cli
-    scl 1s
-    dac __fx0
-    lac __fxE
-    sub [1]
-    dac __fxE
-    jmp __fadn
-__fads,
-    // The same sign, so x = FA + x, then one place down on a carry past
-    // 2^35.
-    dzm __fadI
-    lac __fa0
-    dac __fadA
-    lac __fx2
-    dac __fadB
-    jsp __flad
-    dac __fx2
-    lac __fa1
-    dac __fadA
-    lac __fx3
-    dac __fadB
-    jsp __flad
-    dac __fx3
-    lac __fa2
-    dac __fadA
-    lac __fx4
-    dac __fadB
-    jsp __flad
-    dac __fx4
-    sub [2]
-    spa                     // skip if 2 or more
-    jmp __fadf
-    jsp __fxd1
-__fadf,
-    jsp __fxfn
-__fad0x, jmp .
-#endif
-
-#ifdef C1_FMUL
-// __fmu0 -- sets FA to FA times FB, rounded once, half away from zero.
-// FB is preserved.
-// AC and IO are not preserved.
-// (2^34 + a)(2^34 + b) is 2^68 + 2^34 (a + b) + a b, a and b each two
-// limbs.
-// It is summed a 17-bit column at a time, each column's carries into the
-// next.
-// Each limb product P comes from mul one place left in AC:IO.
-// AC is P >> 17, and IO is P's low 17 bits shifted left one, its last bit
-// the sign, 0, so rir 1s leaves the low limb in IO.
-// The lowest column, fa0 fb0's low limb, is not formed, since it carries
-// into nothing and rounding reads only x1's top bit.
-// x0 is therefore unchanged.
-__fmu0, dap __fmu0x
-    lac __fa2
-    sza i                   // skip unless zero
-    jmp __fmu0x             // 0 times anything is 0
-    lac __fb2
-    sza i
-    jmp __fmuz
-    lac __faS
-    xor __fbS
-    dac __fxS
-    lac __faE
-    add __fbE
-    sub [1]
-    dac __fxE
-    lac __fa0               // fa0 fb0, its high limb alone
-    mul __fb0
-    dac __fmh00
-    lac __fa1               // fa1 fb0
-    mul __fb0
-    dac __fmh10
-    rir 1s
-    dio __fml10
-    lac __fa0               // fa0 fb1
-    mul __fb1
-    dac __fmh01
-    rir 1s
-    dio __fml01
-    lac __fa1               // fa1 fb1
-    mul __fb1
-    dac __fmh11
-    rir 1s
-    dio __fml11
-    lac __fmh00
-    dac __fps
-    dzm __fpc
-    lio __fml10
-    jsp __flac
-    lio __fml01
-    jsp __flac
-    lac __fps
-    dac __fx1
-    lac __fpc
-    dac __fps
-    dzm __fpc
-    lio __fmh10
-    jsp __flac
-    lio __fmh01
-    jsp __flac
-    lio __fml11
-    jsp __flac
-    lio __fa0
-    jsp __flac
-    lio __fb0
-    jsp __flac
-    lac __fps
-    dac __fx2
-    lac __fpc
-    dac __fps
-    dzm __fpc
-    lio __fmh11
-    jsp __flac
-    lio __fa1
-    jsp __flac
-    lio __fb1
-    jsp __flac
-    lac __fps
-    dac __fx3
-    lac __fpc
-    add [1]
-    dac __fx4
-    // The product is below 2^70.
-    // Past 2^69, shift it one place down.
-    sub [2]
-    spa                     // skip if 2 or more
-    jmp __fmuf
-    jsp __fxd1
-__fmuf,
-    jsp __fxfn
-    jmp __fmu0x
-__fmuz,
-    jsp __fzA
-__fmu0x, jmp .
-#endif
-
-#ifdef C1_FDIV
-// __fdv0 -- sets FA to FA divided by FB, rounded once, half away from
-// zero.
-// FB is preserved.
-// For FB zero FA is the largest double with FA's sign, and 0 / 0 is 0.
-// AC and IO are not preserved.
-// It is long division in base 2^17, Knuth's algorithm D.
-// Q = floor(MA 2^37 / MB), 37 or 38 bits, is formed as three quotient
-// limbs of MA 2^53 over MB 2^16.
-// MB 2^16's top limb is at least 2^16, so each estimate from div is at
-// most 2 too large.
-// A tie cannot occur, so the remainder is not needed to round.
-__fdv0, dap __fdv0x
-    lac __fb2
-    sza i                   // skip unless zero
-    jmp __fdvb
-    lac __fa2
-    sza i
-    jmp __fdv0x             // 0 over anything is 0
-    lac __faS
-    xor __fbS
-    dac __fxS
-    lac __faE
-    sub __fbE
-    dac __fxE
-    // v = MB 2^16, in limbs v2 = 2^16 + (b1 >> 1),
-    // v1 = b1's low bit times 2^16 + (b0 >> 1), and v0 = b0's low bit
-    // times 2^16.
-    lac __fb1
-    rar 1s
-    dac __fdvt
-    and [0177777]
-    ior [0200000]
-    dac __fdv2
-    lac __fdvt
-    and [0400000]
-    rar 1s
-    dac __fdvt
-    lac __fb0
-    rar 1s
-    dac __fdv0w
-    and [0177777]
-    ior __fdvt
-    dac __fdv1
-    lac __fdv0w
-    and [0400000]
-    rar 1s
-    dac __fdv0w
-    // u = MA 2^53, in limbs u5 = 4 + (a1 >> 15), u4 and u3 MA's next 34
-    // bits, the rest 0.
-    // The first step divides u5..u2, so t starts as them.
-    // Each later step brings down the next limb of u, which is 0, so t
-    // moves up a limb with 0 below.
-    // The quotient limbs go straight to x4..x2, since Q is in
-    // [2^36, 2^38), its top 35 bits there and the rest below.
-    lac __fa1
-    rar 9s
-    rar 6s
-    and [3]
-    ior [4]
-    dac __fdt3
-    lac __fa1
-    lio __fa0
-    ril 1s
-    scl 2s
-    dac __fdt2
-    lac __fa0
-    cli
-    scl 2s
-    dac __fdt1
-    dzm __fdt0
-    jsp __fdst
-    dac __fx4
-    lac __fdt2
-    dac __fdt3
-    lac __fdt1
-    dac __fdt2
-    lac __fdt0
-    dac __fdt1
-    dzm __fdt0
-    jsp __fdst
-    dac __fx3
-    lac __fdt2
-    dac __fdt3
-    lac __fdt1
-    dac __fdt2
-    lac __fdt0
-    dac __fdt1
-    dzm __fdt0
-    jsp __fdst
-    dac __fx2
-    dzm __fx1
-    dzm __fx0
-    lac __fx4
-    sub [0d8]
-    sma                     // skip if under 8
-    jmp __fdv3
-    law 2
-    dac __fxR
-    jsp __fxsr
-    jmp __fdvf
-__fdv3,
-    law 3
-    dac __fxR
-    jsp __fxsr
-    idx __fxE
-__fdvf,
-    jsp __fxfn
-    jmp __fdv0x
-__fdvb,
-#ifdef C1_FPCHECK
-    jmp __fdvz
-#else
-    lac __fa2
-#if defined(C1_FENV) || defined(C1_SIGNAL)
-    sza i                   // skip unless zero, 0 / 0 is 0 and invalid
-    jmp __fdvn
-    jsp __fexz              // FE_DIVBYZERO
-    jsp __fbig
-    jmp __fdv0x
-__fdvn,
-#ifdef C1_SIGNAL
-    jsp __fexd              // FE_INVALID, -fpcheck's division by zero
-#else
-    jsp __fexi              // FE_INVALID
-#endif
-#else
-    sza i                   // skip unless zero, 0 / 0 is 0
-    jmp __fdv0x
-    jsp __fbig
-#endif
-#endif
-__fdv0x, jmp .
-
-// __fdst -- does one step of the long division, floor(t / v), t3..t0 over
-// dv2..dv0.
-// t3 is at most dv2 on entry.
-// Exit:  AC = the quotient limb, t = its remainder.
-// AC is the result, IO is not preserved.
-__fdst, dap __fdstx
-    // The estimate from the top two limbs over dv2, at most 2^17 - 1.
-    lac __fdt3
-    sub __fdv2
-    sma                     // skip if under dv2
-    jmp __fdsm
-    lac __fdt3
-    lio __fdt2
-    ril 1s                  // AC:IO = (t3 2^17 + t2) << 1, as div wants
-    div __fdv2
-    jmp __fdsm              // no skip means overflow, which t3 < dv2 rules out
-    jmp __fdse
-__fdsm,
-    lac [0377777]
-__fdse,
-    dac __fdsq
-    // t = t - qh v, a limb at a time, the product's carry in c.
-    // Each limb subtract is by __flad on the product limb complemented, its
-    // carry starting at 1, 1 - the borrow.
-    dzm __fdsc
-    law 1
-    dac __fadI
-    // qh dv0, where dv0 is 0 or 2^16.
-    // The product is therefore 0, leaving t0 and the carry as they are, or
-    // qh 2^16.
-    // qh 2^16's low limb is qh's low bit as 2^16, and its high limb, the
-    // carry into the next column, is qh >> 1.
-    lac __fdv0w
-    sza i                   // skip unless zero
-    jmp __fds1
-    lac __fdsq
-    rar 1s                  // qh's low bit in bit 0, qh >> 1 below it
-    dac __fdsh
-    and [0377777]
-    dac __fdsc
-    lac __fdsh
-    and [0400000]
-    rar 1s
-    xor [0377777]
-    dac __fadB
-    lac __fdt0
-    dac __fadA
-    jsp __flad
-    dac __fdt0
-__fds1,
-    lac __fdsq              // qh dv1
-    mul __fdv1
-    dac __fdsh
-    rir 1s
-    dio __fps
-    dzm __fpc
-    lio __fdsc
-    jsp __flac
-    lac __fdsh
-    add __fpc
-    dac __fdsc
-    lac __fdt1
-    dac __fadA
-    lac __fps
-    xor [0377777]
-    dac __fadB
-    jsp __flad
-    dac __fdt1
-    lac __fdsq              // qh dv2
-    mul __fdv2
-    dac __fdsh
-    rir 1s
-    dio __fps
-    dzm __fpc
-    lio __fdsc
-    jsp __flac
-    lac __fdsh
-    add __fpc
-    dac __fdsc
-    lac __fdt2
-    dac __fadA
-    lac __fps
-    xor [0377777]
-    dac __fadB
-    jsp __flad
-    dac __fdt2
-    // The top limb, t3 - c - the borrow, negative by a little when the
-    // estimate was too large.
-    lac __fdt3
-    sub __fdsc
-    add __fadI
-    sub [1]
-    dac __fdt3
-__fdsb,
-    lac __fdt3
-    sma                     // skip if negative
-    jmp __fdsd
-    lac __fdsq
-    sub [1]
-    dac __fdsq
-    dzm __fadI
-    lac __fdt0
-    dac __fadA
-    lac __fdv0w
-    dac __fadB
-    jsp __flad
-    dac __fdt0
-    lac __fdt1
-    dac __fadA
-    lac __fdv1
-    dac __fadB
-    jsp __flad
-    dac __fdt1
-    lac __fdt2
-    dac __fadA
-    lac __fdv2
-    dac __fadB
-    jsp __flad
-    dac __fdt2
-    lac __fdt3
-    add __fadI
-    dac __fdt3
-    jmp __fdsb
-__fdsd,
-    lac __fdsq
-__fdstx, jmp .
-#endif
-
-// __fcm0 -- compares FA with FB, and preserves both.
-// Exit:  AC = -1, 0 or 1 as FA is less than, equal to or greater than FB.
-// AC is the result, IO is preserved.
-#ifdef C1_FCCMP
-__fcm0, dap __fcm0x
-    lac __fa2
-    sza i                   // skip unless zero
-    jmp __fcmz
-    lac __fb2
-    sza i
-    jmp __fcmg              // FB is 0, so FA's sign decides
-    lac __faS
-    sub __fbS
-    sza                     // skip if the signs are the same
-    jmp __fcmg              // the signs differ, so FA's decides
-    lac __faE
-    sub __fbE
-    sza
-    jmp __fcmm
-    lac __fa1
-    sub __fb1
-    sza
-    jmp __fcmm
-    lac __fa0
-    sub __fb0
-    sza
-    jmp __fcmm
-    jmp __fcm0x             // equal, AC is 0
-__fcmz,
-    // FA is 0, so the result is 0 or the opposite of FB's sign.
-    lac __fb2
-    sza i
-    jmp __fcm0x
-    lac __fbS
-    sza                     // skip if FB is positive
-    jmp __fcmg
-    law i 1
-    jmp __fcm0x
-__fcmm,
-    // AC is |FA| - |FB| in its first differing word.
-    // Its sign decides, reversed when FA is negative.
-    sma                     // skip if negative
-    jmp __fcmg
-    lac __faS
-    sza
-    jmp __fcmd
-    law i 1
-    jmp __fcm0x
-__fcmg,
-    lac __faS
-    sza
-    jmp __fcmn
-__fcmd,
-    law 1
-    jmp __fcm0x
-__fcmn,
-    law i 1
-__fcm0x, jmp .
-#endif
-
-// Conversions with the integer types.
-
-#ifdef C1_FFROMI
-// __fitof -- sets FA to the int in __fi, exactly.
-// -0 gives 0.
-// An unsigned int or a char, whose top bit is 0, converts as an int does.
-// AC and IO are not preserved.
-#ifdef C1_FITOF
-__fitof,
-    dac __frt
-    jsp __flti
-    jmp __fret
-#endif
-
-// __fltof -- sets FA to the long in __fi and __fi1 (high, low), exactly.
-// -0 gives 0.
-// c1 calls it for a long, and for an unsigned int as a long whose high word
-// is 0.
-// An unsigned long goes to __fltou.
-// AC and IO are not preserved.
-#ifdef C1_FLTOF
-__fltof,
-    dac __frt
-    jsp __flt0
-    jmp __fret
-#endif
-
-// __flt0 -- sets FA to the long in __fi and __fi1, exactly.
-// __fi and __fi1 are not preserved.
-// Its magnitude in AC:IO is shifted up until bit 34 of the 36 is AC's bit
-// 1, eight places at a time while AC's bits 1 to 8 are clear, then one at
-// a time.
-// e is 35 less the places.
-// AC and IO are not preserved.
-#ifdef C1_FCLT0
-__flt0, dap __flt0x
-    dzm __faS
-    lac __fi
-    sma                     // skip if negative
-    jmp __flt1
-    cma
-    dac __fi
-    lac __fi1
-    cma
-    dac __fi1
-    law 1
-    dac __faS
-__flt1,
-    lac __fi
-    ior __fi1
-    sza i                   // skip unless zero
-    jmp __flt0z
-    law 0d35
-    dac __faE
-    lio __fi1
-    lac __fi
-    jmp __flt2
-#endif
-
-// __flti -- sets FA to the int in __fi, exactly.
-// __fi is not preserved.
-// It is __flt0's normalize from its magnitude in AC and IO 0, which is a
-// long's after 18 places, so e starts at 17.
-// AC and IO are not preserved.
-// Returns through __flt0's exit.
-#ifdef C1_FITOF
-__flti, dap __flt0x
-    dzm __faS
-    lac __fi
-    sma                     // skip if negative
-    jmp __flti1
-    cma
-    dac __fi
-    law 1
-    dac __faS
-    lac __fi
-__flti1,
-    // -0 is 0 by now, and __fzA clears the sign it set.
-    sza i                   // skip unless zero
-    jmp __flt0z
-    law 0d17
-    dac __faE
-    lac __fi
-    cli
-#endif
-__flt2,
-    dac __fw0
-    and [0377000]
-    sza                     // skip while AC's bits 1 to 8 are clear
-    jmp __flt3
-    lac __faE
-    sub [0d8]
-    dac __faE
-    lac __fw0
-    scl 8s
-    jmp __flt2
-__flt3,
-    lac __fw0
-    and [0200000]
-    sza                     // skip while bit 1 is clear
-    jmp __flt4
-    lac __faE
-    sub [1]
-    dac __faE
-    lac __fw0
-    scl 1s
-    dac __fw0
-    jmp __flt3
-__flt4,
-    // AC:IO = 0, M's 35 bits, unpacked as __fuda does.
-    lac __fw0
-    rcl 1s
-    and [0377777]
-    dac __fa1
-    cla
-    rcr 1s
-    dio __fa0
-    law 1
-    dac __fa2
-    jmp __flt0x
-__flt0z,
-    jsp __fzA
-__flt0x, jmp .
-
-#ifdef C1_FFROMUL
-// __fltou -- sets FA to the unsigned long in __fi and __fi1.
-// __fi and __fi1 are not preserved.
-// Below 2^35 it converts as a long.
-// From 2^35 it is halved, its low bit dropped, then converted and the
-// exponent raised by one.
-// An odd value therefore truncates toward 0, to the nearest lower double,
-// as c1 folds it (targetfloat.c's taFloatFromInt).
-// AC and IO are not preserved.
-__fltou,
-    dac __frt
-    lac __fi
-    sma                     // skip from 2^35
-    jmp __fltu1
-    lio __fi1
-    rcr 1s
-    and [0377777]
-    dac __fi
-    dio __fi1
-    jsp __flt0
-    idx __faE
-    jmp __fret
-__fltu1,
-    jsp __flt0
-    jmp __fret
-#endif
-#endif
-
-#ifdef C1_FTOI
-// __fftoi -- returns FA truncated toward zero as an int.
-// Above 2^17 - 1 in size it returns the largest int with FA's sign.
-// FA is preserved.
-// Exit:  AC = the int.
-// AC is the result, IO is not preserved.
-#ifdef C1_FCTOI
-__fftoi,
-    dac __frt
-#ifdef C1_FPJ
-    dac __fj
-#endif
-    lac __fa2
-    sza i                   // skip unless zero
-    jmp __fret              // AC 0
-    lac __faE
-    sma sza                 // skip if below 1 in size
-    jmp __fti1
-    cla
-    jmp __fret
-__fti1,
-    sub [0d17]
-    sma sza                 // skip if e <= 17, below 2^17 in size
-    jmp __ftib
-    // n = (2^17 + fa1) >> (18 - e), with AC:IO 2 (2^17 + fa1) shifted 19 - e
-    lac __faE
-    cma
-    add [0d19]
-    dac __fmkC
-    jsp __fmkr
-    law 1
-    lio __fa1
-    ril 1s
-    xct __fmkA
-    xct __fmkB
-    dio __fw0
-    lac __faS
-    sza i                   // skip if negative
-    jmp __fti2
-    lac __fw0
-    cma
-    jmp __fret
-__fti2,
-    lac __fw0
-    jmp __fret
-__ftib,
-#ifdef C1_FPCHECK
-    jmp __frng
-#else
-#if defined(C1_FENV) || defined(C1_SIGNAL)
-    jsp __fexi              // FE_INVALID
-#endif
-    lac __faS
-    sza i
-    jmp __fti3
-    lac [0400000]           // -(2^17 - 1)
-    jmp __fret
-__fti3,
-    lac [0377777]
-    jmp __fret
-#endif
-#endif
-#endif
-
-#ifdef C1_FTOU
-// __fftou -- returns FA truncated toward zero as an unsigned.
-// FA is preserved.
-// Its magnitude n is taken as 18 bits, and above 2^18 - 1 in size as the
-// largest.
-// A negative one is then taken modulo 2^18, as 2^18 - n.
-// One past the range therefore gives 1, as c1 folds it (targetfloat.c's
-// taFloatToInt).
-// Exit:  AC = the unsigned.
-// AC is the result, IO is not preserved.
-__fftou,
-    dac __frt
-#ifdef C1_FPJ
-    dac __fj
-#endif
-    lac __fa2
-    sza i                   // skip unless zero
-    jmp __fret              // AC 0
-    lac __faE
-    sma sza                 // skip if below 1 in size
-    jmp __ftu1
-    cla
-    jmp __fret
-__ftu1,
-    sub [0d18]
-    sma sza                 // skip if e <= 18, below 2^18 in size
-    jmp __ftub
-    // n = (2^17 + fa1) >> (18 - e), as __fftoi's, the shift 1 to 18
-    lac __faE
-    cma
-    add [0d19]
-    dac __fmkC
-    jsp __fmkr
-    law 1
-    lio __fa1
-    ril 1s
-    xct __fmkA
-    xct __fmkB
-    dio __fw0
-    lac __faS
-    sza i                   // skip if negative
-    jmp __ftu2
-    // 2^18 - n as ~(n - 1), n 1 or more.
-    // __fret clears the flag the subtract sets from 0400000.
-    lac __fw0
-    sub [1]
-    cma
-    jmp __fret
-__ftu2,
-    lac __fw0
-    jmp __fret
-__ftub,
-#ifdef C1_FPCHECK
-    jmp __frng
-#else
-#if defined(C1_FENV) || defined(C1_SIGNAL)
-    jsp __fexi              // FE_INVALID
-#endif
-    lac __faS
-    sza i
-    jmp __ftu3
-    law 1                   // -(2^18 - 1) modulo 2^18
-    jmp __fret
-__ftu3,
-    law i 0
-    jmp __fret
-#endif
-#endif
-
-#ifdef C1_FTOI
-// __fftol -- returns FA truncated toward zero as a long.
-// Above 2^35 - 1 in size it returns the largest long with FA's sign.
-// FA is preserved.
-// Exit:  AC = the high word, IO = the low word.
-// AC and IO are the result, neither is preserved.
-#ifdef C1_FCTOL
-__fftol,
-    dac __frt
-#ifdef C1_FPJ
-    dac __fj
-#endif
-    lac __fa2
-    sza i                   // skip unless zero
-    jmp __ftlz
-    lac __faE
-    sma sza                 // skip if below 1 in size
-    jmp __ftl1
-__ftlz,
-    cla
-    cli
-    jmp __fret
-__ftl1,
-    sub [0d35]
-    sma sza                 // skip if e <= 35
-    jmp __ftlb
-    // AC:IO = 0, M's 35 bits, built as __fpda builds h and l.
-    lac __fa0
-    ral 1s
-    dac __fw0
-    lio __fw0
-    lac __fa1
-    rcr 1s
-    ior [0200000]
-    dac __fw1
-    dio __fw0
-    // Shifted right 35 - e places, 0 to 34, 18 by moving a word, the rest
-    // by __fmkr's shifts.
-    lac __faE
-    cma
-    add [0d35]
-    dac __fmkC
-    sub [0d18]
-    spa                     // skip if 18 or more
-    jmp __ftl2
-    dac __fmkC
-    lac __fw1
-    dac __fw0
-    dzm __fw1
-__ftl2,
-    jsp __fmkr
-    lac __fw1
-    lio __fw0
-    xct __fmkA
-    xct __fmkB
-    dac __fw1
-    dio __fw0
-    lac __faS
-    sza i                   // skip if negative
-    jmp __ftl3
-    lac __fw0
-    cma
-    dac __fw0
-    lac __fw1
-    cma
-    dac __fw1
-__ftl3,
-    lio __fw0
-    lac __fw1
-    jmp __fret
-__ftlb,
-#ifdef C1_FPCHECK
-    jmp __frng
-#else
-#if defined(C1_FENV) || defined(C1_SIGNAL)
-    jsp __fexi              // FE_INVALID
-#endif
-    lac __faS
-    sza i
-    jmp __ftl4
-    lac [0400000]           // -(2^35 - 1)
-    cli
-    jmp __fret
-__ftl4,
-    lac [0377777]
-    lio [0777777]
-    jmp __fret
-#endif
-#endif
-
-#ifdef C1_FTOUL
-// __fftoul -- returns FA truncated toward zero as an unsigned long.
-// FA is preserved.
-// Its magnitude n is taken as 36 bits, and above 2^36 - 1 in size as the
-// largest.
-// A negative one is then taken modulo 2^36, as 2^36 - n.
-// One past the range therefore gives 1, as c1 folds it (targetfloat.c's
-// taFloatToInt).
-// n is __fftol's result for FA made positive.
-// From 2^35 to 2^36, where e = 36, FA is twice its 35-bit mantissa M, so n
-// is __fftol's result for M at e = 35, doubled.
-// Exit:  AC = the high word, IO = the low word.
-// AC and IO are the result, neither is preserved.
-__fftoul,
-    dac __frt
-#ifdef C1_FPJ
-    dac __fj
-#endif
-    lac __frt
-    dac __ftwr              // __fftol's call takes __frt
-    lac __faE
-    sub [0d36]
-    sma sza                 // skip if e <= 36
-    jmp __ftwb
-    dac __ftwe              // 0 when e = 36
-    sza                     // skip if e = 36
-    jmp __ftw1
-    lac __faE
-    sub [1]
-    dac __faE
-__ftw1,
-    lac __faS
-    dac __ftws
-    dzm __faS
-    jsp __fftol
-    dac __fw1
-    dio __fw0
-    lac __ftws
-    dac __faS
-    lac __ftwe
-    sza                     // skip if e was 36
-    jmp __ftw2
-    idx __faE
-    lac __fw1
-    lio __fw0
-    rcl 1s                  // doubled, M's top bit, bit 35, was 0
-    dac __fw1
-    dio __fw0
-__ftw2,
-    lac __faS
-    sza i                   // skip if negative
-    jmp __ftw4
-    lac __fw0
-    ior __fw1
-    sza i                   // skip unless n is 0
-    jmp __ftw4
-    // 2^36 - n as ~(n - 1), the low word less 1, or 0777777 and the high
-    // word less 1 when it is 0.
-    // A sub of 1 from 1 gives +0, and one from 0400000 or more the word
-    // less 1.
-    // __fret clears the flag the second sets.
-    lac __fw0
-    sza                     // skip if the low word is 0
-    jmp __ftw3
-    lac __fw1
-    sub [1]
-    dac __fw1
-    law i 0
-    jmp __ftw5
-__ftw3,
-    sub [1]
-__ftw5,
-    cma
-    dac __fw0
-    lac __fw1
-    cma
-    dac __fw1
-__ftw4,
-    lac __ftwr
-    dac __frt
-    lio __fw0
-    lac __fw1
-    jmp __fret
-__ftwb,
-#ifdef C1_FPCHECK
-    jmp __frng
-#else
-#if defined(C1_FENV) || defined(C1_SIGNAL)
-    jsp __fexi              // FE_INVALID
-#endif
-    lac __faS
-    sza i
-    jmp __ftw6
-    cla
-    lio [1]                 // -(2^36 - 1) modulo 2^36
-    jmp __fret
-__ftw6,
-    law i 0
-    lio [0777777]
-    jmp __fret
-#endif
-__ftwr, 0
-__ftwe, 0
-__ftws, 0
-#endif
-#endif
-
 #ifdef C1_FPJ
 // __fover, __fdvz, __frng, __ferr -- stop on a floating error condition
 // under -fpcheck.
@@ -2375,6 +2573,8 @@ __ftws, 0
 // address the entry kept in __fj.
 // The code is 3 for an overflow, 4 for a division by zero and 5 for a
 // conversion out of range.
+// Under C1_SIGNAL __fret alone enters, at __ferr with the code in AC.
+#ifdef C1_FPCHECK
 __fover,
     law 3
     jmp __ferr
@@ -2383,46 +2583,28 @@ __fdvz,
     jmp __ferr
 __frng,
     law 5
+#endif
 __ferr,
     szo                     // the flag clear for __fault's printing
     nop
-    dac __fw0
+    dac __ft
     lac __fj
     add [1]
     dac __fltpc             // __fault prints the word two before it
-    lac __fw0
+    lac __ft
     jmp __fault
 __fj, 0
 #endif
 
 // The package's words.
 
-// FA and FB.
-__faS, 0
+// FA and FB, which signal.am1 saves as six words in a row.
 __faE, 0
-__fa2, 0
-__fa1, 0
-__fa0, 0
-__fbS, 0
+__faH, 0
+__faL, 0
 __fbE, 0
-__fb2, 0
-__fb1, 0
-__fb0, 0
-
-// The working number of add, multiply and divide, its sign, its exponent,
-// and five 17-bit limbs, x4 the top.
-// Once normalized, M is in x4..x2 and the bits below it in x1 and x0.
-// __fxR is a shift count for __fxsr.
-#ifdef C1_FCXFN
-__fxS, 0
-__fxE, 0
-__fx4, 0
-__fx3, 0
-__fx2, 0
-__fx1, 0
-__fx0, 0
-__fxR, 0
-#endif
+__fbH, 0
+__fbL, 0
 
 __fi, 0                     // an int to convert, or a long's high word
 __fi1, 0                    // a long's low word
@@ -2433,52 +2615,49 @@ __fsgk, 0                   // the condition pending, -fpcheck's code, or 0
 __fsgc, 0                   // the condition being raised
 #endif
 __fp, 0                     // the full address of an operand in memory
-__fw0, 0
-__fw1, 0
-#ifdef C1_FCXSR
-__fadA, 0
-__fadB, 0
-__fadI, 0
+
+// A result being formed, its sign as a top bit, then M.
+__fsg, 0
+__fh, 0
+__fl, 0
+__fd, 0                     // a difference of exponents, or a shift's count
+__ft, 0
+#ifdef C1_F27
+__fge, 0                    // a float's e + 256
 #endif
-#ifdef C1_FCMKR
-__fmkO, 0
-__fmkC, 0
-__fmkA, 0
-__fmkB, 0
-__fmkt, 0
+#if defined(C1_FCADD) || defined(C1_FDIV)
+__ft2, 0
 #endif
-#ifdef C1_FCXSR
-__fxsrp, 0
-__fxsrj, 0
-#endif
+// The add's limbs, FA's top one, then FB's moved to line up with FA.
 #ifdef C1_FCADD
-__fadq, 0
+__fah, 0
+__fhi, 0
+__flo, 0                    // the rounding bit on top, then 17 bits
 #endif
-#if defined(C1_FMUL) || defined(C1_FDIV)
-__fps, 0
-__fpc, 0
-#endif
+// The multiply's limbs and products, fmx the column that rounds.
 #ifdef C1_FMUL
-__fmh00, 0
-__fmh10, 0
-__fml10, 0
-__fmh01, 0
-__fml01, 0
-__fmh11, 0
-__fml11, 0
+__fma1, 0
+__fma0, 0
+__fmb1, 0
+__fmb0, 0
+__fmx, 0
+__fmh1, 0
+__fml1, 0
+__fmh2, 0
+__fml2, 0
+__fmh3, 0
 #endif
+// The divide's MB, its remainder and its limb.
 #ifdef C1_FDIV
-__fdvt, 0
-__fdv2, 0
-__fdv1, 0
-__fdv0w, 0
-__fdt0, 0
-__fdt1, 0
-__fdt2, 0
-__fdt3, 0
-__fdsq, 0
-__fdsc, 0
-__fdsh, 0
+__ft3, 0
+__fdvh, 0
+__fdvw, 0
+__fdvl, 0
+__fdah, 0
+__fdrh, 0
+__fdrw, 0
+__fdr0, 0
+__fdq, 0
 #endif
 
 // 1.0, for ++ and --.
@@ -2488,10 +2667,29 @@ __fone, 1
     0
 #endif
 
-// 2^r - 1 for r = 0..17.
-// For r up to 9 it is also a shift instruction's count.
-#ifdef C1_FCMKR
-__flm, 0
+// The combined right shifts by 0 to 9.
+// The word before them is for an exponent of -0, which only a program's own
+// words can hold and which the add takes as a difference of 0.
+#ifdef C1_FCTAB
+#ifdef C1_FCADD
+    0677000
+#endif
+__fwsh, 0677000
+    scr 1s
+    scr 2s
+    scr 3s
+    scr 4s
+    scr 5s
+    scr 6s
+    scr 7s
+    scr 8s
+    scr 9s
+#endif
+
+// 2^(d-1) - 1 for d of 1 to 19, after a word for d of 0.
+#ifdef C1_FCADD
+__fwmk, 0
+    0
     1
     3
     7
@@ -2509,4 +2707,5 @@ __flm, 0
     077777
     0177777
     0377777
+    0777777
 #endif

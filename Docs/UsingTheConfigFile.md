@@ -2,9 +2,9 @@
 
 This document describes /opt/pidp1-mods/pidp1.config and how to use it.
 
-This is version 1.10; it will be updated as needed.\
-Edit date 23-Dec-2026\
-Add the Philco READ display settings
+This is version 1.11; it will be updated as needed.\
+Edit date 31-Dec-2026\
+Remove crosspoint setting
 
 ## What is the configuration file?
 
@@ -92,8 +92,7 @@ The exceptions:
 |---|---|---|
 | lailia | pdp1 | The PDP-1D lai and lia instructions, and lsw/swp |
 | core1D | pdp1 | The core PDP-1D extensions |
-| crosspoint | pdp1 | The PDP-1D memory crosspoint switch mode |
-| all1D | pdp1 | All the PDP-1D extensions, including restrict mode (erm, lrm) and crosspoint |
+| all1D | pdp1 | All the PDP-1D extensions, including restrict mode (erm, lrm) |
 | muldiv | pdp1 | Hardware multiply and divide |
 | sbs16 | pdp1 | The 16-channel sequence break system |
 | newmemfile | pdp1 | Save memory images in the newer, readable format |

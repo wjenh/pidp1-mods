@@ -58,6 +58,7 @@
  * 4-Dec-2026 Claude a 1D operate (opcode 36) with bit 5 set no longer takes a defer cycle.
  * 4-Dec-2026 wje review and cleanup
  * 14-Dec-2026 Claude/wje add the PDP-1D character instructions lch, dch and idc, under all1D.
+ * 31-Dec-2026 wje the Type 15 crosspoint switch is always active, that's what the orignal did
 */
 #include "common.h"
 #include "pdp1.h"
@@ -654,7 +655,7 @@ inst_cancel(PDP1 *pdp)
 #define HSCGRANT_RESTART    2   // mid-instruction: the break restarts the instruction from cycle 0
 static int hscGrant = HSCGRANT_BOUNDARY;
 
-// True if a channel may take the next memory cycle.
+// True if a channel can take the next memory cycle.
 bool
 hscBreakAllowed(void)
 {

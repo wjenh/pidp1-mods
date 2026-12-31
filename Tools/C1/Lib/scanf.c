@@ -34,8 +34,6 @@
 // They are compiled only when the program uses a floating type, under
 // __C1_FLOAT.
 //
-// 07-Dec-2026 claude - function definitions and locals laid out to the standard.
-// 16-Dec-2026 claude - comments cleaned for the release.
 
 #include <errno.h>
 #include <limits.h>
@@ -65,8 +63,8 @@ int __c1_digitof(int c);
 #ifdef __C1_FLOAT
 // The decimal conversion's arithmetic, the run-time's fconv.am1, as
 // stdlib.c's strtod uses it.
-int __c1_fcvbeg(void);
-int __c1_fcvdig(int v, int frac);
+void __c1_fcvbeg(void);
+void __c1_fcvdig(int v, int frac);
 int __c1_fcvend(int x, double *p);
 #endif
 

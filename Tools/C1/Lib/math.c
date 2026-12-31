@@ -1,30 +1,30 @@
 // math.c - c1's <math.h>.
 //
-// sqrt, exp, log, sin, cos and atan are FOCAL's FSQT, FEXP, FLOG, FSIN,
-// FCOS and FATN, transcribed step for step from its released
-// FunStuff/Focal/fpfunc.ac.
-// Each operation here is the one the am1 makes, an operator of float.am1's
-// package rounded once, half away from zero, or an exact step, such as a
-// scaling by a power of two or a truncation, so the results are FOCAL's
-// bit for bit.
-// The constants and series are fncoef.ac's, each written as the shortest
-// literal that reads back to the same three words.
+// sqrt, exp, log, sin, cos, tan and atan are each am1 in fixed point, the
+// argument's reduction included, and C only answers a zero, an error and an
+// end of the range.
+// They work on a double's three words directly and make no call of the
+// floating package, except tan's one division.
 // Each result is within about 2^-31 of the exact value, not correctly
-// rounded, with two exceptions, both FOCAL's.
-// sin, cos and tan keep that only while |x| is below 2^17 pi/2, about
-// 205887, past which n pi/2 is not exact and the digits fall away.
-// pow by exp(y log x) is within about 2^-34 |y ln x| more, to some 2^-24
+// rounded, with two exceptions.
+// sin, cos and tan near a multiple of pi/2 other than 0 are held to about
+// 2^-44 for |x| below 2^10 and 2^-36 past it, not to a part of the result.
+// pow by exp(y log x) is within about 2^-32 |y ln x| more, to some 2^-22
 // at the range's edge.
+// sqrt is rounded to nearest, but for a root all but halfway between two
+// doubles.
 // The rest of C89's functions are built on these.
 //
 // C99's functions follow C89's, written in C over them and checked against
-// the host's to the format's precision, not bit for bit with any am1
-// source, since none exists for them.
+// the host's to the format's precision.
 // copysign, fdim, fmax, fmin, trunc, round and its kin, remainder, remquo,
-// nextafter, logb, ilogb and scalbn are exact steps.
-// The rest are within about 2^-30 of the exact value, tgamma and erfc a
-// little less where a product of many factors or a difference near 1 costs
-// it.
+// nextafter, logb, ilogb and scalbn are exact, as C89's floor, ceil, modf,
+// fmod, frexp and ldexp are.
+// Those that round to an integer or divide are am1 on the double's words,
+// and only fdim and logb call the floating package.
+// The rest are within about 2^-30 of the exact value.
+// erf, erfc, lgamma and tgamma are C over fxSeries, one am1 routine for a
+// series in fixed point, and an integer power is am1 also, power.
 // fma is Lib/fma.c's, exact, and the float and long double forms are
 // Lib/mathfl.c's.
 //
@@ -34,8 +34,7 @@
 // that word is, so each test is the package's answer without its calls.
 // fabs clears the sign there, and a scaling known to stay in the range
 // changes the exponent word in place.
-// The arithmetic is still the package's, so every result is the same as by
-// the compare.
+// Arithmetic in C is still the package's.
 //
 // A domain error sets errno to EDOM and returns 0.
 // A result past the range sets ERANGE and returns HUGE_VAL with its sign,
@@ -45,34 +44,18 @@
 // Nothing here overflows an operator, so -fpcheck, which governs the
 // operators, never stops in a function.
 //
-// 07-Dec-2026 claude - function definitions and locals laid out to the standard.
-// 16-Dec-2026 claude - comments cleaned for the release.
-// 19-Dec-2026 claude - comments cleaned for the release.
 
 #include <math.h>
 #include <errno.h>
 #include <limits.h>
 
-// fncoef.ac's constants.
-#define PIO2A 1.57079315186             // pi/2, its top 18 bits
-#define PIO2B 3.1749368645e-6           // pi/2, the next 18
-#define PIO2C 2.5633441516e-12          // pi/2, the rest
-#define LN2A 6.9314718246e-1            // ln 2, its top 23 bits
-#define LN2B (-1.9046543e-9)            // ln 2, the rest
+// The C89 functions' constants.
 #define INVLN2 1.4426950409             // 1/ln 2
-#define TWOOPI 6.3661977235e-1          // 2/pi
 #define PIO2 1.5707963268               // pi/2
-#define PIO6 5.235987756e-1             // pi/6
-#define SQRT3 1.73205080756             // sqrt 3
-#define TANP12 2.6794919244e-1          // tan(pi/12), atan's last reduction
-#define RSQRT2 7.071067812e-1           // 1/sqrt 2, log's split
+#define RSQRT2 7.071067812e-1           // 1/sqrt 2, log2's split
 #define HALF 0.5
 #define EXPLIM 1500.0                   // past which exp is out of range
-#define TRIGLIM 2147483648.0            // 2^31, from which sin and cos are 0
-#define SQB 6.86291501e-1               // sqrt's first guess, its slope
-#define SQA 3.431457505e-1              // and its constant
 
-// The constants not from fncoef.ac are pi, 1/ln 10 and 2^35.
 // pi is exactly twice PIO2's words.
 #define PI 3.14159265358979323846
 #define INVLN10 0.43429448190325182765
@@ -81,101 +64,85 @@
 // The C99 functions' constants.
 #define LN2 0.69314718055994530942              // ln 2, in one part
 #define THIRD 0.33333333333333333333
-#define LP1LO (-0.29289321881)                  // 1/sqrt 2 - 1, log1p's series
-#define LP1HI 0.41421356237                     // sqrt 2 - 1
 #define TWO20 1048576.0                         // 2^20, asinh's and acosh's log
-#define LNPI 1.1447298858494001741              // ln pi
-#define HLN2PIM 0.41893853320467274178          // ln(2 pi)/2 - 1/2
-#define RSQPI 0.56418958354775628695            // 1/sqrt pi
-#define CBA 0.4                                 // cbrt's first guess on [1/8, 1)
-#define CBB 0.6                                 // and its slope
 #define EXP2LIM 4096.0                          // past which exp2 is out of range
-#define ERFONE 6.0                              // from which erf is 1
-#define ERFCZERO 64.0                           // and erfc 0
+#define ERFHALF 2.25                            // where erf's two outer series meet
+#define ERFONE 4.625                            // from which erf is 1
+#define ERFMID1 1.625                           // the outer series' middles
+#define ERFMID2 1.71875                         // this one for x/2
+#define ERFCSERIES 0.90625                      // from which erfc is by its series
+#define ERFCZERO 38.0                           // from which erfc is below the range
+#define GAMMAPROD 8.5                           // below which tgamma multiplies factors
+#define GAMMAINT 18.0                           // and to which, for an integer
 #define GAMMAMAX 302.0                          // from which tgamma is past the range
 #define GAMMAMIN (-320.0)                       // below which it is below it
 
-// fncoef.ac's series, the highest degree first, for Horner's rule.
-static const double kExp[9] =          // e^r in r
+// fxSeries's tables.
+// The first word is the count of steps, negative, and a coefficient's low and
+// high words follow for each, the highest degree first.
+// Each table is for a function less 1, through Chebyshev points of its range.
+//
+// erf x / x in x^2 - 1/2, for |x| < 1.
+static const int kErf0[19] =
 {
-    2.4886129965e-5, 1.9917371191e-4, 1.3888798203e-3, 8.33326336e-3,
-    4.1666667064e-2, 1.6666666905e-1, 0.5, 9.9999999997e-1, 1.0
+    -8,
+    18192, 0, -35119, -1, 34386, 10, 58357, -74,
+    21830, 456, 64827, -2397, 55808, 10408, 40302, -36841,
+    -10680, -4526
 };
-static const double kSin[6] =          // sin r / r in r^2
+// erf x in x - 13/8, for x from 1 to 9/4.
+static const int kErf1[27] =
 {
-    -2.4750670303e-8, 2.755518937e-6, -1.9841262899e-4, 8.333333323e-3,
-    -1.66666666664e-1, 1.0
+    -12,
+    -19425, 10, 19951, -17, 19261, -46, 4565, 185,
+    32286, -76, 51202, -811, 51831, 1889, 22773, -280,
+    32523, -6517, 51063, 15052, 6897, -17140, -44573, 10548,
+    -55443, -2825
 };
-static const double kCos[6] =          // cos r in r^2
+// erf x in x/2 - 55/32, for x from 9/4 to 37/8.
+static const int kErf2[31] =
 {
-    -2.7165791702e-7, 2.4798821717e-5, -1.3888879875e-3, 4.1666666533e-2,
-    -0.5, 1.0
+    -14,
+    1902, 49, 9550, -315, 35821, 467, 24816, -59,
+    11287, -667, 5376, 1246, 40978, -1464, 64227, 1299,
+    -20630, -900, 2645, 489, -65489, -206, -14250, 66,
+    -1714, -15, 24088, 2, -20030, 0
 };
-static const double kLog[6] =          // log m / 2s in s^2
+// e^(x^2) (x + 2) erfc x in 1 - 4/(x + 2), for x from 1 to 38, and as close
+// down to 29/32.
+static const int kErfc[27] =
 {
-    9.8195222137e-2, 1.1086087058e-1, 1.4286107153e-1, 1.9999997221e-1,
-    3.333333334e-1, 1.0
+    -12,
+    -63135, -2, 7454, -2, -9573, 25, -21540, 4,
+    -42690, -88, -34740, -109, 25737, 405, 24289, 849,
+    -58713, -2819, 58457, -4777, -4439, 36631, 62226, -90068,
+    -14635, 2829
 };
-static const double kAtn[7] =          // atan t / t in t^2
+// 2 lgamma(2 + t) / t in t, for |t| <= 1/2.
+static const int kLg2[25] =
 {
-    6.1960406198e-2, -8.946986459e-2, 1.11040874246e-1, -1.42855366976e-1,
-    1.9999997852e-1, -3.3333333324e-1, 1.0
+    -11,
+    43514, 6, 21253, -14, -26978, 26, 13147, -58,
+    -46739, 134, 32488, -313, -35681, 758, -9599, -1936,
+    17759, 5395, -224, -17656, -26475, 84533, 49380, -20242
 };
-// sinh x / x in x^2, not FOCAL's, its Taylor series to x^10, whose next
-// term is under 2^-40 of the sum for |x| < 1/2.
-static const double kSinh[6] =
+// Gamma(2 + t) in t, for |t| <= 1/2, its last coefficient 0, so that
+// Gamma(2) is exact.
+static const int kGamma[27] =
 {
-    2.5052108385441718775e-8, 2.7557319223985890653e-6,
-    0.00019841269841269841270, 0.0083333333333333333333,
-    0.16666666666666666667, 1.0
+    -12,
+    43141, 19, -43418, -38, 37795, 63, 57933, -119,
+    -13487, 276, -21269, -374, -3228, 1462, 2821, -35,
+    -4390, 9732, 58934, 10692, -34631, 53981, 24690, 55415,
+    0, 0
 };
-// expm1 x / x in x, 1/k! for k from 12 to 1.
-// The next term is under 2^-40 of the sum for |x| < 1/2.
-static const double kExpm1[12] =
+// Twice what lgamma x is over (x - 1/2)(log x - 1), in 1/x, for x from 5/2.
+// It is ln(2 pi) - 1 and twice Stirling's series.
+static const int kStir[17] =
 {
-    2.0876756987868098979e-9, 2.5052108385441718775e-8,
-    2.7557319223985890653e-7, 2.7557319223985890653e-6,
-    2.4801587301587301587e-5, 1.9841269841269841270e-4,
-    1.3888888888888888889e-3, 8.3333333333333333333e-3,
-    4.1666666666666666667e-2, 1.6666666666666666667e-1, 0.5, 1.0
-};
-// erf x / x in x^2, its Taylor series (2/sqrt pi) (-1)^n / (n! (2n + 1))
-// for n from 16 to 0.
-// The next term is under 2^-40 of the sum for |x| < 1.
-static const double kErf[17] =
-{
-    1.6342614095367151894e-15, -2.7835162072109213549e-14,
-    4.4632242632864773449e-13, -6.7113668551641103779e-12,
-    9.4227590646504109706e-11, -1.2290555301717927353e-9,
-    1.4807192815879217240e-8, -1.6365844691234924317e-7,
-    1.6462114365889247402e-6, -1.4925650358406250978e-5,
-    1.2055332981789664251e-4, -8.5483270234508528326e-4,
-    5.2239776254421878421e-3, -2.6866170645131251759e-2,
-    1.1283791670955125739e-1, -3.7612638903183752463e-1,
-    1.1283791670955125739
-};
-// lgamma(2 + t) / t in t is 1 - Euler's gamma, then (-1)^k (zeta(k) - 1)/k
-// for k from 2, here from k = 20 down.
-// The next term is under 2^-41 for |t| <= 1/2.
-static const double kLg2[20] =
-{
-    4.7698101693639805658e-8, -1.0043224823968099609e-7,
-    2.1207184805554665869e-7, -4.4924691987645660433e-7,
-    9.5514121304074198329e-7, -2.0392157538013662368e-6,
-    4.3748667899074878042e-6, -9.4394882752683959040e-6,
-    2.0507212775670691553e-5, -4.4926236738133141700e-5,
-    9.9457512781808533715e-5, -2.2315475845357937976e-4,
-    5.0966952474304242234e-4, -1.1927539117032609771e-3,
-    2.8905103307415232858e-3, -7.3855510286739852663e-3,
-    2.0580808427784547879e-2, -6.7352301053198095133e-2,
-    3.2246703342411321824e-1, 4.2278433509846713939e-1
-};
-// Stirling's series for lgamma less its leading terms, in 1/x^2 times
-// 1/x, -1/1680, 1/1260, -1/360 and 1/12, under 2^-40 from x = 10.
-static const double kStir[4] =
-{
-    -5.9523809523809523810e-4, 7.9365079365079365079e-4,
-    -2.7777777777777777778e-3, 8.3333333333333333333e-2
+    -7,
+    -37073, 0, 49520, -113, 8708, 246, 334, -7,
+    -62607, -727, -4530, 0, 43776, 21845, 29209, -21250
 };
 
 // A double v's words, v an lvalue.
@@ -201,7 +168,7 @@ static const double kStir[4] =
 // v with it cleared is v's top 17 bits, a split no operator rounds.
 #define LOWW(v) (((unsigned *)&(v))[2])
 
-// Returns x 2^k, exact, by the exponent word, as FOCAL's fnScl does.
+// Returns x 2^k, exact, by the exponent word.
 // Past the range it sets ERANGE and returns HUGE_VAL with x's sign, and
 // below the range it returns 0.
 static double
@@ -237,45 +204,6 @@ int e;
     return x;
 }
 
-// Returns x truncated toward zero, exact, as FOCAL's FITR does.
-// An x of 2^34 or more is an integer already, and any other fits a long.
-static double
-trunc0(double x)
-{
-int e;
-
-    if( ISZERO(x) )
-    {
-        return x;
-    }
-    e = EXPW(x);
-    if( e >= 35 )
-    {
-        return x;
-    }
-    if( e <= 0 )
-    {
-        return 0;
-    }
-    return (double)(long)x;
-}
-
-// Returns the series of n coefficients at cP, the highest degree first, at
-// x, by Horner's rule as FOCAL's fnHor does.
-static double
-horner(const double *cP, int n, double x)
-{
-double p;
-int i;
-
-    p = cP[0];
-    for( i = 1; i < n; i++ )
-    {
-        p = ((p * x) + cP[i]);
-    }
-    return p;
-}
-
 // Returns |x|, by clearing the sign bit.
 // x, a parameter, was stored by the package, so its words are normalized
 // or all 0, and a negative x's middle word keeps M's top bit.
@@ -286,15 +214,278 @@ fabs(double x)
     return x;
 }
 
-// Returns the square root of x, as FOCAL's FSQT computes it.
-// With x = f 2^k, k even and f in [1/4, 1), a straight line's guess at
-// sqrt f, three Newton steps y = (f/y + y)/2, then y 2^(k/2).
+// The am1 the elementary functions share, each piece a run of lines for an
+// __asm block.
+// A fixed value is two words, hi 2^-17 + lo 2^-34.
+// The two may differ in sign, so a step need not normalize.
+// Where a value is 0 or more with each word positive, it is a pair, and a
+// shift takes it as AC with lo doubled in IO.
+//
+// FXCAR is car, called by jda with AC the low word of a sum that overflowed
+// once and IO the high word.
+// It puts both right in AC and IO.
+//
+// FXHOR is hor, called by jsp, which does cn steps, cn negative, of
+// p = p w + c.
+// h2 and h3 address the table's low words and high words, and are left past
+// the last one used.
+// AC and IO are not preserved.
+//
+// FXSQR sets w to a a.
+//
+// FXHEAD starts p at c + x, x = (t w + n) w 2^-s, with s its two shifts and x
+// not negative.
+// FXHEADN starts it at c - x.
+//
+// FXPOS makes a value not negative, in p, a pair in AC and IO.
+//
+// FXSUB sets AC and IO to a double's words for V - x, x the pair in AC and IO
+// and V the double whose fraction w holds and whose low word is l.
+// It sets u to 1 when it moved the difference up one place, else to 0.
+#define FXCAR \
+    "car, 0\n" \
+    "dap cx; lac car; sma; jmp cn; add [0377777]; swp; add [1]; swp\n" \
+    "cx, jmp .\n" \
+    "cn, add [0400000]; swp; sub [1]; swp; jmp cx\n"
+
+#define FXHOR \
+    "hor, dap hx\n" \
+    "h1, lac %p1; mul %w0\n" \
+    "h2, add .; dac %t\n" \
+    "lac %p0; mul %w1; dac %u; lac %p1; mul %w1; rir 1s; swp\n" \
+    "add %u; szo; jda car; add %t; szo; jda car; dac %p0; lai\n" \
+    "h3, add .; dac %p1; idx h2; idx h3; isp %cn; jmp h1\n" \
+    "hx, jmp .\n"
+
+#define FXSQR(a1, a0) \
+    "lac %" #a1 "; mul %" #a0 "; dac %t; lac %" #a1 "; mul %" #a1 "; rir 1s; swp\n" \
+    "add %t; szo; jda car; add %t; szo; jda car; dac %w0; dio %w1\n"
+
+#define FXHEAD(t, n, shifts, ch, cl) \
+    "lac [" t "]; mul %w1; add [" n "]; mul %w1; " shifts "; add [" ch "]; dac %p1\n" \
+    "lai; rar 1s; and [0377777]; add [" cl "]; dac %p0\n"
+
+#define FXHEADN(t, n, shifts, ch, cl) \
+    "lac [" t "]; mul %w1; add [" n "]; mul %w1; " shifts "; cma; add [" ch "]; dac %p1\n" \
+    "lai; rar 1s; and [0377777]; cma; add [" cl "]; dac %p0\n"
+
+#define FXPOS \
+    "lac %p0; spa; jmp fp1; ral 1s; lia; lac %p1; jmp fp2\n" \
+    "fp1, and [0377777]; add [1]; ral 1s; lia; lac %p1; sub [1]\n" \
+    "fp2,\n"
+
+#define FXSUB \
+    "cma; add %w1; dac %p1; lai; rar 1s; and [0377777]; cma; add %w0; dac %t; sma; jmp fs1\n" \
+    "and [0377777]; add [1]; dac %t; lac %p1; sub [1]; dac %p1\n" \
+    "fs1, dzm %u; lac %l; and [1]; dac %cn; lac %t; ral 1s; ior %cn; lia\n" \
+    "lac %p1; sub [0200000]; sma; jmp fs2; law 1; dac %u; lac %p1; rcl 1s; jmp fs3\n" \
+    "fs2, lac %p1\n" \
+    "fs3,\n"
+
+// The am1 of the exact functions, which work on a double's words.
+//
+// FXFRAC is a table of masks 2^k - 1, k from 17 down to 0.
+// A value whose exponent e is 1 to 17 has its point in the middle word, and
+// entry e masks that word's bits below the point.
+// One whose e is 18 to 34 has its point in the low word, masked by entry
+// e - 18.
+//
+// FXTRUNC takes v toward zero to an integer.
+//
+// FXUP is what follows once v is to go away from zero to the next integer,
+// t the mask.
+// It is entered at um with the point in the middle word and at ul with it in
+// the low word.
+// The bits below the point are set and 1 is added in the last place, so the
+// carry gives the integer.
+// sign puts v's sign on AC, and the code goes on at ux.
+//
+// FXAWAY takes x away from zero to an integer, one being the middle word of
+// 1 with x's sign.
+//
+// FXNORM moves the value h 2^18 + l, not 0, up until h's bit 0200000 is 1,
+// and takes the places from e.
+// c and t are scratch.
+#define FXFRAC \
+    "ftb, 0377777; 0177777; 077777; 037777; 017777; 07777; 03777; 01777; 0777\n" \
+    "0377; 0177; 077; 037; 017; 7; 3; 1; 0\n"
+
+#define FXTRUNC(v) \
+    "lac %" #v "; sub [1]; spa; jmp tz; sub [0d17]; sma; jmp tl; add [ftb+0d18]; dap tm\n" \
+    "tm, lac .; cma; and %" #v "+1; dac %" #v "+1; dzm %" #v "+2; jmp tx\n" \
+    "tl, sub [0d17]; sma; jmp tx; add [ftb+0d17]; dap tn\n" \
+    "tn, lac .; cma; and %" #v "+2; dac %" #v "+2; jmp tx\n" \
+    "tz, dzm %" #v "; dzm %" #v "+1; dzm %" #v "+2; jmp tx\n" \
+    FXFRAC \
+    "tx, szo i spa sma"
+
+#define FXUP(sign) \
+    "um, dzm %x+2; lac %x+1; ior %t; and [0377777]; jmp u2\n" \
+    "ul, lac %x+2; ior %t; dac %x+2; sad [0777777]; jmp u1; idx %x+2; jmp ux\n" \
+    "u1, dzm %x+2; lac %x+1; and [0377777]\n" \
+    "u2, add [1]; sma; jmp u3; idx %x; lac [0200000]\n" \
+    "u3, " sign "dac %x+1; jmp ux\n"
+
+#define FXAWAY(sign, one) \
+    "lac %x; sub [1]; spa; jmp ao; sub [0d17]; sma; jmp al; add [ftb+0d18]; dap am\n" \
+    "am, lac .; dac %t; and %x+1; ior %x+2; sza; jmp um; jmp ux\n" \
+    "al, sub [0d17]; sma; jmp ux; add [ftb+0d17]; dap an\n" \
+    "an, lac .; dac %t; and %x+2; sza; jmp ul; jmp ux\n" \
+    "ao, lac %x+1; sza i; jmp ux; law 1; dac %x; lac [" one "]; dac %x+1; dzm %x+2; jmp ux\n" \
+    FXUP(sign) \
+    FXFRAC \
+    "ux, szo i spa sma"
+
+#define FXNORM(e, h, l) \
+    "n0, lac %" #h "; sza; jmp n1; lac %" #l "; cli; rcr 1s; dac %" #h "; dio %" #l "\n" \
+    "lac %" #e "; sub [0d17]; dac %" #e "; jmp n0\n" \
+    "n1, and [0377000]; sza; jmp n2; lac %" #h "; lio %" #l "; rcl 8s; dac %" #h "; dio %" #l "\n" \
+    "lac %" #e "; sub [0d8]; dac %" #e "\n" \
+    "n2, dzm %c; lac %" #h "; lio %" #l "; rcl 1s\n" \
+    "n3, spa; jmp n4; rcl 1s; dac %t; idx %c; lac %t; jmp n3\n" \
+    "n4, rcr 1s; dac %" #h "; dio %" #l "; lac %" #e "; sub %c; dac %" #e "\n"
+
+// Returns 1 and the series of the table cP at x, |x| < 1, for a sum in
+// [1/4, 2).
+// The error is a few times 2^-34, the least for a small x.
+static double
+fxSeries(double x, const int *cP)
+{
+int h;
+int l;
+int k;                              // places right to shift |x|
+int w1;                             // x
+int w0;
+int p1;                             // the series so far
+int p0;
+int t;
+int u;
+int cn;                             // steps left, negative
+
+    __asm(
+        "lac %x+1; and [0377777]; dac %h; lac %x+2; dac %l; dzm %w1; dzm %w0\n"
+        // An x under 2^-36 counts as 0.
+        "lac %x; cma; add [0]; sub [0d36]; sma; jmp f3; add [0d27]\n"
+        "f1, spa; jmp f2; dac %k; lac %h; lio %l; scr 9s; dac %h; dio %l; lac %k; sub [0d9]; jmp f1\n"
+        "f2, add [fsr+0d9]; dap f4; lac %h; lio %l\n"
+        "f4, xct .; dac %w1; lai; rar 1s; and [0377777]; dac %w0\n"
+        "lac %x+1; sma; jmp f3; lac %w1; cma; dac %w1; lac %w0; cma; dac %w0\n"
+        "f3, lac i %cP; dac %cn; idx %cP; lac i %cP; dac %p0; idx %cP; lac i %cP; dac %p1\n"
+        // p = p x + c.
+        "f5, lac %p1; mul %w0; dac %t; lac %p0; mul %w1; dac %u; lac %p1; mul %w1; rir 1s; swp\n"
+        "add %t; szo; jda car; add %u; szo; jda car; dac %t; idx %cP; lac %t\n"
+        "add i %cP; szo; jda car; dac %p0; idx %cP; lai; add i %cP; dac %p1; isp %cn; jmp f5\n"
+        // 1 more, the low word made positive first.
+        "f6, lac %p0; sma; jmp f7; and [0377777]; add [1]; dac %p0; lac %p1; sub [1]; dac %p1\n"
+        "f7, lac %p0; ral 1s; lia; lac %p1; add [0400000]; spa; jmp f8\n"
+        "dac %x+1; dio %x+2; dzm %x; and [0200000]; sza; jmp fx\n"
+        "lac %x+1; rcl 1s; dac %x+1; dio %x+2; law i 1; dac %x; jmp fx\n"
+        "f8, rcr 1s; dac %x+1; dio %x+2; law 1; dac %x; jmp fx\n"
+        FXCAR
+        // A shift right k places.
+        "fsr, nop; scr 1s; scr 2s; scr 3s; scr 4s; scr 5s; scr 6s; scr 7s; scr 8s\n"
+        "fx, szo i spa sma");
+    return x;
+}
+
+// Returns f, from 1/2 to 1, with x^n = f 2^*kP, for x > 0 and n from 1 to
+// 1,024, or with (x/e)^n when byE is 1.
+// Notes:
+// - A value is a fraction of three words, of 17, 17 and 14 bits, the last
+//   three places up, so the error is about n 2^-44, and f is rounded.
+// - The bits of n are taken from the top, a square for each and one more
+//   product for a 1.
+// - mp, called by jsp, is r = r q.
+//   The columns below 2^-34 are summed in eighths, so that five of them fit
+//   a word, and the one above them counts its carries as a 1 rotated left.
+static double
+power(double x, int n, int byE, int *kP)
+{
+int r2;
+int r1;
+int r0;
+int re;                             // r's exponent
+int q2;
+int q1;
+int q0;
+int qe;
+int b2;                             // x, or x/e
+int b1;
+int b0;
+int be;
+int m;                              // n's bits left, then a 1
+int c;
+int t;
+int u;
+int v;
+
+    __asm(
+        "lac %x; dac %re; lac %x+1; dac %r2; lac %x+2; rar 1s; and [0377777]; dac %r1\n"
+        "lac %x+2; and [1]; rar 2s; dac %r0\n"
+        "lac %n; ral 1s; add [1]\n"
+        "k1, spa; jmp k2; ral 1s; jmp k1\n"
+        "k2, and [0377777]; ral 1s; dac %m; lac %byE; sza i; jmp k3\n"
+        // 1/e.
+        "lac [0274265]; dac %q2; lac [0143305]; dac %q1; lac [0235720]; dac %q0; law i 1; dac %qe; jsp mp\n"
+        "k3, lac %r2; dac %b2; lac %r1; dac %b1; lac %r0; dac %b0; lac %re; dac %be\n"
+        "k4, lac %m; sad [0400000]; jmp k6\n"
+        "lac %r2; dac %q2; lac %r1; dac %q1; lac %r0; dac %q0; lac %re; dac %qe; jsp mp\n"
+        "lac %m; sma; jmp k5\n"
+        "lac %b2; dac %q2; lac %b1; dac %q1; lac %b0; dac %q0; lac %be; dac %qe; jsp mp\n"
+        "k5, lac %m; and [0377777]; ral 1s; dac %m; jmp k4\n"
+        "mp, dap mx\n"
+        "lac %r2; mul %q0; sar 3s; dac %c; lac %r0; mul %q2; sar 3s; add %c; dac %c\n"
+        "lac %r1; mul %q1; sar 3s; add %c; dac %c\n"
+        "lac %r2; mul %q1; dac %u; lai; rar 1s; sar 3s; add %c; dac %c\n"
+        "lac %r1; mul %q2; dac %v; lai; rar 1s; sar 3s; add %c; cli\n"
+        "scr 7s; scr 7s; rir 1s; dio %r0; dac %c\n"
+        "lac %r2; mul %q2; dac %t; lai; rar 1s; lio [1]\n"
+        "add %u; sma; jmp m1; and [0377777]; ril 1s\n"
+        "m1, add %v; sma; jmp m2; and [0377777]; ril 1s\n"
+        "m2, add %c; sma; jmp m3; and [0377777]; ril 1s\n"
+        // 1, 2 or 4 is a carry of 0, 1 or 2.
+        "m3, dac %r1; lai; rar 1s; and [3]; add %t; dac %r2; lac %re; add %qe; dac %re\n"
+        "lac %r2; and [0200000]; sza; jmp mx\n"
+        // Under a half, so up one place.
+        "lac %re; sub [1]; dac %re; lac %r0; ral 1s; dac %c; and [0377777]; dac %r0\n"
+        "lac %r1; ral 1s; lia; lac %r2; rcl 1s; dac %r2; lai; rar 1s; dac %r1\n"
+        "lac %c; sma; jmp mx; idx %r1\n"
+        "mx, jmp .\n"
+        // f's low word takes r0's top bit, once a half is added below it.
+        "k6, lac %r0; add [0100000]; dac %r0; sma; jmp k7\n"
+        "idx %r1; sma; jmp k7; dzm %r1; idx %r2; sma; jmp k7; lac [0200000]; dac %r2; idx %re\n"
+        "k7, lac %r0; and [0200000]; ral 2s; dac %c; lac %r1; ral 1s; ior %c; dac %x+2\n"
+        "lac %r2; dac %x+1; dzm %x\n"
+        "szo i spa sma");
+    *kP = re;
+    return x;
+}
+
+// Returns x truncated toward zero, exact.
+static double
+trunc0(double x)
+{
+    __asm(FXTRUNC(x));
+    return x;
+}
+
+// Returns the square root of x, rounded to nearest.
+// x's fraction M is taken as f in [1/4, 1), with x's exponent halved, and the
+// root is a 2^18 + b over 2^35.
+// Two Newton steps in one word from a straight line give a, the root of f's
+// top 34 bits.
+// One divide of the remainder gives b, and b's square over 8 a its
+// correction, which the rounding takes in.
 double
 sqrt(double x)
 {
-double y;
-int k;
-int i;
+int m;                              // the bit of M below f's 34
+int k;                              // f's high word
+int j;                              // and its low word
+int a;
+int b;
+int r;                              // the remainder
+int t;
 
     if( ISZERO(x) )
     {
@@ -305,78 +496,179 @@ int i;
         errno = EDOM;
         return 0;
     }
-    k = EXPW(x);
-    if( (k % 2) != 0 )
-    {
-        k++;
-    }
-    // Each scaling stays in the range, so each changes the exponent word in
-    // place.
-    // x goes to an exponent of 0 or -1, each step halves a value near 1, and
-    // the last scaling stays within 2^+-1025.
-    EXPW(x) = (EXPW(x) - k);
-    y = ((x * SQB) + SQA);
-    for( i = 0; i < 3; i++ )
-    {
-        y = ((x / y) + y);
-        EXPW(y) = (EXPW(y) - 1);
-    }
-    EXPW(y) = (EXPW(y) + (k / 2));
-    return y;
+    __asm(
+        // The exponent is e / 2 rounded up, and an odd e moves M down one
+        // place.
+        // The shift leaves its top bit 1 when e is even.
+        "lac %x; add [0d2049]; rar 1s; dac %t; and [0377777]; sub [0d1024]; dac %x\n"
+        "lac %t; sma; jmp q1\n"
+        "lac %x+2; rar 1s; and [0400000]; dac %m\n"
+        "lac %x+1; lio %x+2; sad [0377777]; jmp qt; jmp q2\n"
+        "q1, lac %x+2; rar 2s; and [0600000]; dac %m; lac %x+1; lio %x+2; scr 1s\n"
+        "q2, dac %k; dio %j\n"
+        // A line through sqrt at 1/4 and 1, within 6% and above it, so the
+        // divides fit.
+        "mul [0252525]; add [0125254]; dac %a; lac %k; lio %j; div %a; nop\n"
+        // The mean, rounded up, so that a is not too small.
+        "sub %a; add [1]; sar 1s; add %a; dac %a; lac %k; lio %j; div %a; nop\n"
+        "sub %a; sar 1s; add %a; dac %a\n"
+        // The remainder, its high word -1, 0 or 1, added mod 2^18 - 1.
+        "mul %a; rir 1s; dio %r; sub %k; cma; rar 1s; dac %t\n"
+        "lac %j; rar 1s; and [0377777]; sub %r; add %t; dac %r\n"
+        "sma; jmp q3; add %a; sma sza; jmp q3\n"
+        // a is one too large.
+        "lac %a; sub [1]; dac %a; add %a; add [1]; add %r; dac %r\n"
+        "q3, lac %r; cli; spa; cli cmi; div %a; jmp qh; dac %b\n"
+        // r is what is left over a, first 0 or more, then less the
+        // correction.
+        // It is brought to 0 or less before the bits below are added, so that
+        // no sum overflows.
+        "lai; sma; jmp q4; add %a; dac %r; lac %b; sub [1]; dac %b; lac %r\n"
+        "q4, dac %r; lac %b; mul %b; sar 2s; cma; add %r; sma sza; jmp qp\n"
+        "qn, dac %r; lac %m; rar 1s; add %r; dac %r\n"
+        // Round, r against half of a.
+        "lac %a; sar 1s; dac %t; lac %r; spa; jmp q6; sub %t; spa; jmp q7; idx %b; jmp q7\n"
+        "qp, sub %a; dac %r; idx %b; lac %r; jmp qn\n"
+        "q6, add %t; sma; jmp q7; lac %b; sub [1]; dac %b\n"
+        "q7, lac %b; add [0]; sma; jmp q8\n"
+        // b is negative, so 2^18 - |b| below, and one less above.
+        // A b of -1 is the pattern 0777777.
+        "add [1]; sza i; lac [0777777]; dac %x+2; lac %a; sub [1]; dac %x+1; jmp qx\n"
+        "q8, dac %x+2; lac %a; dac %x+1; jmp qx\n"
+        // The remainder is a, so b is 2^17, and 1 more when r is over a half.
+        "qh, lac %a; sar 1s; dac %t; lac %m; rar 1s; sub [0100000]; sub %t\n"
+        "sma; jmp q9; lac [0400000]; jmp q8\n"
+        "q9, lac [0400001]; jmp q8\n"
+        // f is 1 - d, d under 2^-17, and its root 1 - d/2.
+        "qt, scr 1s; ior [0200000]; dac %x+1; dio %x+2\n"
+        "qx, szo i spa sma");
+    return x;
 }
 
-// Returns e^x, as FOCAL's FEXP computes it.
-// n = x/ln 2 rounded, r = x - n ln 2, e^r by its series, then times 2^n,
-// which may still pass the range at its edges.
+// Returns e^x.
+// n is x / ln 2 rounded, and r = x - n ln 2 is taken mod 1, so only the
+// fractions of x and of n ln 2 are formed.
+// e^r is r + r^2 (c2 + ... + c8 r^6), plus 1, and n is added to its exponent.
 double
 exp(double x)
 {
-double t;
-double n;
-double r;
+int n;
+int k;                              // x's exponent and 1, or a shift
+int a1;
+int a0;
+int w1;                             // r
+int w0;
+int p1;
+int p0;
+int t;
+int u;
+int cn;
 
-    if( ISZERO(x) )
+    if( ISZERO(x) || (EXPW(x) < -34) )
     {
         return 1.0;
     }
-    if( x > EXPLIM )
+    if( EXPW(x) <= 11 )
     {
-        errno = ERANGE;
-        return HUGE_VAL;
+        __asm(
+            "lac %x+1; and [0377777]; dac %a1; lac %x; add [1]; dac %k; spa; jmp es\n"
+            // n, for |x| of 1/4 and more.
+            "add [xpw]; dap e1; lac %a1; mul [0270524]\n"
+            "e1, mul .; spi; add [1]; dac %n\n"
+            // The 34 bits of |x| below its point.
+            "lac [xrt]; add %k; dap e3; lac %k; sub [0d11]; lio %x+2; spa; jmp e2\n"
+            "lac e3; sub [2]; dac e3; lac %a1; scl 2s; jmp e3\n"
+            "e2, lac %a1\n"
+            "e3, xct .; and [0377777]; dac %a1; rir 1s; lai; and [0377777]; dac %a0\n"
+            // Less n ln 2, ln 2 in three words.
+            "lac %n; mul [0107173]; dac %t; lac %n; mul [0057737]; dac %u; rir 1s; dio %p0\n"
+            "lac %a0; sub %t; sub %p0; cli; szo; jda car; dac %w0; dio %t\n"
+            "lac %n; mul [0261344]; rir 1s; dio %p0; lac %a1; sub %p0; spa; add [0400000]\n"
+            "sub %u; add %t; dac %w1; sub [0200000]; spa; jmp e4; sub [0200000]; dac %w1\n"
+            // x's sign to r and n.
+            "e4, lac %x+1; sma; jmp e5\n"
+            "lac %w0; cma; dac %w0; lac %w1; cma; dac %w1; lac %n; cma; add [0]; dac %n\n"
+            "e5, szo i spa sma\n"
+            // The top terms in one word, 2^9 (c6 + c7 r + c8 r^2), then
+            // c5 + r times them.
+            "lac [0003205]; mul %w1; add [0032060]; mul %w1; add [0266026]; mul %w1; mul [0400]\n"
+            "rir 1s; swp; add [0102577]; szo; jda car; dac %p0; lai; add [0002104]; dac %p1\n"
+            // p = r (c2 + ...).
+            "law etl; dap h2; law eth; dap h3; law i 4; dac %cn; jsp hor\n"
+            // r + r p, with the products' lower halves summed in fourths, so
+            // that this last step is rounded.
+            "lac %p0; mul %w0; sar 2s; dac %u\n"
+            "lac %p1; mul %w0; dac %t; rir 1s; lai; sar 2s; add %u; dac %u\n"
+            "lac %p0; mul %w1; add %t; dac %t; rir 1s; lai; sar 2s; add %u\n"
+            "add [040000]; mul [4]; add %t; dac %t\n"
+            "lac %p1; mul %w1; rir 1s; swp; add %t; szo; jda car; add %w0; szo; jda car\n"
+            // 1 more, the low word made positive first.
+            "swp; add %w1; swp; sma; jmp e6; and [0377777]; add [1]; swp; sub [1]; swp\n"
+            "e6, swp; add [0400000]; ril 1s; spa; jmp e7\n"
+            "dac %x+1; dio %x+2; lac %n; jmp e8\n"
+            "e7, rcr 1s; dac %x+1; dio %x+2; lac %n; add [1]\n"
+            "e8, dac %x; jmp ex\n"
+            // |x| under 1/4, so r = x, moved right by its exponent.
+            "es, cma; add [1]; dac %k; lac %x+2; dac %a0; dzm %n\n"
+            "e9, lac %k; sub [0d9]; sma; jmp e10; add [xrg+0d9]; dap e11; lac %a1; lio %a0\n"
+            "e11, xct .; dac %w1; rir 1s; lai; and [0377777]; dac %w0; jmp e4\n"
+            "e10, dac %k; lac %a1; lio %a0; scr 9s; dac %a1; dio %a0; jmp e9\n"
+            FXCAR
+            FXHOR
+            // The coefficients, low words then high.
+            "etl, 0125254; 0125270; 0000000; 0\n"
+            "eth, 0012525; 0052525; 0200000; 0\n"
+            // 2^k.
+            "xpw, 1; 2; 4; 010; 020; 040; 0100; 0200; 0400; 01000; 02000; 04000; 010000\n"
+            // A shift left k - 1 places, which drops the bits above the point.
+            "xrt, scr 1s; nop; scl 1s; scl 2s; scl 3s; scl 4s; scl 5s; scl 6s; scl 7s; scl 8s; scl 9s\n"
+            // A shift right k places.
+            "xrg, nop; scr 1s; scr 2s; scr 3s; scr 4s; scr 5s; scr 6s; scr 7s; scr 8s\n"
+            "ex, szo i spa sma");
+        if( EXPW(x) < -2048 )
+        {
+            return 0;
+        }
+        if( EXPW(x) <= 2047 )
+        {
+            return x;
+        }
     }
-    if( x < -EXPLIM )
+    else if( ISNEG(x) )
     {
         return 0;
     }
-    // n is the truncation of x (1/ln 2) plus a half of x's sign.
-    t = (x * INVLN2);
-    if( ISNEG(x) )
-    {
-        t = (t - HALF);
-    }
-    else
-    {
-        t = (t + HALF);
-    }
-    n = trunc0(t);
-    // ln 2 in two parts, the first's product exact, so |r| <= (ln 2)/2
-    // keeps its digits.
-    r = (x - (n * LN2A));
-    r = (r - (n * LN2B));
-    return scale(horner(kExp, 9, r), (int)n);
+    errno = ERANGE;
+    return HUGE_VAL;
 }
 
-// Returns the natural logarithm of x, as FOCAL's FLOG computes it.
-// With x = m 2^e, m in [1/sqrt 2, sqrt 2), and s = (m - 1)/(m + 1), log m
-// = 2 s P(s^2) by its series, then e ln 2 added.
+// Returns the natural logarithm of x.
+// With x = m 2^n, m in [1/sqrt 2, sqrt 2), z = m - 1 and s = z/(2 + z),
+// log m is 2 s (1 + q), q = s^2 (c1 + ... + c4 s^6).
+// For n = 0 the quotient 2s is taken with its leading zeros removed, k of
+// them, so a result near 0 keeps its digits.
+// Otherwise n ln 2 is added in fixed point.
 double
 log(double x)
 {
-double m;
-double s;
-double p;
-double en;
-int e;
+int n;
+int k;
+int a;                              // 1 when m is under 1
+int h;                              // the dividend
+int l;
+int d1;                             // the divisor
+int d0;
+int z1;                             // |2s| 2^k
+int z0;
+int a1;
+int a0;
+int w1;
+int w0;
+int p1;
+int p0;
+int t;
+int u;
+int cn;
 
     if( ISZERO(x) )
     {
@@ -388,108 +680,237 @@ int e;
         errno = EDOM;
         return 0;
     }
-    // m = x 2^-e, in [1/2, 1).
-    // Below 1/sqrt 2, m is doubled and e is one less.
-    e = EXPW(x);
-    m = x;
-    EXPW(m) = 0;
-    if( m < RSQRT2 )
-    {
-        EXPW(m) = 1;
-        e--;
-    }
-    s = ((m - 1.0) / (m + 1.0));
-    p = scale((horner(kLog, 6, (s * s)) * s), 1);
-    if( e == 0 )
-    {
-        return p;
-    }
-    en = e;
-    // ln 2 in two parts, the small part's product first.
-    p = ((en * LN2B) + p);
-    return ((en * LN2A) + p);
+    __asm(
+        "lac %x+1; dac %h; lio %x+2; scr 1s; dac %d1; lai; rar 1s; and [0377777]; dac %d0\n"
+        "lac %h; sub [0265012]; spa; jmp l2\n"
+        // M, x's fraction, is m.
+        // The divisor is (2 + z)/2 and the dividend 2 - 2m.
+        "law 1; dac %a; lac %x; dac %n; lac %d1; add [0200000]; dac %d1\n"
+        "lac %h; lio %x+2; rcl 1s; cma; dac %h; lai; rar 1s; sza i; jmp l1\n"
+        "cma; add [0377777]; add [1]; ral 1s; dac %l; jmp l3\n"
+        "l1, dac %l; idx %h; jmp l3\n"
+        // M is m/2.
+        // The divisor is (2 + z)/4 and the dividend m - 1.
+        "l2, dzm %a; lac %x; sub [1]; dac %n; lac %d1; add [0100000]; dac %d1\n"
+        "lac %h; sub [0200000]; lio %x+2; rcl 1s; dac %h; dio %l\n"
+        "l3, law 1; dac %k; lac %n; sza; jmp l5\n"
+        // n is 0, so the dividend moves up until the quotient is at least
+        // about a half.
+        "lac %h; ior %l; sza i; jmp lz; lac %d1; sar 1s; sub [0d700]; dac %t\n"
+        "l4, lac %h; sub %t; sma; jmp l5\n"
+        "lac %h; lio %l; rcl 1s; dac %h; dio %l; idx %k; jmp l4\n"
+        // The quotient, a word at a time.
+        "l5, lac %h; lio %l; div %d1; nop; dac %z1; dio %t\n"
+        "mul %d0; cmi; dio %u; cma; add %t; sub [1]\n"
+        "l6, sma; jmp l7; add %d1; dac %t; lac %z1; sub [1]; dac %z1; lac %t; jmp l6\n"
+        "l7, lio %u; div %d1; nop; dac %z0\n"
+        // 4s, by k - 1 places more.
+        "dac %a0; lac %z1; dac %a1; law 1; sub %k; add [0]; sza i; jmp l9\n"
+        "dac %cn; lac %a0; ral 1s; dac %a0\n"
+        "l8, lac %a1; lio %a0; scr 1s; dac %a1; dio %a0; isp %cn; jmp l8\n"
+        "lac %a0; rar 1s; and [0377777]; dac %a0\n"
+        // w = 16 s^2, and p = 32 q.
+        "l9,\n" FXSQR(a1, a0)
+        FXHEAD("0007430", "0222071", "scr 9s", "0006315", "0723655")
+        "law ltl; dap h2; law lth; dap h3; law i 2; dac %cn; jsp hor\n"
+        // |log m| 2^k, 2s and 2s q.
+        "lac %z1; dac %w1; lac %z0; dac %w0; law i 1; dac %cn; jsp hor\n"
+        // p's low word is not negative, since every coefficient below c2 is
+        // positive.
+        "lac %p0; ral 1s; lia; lac %p1\n"
+        "scr 5s; add %z1; dac %p1; lai; rar 1s; and [0377777]; add %z0; lio %p1\n"
+        "szo; jda car; dac %p0; dio %p1\n"
+        "lac %n; sza; jmp l11\n"
+        // It is the result.
+        "lac %p0; ral 1s; lia; lac %p1; sub [0200000]; sma; jmp l10\n"
+        "idx %k; lac %p1; rcl 1s; dac %p1\n"
+        "l10, dio %x+2; lac %k; cma; dac %x; lac %a; rar 1s; ior %p1; dac %x+1; jmp lx\n"
+        "lz, dzm %x; dzm %x+1; dzm %x+2; jmp lx\n"
+        // |n| 2 ln 2, and 2 log m added with n's sign times its own.
+        // The value is k + p, k an integer.
+        "l11, sma; jmp l12; cma; dac %u; lac %a; xor [1]; jmp l13\n"
+        "l12, dac %u; lac %a\n"
+        "l13, sza i; jmp l14; lac %p1; cma; dac %p1; lac %p0; cma; dac %p0\n"
+        "l14, lac %u; mul [0137677]; add %p1; swp; rar 1s; add %p0; szo; jda car; dac %p0; dio %p1\n"
+        "lac %u; mul [0142710]; add %u; dac %k; lai; rar 1s; add %p1; szo; jmp l15; dac %p1; jmp l16\n"
+        "l15, and [0377777]; dac %p1; idx %k\n"
+        // Each word is made positive.
+        "l16, lac %p0; sma; jmp l17; and [0377777]; add [1]; dac %p0; lac %p1; sub [1]; dac %p1\n"
+        "l17, lac %p1; sma; jmp l18; and [0377777]; add [1]; dac %p1; lac %k; sub [1]; dac %k\n"
+        // k moves into the fraction, which is held in 36 bits.
+        "l18, lac %p0; ral 1s; lia; lac %p1; rcl 1s; dac %h; dio %l; law i 1; dac %cn\n"
+        "l19, lac %k; sza i; jmp l20; lac %h; lio %l; rcr 1s; dio %l\n"
+        "lac %k; lio %h; scr 1s; dac %k; dio %h; idx %cn; jmp l19\n"
+        "l20, lac %h; lio %l; rcr 1s; and [0377777]; dac %p1; dio %x+2; lac %cn; dac %x\n"
+        "lac %n; and [0400000]; ior %p1; dac %x+1; jmp lx\n"
+        FXCAR
+        FXHOR
+        "ltl, 0124773; 1; 0000036\n"
+        "lth, 0252525; 0; 0\n"
+        "lx, szo i spa sma");
+    return x;
 }
 
-// Returns FOCAL's FSIN for fn 0 and FCOS for fn 1, and for fn 2 tan's
-// quotient of the two from one reduction.
+// Returns sin x for fn 0, cos x for fn 1 and tan x for fn 2.
 // From |x| = 2^31 on, each is 0.
+// Notes:
+// - n is |x| 2/pi rounded, and v = |x|/2 - n pi/4 is taken mod 1 in three
+//   words, so only the fractions of |x|/2 and of n pi/4 are formed.
+//   An n past 17 bits takes away its high part first, as n 2^-17 times
+//   2^17 pi/4, which is pi/4's words one along.
+// - r = 2|v| is a double, s its exponent negated, so a sine near 0 keeps
+//   its digits.
+// - w = r^2, and cos r = 1 - p and sin r = r - r p/4, each p a series
+//   in w.
 static double
 trig(double x, int fn)
 {
-double a;
-double n;
-double r;
-double u;
-double p;
-double c;
-int q;
+double c;                           // the cosine's series, when tan needs both
+int n;                              // mod 2^17
+int m;                              // n, or its high part
+int k;                              // 1 while m is n's high part
+int h;                              // |x|, then r
+int l;
+int s;
+int sx;                             // the sign x gives
+int sg;                             // the sign of v
+int a2;                             // v
+int a1;
+int a0;
+int w1;
+int w0;
+int p1;
+int p0;
+int t;
+int u;
+int cn;
 
-    a = x;
-    MIDW(a) = (MIDW(a) & 0377777);
-    if( ISZERO(a) )
+    if( ISZERO(x) )
     {
         return ( (fn == 1)?1.0:0.0 );
     }
-    if( a >= TRIGLIM )
+    if( EXPW(x) > 31 )
     {
         return 0;
     }
-    // r = a - n pi/2, pi/2 in three parts.
-    // n is 0 or more, so its low two bits are n mod 4.
-    // q adds 1 for the cosine.
-    n = trunc0(((a * TWOOPI) + HALF));
-    q = ((int)((long)n & 3L) + (fn == 1));
-    r = (a - (n * PIO2A));
-    r = (r - (n * PIO2B));
-    r = (r - (n * PIO2C));
-    // sin r or cos r by its series, negated in quadrants 2 and 3.
-    // The sine takes x's sign at the end.
-    u = (r * r);
-    if( (q & 1) != 0 )
-    {
-        p = horner(kCos, 6, u);
-    }
-    else
-    {
-        p = (horner(kSin, 6, u) * r);
-    }
-    if( (q & 2) != 0 )
-    {
-        p = -p;
-    }
-    if( (fn != 1) && ISNEG(x) )
-    {
-        p = -p;
-    }
+    __asm(
+        "lac %x+1; and [0377777]; dac %h; lac %x+2; dac %l; dzm %sg; dzm %n; dzm %k\n"
+        "lac %fn; sad [1]; jmp t1; lac %x+1; jmp t2\n"
+        "t1, cla\n"
+        "t2, dac %sx; lac %x; spa; jmp tr; sub [0d11]; sma; jmp tb\n"
+        // n for |x| under 2^10.
+        // An n of 0 leaves r = |x|.
+        "add [tpw+0d11]; dap t3; lac %h; mul [0242763]\n"
+        "t3, mul .; spi; add [1]; sza i; jmp tr; dac %n; dac %m; lac %x; add [tst]; dap t5\n"
+        // |x|/2 mod 1.
+        // Its third word is 0 from |x| = 2 on.
+        "t4, lac %h; lio %l\n"
+        "t5, xct .; and [0377777]; dac %a1; lai; rar 1s; and [0377777]; dac %a0\n"
+        "dzm %a2; lac %x; sub [2]; sma; jmp t8; lac %x; sza i; jmp t6\n"
+        "lac %l; rar 2s; and [0200000]; jmp t7\n"
+        "t6, lac %l; rar 3s; and [0300000]\n"
+        "t7, dac %a2\n"
+        // Less m pi/4, each word kept positive and the integer part dropped.
+        "t8, law tpi; add %k\n"
+        "t9, dap t14; add [1]; dap t11; add [1]; dap t10; lac %m\n"
+        "t10, mul .; dac %u; lai; rar 1s; cma; add %a2; dac %a2; sma; jmp t36\n"
+        "and [0377777]; add [1]; dac %a2; idx %u\n"
+        "t36, lac %m\n"
+        "t11, mul .; dac %t; lai; rar 1s; cma; add %a0; sma; jmp t12\n"
+        "and [0377777]; add [1]; dac %a0; idx %t; lac %a0\n"
+        "t12, sub %u; sma; jmp t13; and [0377777]; add [1]; dac %a0; idx %t; jmp t37\n"
+        "t13, dac %a0\n"
+        "t37, lac %m\n"
+        "t14, mul .; lai; rar 1s; cma; add %a1; sma; jmp t15; and [0377777]; add [1]\n"
+        "t15, sub %t; sma; jmp t16; and [0377777]; add [1]\n"
+        "t16, dac %a1; lac %k; sza i; jmp t17\n"
+        "dzm %k; lac %n; dac %m; law tpi; jmp t9\n"
+        // v past a half is v - 1, and |v| its complement.
+        "t17, lac %a1; sub [0200000]; spa; jmp t18; lac [0400000]; dac %sg\n"
+        "lac %a1; xor [0377777]; dac %a1; lac %a0; xor [0377777]; dac %a0\n"
+        "lac %a2; xor [0377777]; dac %a2\n"
+        // r, moved up until its top bit is 1, the third word's bits
+        // following.
+        "t18, lac %a0; ral 1s; lia; lac %a1; rcl 1s; dac %h; dio %l; dzm %s\n"
+        "lac %a2; ral 3s; dac %t; and [3]; ior %l; dac %l; lac %t; and [0777770]; dac %a2\n"
+        "t19, lac %h; sub [0200000]; sma; jmp t20\n"
+        "idx %s; lac %h; lio %l; rcl 1s; dac %h\n"
+        "lai; lio %a2; spi; ior [1]; dac %l; ril 1s; dio %a2; jmp t19\n"
+        "tr, lac %x; cma; add [0]; dac %s\n"
+        // w = r^2, 0 for an r under 2^-18.
+        "t20, dzm %w1; dzm %w0; lac %s; sub [0d18]; sma; jmp t23\n"
+        "add [0d9]; spa; jmp t21; add [tsr]; dap t22; lac %h; lio %l; scr 9s; jmp t22\n"
+        "t21, add [tsr+0d9]; dap t22; lac %h; lio %l\n"
+        "t22, xct .; dac %a1; lai; rar 1s; and [0377777]; dac %a0\n"
+        FXSQR(a1, a0)
+        "t23, lac %fn; sad [2]; jmp tc; add %n; rar 1s; sma; jmp ts\n"
+        // The cosine, 1 - p, and 1 when p is 0.
+        "tc,\n" FXHEADN("0775560", "0320017", "scr 9s; scr 6s", "0000266", "0013264")
+        "law tcl; dap h2; law tch; dap h3; law i 3; dac %cn; jsp hor\n"
+        "lac %p0; ior %p1; sza i; jmp t25; dzm %c; lac [0377777]; sub %p1; dac %p1\n"
+        "lac %p0; sma sza; jmp t24; cma; add [0]; ral 1s; lia; lac %p1; add [1]; jmp t26\n"
+        "t24, cma; add [0377777]; add [1]; ral 1s; lia; lac %p1; jmp t26\n"
+        "t25, law 1; dac %c; lac [0200000]; cli\n"
+        "t26, dac %c+1; dio %c+2; lac %fn; sad [2]; jmp ts\n"
+        // The sign is n + fn's second bit and x's.
+        "add %n; rar 2s; xor %sx; and [0400000]; ior %c+1; dac %x+1\n"
+        "lac %c; dac %x; dio %x+2; jmp tx\n"
+        // The sine, r - r p/4.
+        "ts,\n" FXHEADN("0777126", "0134354", "scr 9s; scr 6s", "0000150", "0006375")
+        "law tsl; dap h2; law tsh; dap h3; law i 3; dac %cn; jsp hor\n"
+        "lac %h; dac %w1; lac %l; rar 1s; and [0377777]; dac %w0; law i 1; dac %cn; jsp hor\n"
+        FXPOS
+        "scr 2s\n"
+        FXSUB
+        "dac %p1; dio %x+2; lac %s; add %u; cma; add [0]; dac %x\n"
+        // The sign is n + fn's second bit, v's and x's.
+        // For tan it is n's low bit in place of the second.
+        "lac %fn; sad [2]; jmp t27; add %n; rar 2s; jmp t28\n"
+        "t27, lac %n; rar 1s\n"
+        "t28, xor %sg; xor %sx; and [0400000]; ior %p1; dac %x+1; jmp tx\n"
+        // n for |x| of 2^10 and more, |x|'s fraction times 2/pi in 34 bits
+        // and a correction from the bits below them.
+        "tb, lac %h; mul [0006671]; dac %t; lai; rar 1s; sar 2s; dac %u\n"
+        "lac %l; rar 1s; and [0377777]; mul [0242763]; dac %a2; lai; rar 1s; sar 2s\n"
+        "add %u; add [0043062]; mul [4]; add %a2; dac %a2\n"
+        "lac %h; mul [0242763]; rir 1s; swp; add %t; szo; jda car; add %a2; szo; jda car\n"
+        "swp; ril 1s; dac %a1; dio %a0\n"
+        // Down to an integer and the bit below it, 3 to 23 places.
+        "lac [0d34]; sub %x\n"
+        "t29, sub [0d9]; spa; jmp t30\n"
+        "dac %u; lac %a1; lio %a0; scr 9s; dac %a1; dio %a0; lac %u; jmp t29\n"
+        "t30, add [tsr+0d9]; dap t31; lac %a1; lio %a0\n"
+        "t31, xct .; dac %m; rir 1s; lai; and [0377777]; spi; jmp t33\n"
+        "t32, dac %n; law 1; dac %k\n"
+        // |x|/2 mod 1, from |x|'s fraction up x's exponent less 1 places.
+        "lac %x; sub [1]\n"
+        "t34, sub [0d9]; spa; jmp t35\n"
+        "dac %u; lac %h; lio %l; scl 9s; dac %h; dio %l; lac %u; jmp t34\n"
+        "t35, add [tst+0d10]; dap t5; jmp t4\n"
+        "t33, add [1]; szo i; jmp t32; idx %m; cla; jmp t32\n"
+        FXCAR
+        FXHOR
+        // pi/4.
+        "tpi, 0311037; 0265210; 0205506; 0021514\n"
+        // The series, low words then high.
+        "tcl, 0652526; 0; 0\n"
+        "tch, 0765252; 0200000; 0\n"
+        "tsl, 0756735; 0125253; 1; 2\n"
+        "tsh, 0767356; 0252525; 0; 0\n"
+        // 2^k.
+        "tpw, 1; 2; 4; 010; 020; 040; 0100; 0200; 0400; 01000; 02000\n"
+        // A shift left k - 1 places.
+        "tst, scr 1s; nop; scl 1s; scl 2s; scl 3s; scl 4s; scl 5s; scl 6s; scl 7s; scl 8s; scl 9s\n"
+        // A shift right k places.
+        "tsr, nop; scr 1s; scr 2s; scr 3s; scr 4s; scr 5s; scr 6s; scr 7s; scr 8s\n"
+        "tx, szo i spa sma");
     if( fn != 2 )
     {
-        return p;
+        return x;
     }
-    // tan's cosine is the other series, in quadrant q + 1.
-    // Where it is 0, so is the sine from 2^31 on, giving 0.
-    q = (q + 1);
-    if( (q & 1) != 0 )
-    {
-        c = horner(kCos, 6, u);
-    }
-    else
-    {
-        c = (horner(kSin, 6, u) * r);
-    }
-    if( (q & 2) != 0 )
-    {
-        c = -c;
-    }
-    if( ISZERO(c) )
-    {
-        if( ISZERO(p) )
-        {
-            return 0;
-        }
-        errno = ERANGE;
-        return ( ISNEG(p)?-HUGE_VAL:HUGE_VAL );
-    }
-    return (p / c);
+    // Neither is 0, since no double under 2^31 but 0 reduces to an r of 0,
+    // as going through every multiple of pi/2 has shown.
+    return ( ((n & 1) != 0)?(c / x):(x / c) );
 }
 
 // Returns the sine of x.
@@ -513,51 +934,117 @@ tan(double x)
     return trig(x, 2);
 }
 
-// Returns the arc tangent of x, as FOCAL's FATN computes it, from t = |x|.
-// Above 1 it is pi/2 - atan(1/t), then above tan(pi/12) pi/6 +
-// atan((t sqrt 3 - 1)/(t + sqrt 3)), then t P(t^2), with x's sign.
+// Returns the arc tangent of x, from t = |x|.
+// Notes:
+// - With c = 9/16 and at most one quotient, z is
+//   t, and the result atan z, below about .27,
+//   (t - c)/(1 + c t), and atan c + atan z, to 1,
+//   (1 - c t)/(t + c), and pi/2 - atan c - atan z, to about 3.7,
+//   1/t, and pi/2 - atan z, past it.
+//   So |z| is under .285.
+// - atan z is z - z p/8, p a series in w = (2z)^2.
 double
 atan(double x)
 {
-double t;
-double p;
-int neg;
-int inv;
-int off;
+int f;                              // -1, 0 or 1, for no quotient, t < 1 and t >= 1
+int g;                              // 1 when atan z is taken away
+int h;                              // t
+int l;
+int s;                              // places left to shift the quotient
+int k1;                             // the constant it is added to, less 1
+int k0;
+int d1;                             // the divisor
+int d0;
+int z1;                             // |2z|
+int z0;
+int w1;
+int w0;
+int p1;
+int p0;
+int t;
+int u;
+int cn;
 
-    if( ISZERO(x) )
+    // Below 2^-17 the result is x, and from 2^35 pi/2.
+    if( ISZERO(x) || (EXPW(x) < -17) )
     {
         return x;
     }
-    neg = ISNEG(x);
-    t = x;
-    MIDW(t) = (MIDW(t) & 0377777);
-    inv = 0;
-    off = 0;
-    if( t > 1.0 )
+    if( EXPW(x) > 35 )
     {
-        inv = 1;
-        t = (1.0 / t);
+        return ( ISNEG(x)?-PIO2:PIO2 );
     }
-    if( t > TANP12 )
-    {
-        off = 1;
-        t = (((t * SQRT3) - 1.0) / (t + SQRT3));
-    }
-    p = (horner(kAtn, 7, (t * t)) * t);
-    if( off )
-    {
-        p = (p + PIO6);
-    }
-    if( inv )
-    {
-        p = (PIO2 - p);
-    }
-    if( neg )
-    {
-        p = -p;
-    }
-    return p;
+    __asm(
+        "lac %x+1; and [0377777]; dac %h; lac %x+2; dac %l; dzm %f; dzm %g; dzm %s\n"
+        "lac %x; sma sza; jmp a5; sza i; jmp a1; add [1]; sza; jmp a10\n"
+        "lac %h; sub [0213412]; spa; jmp a10; lac %h; lio %l; scr 1s; jmp a2\n"
+        // t to 1.
+        // The divisor is (1 + c t)/2.
+        "a1, lac %h; lio %l\n"
+        "a2, dac %z1; lai; rar 1s; and [0377777]; dac %z0; mul [0110000]; dac %t\n"
+        "lac %z1; mul [0110000]; rir 1s; swp; add %t; szo; jda car; dac %d0; lai; add [0200000]; dac %d1\n"
+        "lac [0006260]; dac %k1; lac [0722466]; dac %k0; lac %z1; sub [0220000]; spa; jmp a4\n"
+        "a3, dac %z1; jmp a11\n"
+        "a4, cma; dac %z1; lac %z0; cma; add [0]; dac %z0; idx %g; jmp a11\n"
+        // t from 1, m 2^e.
+        "a5, idx %f; lac %x; sad [1]; jmp a6; sas [2]; jmp a8; lac %h; sub [0352703]; sma; jmp a8\n"
+        // u is 2^-e, and the divisor (m + c u)/2.
+        "a6, lac %x; rar 3s; cma; add [0300000]; dac %u; mul [0110000]; dac %t\n"
+        "lac %h; lio %l; scr 1s; add %t; dac %d1; lai; rar 1s; and [0377777]; dac %d0\n"
+        "lac [0016750]; dac %k1; lac [0601165]; dac %k0\n"
+        "lac %l; rar 1s; and [0377777]; mul [0220000]; dac %t\n"
+        "lac %h; mul [0220000]; rir 1s; swp; add %t; szo; jda car; dac %z0; lai; sub %u; spa; jmp a4\n"
+        "jmp a3\n"
+        // z = 1/t, the dividend 1/4 or 1/8 and the divisor m/2.
+        "a8, idx %g; lac [0222077]; dac %k1; lac [0152421]; dac %k0; dzm %z0\n"
+        "lac %h; lio %l; scr 1s; dac %d1; lai; rar 1s; and [0377777]; dac %d0\n"
+        "lac [0100000]; dac %z1; lac %x; sub [3]; spa; jmp a11; dac %s; lac [040000]; dac %z1; jmp a11\n"
+        // No quotient, and z = t, moved to its place.
+        "a10, law i 1; dac %f; lac %x; cma; sub [0d10]; spa; jmp a20; add [asr]; dap a21\n"
+        "lac %h; lio %l; scr 9s; jmp a21\n"
+        "a20, add [asr+0d9]; dap a21; lac %h; lio %l\n"
+        "a21, xct .; dac %z1; lai; rar 1s; and [0377777]; dac %z0; jmp a14\n"
+        // The quotient, a word at a time.
+        "a11, lac %z0; sma; jmp a12; and [0377777]; add [1]; dac %z0; lac %z1; sub [1]; dac %z1\n"
+        "a12, lac %z0; ral 1s; lia; lac %z1; div %d1; nop; dac %z1; dio %t\n"
+        "mul %d0; cmi; dio %u; cma; add %t; sub [1]\n"
+        "a13, sma; jmp a15; add %d1; dac %t; lac %z1; sub [1]; dac %z1; lac %t; jmp a13\n"
+        "a15, lio %u; div %d1; nop; dac %z0; lac %s; sza i; jmp a14\n"
+        "cma; dac %cn; lac %z0; ral 1s; dac %z0\n"
+        "a16, lac %z1; lio %z0; scr 1s; dac %z1; dio %z0; isp %cn; jmp a16\n"
+        "lac %z0; rar 1s; and [0377777]; dac %z0\n"
+        "a14,\n" FXSQR(z1, z0)
+        FXHEADN("0731602", "0340564", "scr 8s", "0004443", "0255131")
+        "law atl; dap h2; law ath; dap h3; law i 3; dac %cn; jsp hor\n"
+        "lac %f; spa; jmp a17; lac %z1; dac %w1; lac %z0; dac %w0; jmp a18\n"
+        "a17, lac %h; dac %w1; lac %l; rar 1s; and [0377777]; dac %w0\n"
+        "a18, law i 1; dac %cn; jsp hor\n"
+        FXPOS
+        "scr 3s; dac %p1; dio %p0; lac %f; spa; jmp a30; sza i; jmp a22\n"
+        // From t = 1 the sum is z's, and below it 2z's.
+        "lac %p1; lio %p0; scr 1s; dac %p1; dio %p0\n"
+        "lac %z0; ral 1s; lia; lac %z1; scr 1s; dac %z1; lai; rar 1s; and [0377777]; dac %z0\n"
+        "a22, lac %p0; rar 1s; and [0377777]; cma; add %z0; dac %t; lac %p1; cma; add %z1; lio %t\n"
+        "dac %t; lac %g; sza i; jmp a23; lac %t; cma; cmi; jmp a24\n"
+        "a23, lac %t\n"
+        "a24, add %k1; swp; add %k0; szo; jda car\n"
+        // 1 more, the low word made positive first.
+        "sma; jmp a25; and [0377777]; add [1]; swp; sub [1]; swp\n"
+        "a25, ral 1s; swp; spa; jmp a26\n"
+        "rcr 1s; ior [0200000]; dac %h; dio %x+2; lac %f; jmp a27\n"
+        "a26, and [0377777]; add [1]; dac %h; dio %x+2; lac %f; sub [1]\n"
+        "a27, dac %x; lac %x+1; and [0400000]; ior %h; dac %x+1; jmp ax\n"
+        "a30, lac %p1; lio %p0\n"
+        FXSUB
+        "dac %h; dio %x+2; lac %x; sub %u; jmp a27\n"
+        FXCAR
+        FXHOR
+        "atl, 0734606; 0124761; 1; 4\n"
+        "ath, 0746314; 0252525; 0; 0\n"
+        // A shift right k places.
+        "asr, nop; scr 1s; scr 2s; scr 3s; scr 4s; scr 5s; scr 6s; scr 7s; scr 8s\n"
+        "ax, szo i spa sma");
+    return x;
 }
 
 // Returns atan(x / sqrt(1 - x^2)), with 1 - x^2 as (1 - |x|)(1 + |x|), the
@@ -625,8 +1112,8 @@ double t;
     return ( ISNEG(y)?(-PIO2 - t):(PIO2 - t) );
 }
 
-// Returns sinh x, below 1/2 by its series x P(x^2), else (e - 1/e)/2 with
-// e = exp(|x|).
+// Returns sinh x from e = exp(|x|), (e - 1/e)/2, and below 1 from
+// t = e - 1, (t + t/(t + 1))/2, which keeps a small x's digits.
 double
 sinh(double x)
 {
@@ -636,9 +1123,10 @@ double s;
 
     a = x;
     MIDW(a) = (MIDW(a) & 0377777);
-    if( a < HALF )
+    if( ISZERO(a) || (EXPW(a) <= 0) )
     {
-        s = (horner(kSinh, 6, (a * a)) * a);
+        e = expm1(a);
+        s = ((e + (e / (e + 1.0))) * HALF);
     }
     else
     {
@@ -669,21 +1157,20 @@ double e;
     return ((e + (1.0 / e)) * HALF);
 }
 
-// Returns tanh x, below 1/2 as s / sqrt(1 + s^2) with s = sinh x by its
-// series, from 20 on as 1, and else as 1 - 2/(e + 1) with e = exp(2|x|).
+// Returns tanh x, below 1/2 as t/(t + 2) with t = exp(2|x|) - 1, from 20 on
+// as 1, and else as 1 - 2/(e + 1) with e = exp(2|x|).
 double
 tanh(double x)
 {
 double a;
-double s;
 double t;
 
     a = x;
     MIDW(a) = (MIDW(a) & 0377777);
-    if( a < HALF )
+    if( ISZERO(a) || (EXPW(a) < 0) )
     {
-        s = (horner(kSinh, 6, (a * a)) * a);
-        t = (s / sqrt((1.0 + (s * s))));
+        t = expm1((a + a));
+        t = (t / (t + 2.0));
     }
     else if( a >= 20.0 )
     {
@@ -707,60 +1194,19 @@ log10(double x)
     return (log(x) * INVLN10);
 }
 
-// Returns a b rounded, and in *eP the rest of the exact a b, for a and b
-// not negative.
-// Notes:
-// - *eP lacks only the rounding of al bl, under 2^-67 of a b.
-// - Each operand is split by its words, ah its top 17 bits and al the rest.
-//   ah bh, ah bl and al bh are then exact, and so is each sum, since each
-//   is a multiple of al bh's last place smaller than 2^35 of them.
-static double
-mulx(double a, double b, double *eP)
-{
-double p;
-double ah;
-double bh;
-double al;
-double bl;
-
-    p = (a * b);
-    ah = a;
-    LOWW(ah) = 0;
-    bh = b;
-    LOWW(bh) = 0;
-    al = (a - ah);
-    bl = (b - bh);
-    *eP = (((((ah * bh) - p) + (ah * bl)) + (al * bh)) + (al * bl));
-    return p;
-}
-
 // Returns x^y, EDOM for a negative x without an integer y or 0^y, y < 0.
-// An integer y of at most 1024 whose result is well inside the range
-// multiplies by squares, and any other is exp(y log x).
-// Notes:
-// - The squares are of x's fraction m in [1, 2), and the result is scaled
-//   after, so no power or its correction leaves the range.
-// - Each plain multiply rounds once, so for an n below 16 the result is
-//   within 15 last places, 2^-31, with the reciprocal.
-// - A larger n carries each square and the product as a double and the
-//   correction mulx gives, rounded once at the end, to within about 3 last
-//   places, where plain squares would lose 2^-35 n.
+// An integer y of at most 1024 whose result is well inside the range is
+// power's, within about one last place, or two for a negative y.
+// Any other is exp(y log x).
 double
 pow(double x, double y)
 {
 double r;
-double rl;
-double b;
-double bl;
-double p;
-double e;
-double t;
 double lx;
 int neg;
 int n;
 int ex;
 int k;
-int big;
 
     if( ISZERO(y) )
     {
@@ -790,54 +1236,12 @@ int big;
     }
     if( (trunc0(y) == y) && (fabs(y) <= 1024.0) )
     {
-        // x^n is within 2^+-2040 when 2^(ex-1) <= x < 2^ex, and so is every
-        // square on the way.
+        // x^n is within 2^+-2040 when 2^(ex-1) <= x < 2^ex.
         n = (int)fabs(y);
         ex = EXPW(x);
         if( ((ex >= 1) && (ex <= (2040 / n))) || ((ex < 1) && ((1 - ex) <= (2040 / n))) )
         {
-            k = (n * (ex - 1));
-            EXPW(x) = 1;
-            big = (n >= 16);
-            r = 1.0;
-            rl = 0;
-            b = x;
-            bl = 0;
-            while( n > 0 )
-            {
-                if( (n % 2) != 0 )
-                {
-                    if( big )
-                    {
-                        p = mulx(r, b, &e);
-                        rl = (e + ((r * bl) + (rl * b)));
-                        r = p;
-                    }
-                    else
-                    {
-                        r = (r * b);
-                    }
-                }
-                n = (n / 2);
-                if( n > 0 )
-                {
-                    if( big )
-                    {
-                        p = mulx(b, b, &e);
-                        t = (b * bl);
-                        bl = (e + (t + t));
-                        b = p;
-                    }
-                    else
-                    {
-                        b = (b * b);
-                    }
-                }
-            }
-            if( big )
-            {
-                r = (r + rl);
-            }
+            r = power(x, n, 0, &k);
             if( ISNEG(y) )
             {
                 r = (1.0 / r);
@@ -876,67 +1280,170 @@ int big;
 double
 modf(double x, double *iP)
 {
-    *iP = trunc0(x);
-    return (x - *iP);
+double i;
+int s;                              // x's sign
+int c;
+int t;
+
+    i = x;
+    if( EXPW(x) <= 0 )
+    {
+        MIDW(i) = 0;
+        LOWW(i) = 0;
+        EXPW(i) = 0;
+    }
+    else
+    {
+        __asm(
+            // The bits below the point, moved up, are the fraction.
+            "lac %x; sub [0d18]; sma; jmp m2; add [ftb+0d18]; dap m1\n"
+            "m1, lac .; dac %t; and %x+1; ior %x+2; sza i; jmp mz\n"
+            "lac %t; cma; and %i+1; dac %i+1; dzm %i+2; lac %t; and %x+1; jmp m4\n"
+            "m2, sub [0d17]; sma; jmp mz; add [ftb+0d17]; dap m3\n"
+            "m3, lac .; dac %t; cma; and %i+2; dac %i+2; lac %t; and %x+2; sza i; jmp mz\n"
+            "dac %x+2; cla\n"
+            "m4, dac %t; lac %x+1; and [0400000]; dac %s; lac %t; dac %x+1\n"
+            FXNORM(x, x+1, x+2)
+            "lac %x+1; ior %s; dac %x+1; jmp mx\n"
+            "mz, dzm %x; dzm %x+1; dzm %x+2; jmp mx\n"
+            FXFRAC
+            "mx, szo i spa sma");
+    }
+    *iP = i;
+    return x;
 }
 
 // Returns the largest integer not above x.
 double
 floor(double x)
 {
-double t;
+int t;
 
-    t = trunc0(x);
-    if( ISNEG(x) && (t != x) )
+    if( ISNEG(x) )
     {
-        t = (t - 1.0);
+        __asm(FXAWAY("ior [0400000]; ", "0600000"));
     }
-    return t;
+    else
+    {
+        __asm(FXTRUNC(x));
+    }
+    return x;
 }
 
 // Returns the smallest integer not below x.
 double
 ceil(double x)
 {
-double t;
+int t;
 
-    t = trunc0(x);
-    if( !ISNEG(x) && (t != x) )
+    if( ISNEG(x) )
     {
-        t = (t + 1.0);
+        __asm(FXTRUNC(x));
     }
-    return t;
+    else
+    {
+        __asm(FXAWAY("", "0200000"));
+    }
+    return x;
 }
 
+// The am1 of fmod and remquo, |x| 2^k mod |y| by long division, for x and y
+// not zero.
+// A magnitude M is held as 2 (h 2^17 + m) + b, h and m of 17 bits.
+// The divisor is d1, dm and db, and h, m and b are the remainder so far,
+// less than it.
+// A digit of j places is 17, or at most 9 when fewer than 17 are left.
+// The remainder moved up j places is A 2^18 + 2 z, and q = A / d1 is the
+// digit, or up to 2 more.
+//
+// FXSTART unpacks x and y and makes the first digit, 0 or 1.
+// FXDIGITS does k places more, and goes on at de with the remainder, or at dz
+// when it is 0.
+// qfix, qvar and qend keep the quotient, for remquo.
+//
+// FXTAIL is tl, called by jsp, which makes h, m less c, and b a remainder.
+// It takes the borrows, and while the value is negative it adds the divisor
+// and takes 1 from q.
+// AC and IO are not preserved.
+#define FXSTART \
+    "lac %x+1; and [0377777]; sub %d1; dac %h\n" \
+    "lac %x+2; and [1]; sub %db; dzm %c; sma; jmp d1a; law 1; dac %c\n" \
+    "d1a, dac %b; lac %x+2; rar 1s; and [0377777]; sub %dm; dac %m; law 1; dac %q; jsp tl\n"
+
+#define FXSPLIT \
+    "lac %y+1; and [0377777]; dac %d1; lac %y+2; and [1]; dac %db\n" \
+    "lac %y+2; rar 1s; and [0377777]; dac %dm\n"
+
+#define FXDIGITS(qfix, qvar, qend) \
+    "d0, lac %h; ior %m; ior %b; sza i; jmp dz; lac %k; sza i; jmp de\n" \
+    "sub [0d17]; spa; jmp d2\n" \
+    "dac %k; " qfix "lac %b; rar 2s; dac %z; lac %m; ral 1s; lia; lac %h; jmp d5\n" \
+    "d2, lac %k; sub [0d9]; spa; jmp d3; dac %k; cla; jmp d4\n" \
+    "d3, dzm %k; cma\n" \
+    "d4, dac %t; add [dsr]; dap d6; lac %t; add [dsl]; dap d7; " qvar "\n" \
+    "lac %m; ral 1s; ior %b; dac %t; lia; cla\n" \
+    "d7, xct .; lai; and [0377777]; dac %z; lac %h; lio %t; scr 9s\n" \
+    "d6, xct .; rcl 1s\n" \
+    "d5, div %d1; jmp d8; dac %q; dio %h\n" \
+    "d9, lac %q; mul %dm; dac %t; rir 1s; dio %u; lac %h; sub %t; dac %h\n" \
+    "dzm %b; lac %db; sza i; jmp d10; lac %q; and [1]; dac %b; add %q; rar 1s\n" \
+    "d10, dac %c; lac %z; sub %u; dac %m; jsp tl; " qend "jmp d0\n" \
+    /* The top words are equal, so the digit is the largest there is. */ \
+    "d8, lac [0377777]; dac %q; lac %m; add %d1; dac %h; jmp d9\n" \
+    "dsr, nop; scr 1s; scr 2s; scr 3s; scr 4s; scr 5s; scr 6s; scr 7s; scr 8s\n" \
+    "dsl, rcl 8s; rcl 7s; rcl 6s; rcl 5s; rcl 4s; rcl 3s; rcl 2s; rcl 1s; nop\n"
+
+#define FXTAIL \
+    "tl, dap t9\n" \
+    "lac %m; sma; jmp t1; and [0377777]; add [1]; dac %m; lac %h; sub [1]; dac %h; lac %m\n" \
+    "t1, sub %c; sma; jmp t2; and [0377777]; add [1]; dac %m; lac %h; sub [1]; dac %h; jmp t3\n" \
+    "t2, dac %m\n" \
+    "t3, lac %h; sma\n" \
+    "t9, jmp .; add %d1; dac %h; lac %q; sub [1]; dac %q\n" \
+    "lac %b; and %db; dac %t; lac %b; xor %db; dac %b\n" \
+    "lac %m; add %dm; sma; jmp t4; and [0377777]; dac %m; idx %h; lac %m\n" \
+    "t4, add %t; sma; jmp t2; dzm %m; idx %h; jmp t3\n"
+
 // Returns x - n y with x's sign, |result| < |y|, exact, and EDOM for a y of 0.
-// |y| 2^k is taken away while it fits, each subtraction of two values
-// within a factor of two exact.
 double
 fmod(double x, double y)
 {
-double r;
-double ay;
-double s;
+int k;                              // the places still to divide
+int d1;                             // the divisor
+int dm;
+int db;
+int h;                              // the remainder
+int m;
+int b;
+int q;                              // a digit
+int z;
+int c;
+int t;
+int u;
 
     if( ISZERO(y) )
     {
         errno = EDOM;
         return 0;
     }
-    r = x;
-    MIDW(r) = (MIDW(r) & 0377777);
-    ay = y;
-    MIDW(ay) = (MIDW(ay) & 0377777);
-    while( r >= ay )
+    k = (EXPW(x) - EXPW(y));
+    if( (k < 0) || ISZERO(x) )
     {
-        s = scale(ay, (EXPW(r) - EXPW(ay)));
-        if( s > r )
-        {
-            s = scale(ay, ((EXPW(r) - EXPW(ay)) - 1));
-        }
-        r = (r - s);
+        return x;
     }
-    return ( ISNEG(x)?-r:r );
+    __asm(
+        FXSPLIT
+        FXSTART
+        FXDIGITS("", "", "")
+        "dz, dzm %x; dzm %x+1; dzm %x+2; jmp dx\n"
+        // The remainder has y's exponent.
+        "de, lac %y; dac %x; lac %m; ral 1s; ior %b; dac %m\n"
+        FXNORM(x, h, m)
+        "lac %x; add [0d2048]; spa; jmp dz\n"
+        "lac %x+1; and [0400000]; ior %h; dac %x+1; lac %m; dac %x+2; jmp dx\n"
+        FXTAIL
+        "dx, szo i spa sma");
+    return x;
 }
 
 // Returns m with x = m 2^*eP, m in [1/2, 1), or 0 for 0, by moving the
@@ -1025,15 +1532,15 @@ addChk(double a, double b)
 }
 
 // Returns |x| with y's sign.
-// There is no -0, so a y of 0 gives |x|.
+// There is no -0, so a y of 0 gives |x|, and an x of 0 gives 0.
 double
 copysign(double x, double y)
 {
-double a;
-
-    a = x;
-    MIDW(a) = (MIDW(a) & 0377777);
-    return ( ISNEG(y)?-a:a );
+    if( !ISZERO(x) )
+    {
+        MIDW(x) = ((MIDW(x) & 0377777) | (MIDW(y) & 0400000));
+    }
+    return x;
 }
 
 // Returns x - y when x > y, else 0.
@@ -1043,6 +1550,11 @@ fdim(double x, double y)
     if( !(x > y) )
     {
         return 0;
+    }
+    // Two values below 2^2046 cannot pass the range.
+    if( (EXPW(x) < 2047) && (EXPW(y) < 2047) )
+    {
+        return (x - y);
     }
     return addChk(x, -y);
 }
@@ -1065,32 +1577,36 @@ fmin(double x, double y)
 double
 trunc(double x)
 {
-    return trunc0(x);
+    __asm(FXTRUNC(x));
+    return x;
 }
 
 // Returns the nearest integer, a half away from zero.
-// The fraction is taken exactly, never added to, so a value just below a
-// half stays below.
+// The first bit below the point decides.
 double
 round(double x)
 {
-double t;
-double f;
+int t;
 
-    t = trunc0(x);
-    f = (x - t);
-    if( fabs(f) >= HALF )
-    {
-        if( ISNEG(x) )
-        {
-            t = (t - 1.0);
-        }
-        else
-        {
-            t = (t + 1.0);
-        }
-    }
-    return t;
+    __asm(
+        "lac %x; sub [1]; spa; jmp ro; sub [0d17]; sma; jmp rl; add [ftb+0d18]; dap rm\n"
+        "rm, lac .; dac %t; sza i; jmp rn\n"
+        // The mask's top bit.
+        "rar 1s; xor %t; and [0377777]; and %x+1; sza; jmp um\n"
+        "rt, lac %t; cma; and %x+1; dac %x+1; dzm %x+2; jmp ux\n"
+        // The point is between the words.
+        "rn, lac %x+2; spa; jmp um; jmp rt\n"
+        "rl, sub [0d17]; sma; jmp ux; add [ftb+0d17]; dap rp\n"
+        "rp, lac .; dac %t; rar 1s; xor %t; and [0377777]; and %x+2; sza; jmp ul\n"
+        "lac %t; cma; and %x+2; dac %x+2; jmp ux\n"
+        // |x| is under 1, and at least a half when e is 0 and x is not.
+        "ro, add [1]; sza; jmp rz; lac %x+1; sza i; jmp ux\n"
+        "law 1; dac %x; lac %x+1; and [0400000]; ior [0200000]; dac %x+1; dzm %x+2; jmp ux\n"
+        "rz, dzm %x; dzm %x+1; dzm %x+2; jmp ux\n"
+        FXUP("dac %t; lac %x+1; and [0400000]; ior %t; ")
+        FXFRAC
+        "ux, szo i spa sma");
+    return x;
 }
 
 // Returns round(x), since the package's only rounding is to the nearest
@@ -1109,20 +1625,39 @@ nearbyint(double x)
 }
 
 // Returns round(x) as a long.
-// Past a long's range it is ERANGE and LONG_MAX with the sign, the
-// conversion never reached.
+// Past a long's range it is ERANGE and LONG_MAX with the sign.
 long
 lround(double x)
 {
-double r;
+long r;
+int t;
 
-    r = round(x);
-    if( !ISZERO(r) && (EXPW(r) >= 36) )
+    if( ISZERO(x) || (EXPW(x) < 0) )
+    {
+        return 0;
+    }
+    if( EXPW(x) >= 36 )
     {
         errno = ERANGE;
-        return ( ISNEG(r)?-LONG_MAX:LONG_MAX );
+        return ( ISNEG(x)?-LONG_MAX:LONG_MAX );
     }
-    return (long)r;
+    __asm(
+        // M moves down 35 - e places, the last one apart, since the bit it
+        // drops rounds.
+        "lac %x+1; and [0377777]; dac %r; lac %x+2; dac %r+1; lac [0d35]; sub %x; sza i; jmp l4\n"
+        "sub [1]\n"
+        "l1, sub [0d9]; spa; jmp l2\n"
+        "dac %t; lac %r; lio %r+1; scr 9s; dac %r; dio %r+1; lac %t; jmp l1\n"
+        "l2, add [lsr+0d9]; dap l3; lac %r; lio %r+1\n"
+        "l3, xct .; dio %t; scr 1s; dac %r; dio %r+1; lac %t; and [1]; sza i; jmp l4\n"
+        // idx would take 0777776 to 0, so an even word has its low bit set.
+        "lac %r+1; sad [0777777]; jmp l5; ior [1]; sas %r+1; jmp l6; idx %r+1; jmp l4\n"
+        "l5, dzm %r+1; idx %r; jmp l4\n"
+        "l6, dac %r+1\n"
+        "l4, lac %x+1; sma; jmp lx; lac %r; cma; dac %r; lac %r+1; cma; dac %r+1; jmp lx\n"
+        "lsr, nop; scr 1s; scr 2s; scr 3s; scr 4s; scr 5s; scr 6s; scr 7s; scr 8s\n"
+        "lx, szo i spa sma");
+    return r;
 }
 
 // Returns lround(x), as rint is round.
@@ -1135,15 +1670,29 @@ lrint(double x)
 // Returns x - n y, exact, n the integer nearest x/y with a tie to the even
 // one.
 // *quoP takes n's low 16 bits with x/y's sign, and a y of 0 is EDOM.
+// Notes:
+// - fmod's division gives the remainder R of |x|, and one more |y| is taken
+//   when R is past half of it.
+// - For an |x| under |y| but at least about half of it, R is x's own
+//   magnitude against y's one place down.
+// - An R under DBL_MIN is 0, as any result there, and takes no more.
 double
 remquo(double x, double y, int *quoP)
 {
-double r;
-double ay;
-double s;
-double d;
-int q;
 int k;
+int d1;
+int dm;
+int db;
+int h;
+int m;
+int b;
+int q;
+int z;
+int c;
+int t;
+int u;
+int n;                              // the quotient's low 16 bits
+unsigned s;                         // its top bit is the quotient's sign
 
     *quoP = 0;
     if( ISZERO(y) )
@@ -1151,45 +1700,53 @@ int k;
         errno = EDOM;
         return 0;
     }
-    r = x;
-    MIDW(r) = (MIDW(r) & 0377777);
-    ay = y;
-    MIDW(ay) = (MIDW(ay) & 0377777);
-    q = 0;
-    // fmod's subtractions give |x| mod |y| and n's bits.
-    // One more |y| is taken when the rest is past half of it.
-    while( r >= ay )
+    k = (EXPW(x) - EXPW(y));
+    if( (k < -1) || ISZERO(x) )
     {
-        k = (EXPW(r) - EXPW(ay));
-        s = scale(ay, k);
-        if( s > r )
-        {
-            k--;
-            s = scale(ay, k);
-        }
-        r = (r - s);
-        if( k < 16 )
-        {
-            q = ((q + (1 << k)) & 0177777);
-        }
+        return x;
     }
-    // |y| - r is exact where it decides, when r is near half of |y|.
-    d = (ay - r);
-    if( (r > d) || ((r == d) && ((q & 1) != 0)) )
+    n = 0;
+    s = (MIDW(x) ^ MIDW(y));
+    __asm(
+        FXSPLIT
+        FXSTART
+        "lac %k; sma; jmp dq\n"
+        // |x| 2 / |y| is q and more, and x is the result up to 1 exactly.
+        "lac %h; ior %m; ior %b; sza i; jmp dx; lac %q; sza i; jmp dx; jmp r4\n"
+        "dq, lac %q; dac %n\n"
+        FXDIGITS("dzm %n; ", "lac %t; add [dsl]; dap d11; ",
+                 "lac %n; sza i; jmp d12; ral 1s; lia; cla\n"
+                 "d11, xct .; lai\n"
+                 "d12, ior %q; and [0177777]; dac %n; ")
+        // The rest is 0, and so are the k places of the quotient to come.
+        "dz, lac %k; sub [0d16]; spa; jmp z1; dzm %n; jmp z2\n"
+        "z1, lac %k; sza i; jmp z2; sub [1]; dac %k; lac %n; ral 1s; and [0177777]; dac %n; jmp z1\n"
+        "z2, dzm %x; dzm %x+1; dzm %x+2; jmp dx\n"
+        "de, lac %y; dac %x; sad [-0d2048]; jmp r0; jmp r1\n"
+        "r0, lac %h; and [0200000]; sza i; jmp z2\n"
+        // R against half of |y|, a word at a time.
+        "r1, lac %d1; sar 1s; dac %t; lac %h; sub %t; sza; jmp r2\n"
+        "lac %d1; rar 2s; and [0200000]; dac %t; lac %dm; sar 1s; ior %t; dac %t; lac %m; sub %t; sza; jmp r2\n"
+        "lac %dm; and [1]; dac %t; lac %b; sub %t; sza; jmp r2\n"
+        // Equal, so a tie for an even |y|.
+        "lac %db; sza; jmp r5; lac %n; and [1]; sza i; jmp r5; jmp r4\n"
+        "r2, spa; jmp r5\n"
+        // |y| - R, with the other sign.
+        "r4, lac %n; add [1]; and [0177777]; dac %n\n"
+        "lac %d1; sub %h; dac %h; dzm %c; lac %db; sub %b; sma; jmp r3; law 1; dac %c\n"
+        "r3, dac %b; lac %dm; sub %m; dac %m; jsp tl; lac %x+1; xor [0400000]; dac %x+1\n"
+        "r5, lac %m; ral 1s; ior %b; dac %m\n"
+        FXNORM(x, h, m)
+        "lac %x; add [0d2048]; spa; jmp z2\n"
+        "lac %x+1; and [0400000]; ior %h; dac %x+1; lac %m; dac %x+2; jmp dx\n"
+        FXTAIL
+        "dx, szo i spa sma");
+    if( (n != 0) && ((s & 0400000) != 0) )
     {
-        r = -d;
-        q = ((q + 1) & 0177777);
+        n = -n;
     }
-    if( ISNEG(x) )
-    {
-        r = -r;
-    }
-    if( (q != 0) && (ISNEG(x) != ISNEG(y)) )
-    {
-        q = -q;
-    }
-    *quoP = q;
-    return r;
+    *quoP = n;
+    return x;
 }
 
 // Returns remquo's result, its quotient bits dropped.
@@ -1214,7 +1771,7 @@ unsigned sign;
 int e;
 int up;
 
-    if( x == y )
+    if( (MIDW(x) == MIDW(y)) && (LOWW(x) == LOWW(y)) && (EXPW(x) == EXPW(y)) )
     {
         return y;
     }
@@ -1341,8 +1898,8 @@ int k;
 }
 
 // Returns the cube root of x.
-// With |x| = f 2^(3k), f in [1/8, 1), a straight line's guess at cbrt f,
-// four Newton steps y += (f/y^2 - y)/3, then y 2^k with x's sign.
+// With |x| = f 2^(3k), f in [1/8, 1), y = exp(log(f)/3), one Newton step
+// y += (f/y^2 - y)/3, then y 2^k with x's sign.
 double
 cbrt(double x)
 {
@@ -1350,7 +1907,6 @@ double f;
 double y;
 int e;
 int k;
-int i;
 
     if( ISZERO(x) )
     {
@@ -1367,12 +1923,9 @@ int i;
     // f and y 2^k are both in the range, so their exponent words are set in
     // place.
     EXPW(f) = (e - (3 * k));
-    y = ((f * CBB) + CBA);
-    // The correction is small, so its rounding costs little.
-    for( i = 0; i < 4; i++ )
-    {
-        y = (y + (((f / (y * y)) - y) * THIRD));
-    }
+    // The step's correction is small, so its rounding costs little.
+    y = exp((log(f) * THIRD));
+    y = (y + (((f / (y * y)) - y) * THIRD));
     EXPW(y) = (EXPW(y) + k);
     return ( ISNEG(x)?-y:y );
 }
@@ -1427,32 +1980,41 @@ double f;
     return scale(exp((f * LN2)), (int)n);
 }
 
-// Returns e^x - 1, below 1/2 by its series x P(x), with no 1 to lose
-// digits against, and else as exp(x) - 1.
+// Returns e^x - 1.
+// Below 1 it is (e - 1) x/log(e) with e = exp(x), since the quotient undoes
+// the digits e lost against the 1, and x where e is 1.
 double
 expm1(double x)
 {
 double e;
+double t;
 
-    if( fabs(x) < HALF )
-    {
-        return (horner(kExpm1, 12, x) * x);
-    }
     e = exp(x);
     if( e == HUGE_VAL )
     {
         return HUGE_VAL;
     }
-    return (e - 1.0);
+    t = (e - 1.0);
+    if( ISZERO(x) || (EXPW(x) > 0) )
+    {
+        return t;
+    }
+    if( ISZERO(t) )
+    {
+        return x;
+    }
+    return ((t * x) / log(e));
 }
 
-// Returns log(1 + x), by log's series in s = x/(x + 2), the sum 1 + x never
-// formed, where 1 + x is in [1/sqrt 2, sqrt 2).
+// Returns log(1 + x), u the sum 1 + x rounded.
+// Below 1 it is log(u) x/(u - 1), since the quotient undoes the digits u
+// lost, and x where u is 1.
 // -1 is ERANGE and -HUGE_VAL, and below it is EDOM.
 double
 log1p(double x)
 {
-double s;
+double u;
+double t;
 
     if( !(x > -1.0) )
     {
@@ -1464,16 +2026,17 @@ double s;
         errno = EDOM;
         return 0;
     }
-    if( (x >= LP1LO) && (x < LP1HI) )
+    u = (1.0 + x);
+    if( ISZERO(x) || (EXPW(x) > 0) )
     {
-        if( ISZERO(x) )
-        {
-            return x;
-        }
-        s = (x / (x + 2.0));
-        return scale((horner(kLog, 6, (s * s)) * s), 1);
+        return log(u);
     }
-    return log((1.0 + x));
+    t = (u - 1.0);
+    if( ISZERO(t) )
+    {
+        return x;
+    }
+    return (log(u) * (x / t));
 }
 
 // Returns e + log(m)/ln 2, x = m 2^e with m in [1/sqrt 2, sqrt 2).
@@ -1592,50 +2155,8 @@ double l;
     return (exp(-(h * h)) * exp(-(l * (a + h))));
 }
 
-// Returns erfc(a), a >= 1, by the even part of Laplace's continued fraction
-// (Abramowitz and Stegun 7.1.14), n levels from the deepest up.
-// erfc a = 2a e^-(a^2) / (sqrt pi (2a^2 + 1 - 1.2/(2a^2 + 5 - 3.4/...))).
-static double
-erfcFrac(double a, int n)
-{
-double u2;
-double t;
-int k;
-
-    u2 = (a * a);
-    u2 = (u2 + u2);
-    t = (u2 + (double)(1 + (4 * n)));
-    for( k = n; k > 0; k-- )
-    {
-        t = ((u2 + (double)((4 * k) - 3)) - ((double)(((2 * k) - 1) * (2 * k)) / t));
-    }
-    return (((expMinusSq(a) * RSQPI) * (a + a)) / t);
-}
-
-// Returns the fraction's levels that keep erfc(a) within 2^-34, a >= 1.
-static int
-erfcLevels(double a)
-{
-    if( a < 1.5 )
-    {
-        return 60;
-    }
-    if( a < 2.0 )
-    {
-        return 34;
-    }
-    if( a < 3.0 )
-    {
-        return 20;
-    }
-    if( a < 5.0 )
-    {
-        return 11;
-    }
-    return 6;
-}
-
-// Returns erf x, below 1 by its series, from 1 as 1 - erfc, and from 6 as 1.
+// Returns erf x, by a series below 1 and two from there to 37/8, past which
+// it rounds to 1.
 double
 erf(double x)
 {
@@ -1646,44 +2167,45 @@ double r;
     MIDW(a) = (MIDW(a) & 0377777);
     if( a < 1.0 )
     {
-        r = (horner(kErf, 17, (a * a)) * a);
+        return (x * fxSeries(((x * x) - HALF), kErf0));
     }
-    else if( a >= ERFONE )
+    if( a < ERFHALF )
     {
-        r = 1.0;
+        r = fxSeries((a - ERFMID1), kErf1);
+    }
+    else if( a < ERFONE )
+    {
+        EXPW(a) = (EXPW(a) - 1);
+        r = fxSeries((a - ERFMID2), kErf2);
     }
     else
     {
-        r = (1.0 - erfcFrac(a, erfcLevels(a)));
+        r = 1.0;
     }
     return ( ISNEG(x)?-r:r );
 }
 
-// Returns erfc x, below 1 as 1 - erf, from 1 by the fraction, and from 64
-// as 0, since it is below the range from about 38.
-// A negative x gives 2 - erfc(-x).
+// Returns erfc x, below 29/32 as 1 - erf x, and from there as
+// e^-(x^2)/(x + 2) times a series in 1 - 4/(x + 2).
+// Nearer 1 the subtraction would magnify erf's error past 2^-30.
 double
 erfc(double x)
 {
-double a;
+double t;
 double r;
 
-    a = x;
-    MIDW(a) = (MIDW(a) & 0377777);
-    if( a < 1.0 )
+    if( x < ERFCSERIES )
     {
-        r = (horner(kErf, 17, (a * a)) * a);
-        return ( ISNEG(x)?(1.0 + r):(1.0 - r) );
+        return (1.0 - erf(x));
     }
-    if( a >= ERFCZERO )
+    if( x >= ERFCZERO )
     {
-        r = 0;
+        return 0;
     }
-    else
-    {
-        r = erfcFrac(a, erfcLevels(a));
-    }
-    return ( ISNEG(x)?(2.0 - r):r );
+    t = (4.0 / (x + 2.0));
+    r = fxSeries((1.0 - t), kErfc);
+    EXPW(r) = (EXPW(r) - 2);
+    return (expMinusSq(x) * (r * t));
 }
 
 // Returns lgamma(2 + t), |t| <= 1/2, by its series.
@@ -1691,43 +2213,35 @@ double r;
 static double
 lg2(double t)
 {
-    return (horner(kLg2, 20, t) * t);
+double r;
+
+    r = fxSeries(t, kLg2);
+    EXPW(r) = (EXPW(r) - 1);
+    return (r * t);
 }
 
-// Returns lgamma(x), x >= 10, by Stirling's series, (x - 1/2)(log x - 1) +
-// ln(2 pi)/2 - 1/2 + S(1/x).
-// Past the range it is ERANGE and HUGE_VAL.
+// Returns lgamma x less (x - 1/2)(log x - 1), for x >= 2.5.
 static double
 stirling(double x)
 {
-double lx;
-double p;
-double w;
-double s;
+double r;
 
-    lx = log(x);
-    p = mulChk((x - HALF), (lx - 1.0));
-    if( p == HUGE_VAL )
-    {
-        return HUGE_VAL;
-    }
-    w = (1.0 / x);
-    s = (horner(kStir, 4, (w * w)) * w);
-    return (p + (HLN2PIM + s));
+    r = fxSeries((1.0 / x), kStir);
+    EXPW(r) = (EXPW(r) - 1);
+    return r;
 }
 
 // Returns lgamma(x), x > 0, below 2.5 from the series at 2 + t, t exact, by
-// Gamma(x + 1) = x Gamma(x), to 10 by the factors down to [1.5, 2.5), and
-// from 10 by Stirling's series.
+// Gamma(x + 1) = x Gamma(x), and from there by Stirling's formula.
+// Past the range it is ERANGE and HUGE_VAL.
 static double
 lgammaPos(double x)
 {
 double p;
-double z;
 
     if( x < HALF )
     {
-        return ((lg2(x) - log(x)) - log1p(x));
+        return (lg2(x) - log((x * (x + 1.0))));
     }
     if( x < 1.5 )
     {
@@ -1737,18 +2251,12 @@ double z;
     {
         return lg2((x - 2.0));
     }
-    if( x < 10.0 )
+    p = mulChk((x - HALF), (log(x) - 1.0));
+    if( p == HUGE_VAL )
     {
-        p = 1.0;
-        z = x;
-        while( z >= 2.5 )
-        {
-            z = (z - 1.0);
-            p = (p * z);
-        }
-        return (lg2((z - 2.0)) + log(p));
+        return HUGE_VAL;
     }
-    return stirling(x);
+    return (p + stirling(x));
 }
 
 // Returns sin(pi f), with x = n + f, n the nearest integer, put in *nP,
@@ -1767,8 +2275,8 @@ double f;
 }
 
 // Returns log|Gamma(x)|, with ERANGE and HUGE_VAL at a non-positive integer.
-// Below -1/2 by the reflection, log(pi/|sin(pi x)|) - log w - lgamma(w)
-// with w = -x exact, where 1 - x would round.
+// Below -1/2 by the reflection, log(pi/(|sin(pi x)| w)) - lgamma(w) with
+// w = -x exact, where 1 - x would round.
 double
 lgamma(double x)
 {
@@ -1785,45 +2293,51 @@ double w;
         }
         if( x > -HALF )
         {
-            return ((lg2(x) - log(fabs(x))) - log1p(x));
+            return (lg2(x) - log((fabs(x) * (x + 1.0))));
         }
         s = sinPiFrac(x, &n);
         w = -x;
-        return (((LNPI - log(fabs(s))) - log(w)) - lgammaPos(w));
+        return (log((PI / (fabs(s) * w))) - lgammaPos(w));
     }
     return lgammaPos(x);
 }
 
-// Returns p with Gamma(w) = p 2^*kP, 1/2 <= w < 322, below 1.5 from the
-// series at 2 + t, else by the factors down to [1.5, 2.5), whose product's
-// exponent moves out to *kP whenever it passes 1000, so it never overflows.
+// Returns p with Gamma(w) = p 2^*kP, 1/2 <= w < 322.
+// Notes:
+// - Below 1.5 it is from the series at 2 + t, and below 8.5 by the factors
+//   down to [1.5, 2.5).
+//   An integer to 18 is too, so every factorial a double holds is exact.
+// - Any other is Stirling's formula with w = n + 1/2 + f, |f| <= 1/2, as
+//   (w/e)^n e^(f (log w - 1) + stirling(w)).
+//   The large power is power's, and exp's argument is small, so neither
+//   loses digits.
 static double
 gammaParts(double w, int *kP)
 {
 double p;
 double z;
-int k;
+int n;
 
     *kP = 0;
     if( w < 1.5 )
     {
-        return (exp(lg2((w - 1.0))) / w);
+        return (fxSeries((w - 1.0), kGamma) / w);
     }
-    k = 0;
-    p = 1.0;
-    z = w;
-    while( z >= 2.5 )
+    if( (w < GAMMAPROD) || ((w <= GAMMAINT) && (trunc0(w) == w)) )
     {
-        z = (z - 1.0);
-        p = (p * z);
-        if( EXPW(p) > 1000 )
+        p = 1.0;
+        z = w;
+        while( z >= 2.5 )
         {
-            k = (k + EXPW(p));
-            EXPW(p) = 0;
+            z = (z - 1.0);
+            p = (p * z);
         }
+        return (fxSeries((z - 2.0), kGamma) * p);
     }
-    *kP = k;
-    return (exp(lg2((z - 2.0))) * p);
+    n = (int)w;
+    p = (((w - (double)n) - HALF) * (log(w) - 1.0));
+    p = exp((p + stirling(w)));
+    return (power(w, n, 1, kP) * p);
 }
 
 // Returns Gamma(x), with ERANGE and HUGE_VAL at the pole 0, and EDOM at a
@@ -1835,7 +2349,6 @@ int k;
 double
 tgamma(double x)
 {
-double g;
 double s;
 double n;
 double w;
@@ -1850,15 +2363,10 @@ int k;
     // Below 1/2 in magnitude, Gamma(x + 2)/(x (x + 1)).
     if( fabs(x) < HALF )
     {
-        g = exp(lg2(x));
-        return divChk(g, (x * (x + 1.0)));
+        return divChk(fxSeries(x, kGamma), (x * (x + 1.0)));
     }
     if( !ISNEG(x) )
     {
-        if( x < 1.5 )
-        {
-            return (exp(lg2((x - 1.0))) / x);
-        }
         if( x >= GAMMAMAX )
         {
             errno = ERANGE;

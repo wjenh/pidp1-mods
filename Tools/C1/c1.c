@@ -210,6 +210,7 @@
 //     an output that is an am1 file the program reads is refused,
 //     a volatile read in code that never runs is deleted with that code
 // 31-Dec-2026 wje/claude - rewrite of the floating point package, about twice as fast now
+// 31-Dec-2026 wje/claude - decimal conversion rewritten, %g 2x as fast,number read in about 60% of previous
 
 #include <dirent.h>
 #include <fcntl.h>

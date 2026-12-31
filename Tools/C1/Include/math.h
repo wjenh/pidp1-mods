@@ -1,16 +1,20 @@
 /* math.h - c1's mathematical functions, Lib/math.c, Lib/fma.c and
    Lib/mathfl.c.
-   sqrt, exp, log, sin, cos and atan are FOCAL's, each a fixed sequence of
-   once-rounded operations.
-   The rest of C89's are built on them, and C99's in C over those.
+   sqrt, exp, log, sin, cos, tan and atan are am1 in fixed point.
+   floor, ceil, trunc, round, fmod, remquo, fma and their kin are am1 on
+   a double's words.
+   The rest are C over these.
    Results are not correctly rounded.
    They are within about 2^-31 of the exact value, nine significant
    digits.
-   sin, cos and tan hold that only while |x| is below about 205887.
-   pow loses accuracy as |y ln x| grows, to about seven digits at the
+   Near a multiple of pi/2 other than 0, sin, cos and tan have instead an
+   absolute error, up to 2^-44 for |x| below 1024 and 2^-36 past it.
+   They are 0 for |x| of 2^31 and more.
+   pow loses accuracy as |y ln x| grows, to about six digits at the
    range's edge.
    C99's are within about 2^-30.
-   fma and the exact functions, copysign to scalbn, are exact.
+   fma, floor, ceil, modf, fmod, frexp and ldexp are exact, and so are
+   the C99 functions from copysign to scalbn.
    A domain error sets errno to EDOM and returns 0.
    A result past the range sets ERANGE and returns HUGE_VAL with its
    sign, and one below the range returns 0.

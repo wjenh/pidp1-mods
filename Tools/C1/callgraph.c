@@ -153,9 +153,9 @@ static const RuntimeFunc gRuntimeFuncs[] =
     { "__c1_fcvbeg", 0, "fconv.am1", (FL_CONV | FL_CVRD) },
     { "__c1_fcvdig", 2, "fconv.am1", (FL_CONV | FL_CVRD) },
     { "__c1_fcvend", 2, "fconv.am1", (FL_CONV | FL_CVRD) },
-    { "__c1_fcvexp", 1, "fconv.am1", (FL_CONV | FL_CVWR) },
-    { "__c1_fcvrnd", 2, "fconv.am1", (FL_CONV | FL_CVWR) },
-    { "__c1_fcvchk", 0, "fconv.am1", (FL_CONV | FL_CVWR) },
+    { "__c1_fcvrnd", 3, "fconv.am1", (FL_CONV | FL_CVWR) },
+    { "__c1_fcvsig", 0, "fconv.am1", (FL_CONV | FL_CVWR) },
+    { "__c1_fcvnxt", 0, "fconv.am1", (FL_CONV | FL_CVWR) },
     { NULL, 0, NULL, 0 }
 };
 

@@ -102,9 +102,6 @@
 // Under __C1_NO_CONSOLE there is no console sink, so sprintf and fprintf
 // link no console, and c1 refuses a program that reaches printf.
 //
-// 07-Dec-2026 claude - function definitions and locals laid out to the standard.
-// 16-Dec-2026 claude - comments cleaned for the release.
-// 23-Dec-2026 claude - #pragma console(none), under __C1_NO_CONSOLE.
 
 #include <stdio.h>
 #include <stdarg.h>
@@ -433,86 +430,13 @@ int count;
 
 #ifdef __C1_FLOAT
 // fconv.am1's decimal conversions.
-// __c1_fcvexp gives X with 10^X <= |*xP| < 10^(X+1).
-// __c1_fcvrnd makes R = |*xP| 10^k rounded, kept in the run-time.
-// __c1_fcvchk gives R's next five digits, the lowest first, or -1 once R
-// is used up.
-int __c1_fcvexp(double *xP);
-int __c1_fcvrnd(double *xP, int k);
-int __c1_fcvchk(void);
-
-#define CHUNKS 140          // R's five-digit groups, at most 2176 bits
-#define PLACES_MAX 900
-
-static int gChunks[CHUNKS]; // R's groups, the lowest first
-static int gDigN;           // R's digits, 0 for 0
-static int gZeros;          // the places below R's, every one 0
-
-// Makes R = |*xP| 10^p rounded half away from zero, *xP >= 0, as R' 10^(p-k).
-// R' is |*xP| 10^k rounded, k being p held to PLACES_MAX and to 35 - e for
-// *xP below 2^e, past which the binary value has no place that is not 0.
-static void
-roundAt(double *xP, int p)
-{
-int k;
-int lim;
-int count;
-int c;
-
-    k = p;
-    if( *xP != 0 )
-    {
-        lim = (35 - *(int *)xP);
-        if( lim < 0 )
-        {
-            lim = 0;
-        }
-        if( k > lim )
-        {
-            k = lim;
-        }
-    }
-    if( k > PLACES_MAX )
-    {
-        k = PLACES_MAX;
-    }
-    __c1_fcvrnd(xP, k);
-    count = 0;
-    while( (c = __c1_fcvchk()) >= 0 )
-    {
-        gChunks[count] = c;
-        count++;
-    }
-    gDigN = 0;
-    if( count > 0 )
-    {
-        gDigN = (5 * (count - 1));
-        c = gChunks[count - 1];
-        do
-        {
-            gDigN++;
-            c = (c / 10);
-        } while( c != 0 );
-    }
-    gZeros = (p - k);
-}
-
-// The powers of ten that bring a group's digit to its units, by place.
-static const int gPow10[5] = { 1, 10, 100, 1000, 10000 };
-
-// Returns the digit at place j of R 10^gZeros, place 0 the units, or 0
-// past its top.
-// A group is below 100000, within an int.
-static int
-digitAt(int j)
-{
-    j = (j - gZeros);
-    if( (j < 0) || (j >= gDigN) )
-    {
-        return 0;
-    }
-    return ((gChunks[j / 5] / gPow10[j % 5]) % 10);
-}
+// __c1_fcvrnd rounds |*xP|, to sig digits, or when sig is 0 to prec places,
+// and returns its first digit's power of ten, 0 for a result of zero.
+// __c1_fcvsig then gives the count of its digits less the zeros at their
+// end, and __c1_fcvnxt each digit in turn, then zeros.
+int __c1_fcvrnd(double *xP, int prec, int sig);
+int __c1_fcvsig(void);
+int __c1_fcvnxt(void);
 
 // Writes x by %e, %f or %g to the current sink, with its flags, width and
 // precision, -1 for none.
@@ -521,112 +445,92 @@ static void
 fmtFloat(int c, double x, int prec, int left, int zero, int width, int plus, int space, int alt)
 {
 int neg;
-int upper;
 int fixed;
 int strip;
-int p;
+int sig;
 int x10;
-int top;
 int intLen;
 int fracLen;
+int lead;
 int ax;
 int expLen;
 int len;
 int sign;
 int i;
 
-    neg = (x < 0);
-    if( neg )
-    {
-        x = -x;
-    }
-    upper = ((c == 'E') || (c == 'G'));
+    // The sign is the top bit of x's second word.
+    // That word can be 0777777, which as an int is a minus zero, so it is
+    // read as an unsigned.
+    neg = ((((unsigned *)&x)[1] & 0400000) != 0);
     if( prec < 0 )
     {
         prec = 6;
     }
-    fixed = ((c == 'f'));
+    fixed = (c == 'f');
     strip = 0;
-    x10 = 0;
-    // %g is %f or %e by X at prec - 1 places, its trailing zeros dropped
-    // without #.
+    sig = 0;
     if( (c == 'g') || (c == 'G') )
     {
-        p = ( (prec == 0)?1:prec );
-        if( x != 0 )
+        // %g is %f or %e by X, to the same prec digits either way, its
+        // trailing zeros dropped without #.
+        if( prec == 0 )
         {
-            x10 = __c1_fcvexp(&x);
-            roundAt(&x, ((p - 1) - x10));
-            if( (gDigN + gZeros) > p )
-            {
-                x10++;
-            }
+            prec = 1;
         }
-        if( (x10 >= -4) && (x10 < p) )
-        {
-            fixed = 1;
-            prec = ((p - 1) - x10);
-        }
-        else
-        {
-            prec = (p - 1);
-        }
+        sig = prec;
         strip = !alt;
     }
-
-    // The body's places and length.
-    // %f is R's places for prec digits after the point, at least one before
-    // it.
-    // %e is R's top prec + 1 places for X - prec, X one more when R carried
-    // to a place more.
-    if( fixed )
+    else if( !fixed )
     {
-        roundAt(&x, prec);
-        intLen = ((gDigN + gZeros) - prec);
-        if( intLen < 1 )
-        {
-            intLen = 1;
-        }
-        fracLen = prec;
-        if( strip )
-        {
-            while( (fracLen > 0) && (digitAt(prec - fracLen) == 0) )
-            {
-                fracLen--;
-            }
-        }
-        len = intLen;
-        top = 0;
-        expLen = 0;
-        ax = 0;
+        sig = (prec + 1);
     }
-    else
+    x10 = __c1_fcvrnd(&x, prec, sig);
+    if( (c == 'g') || (c == 'G') )
     {
-        x10 = 0;
-        top = prec;
-        gDigN = 0;
-        gZeros = 0;
-        if( x != 0 )
+        fixed = ((x10 >= -4) && (x10 < prec));
+        prec--;
+        if( fixed )
         {
-            x10 = __c1_fcvexp(&x);
-            roundAt(&x, (prec - x10));
-            top = ((gDigN + gZeros) - 1);
-            if( top > prec )
-            {
-                x10++;
-            }
+            prec -= x10;
         }
-        fracLen = prec;
-        if( strip )
+    }
+    fracLen = prec;
+    if( strip )
+    {
+        fracLen = (__c1_fcvsig() - 1);
+        if( fixed )
         {
-            while( (fracLen > 0) && (digitAt(top - fracLen) == 0) )
-            {
-                fracLen--;
-            }
+            fracLen -= x10;
         }
+        if( fracLen < 0 )
+        {
+            fracLen = 0;
+        }
+    }
+
+    // The body's length.
+    // lead is the zeros %f writes before the first digit.
+    intLen = 1;
+    lead = 0;
+    ax = 0;
+    expLen = 0;
+    if( !fixed )
+    {
         ax = ( (x10 < 0)?-x10:x10 );
         expLen = ( (ax >= 100)?3:2 );
         len = (1 + 2 + expLen);
+    }
+    else
+    {
+        if( x10 >= 0 )
+        {
+            intLen = (x10 + 1);
+        }
+        else
+        {
+            lead = -x10;
+        }
+        len = intLen;
     }
     if( (fracLen > 0) || alt )
     {
@@ -655,28 +559,37 @@ int i;
     {
         pad('0', (width - len));
     }
-    if( fixed )
+    if( lead > 0 )
     {
-        for( i = (intLen - 1); i >= 0; i-- )
-        {
-            emit(('0' + digitAt(prec + i)));
-        }
+        emit('0');
+        lead--;
     }
     else
     {
-        emit(('0' + digitAt(top)));
+        for( i = intLen; i > 0; i-- )
+        {
+            emit(('0' + __c1_fcvnxt()));
+        }
     }
     if( (fracLen > 0) || alt )
     {
         emit('.');
     }
-    for( i = 1; i <= fracLen; i++ )
+    for( i = fracLen; i > 0; i-- )
     {
-        emit(('0' + digitAt(( fixed?prec:top ) - i)));
+        if( lead > 0 )
+        {
+            emit('0');
+            lead--;
+        }
+        else
+        {
+            emit(('0' + __c1_fcvnxt()));
+        }
     }
     if( !fixed )
     {
-        emit(( upper?'E':'e' ));
+        emit(( ((c == 'E') || (c == 'G'))?'E':'e' ));
         emit(( (x10 < 0)?'-':'+' ));
         if( expLen == 3 )
         {

@@ -10,20 +10,16 @@
 // return does.
 // abort is the run-time's fault 6, in fault.am1.
 //
-// 07-Dec-2026 claude - function definitions and locals laid out to the standard.
-// 16-Dec-2026 claude - comments cleaned for the release.
-// 19-Dec-2026 claude - comments cleaned for the release.
 
 #include <stdlib.h>
 #include <errno.h>
 #include <limits.h>
 
-// The decimal conversion's arithmetic, the run-time's fconv.am1, modeled
-// on FOCAL's fpconv.ac, takes a number's digits, one at a time, then its
-// power of ten.
+// The decimal conversion's arithmetic, the run-time's fconv.am1, takes a
+// number's digits, one at a time, then its power of ten.
 // __c1_fcvend returns 1 past the range, -1 below it.
-int __c1_fcvbeg(void);
-int __c1_fcvdig(int v, int frac);
+void __c1_fcvbeg(void);
+void __c1_fcvdig(int v, int frac);
 int __c1_fcvend(int x, double *p);
 
 // The generator is x = (x * RMUL + RADD) mod 2^17, the 18-bit unsigned

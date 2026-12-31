@@ -6,11 +6,9 @@
 // here.
 // long double is double, so each l form is the double function.
 // Three are written separately, fmaf, rounded once to float's 27 bits by
-// fma.c's core, and nextafterf and nexttowardf, which step a float's
+// fma.c's __c1_fma27, and nextafterf and nexttowardf, which step a float's
 // last place.
 //
-// 07-Dec-2026 claude - function definitions and locals laid out to the standard.
-// 16-Dec-2026 claude - comments cleaned for the release.
 
 #include <math.h>
 #include <errno.h>
@@ -43,7 +41,7 @@ long double NAME##l(long double x, long double y) \
     return NAME(x, y); \
 }
 
-double __c1_fmabits(double x, double y, double z, int bits);
+double __c1_fma27(double x, double y, double z);
 
 // A double v's words, v an lvalue, as math.c reads them.
 // EXPW is its exponent, MIDW its middle word, the sign and M's top 17
@@ -281,13 +279,14 @@ unsigned top;
 unsigned low;
 unsigned sign;
 int up;
+double d;
 
-    if( x == y )
+    // Two doubles are equal exactly when their words are.
+    d = x;
+    if( (MIDW(d) == MIDW(y)) && (LOWW(d) == LOWW(y)) && (EXPW(d) == EXPW(y)) )
     {
         return x;
     }
-    // x's zero and sign are read by its words, and y's sign by its middle
-    // word.
     // A float's first word is 0 only for 0.
     wP = (unsigned *)&x;
     if( wP[0] == 0 )
@@ -295,7 +294,23 @@ int up;
         return ( ((MIDW(y) & 0400000) != 0)?-FLT_MIN:FLT_MIN );
     }
     sign = (wP[0] & 0400000);
-    up = ((y > x) != (sign != 0));
+    // It goes up when y is on x's side of 0 and has the larger magnitude.
+    if( (MIDW(y) == 0) || (((MIDW(d) ^ MIDW(y)) & 0400000) != 0) )
+    {
+        up = 0;
+    }
+    else if( EXPW(d) != EXPW(y) )
+    {
+        up = (EXPW(y) > EXPW(d));
+    }
+    else if( MIDW(d) != MIDW(y) )
+    {
+        up = (MIDW(y) > MIDW(d));
+    }
+    else
+    {
+        up = (LOWW(y) > LOWW(d));
+    }
     top = (wP[0] & 0377777);
     low = wP[1];
     if( up )
@@ -370,5 +385,5 @@ nexttowardl(long double x, long double y)
 float
 fmaf(float x, float y, float z)
 {
-    return toFloat(__c1_fmabits(x, y, z, 27));
+    return toFloat(__c1_fma27(x, y, z));
 }

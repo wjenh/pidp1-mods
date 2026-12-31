@@ -1,441 +1,218 @@
 // fma.c - c1's fma and fmal, x y + z rounded once, as C99 7.12.13.1 asks
 // and the package's operators, each rounding its result, cannot give.
-// The product of the two 35-bit magnitudes is formed exactly in 17-bit
-// limbs and added to z in a window of 136 bits.
-// A part that falls below the window is kept as one sticky bit at its
-// foot.
+// Each function is one block of am1, with no call of the floating package.
 // The sum is rounded once, half away from zero as the package rounds, to
 // 35 bits, or to 27 for mathfl.c's fmaf.
 // Past the range the result is HUGE_VAL with the sum's sign and ERANGE.
 // Below the range it is 0.
-// Only the tests for zero are floating operations, so -fpcheck never
-// stops here.
+// -fpcheck never stops here.
 //
-// The core, __c1_fma, takes and gives its values unpacked and keeps int,
-// unsigned and unsigned long within their least widths, so gcc compiles
-// it as it stands.
-// Built with __C1_HOSTTEST defined, which leaves out the functions over
-// c1's words, the core can be checked on the host.
+// The method, for M a double's 35-bit magnitude, its value M 2^(e-35):
+// - The product P of two magnitudes is exact, 70 bits in the five 17-bit
+//   limbs of p, the lowest first.
+//   With M 2^34 and two limbs, P is 2^68, their cross sums and four mul's.
+// - z's M is placed against it in w, whose words 2 to 6 are p's places.
+//   A multiply by a power of two places it, since mul leaves a product in
+//   two limbs.
+//   Its lowest bit goes at most 48 places above P's, and a larger z moves P
+//   down by whole limbs.
+// - What falls below p's foot is kept as a 1 in the lowest bit.
+//   It is more than 30 places below the last bit kept, so it only borrows.
+// - P - z is ~(~P + z) when no carry leaves the top limb, and otherwise the
+//   sum and 1 more is z - P.
+//   One chain of adds so serves both signs.
+// - The top 35 bits of the sum are taken by one shift of each pair of limbs,
+//   by the count of the top limb's bits.
 //
-// 07-Dec-2026 claude - function definitions and locals laid out to the standard.
-// 16-Dec-2026 claude - comments cleaned for the release.
 
-#ifndef __C1_HOSTTEST
 #include <math.h>
 #include <errno.h>
-#endif
 
-#define LIMB_BITS 17
-#define LIMB_MASK 0377777
-#define WINDOW 8                        // limbs, 136 bits
-#define WINDOW_TOP 134                  // an operand's bits below 2^134
+double __c1_fma27(double x, double y, double z);
 
-// A value unpacked, its sign s, 0 or 1, exponent e and magnitude
-// M = hi 2^18 + lo, 2^34 <= M < 2^35, so the value is M 2^(e - 35).
-// hi is 0 for zero.
-struct __c1_fmav
-{
-    int s;
-    int e;
-    unsigned hi;
-    unsigned lo;
-};
+// A double v is zero exactly when its middle word is.
+#define ISZERO(v) (((unsigned *)&(v))[1] == 0)
 
-int __c1_fma(int bits, struct __c1_fmav *xP, struct __c1_fmav *yP,
-             struct __c1_fmav *zP, struct __c1_fmav *rP);
+// FXHALF puts the two limbs of v's M below its leading 1 in hi and lo.
+//
+// FXLIMB adds a limb of z to one of P, or of ~P for m 0377777, with the
+// carry c.
+// The sum is tested before the carry is added, since 0777777 would be left
+// as 0.
+//
+// FXPAIR leaves in IO the 18 bits of the limbs hi and lo that start v's
+// count of bits into hi, u and v being the shifts.
+#define FXHALF(v, hi, lo) \
+    "lac %" #v "+1; lio %" #v "+2; rcl 1s; and [0377777]; dac %" #hi "\n" \
+    "rir 1s; lai; and [0377777]; dac %" #lo "\n"
 
-// Stores M's three limbs at lP, the lowest first, 17 bits, 17 bits and the
-// leading one.
-static void
-toLimbs(struct __c1_fmav *vP, unsigned *lP)
-{
-    lP[0] = (vP->lo & LIMB_MASK);
-    lP[1] = ((vP->lo >> 17) | ((vP->hi & 0177777) << 1));
-    lP[2] = (vP->hi >> 16);
-}
+#define FXLIMB(p, w, nn, nx) \
+    "lac %" p "; xor %m; add %" w "; sma; jmp " nn "; and [0377777]; add %c; lio [1]; jmp " nx "\n" \
+    nn ", add %c; cli; sma; jmp " nx "; cla; lio [1]\n" \
+    nx ", dac %" p "; dio %c\n"
 
-// Places the n limbs at srcP in the window at wP, their lowest bit at the
-// window's bit sh, which can be negative and keeps their top below WINDOW_TOP.
-// What falls below the window sets the window's lowest bit when not zero.
-static void
-place(unsigned *srcP, int n, int sh, unsigned *wP)
-{
-unsigned long v;
-int q;
-int b;
-int i;
-int sticky;
+#define FXPAIR(hi, lo) \
+    "lac %" lo "; ral 1s; lia; lac %" hi "; xct %u; xct %v\n"
 
-    for( i = 0; i < WINDOW; i++ )
-    {
-        wP[i] = 0;
-    }
-    if( sh >= 0 )
-    {
-        q = (sh / LIMB_BITS);
-        b = (sh % LIMB_BITS);
-        for( i = 0; (i < n) && ((i + q) < WINDOW); i++ )
-        {
-            v = ((unsigned long)srcP[i] << b);
-            wP[(i + q)] = (wP[(i + q)] | (unsigned)(v & LIMB_MASK));
-            if( (i + q + 1) < WINDOW )
-            {
-                wP[(i + q + 1)] = (unsigned)(v >> LIMB_BITS);
-            }
-        }
-        return;
-    }
-    q = ((-sh) / LIMB_BITS);
-    b = ((-sh) % LIMB_BITS);
-    sticky = 0;
-    for( i = 0; i < n; i++ )
-    {
-        if( i < q )
-        {
-            if( srcP[i] != 0 )
-            {
-                sticky = 1;
-            }
-            continue;
-        }
-        v = (unsigned long)srcP[i];
-        if( (i == q) && ((srcP[i] & ((1u << b) - 1)) != 0) )
-        {
-            sticky = 1;
-        }
-        wP[(i - q)] = (wP[(i - q)] | (unsigned)(v >> b));
-        if( (i - q) >= 1 )
-        {
-            wP[((i - q) - 1)] = (wP[((i - q) - 1)] | (unsigned)((v << (LIMB_BITS - b)) & LIMB_MASK));
-        }
-    }
-    if( sticky )
-    {
-        wP[0] = (wP[0] | 1);
-    }
-}
+// The whole of x y + z for x and y not zero, left in x.
+// round rounds h and l, going on at rh to add 1 to h and at pk with neither
+// to change.
+// over is set to 1 past the range.
+#define FXFMA(round) \
+    FXHALF(x, a1, a0) \
+    FXHALF(y, b1, b0) \
+    "lac %x+1; xor %y+1; dac %s; lac %x; add %y; dac %e\n" \
+    "lac %a0; mul %b0; dac %h; rir 1s; dio %p\n" \
+    "lac %a1; mul %b0; dac %t; rir 1s; dio %u\n" \
+    "lac %a0; mul %b1; dac %k; rir 1s; dio %v\n" \
+    "lac %a1; mul %b1; dac %l; rir 1s; dio %c\n" \
+    /* IO counts this column's carries as a 1 rotated left. */ \
+    "lac %h; lio [1]; add %u; sma; jmp c1; and [0377777]; ril 1s\n" \
+    "c1, add %v; sma; jmp c2; and [0377777]; ril 1s\n" \
+    "c2, dac %p+1; sir 1s; lai\n" \
+    /* The two high limbs and those carries are at most 2^18 - 2. */ \
+    "add %t; add %k; cli; sma; jmp c3; and [0377777]; lio [1]\n" \
+    "c3, add %a0; sma; jmp c4; and [0377777]; swp; add [1]; swp\n" \
+    "c4, add %b0; sma; jmp c5; and [0377777]; swp; add [1]; swp\n" \
+    "c5, add %c; sma; jmp c6; and [0377777]; swp; add [1]; swp\n" \
+    "c6, dac %p+2; lai; lio [1]\n" \
+    "add %a1; sma; jmp c7; and [0377777]; ril 1s\n" \
+    "c7, add %b1; sma; jmp c8; and [0377777]; ril 1s\n" \
+    "c8, add %l; sma; jmp c9; and [0377777]; ril 1s\n" \
+    "c9, dac %p+3; sir 1s; lai; add [1]; dac %p+4\n" \
+    /* k is the place of z's lowest bit over P's. */ \
+    "lac %z+1; sza i; jmp nm\n" \
+    "lac %z; sub %e; add [0d35]; dac %k\n" \
+    "g1, sub [0d48]; sma sza; jmp g5\n" \
+    /* 34 more, so that the place is one in w. */ \
+    "add [0d82]; spa; cla; ral 1s; lia; cla; div [0d17]; nop\n" \
+    "dac %k; dio %t; lac %t; add [fpw]; dap g2; law %w; add %k; dap g3; add [1]; dap g4; add [1]; dap g6\n" \
+    "dzm %w; dzm %w+1; dzm %w+2; dzm %w+3; dzm %w+4; dzm %w+5; dzm %w+6\n" \
+    FXHALF(z, b1, b0) \
+    "g2, lac .; dac %a0; mul %b0; dac %t; rir 1s\n" \
+    "g3, dio .; lac %b1; mul %a0; dac %u; rir 1s; lai; ior %t\n" \
+    "g4, dac .; lac %u; ior %a0\n" \
+    "g6, dac .; lac %w; ior %w+1; sza; law 1; ior %w+2; dac %w+2; jmp g8\n" \
+    /* z is far larger, so P moves down a limb, or to its foot at once. */ \
+    "g5, dac %t; sub [0d85]; sma; jmp g7\n" \
+    "lac %p; sza; law 1; ior %p+1; dac %p; lac %p+2; dac %p+1; lac %p+3; dac %p+2\n" \
+    "lac %p+4; dac %p+3; dzm %p+4; lac %e; add [0d17]; dac %e; lac %k; sub [0d17]; dac %k; jmp g1\n" \
+    "g7, law 1; dac %p; dzm %p+1; dzm %p+2; dzm %p+3; dzm %p+4\n" \
+    "lac %e; add %t; dac %e; lac [0d48]; dac %k; jmp g1\n" \
+    /* The sum, m all ones to subtract. */ \
+    "g8, dzm %m; dzm %c; lac %s; xor %z+1; sma; jmp s0; lac [0377777]; dac %m\n" \
+    "s0,\n" \
+    FXLIMB("p", "w+2", "s1", "s2") \
+    FXLIMB("p+1", "w+3", "s3", "s4") \
+    FXLIMB("p+2", "w+4", "s5", "s6") \
+    FXLIMB("p+3", "w+5", "s7", "s8") \
+    FXLIMB("p+4", "w+6", "s9", "s10") \
+    "lac %m; sza i; jmp nm; lac %c; sza; jmp s11\n" \
+    "lac %p; xor %m; dac %p; lac %p+1; xor %m; dac %p+1; lac %p+2; xor %m; dac %p+2\n" \
+    "lac %p+3; xor %m; dac %p+3; lac %p+4; xor %m; dac %p+4; jmp nm\n" \
+    /* z is the larger, so its sign, and 1 more. */ \
+    "s11, lac %z+1; dac %s; law %p; dap s12; dap s13\n" \
+    "s12, lac .; add [1]; spa; cla\n" \
+    "s13, dac .; sza; jmp nm; idx s12; idx s13; jmp s12\n" \
+    /* The top limb not 0, n its count of bits. */ \
+    "nm, lac %p+4; sza; jmp n1\n" \
+    "lac %p+3; ior %p+2; ior %p+1; ior %p; sza i; jmp fz\n" \
+    "lac %p+3; dac %p+4; lac %p+2; dac %p+3; lac %p+1; dac %p+2; lac %p; dac %p+1; dzm %p\n" \
+    "lac %e; sub [0d17]; dac %e; jmp nm\n" \
+    "n1, dac %t; and [0377000]; sza; jmp n2; lac fsh; dac %u; lac %t; jmp n3\n" \
+    "n2, lac fsh+0d9; dac %u; lac %e; add [0d9]; dac %e; lac %t; sar 9s\n" \
+    "n3, lio [1]; dio %k\n" \
+    "n4, sar 1s; sza i; jmp n5; dac %t; idx %k; lac %t; jmp n4\n" \
+    "n5, lac %k; add [fsh]; dap n6; lac %e; add %k; sub [2]; dac %e\n" \
+    "n6, lac .; dac %v\n" \
+    FXPAIR("p+4", "p+3") \
+    "rir 1s; lai; and [0377777]; dac %h\n" \
+    FXPAIR("p+3", "p+2") \
+    "dio %l\n" \
+    round \
+    "rh, dzm %l; lac %h; add [1]; sma; jmp r9; idx %e; lac [0200000]\n" \
+    "r9, dac %h\n" \
+    "pk, lac %e; add [0d2048]; spa; jmp fz; sub [0d4096]; sma; jmp fv\n" \
+    "lac %e; dac %x; lac %l; dac %x+2; lac %s; and [0400000]; ior %h; dac %x+1; jmp fx\n" \
+    "fz, dzm %x; dzm %x+1; dzm %x+2; jmp fx\n" \
+    "fv, law 1; dac %over; lac [0d2047]; dac %x; lac %s; ior [0377777]; dac %x+1\n" \
+    "lac [0777777]; dac %x+2; jmp fx\n" \
+    "fsh, nop; scr 1s; scr 2s; scr 3s; scr 4s; scr 5s; scr 6s; scr 7s; scr 8s; scr 9s\n" \
+    "fpw, 1; 2; 4; 010; 020; 040; 0100; 0200; 0400; 01000; 02000; 04000; 010000\n" \
+    "020000; 040000; 0100000; 0200000\n" \
+    "fx, szo i spa sma"
 
-// Adds bP to aP, the window's room above WINDOW_TOP taking the carry.
-static void
-addWindow(unsigned *aP, unsigned *bP)
-{
-unsigned t;
-unsigned carry;
-int i;
+// The locals of FXFMA.
+#define FMAVARS \
+int p[5];                           /* P, then the sum */ \
+int w[7];                           /* z, two limbs below p's and p's five */ \
+int a1;                             /* x's limbs */ \
+int a0; \
+int b1;                             /* y's, then z's */ \
+int b0; \
+int e;                              /* the value is p's 2^(e - 70) */ \
+int s;                              /* the sign, its top bit */ \
+int m; \
+int c; \
+int k; \
+int h;                              /* the result's words */ \
+int l; \
+int t; \
+int u; \
+int v; \
+int over;
 
-    carry = 0;
-    for( i = 0; i < WINDOW; i++ )
-    {
-        t = ((aP[i] + bP[i]) + carry);
-        aP[i] = (t & LIMB_MASK);
-        carry = (t >> LIMB_BITS);
-    }
-}
-
-// Subtracts bP from aP, aP not the smaller.
-static void
-subWindow(unsigned *aP, unsigned *bP)
-{
-unsigned borrow;
-int i;
-
-    borrow = 0;
-    for( i = 0; i < WINDOW; i++ )
-    {
-        if( aP[i] >= (bP[i] + borrow) )
-        {
-            aP[i] = ((aP[i] - bP[i]) - borrow);
-            borrow = 0;
-        }
-        else
-        {
-            aP[i] = (((aP[i] + 0400000) - bP[i]) - borrow);
-            borrow = 1;
-        }
-    }
-}
-
-// Returns the sign of aP - bP, -1, 0 or 1.
-static int
-compareWindow(unsigned *aP, unsigned *bP)
-{
-int i;
-
-    for( i = (WINDOW - 1); i >= 0; i-- )
-    {
-        if( aP[i] != bP[i] )
-        {
-            return ( (aP[i] > bP[i])?1:-1 );
-        }
-    }
-    return 0;
-}
-
-// Sets *rP to x y + z, x and y not zero, rounded once to bits, 35 or 27.
-// Returns 1 past the range, *rP then the largest value with the sum's sign.
-// Returns 0 otherwise, *rP zero below the range.
-int
-__c1_fma(int bits, struct __c1_fmav *xP, struct __c1_fmav *yP,
-             struct __c1_fmav *zP, struct __c1_fmav *rP)
-{
-unsigned xl[3];
-unsigned yl[3];
-unsigned zl[3];
-unsigned pl[6];
-unsigned a[WINDOW];
-unsigned b[WINDOW];
-unsigned long acc;
-unsigned long m;
-unsigned top;
-unsigned mask;
-int sp;
-int ep;
-int high;
-int w;
-int s;
-int c;
-int t;
-int bl;
-int msb;
-int e;
-int i;
-int j;
-int k;
-
-    // P = Mx My exactly, 70 bits in five limbs, the value being P 2^(ep - 70).
-    toLimbs(xP, xl);
-    toLimbs(yP, yl);
-    acc = 0;
-    for( k = 0; k < 6; k++ )
-    {
-        for( i = 0; i < 3; i++ )
-        {
-            j = (k - i);
-            if( (j >= 0) && (j < 3) )
-            {
-#ifdef __C1_OPT_SPEED
-                // At -O, x and y are not zero, so each top limb is 1, M
-                // being at least 2^34.
-                // A product with that limb is the other limb, an add.
-                // Only the four products of the low limbs are long
-                // multiplies.
-                if( (i == 2) || (j == 2) )
-                {
-                    acc = (acc + ( (i == 2)?yl[j]:xl[i] ));
-                }
-                else
-                {
-                    acc = (acc + ((unsigned long)xl[i] * yl[j]));
-                }
-#else
-                acc = (acc + ((unsigned long)xl[i] * yl[j]));
-#endif
-            }
-        }
-        pl[k] = (unsigned)(acc & LIMB_MASK);
-        acc = (acc >> LIMB_BITS);
-    }
-    sp = (xP->s ^ yP->s);
-    ep = (xP->e + yP->e);
-
-    // The window's foot is 2^w, the larger operand's top just below
-    // WINDOW_TOP.
-    // Each operand is below 2^ep or 2^e.
-    high = ep;
-    if( (zP->hi != 0) && (zP->e > high) )
-    {
-        high = zP->e;
-    }
-    w = (high - WINDOW_TOP);
-    place(pl, 6, ((ep - 70) - w), a);
-    s = sp;
-    if( zP->hi != 0 )
-    {
-        toLimbs(zP, zl);
-        place(zl, 3, ((zP->e - 35) - w), b);
-        if( zP->s == sp )
-        {
-            addWindow(a, b);
-        }
-        else
-        {
-            c = compareWindow(a, b);
-            if( c == 0 )
-            {
-                rP->s = 0;
-                rP->e = 0;
-                rP->hi = 0;
-                rP->lo = 0;
-                return 0;
-            }
-            if( c > 0 )
-            {
-                subWindow(a, b);
-            }
-            else
-            {
-                subWindow(b, a);
-                for( i = 0; i < WINDOW; i++ )
-                {
-                    a[i] = b[i];
-                }
-                s = zP->s;
-            }
-        }
-    }
-
-    // This finds the sum's top bit msb, at mask in a[t], then takes its top
-    // bits and the next one.
-    // mask walks down the window a limb at a time, so no bit costs a
-    // division, and a bit below its foot is 0.
-    // The top bits are then rounded at that next one.
-    t = (WINDOW - 1);
-    while( a[t] == 0 )
-    {
-        t--;
-    }
-    top = a[t];
-    bl = 1;
-    mask = 1;
-    while( (top >> 1) != 0 )
-    {
-        top = (top >> 1);
-        mask = (mask << 1);
-        bl++;
-    }
-    msb = (((t * LIMB_BITS) + bl) - 1);
-    top = a[t];
-    m = 0;
-    for( k = 0; k <= bits; k++ )
-    {
-        m = (m << 1);
-        if( (top & mask) != 0 )
-        {
-            m = (m | 1);
-        }
-        mask = (mask >> 1);
-        if( mask == 0 )
-        {
-            mask = 0200000;
-            t--;
-            top = 0;
-            if( t >= 0 )
-            {
-                top = a[t];
-            }
-        }
-    }
-    top = (unsigned)(m & 1);
-    m = (m >> 1);
-    if( top != 0 )
-    {
-        m = (m + 1);
-        if( (m >> bits) != 0 )
-        {
-            m = (m >> 1);
-            msb++;
-        }
-    }
-    e = ((w + msb) + 1);
-    rP->s = s;
-    if( e > 2047 )
-    {
-        rP->e = 2047;
-        rP->hi = 0377777;
-        rP->lo = 0777777;
-        return 1;
-    }
-    if( e < -2048 )
-    {
-        rP->s = 0;
-        rP->e = 0;
-        rP->hi = 0;
-        rP->lo = 0;
-        return 0;
-    }
-    m = (m << (35 - bits));
-    rP->e = e;
-    rP->hi = (unsigned)(m >> 18);
-    rP->lo = (unsigned)(m & 0777777);
-    return 0;
-}
-
-#ifndef __C1_HOSTTEST
-
-double __c1_fmabits(double x, double y, double z, int bits);
-
-// Unpacks x's words into *vP, M's bit 34 set as the package's load sets it.
-static void
-unpack(double x, struct __c1_fmav *vP)
-{
-unsigned *wP;
-
-    wP = (unsigned *)&x;
-    vP->e = *(int *)&x;
-    vP->s = (int)(wP[1] >> 17);
-    vP->hi = ((wP[1] & 0377777) | 0200000);
-    vP->lo = wP[2];
-}
-
-// Returns the double whose words *vP gives.
-static double
-packed(struct __c1_fmav *vP)
-{
-double r;
-unsigned *wP;
-
-    if( vP->hi == 0 )
-    {
-        return 0;
-    }
-    wP = (unsigned *)&r;
-    *(int *)&r = vP->e;
-    wP[1] = ( (vP->s != 0)?(vP->hi | 0400000):vP->hi );
-    wP[2] = vP->lo;
-    return r;
-}
-
-// Returns x y + z rounded once to bits, 35, or 27 for mathfl.c's fmaf,
-// which then checks float's range.
+// Returns x y + z rounded once to 35 bits.
 // A zero product gives z as it is.
-double
-__c1_fmabits(double x, double y, double z, int bits)
-{
-struct __c1_fmav xv;
-struct __c1_fmav yv;
-struct __c1_fmav zv;
-struct __c1_fmav rv;
-
-    if( (x == 0) || (y == 0) )
-    {
-        return z;
-    }
-    unpack(x, &xv);
-    unpack(y, &yv);
-    zv.hi = 0;
-    if( z != 0 )
-    {
-        unpack(z, &zv);
-    }
-    if( __c1_fma(bits, &xv, &yv, &zv, &rv) )
-    {
-        errno = ERANGE;
-    }
-    return packed(&rv);
-}
-
-// Returns x y + z rounded once.
 double
 fma(double x, double y, double z)
 {
-    return __c1_fmabits(x, y, z, 35);
+FMAVARS
+
+    if( ISZERO(x) || ISZERO(y) )
+    {
+        return z;
+    }
+    over = 0;
+    __asm(FXFMA(
+        // The next bit rounds.
+        FXPAIR("p+2", "p+1")
+        "lai; and [0200000]; sza i; jmp pk\n"
+        // idx would take 0777776 to 0, so an even word has its low bit set.
+        "lac %l; sad [0777777]; jmp rh; ior [1]; sas %l; jmp r1; idx %l; jmp pk\n"
+        "r1, dac %l; jmp pk\n"));
+    if( over != 0 )
+    {
+        errno = ERANGE;
+    }
+    return x;
+}
+
+// Returns x y + z rounded once to float's 27 bits, for mathfl.c's fmaf,
+// which then checks float's range.
+double
+__c1_fma27(double x, double y, double z)
+{
+FMAVARS
+
+    if( ISZERO(x) || ISZERO(y) )
+    {
+        return z;
+    }
+    over = 0;
+    __asm(FXFMA(
+        "lac %l; and [0200]; dac %t; lac %l; and [0777400]; dac %l\n"
+        "lac %t; sza i; jmp pk; lac %l; sad [0777400]; jmp rh; add [0400]; dac %l; jmp pk\n"));
+    if( over != 0 )
+    {
+        errno = ERANGE;
+    }
+    return x;
 }
 
 // Returns fma's result, long double being double.
 long double
 fmal(long double x, long double y, long double z)
 {
-    return __c1_fmabits(x, y, z, 35);
+    return fma(x, y, z);
 }
-
-#endif

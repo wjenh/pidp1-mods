@@ -7818,7 +7818,6 @@ static const struct
     { "t33_puts", "C1_JDA_T33_PUTS" },
     { "__c1_fcvdig", "C1_JDA_FCVDIG" },
     { "__c1_fcvend", "C1_JDA_FCVEND" },
-    { "__c1_fcvexp", "C1_JDA_FCVEXP" },
     { "__c1_fcvrnd", "C1_JDA_FCVRND" },
     { NULL, NULL }
 };

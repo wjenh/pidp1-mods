@@ -19,3 +19,7 @@ and the multiplies use the PDP-1's mul instruction through __asm.
 bounce.c is a ball bouncing under gravity.
 The low 8 test switches set gravity, and all off gives the built-in value of 2.
 They are read at the start of each run of bounces.
+
+betterRotate.c is a C version of a blend of the am1 rotate and programSelector programs.
+It lists the runnable programs on the drum, then lets you select as many as want for it to cycle through.
+Like those, it lives in bank 1 and can be restarted at 010100 if you want to make new selections.

@@ -1,6 +1,6 @@
-Three theorem provers in ALGOL 60.
+Four theorem provers in ALGOL 60.
 Each proves statements of first-order logic with variables and quantifiers
-by a method developled  the 1960's.
+by a method developed  the 1960's.
 These expect a60 to have already been installed.
 To compile them all, just type:
 

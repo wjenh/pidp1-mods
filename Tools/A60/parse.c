@@ -25,8 +25,8 @@
 #include "parse.h"
 #include "symbols.h"
 
-// How deep statements and expressions can be within each other, how many
-// operators can be joined in a row, and how many labels a statement can have.
+// How deep statements and expressions can be within each other, where each
+// label is one more level, and how many operators can be joined in a row.
 // Each is a recursion here or in the later passes and the host's stack has a
 // limit.
 #define MAX_DEPTH 1000
@@ -126,6 +126,7 @@ findActuals(Parser *parserP, const Symbol *symbolP, size_t ahead, size_t *starts
 {
 SourcePos pos;
 TokenKind kind;
+TokenKind closeKind;
 size_t at;
 int wanted;
 int count;
@@ -140,6 +141,7 @@ int depth;
             wanted, (wanted == 1)?"":"s");
         return( 0 );
     }
+    closeKind = (kind == TK_LPAREN)?TK_RPAREN:TK_RBRACKET;
     count = 0;
     depth = 0;
     startsP[0] = ahead + 2;
@@ -173,6 +175,12 @@ int depth;
         {
             break;
         }
+    }
+    if( kind != closeKind )
+    {
+        // The wrong bracket still ends the parameters.
+        reportError(parserP->compP, lexPeek(&parserP->lexer, at)->pos, "expected '%s' after the parameters of '%s', not '%s'",
+            lexKindText(closeKind), symbolP->nameP, lexKindText(kind));
     }
     if( count != wanted )
     {
@@ -293,6 +301,19 @@ newNameNext(Parser *parserP)
         && !lexIsWord(lexPeek(&parserP->lexer, 1)) )
     {
         parserP->plainAt = parserP->taken;
+    }
+}
+
+// Keeps a definition from replacing the next symbol if the symbol is a label.
+// Notes:
+// - Call it where a statement can begin, before the symbol is examined in any
+//   other way.
+static void
+labelNext(Parser *parserP)
+{
+    if( (lexPeek(&parserP->lexer, 0)->kind == TK_NAME) && (lexPeek(&parserP->lexer, 1)->kind == TK_COLON) )
+    {
+        newNameNext(parserP);
     }
 }
 
@@ -439,6 +460,7 @@ nodeHere(Parser *parserP, NodeKind kind)
 //   No two names are consecutive in ALGOL so it is the keyword when a name
 //   follows it.
 //   A few are keywords when before something else that cannot follow a name.
+//   A definition can stand for that other symbol.
 static TokenKind
 peekAdded(Parser *parserP)
 {
@@ -453,7 +475,10 @@ TokenKind nextKind;
     {
         return( TK_NONE );
     }
-    nextKind = lexPeek(&parserP->lexer, 1)->kind;
+    // The other keywords are followed by the name being declared, which a
+    // definition never replaces.
+    nextKind = ((kind == TK_LONG) || (kind == TK_INCLUDE) || (kind == TK_EXTERNAL) || (kind == TK_INTERRUPT))?
+        peekAt(parserP, 1)->kind:lexPeek(&parserP->lexer, 1)->kind;
     switch( kind )
     {
     case TK_LONG:
@@ -1416,7 +1441,10 @@ Node *callP;
         syntaxError(parserP, "expected a label");
     }
     addKid(nodeP, parseActionLabel(parserP));
-    accept(parserP, TK_COLON);
+    if( peekKind(parserP) != TK_RBRACKET )
+    {
+        expect(parserP, TK_COLON, "expected ':' or ']' after a label");
+    }
     addKid(nodeP, parseActionLabel(parserP));
     expectClose(parserP, TK_RBRACKET, "expected ':' or ']' after a label");
     return( nodeP );
@@ -1428,6 +1456,7 @@ parseNameStatement(Parser *parserP)
 {
 Node *nodeP;
 const char *nameP;
+TokenKind nextKind;
 
     nameP = lexPeek(&parserP->lexer, 0)->textP;
     if( (!strcmp(nameP, "read") || !strcmp(nameP, "write")) && (lexPeek(&parserP->lexer, 1)->kind == TK_LPAREN)
@@ -1444,6 +1473,14 @@ const char *nameP;
     if( nodeP->kind == NODE_ROW )
     {
         syntaxError(parserP, "expected ':='");
+        return( nodeP );
+    }
+    nextKind = peekOperator(parserP);
+    if( (nodeP->kind == NODE_NAME) && (nextKind >= TK_PLUS) && (nextKind <= TK_JOIN) )
+    {
+        // This is an expression and not a call.
+        // The caller reports the operator since no operator can follow a statement.
+        nodeP->kind = NODE_ERROR;
         return( nodeP );
     }
     nodeP->kind = NODE_CALL;
@@ -1568,11 +1605,7 @@ bool declaring;
 
     for( ; ; )
     {
-        if( (lexPeek(&parserP->lexer, 0)->kind == TK_NAME) && (lexPeek(&parserP->lexer, 1)->kind == TK_COLON) )
-        {
-            // A label can have a definition's name.
-            newNameNext(parserP);
-        }
+        labelNext(parserP);
         declaring = isDeclarator(parserP);
         if( declaring )
         {
@@ -1630,6 +1663,7 @@ bool inDo;
     take(parserP);
     inDo = parserP->inDo;
     parserP->inDo = false;
+    labelNext(parserP);
     inHead = isDeclarator(parserP);
     if( inHead )
     {
@@ -1985,14 +2019,15 @@ size_t at;
 // Reads the labels before a statement.
 // Returns the outermost one and the innermost in *lastPP, or NULL if there
 // are none.
+// Notes:
+// - Each label adds a level to the depth.
+//   The caller restores the depth after the statement.
 static Node *
 parseLabels(Parser *parserP, Node **lastPP)
 {
 Node *firstP;
 Node *nodeP;
-int count;
 
-    count = 0;
     firstP = NULL;
     *lastPP = NULL;
     while( labelIsNext(parserP) )
@@ -2004,10 +2039,11 @@ int count;
             take(parserP);
             continue;
         }
-        if( ++count > MAX_DEPTH )
+        parserP->depth++;
+        if( parserP->depth > MAX_DEPTH )
         {
             giveUp(parserP, peekPos(parserP), MAX_DEPTH,
-                "a statement has more than %d labels, the rest is not read");
+                "statements and their labels are more than %d deep here, the rest is not read");
             break;
         }
         nodeP = nodeHere(parserP, NODE_LABELED);
@@ -2027,6 +2063,14 @@ int count;
         *lastPP = nodeP;
     }
     return( firstP );
+}
+
+// Reports a declaration in a statement's place and reads it.
+static Node *
+parseMisplaced(Parser *parserP)
+{
+    syntaxError(parserP, "a declaration cannot stand here");
+    return( parseDeclaration(parserP) );
 }
 
 // Reads a statement without its labels.
@@ -2068,7 +2112,11 @@ Node *nodeP;
             noteEarlyWord(parserP, true);
             return( parseAsm(parserP) );
         }
-        return( (peekAdded(parserP) == TK_FILL)?parseFill(parserP):parseNameStatement(parserP) );
+        if( peekAdded(parserP) == TK_FILL )
+        {
+            return( parseFill(parserP) );
+        }
+        return( isDeclarator(parserP)?parseMisplaced(parserP):parseNameStatement(parserP) );
     case TK_SEMICOLON:
     case TK_END:
     case TK_ELSE:
@@ -2081,8 +2129,7 @@ Node *nodeP;
         }
         if( isDeclarator(parserP) )
         {
-            syntaxError(parserP, "a declaration cannot stand here");
-            return( parseDeclaration(parserP) );
+            return( parseMisplaced(parserP) );
         }
         // The body of a "do" can be an empty statement.
         if( (peekKind(parserP) != TK_UNTIL) || !parserP->inDo )
@@ -2102,10 +2149,12 @@ parseStatement(Parser *parserP, bool afterThen)
 Node *labelsP;
 Node *lastP;
 Node *nodeP;
+int depth;
 
+    depth = parserP->depth;
     labelsP = parseLabels(parserP, &lastP);
     nodeP = enterLevel(parserP)?parseUnlabeled(parserP, afterThen):nodeHere(parserP, NODE_DUMMY);
-    parserP->depth--;
+    parserP->depth = depth;
     if( !labelsP )
     {
         return( nodeP );
@@ -2466,6 +2515,8 @@ bool ok;
     ok = true;
     for( ; ; )
     {
+        // The procedure's body can begin here, with a label.
+        labelNext(parserP);
         ownPos = peekPos(parserP);
         isOwn = accept(parserP, TK_OWN);
         isValuePart = (peekKind(parserP) == TK_VALUE);
@@ -2544,6 +2595,24 @@ TokenKind nextKind;
     return( (nextKind == TK_SEMICOLON) || (nextKind == TK_END) );
 }
 
+// Returns true if the text has the form of a C name.
+static bool
+isCName(const char *textP)
+{
+    if( !isalpha((unsigned char)*textP) && (*textP != '_') )
+    {
+        return( false );
+    }
+    for( ; *textP; textP++ )
+    {
+        if( !isalnum((unsigned char)*textP) && (*textP != '_') )
+        {
+            return( false );
+        }
+    }
+    return( true );
+}
+
 // Reads a procedure's body that is C from the word "external" onwards.
 // Notes:
 // - Each parameter is marked as passed by value so that the later passes see
@@ -2561,7 +2630,7 @@ Node *nameP;
     procedureP->givesValue = true;
     nameP = parseString(parserP);
     procedureP->cNameP = nameP->stringP;
-    if( !isalpha((unsigned char)*nameP->stringP) && (*nameP->stringP != '_') )
+    if( !isCName(nameP->stringP) )
     {
         reportError(parserP->compP, nameP->pos, "the string after 'external' must be a C name");
     }
@@ -2735,6 +2804,7 @@ parseInclude(Parser *parserP, Node *blockP)
 {
 Lexer outer;
 SourceFile *fileP;
+const SourceFile *openP;
 SourcePos pos;
 Token token;
 
@@ -2759,6 +2829,15 @@ Token token;
     {
         reportError(parserP->compP, pos, "cannot read \"%s\": %s", token.stringP, strerror(errno));
         return;
+    }
+    fileP->includerP = parserP->lexer.fileP;
+    for( openP = fileP->includerP; openP; openP = openP->includerP )
+    {
+        if( !strcmp(openP->nameP, fileP->nameP) )
+        {
+            reportError(parserP->compP, pos, "\"%s\" is being read already, a file cannot include itself", token.stringP);
+            return;
+        }
     }
     outer = parserP->lexer;
     parserP->included++;
@@ -3077,6 +3156,7 @@ TokenKind closeKind;
 Token token;
 size_t capacity;
 int count;
+int i;
 
     closeKind = (peekKind(parserP) == TK_LPAREN)?TK_RPAREN:TK_RBRACKET;
     capacity = 0;
@@ -3088,6 +3168,13 @@ int count;
         if( !takeName(parserP, &token) )
         {
             break;
+        }
+        for( i = 0; (i < count) && strcmp((*namesPPP)[i], token.textP); i++ )
+        {
+        }
+        if( i < count )
+        {
+            reportError(parserP->compP, token.pos, "'%s' is a parameter of this definition twice", token.textP);
         }
         *namesPPP = growArray(*namesPPP, &capacity, (size_t)count + 1, sizeof(char *));
         (*namesPPP)[count++] = token.textP;

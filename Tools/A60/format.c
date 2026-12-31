@@ -87,10 +87,12 @@ nextSymbol(Reader *readerP)
 }
 
 // Reports what is wrong at the next symbol, once for a format.
+// Notes:
+// - When the format ends too soon, only readFormat() reports it.
 static void
 formatError(Reader *readerP, const char *messageP)
 {
-    if( !readerP->failed )
+    if( !readerP->failed && (readerP->token.kind != TK_SEMICOLON) && (readerP->token.kind != TK_EOF) )
     {
         reportError(readerP->compP, readerP->token.pos, "%s", messageP);
     }

@@ -21,7 +21,10 @@
 #define DATA_MARK "// initialized data"
 #define ZEROED_MARK "// uninitialized data"
 
-// A source line's text in a comment is cut to 120 characters, so one this long
+// The file in the temporary directory that holds what am1 prints.
+#define LOG_NAME "prog.log"
+
+// A source line's text in a comment is cut to 120 characters so one this long
 // can be only the start of the line.
 #define CUT_TEXT 100
 
@@ -145,16 +148,18 @@ size_t i;
     return( nameP );
 }
 
-// Runs am1 in the temporary directory, printing nothing.
-// Returns false, having said why, if it fails.
+// Runs am1 in the temporary directory, what am1 prints is kept in LOG_NAME.
+// Returns false if am1 fails after reporting the failure and what am1 printed.
 static bool
 runAm1(const Where *whereP)
 {
 const char *am1P;
 const char *includeP;
+const char *printedP;
+size_t length;
 pid_t child;
 int status;
-int nothing;
+int logFile;
 
     am1P = setting("C1_AM1", A60_AM1_NAME);
     includeP = setting("C1_AM1INCLUDE", A60_AM1_INCLUDE_DIR);
@@ -165,10 +170,10 @@ int nothing;
         {
             _exit(127);
         }
-        if( (nothing = open("/dev/null", O_WRONLY)) >= 0 )
+        if( (logFile = open(LOG_NAME, O_WRONLY | O_CREAT | O_TRUNC, 0600)) >= 0 )
         {
-            dup2(nothing, 1);
-            dup2(nothing, 2);
+            dup2(logFile, 1);
+            dup2(logFile, 2);
         }
         execlp(am1P, am1P, "-i", includeP, "-l", "prog.am1", (char *)NULL);
         _exit(127);
@@ -181,6 +186,10 @@ int nothing;
     if( !WIFEXITED(status) || WEXITSTATUS(status) )
     {
         fprintf(stderr, "a60: am1 cannot assemble %s.am1\n", whereP->baseP);
+        if( (printedP = readWhole(whereP->arenaP, arenaPrint(whereP->arenaP, "%s/%s", whereP->placeP, LOG_NAME), &length)) )
+        {
+            fputs(printedP, stderr);
+        }
         return( false );
     }
     return( true );
@@ -209,7 +218,7 @@ size_t tapeLength;
 static void
 removePlace(const Where *whereP)
 {
-static const char *const endings[] = { "am1", "lst", "map", "ovl", "rim" };
+static const char *const endings[] = { "am1", "log", "lst", "map", "ovl", "rim" };
 size_t i;
 
     for( i = 0; i < (sizeof(endings) / sizeof(endings[0])); i++ )

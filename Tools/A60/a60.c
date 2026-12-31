@@ -15,11 +15,12 @@
 // 28-Dec-2026 Claude - v1.2, -native does the same without the PDP-1's limits on memory
 // 28-Dec-2026 wje - release cleanup
 // 29-Dec-2026 wje - v1.3 -strict disallows a string in an if or in parentheses, handle tail recursion properly
-// 29-Dec-2026 Claude - v1.3, -channel puts a channel of the in and out procedures on a device
-// 29-Dec-2026 wje - v1.4 - reset the release numbering back to normal, add latest changes
+// 29-Dec-2026 Claude - v1.3 -channel puts a channel of the in and out procedures on a device
+// 29-Dec-2026 wje - v1.4 reset the release numbering back to normal, add latest changes
 // 30-Dec-2026 Claude - outchar no longer computes the length of its string for every character
 // 30-Dec-2026 Claude - -buffered added
-// 30-Dec-2026 wje - v1.5
+// 30-Dec-2026 wje - v1.5 updates for release
+// 30-Dec-2026 Claude - v1.6, -fsyntax-only finds every error, -dump-tree only prints, clean up messages
 
 #include <errno.h>
 #include <limits.h>
@@ -37,7 +38,7 @@
 #include "symbols.h"
 #include "where.h"
 
-#define VERSION "1.5"
+#define VERSION "1.6"
 #define MAX_STACK 65535
 #define MAX_NATIVE_STACK INT_MAX    // with -native
 #define MAX_CALL_STACK 61440        // the most c1 takes, banks 1 to 15
@@ -479,7 +480,7 @@ checkOptions(const Options *optionsP)
         return( true );
     }
     if( !strcmp(optionsP->fileNameP, "-") && !optionsP->outputP && !optionsP->syntaxOnly && !optionsP->dumpSymbols
-        && !optionsP->dumpCalls )
+        && !optionsP->dumpTree && !optionsP->dumpCalls )
     {
         fprintf(stderr, "a60: standard input needs -o to name an output file\n");
         return( false );
@@ -577,6 +578,11 @@ bool isChannel;
         {
             return( false );
         }
+    }
+    if( optionsP->addressP && !optionsP->fileNameP && (optionsP->fileCount == 1) )
+    {
+        // -where can be given the program's .am1 or .c file.
+        optionsP->fileNameP = optionsP->filesPP[0];
     }
     optionsP->stackWords = optionsP->isNative?NATIVE_STACK_WORDS:STACK_WORDS;
     if( optionsP->stackP && !readWords("-stack", optionsP->stackP, optionsP->isNative?MAX_NATIVE_STACK:MAX_STACK,
@@ -989,7 +995,7 @@ Node *programP;
         {
             dumpTree(stdout, programP, 0);
         }
-        if( !optionsP->syntaxOnly && !compP->diag.errors )
+        if( !compP->diag.errors )
         {
             analyzeProgram(compP, programP);
         }
@@ -1003,7 +1009,8 @@ Node *programP;
     {
         return( 1 );
     }
-    return( (optionsP->syntaxOnly || optionsP->dumpSymbols || optionsP->dumpCalls)?0:build(compP, optionsP) );
+    return( (optionsP->syntaxOnly || optionsP->dumpSymbols || optionsP->dumpTree || optionsP->dumpCalls)?0:
+        build(compP, optionsP) );
 }
 
 // Reads the command line and does what it asked for.

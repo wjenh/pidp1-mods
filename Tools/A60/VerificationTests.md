@@ -107,14 +107,14 @@ The partition divides at the middle element, where Hoare's Algorithm 63 takes on
 ## Full Validation
 
 The programs above are of historical interest.
-a60 was validated with 346 other test programs, 190 from a published test set and 156 written for a60.
+a60 was validated with 370 other test programs, 190 from a published test set and 180 written for a60.
 All of them give the expected result.
 
 | Test programs | Number | What they tested |
 | :--- | :--- | :--- |
 | **The `ercc` ALGOL 60 test set**, distributed with B. A. Wichmann's *Some validation tests for an Algol 60 compiler* (NPL Report NAC 33, 1973) | 190 | The entire language. 93 are valid and must compile, then give the right answer or stop with the right fault. 97 must be refused, with each error on the right line. |
-| **Compile-time tests, written for a60** | 53 | Symbols and keywords, numbers, strings, comments, scopes, types, parameters, formats, and the error messages and their line numbers |
-| **Run-time tests, written for a60** | 103 | Arithmetic, `for` loops, arrays, recursion, tail calls, call by name, procedure, label and switch parameters, `goto` out of blocks and procedures, `own` variables, files, READ and WRITE, the Burroughs additions, `long real`, `include`, `external`, `asm`, interrupt procedures, devices and run-time faults |
+| **Compile-time tests, written for a60** | 71 | Symbols and keywords, numbers, strings, comments, scopes, types, parameters, formats, and the error messages and their line numbers |
+| **Run-time tests, written for a60** | 109 | Arithmetic, `for` loops, arrays, recursion, tail calls, call by name, procedure, label and switch parameters, `goto` out of blocks and procedures, `own` variables, files, READ and WRITE, the Burroughs additions, `long real`, `include`, `external`, `asm`, interrupt procedures, devices and run-time faults |
 
 The compiler was also given more than 2,000 programs that prematurely ended at various points
 and programs that nested far too deeply, all had to end normally correctly reporting the errors.
@@ -131,12 +131,12 @@ They agree on 184.
 The other six were each examined, and the reason was recorded.
 Most come from a limit of the PDP-1 or of MARST.
 2. **Answers.** The expected answers of the `ercc` set came from its documentation and from MARST.
-28 of the run-time tests were also compiled and run by MARST, which had to give the same answers as a60.
+29 of the run-time tests were also compiled and run by MARST, which had to give the same answers as a60.
 3. **Larger programs.** The three theorem provers and the Wang solver gave the same output from MARST as from a60.
 
 MARST was a second opinion.
 The final authority was the Modified Report on ALGOL 60.
-The other 75 run-time tests are ones that MARST cannot check, mostly because they use a60's additions
+The other 80 run-time tests are ones that MARST cannot check, mostly because they use a60's additions
 to the language or end with one of a60's fault messages.
 Their expected results were worked out separately.
 
@@ -144,8 +144,8 @@ Their expected results were worked out separately.
 
 * **On Linux:** a60 translates ALGOL to C, which `c1` then compiles for the PDP-1.
 For most tests the same C was compiled with gcc and run on Linux, which is much faster.
-This ran all 93 valid `ercc` programs and 93 of the run-time tests.
-* **On the PDP-1 emulator:** 62 of the run-time tests and six of the `ercc` programs were run for what depends
+This ran all 93 valid `ercc` programs and 97 of the run-time tests.
+* **On the PDP-1 emulator:** 65 of the run-time tests and six of the `ercc` programs were run for what depends
 on the machine such as `real` arithmetic, addresses, stacks, input and output, devices, and interrupts.
 One `ercc` program, `at55`, is too large for a PDP-1 memory bank and was run only on Linux.
 

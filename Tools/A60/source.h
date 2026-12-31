@@ -15,6 +15,7 @@ typedef struct SourceFile
     size_t length;
     int index;                      // the order in which files were read
     bool isBuiltIn;                 // one from a60's Include, which never has marked words
+    const struct SourceFile *includerP; // the file that includes this one, or NULL
 } SourceFile;
 
 SourceFile *readSource(struct Compiler *compP, const char *nameP);

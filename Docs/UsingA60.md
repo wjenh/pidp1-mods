@@ -5,9 +5,9 @@ It is not a guide to ALGOL.
 It covers how a program is written and compiled, what a60 adds to the language, and how a program uses the
 emulated devices.
 
-This is version 1.5 and covers a60 v1.4\
+This is version 1.6 and covers a60 v1.6\
 It is updated as needed, it is valid for later a60 versions.\
-Edit date 29-Dec-2026
+Edit date 30-Dec-2026
 
 ## What is **a60**?
 
@@ -120,8 +120,10 @@ A file named `-` is the standard input, and needs `-o`.
   It is also given to c1.
 - **-w** leaves out warnings.
 - **-v** prints the version.
-- **-fsyntax-only** checks the program and writes nothing.
+- **-h** prints a summary of the options.
+- **-fsyntax-only** reports every error that a60 can find in the program, and writes nothing.
 - **-dump-symbols**, **-dump-tree** and **-dump-calls** print what a60 read, and where it keeps each variable.
+  a60 does not compile the program when one of these options is given, it only reports and exits.
 - **-where address prog** prints the source line of an address, see *Finding the line of an address*.
 - **-O0**, **-O**, **-Os**, **-console**, **-banks**, **-homebank**, **-map** and **-size** are c1's, see *UsingC1.md*.
 
@@ -182,6 +184,7 @@ These stand for one character each:
 
 `comment` and text up to a `;` can follow a `;` or a `begin`, or begin the file.
 Text after an `end` is also a comment, up to the next `end`, `else` or `;`.
+In the statement of a `do`, an `until` also ends the comment.
 
 A missing `;` after an `end` therefore hides the next statement.
 a60 warns when the text after an `end` looks like a statement.
@@ -766,8 +769,14 @@ outinteger(1, count)
 end
 ```
 
-An interrupt procedure, and each procedure it calls, cannot read, write, stop, recurse, use an array of
-computed size, or go to a label outside itself.
+On the one-channel system every device's break calls the single interrupt procedure.
+The typewriter and the punch request a break each time they finish a character.
+Printing on either device while breaks are on therefore calls the interrupt procedure.
+The example prints `count` after `breaksoff` for this reason.
+A break requested while breaks are off is held until `breakson` unless `breaksclear` drops the request.
+
+An interrupt procedure and each procedure it calls cannot read, write, stop, recurse, use an array of
+computed size, or go to a label outside itself.\
 a60 refuses each of these.
 
 ## Memory
@@ -882,6 +891,7 @@ fault 1 at 000724
 
 `a60 -where` prints the source line of an address.
 Give it the address and the name of the program, in the directory with the program's *.am1* file.
+The name can include the ending of the file, such as `prog.am1`.
 
 ```
 a60 -where 000724 prog

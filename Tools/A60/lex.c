@@ -410,8 +410,8 @@ bool found;
 }
 
 // Gives the symbol the value of the number in textP.
-// Reports one that the PDP-1 cannot hold.
-static void
+// Returns false after reporting a number too large for the PDP-1, else true.
+static bool
 setNumber(Lexer *lexP, Token *tokenP, const char *textP, bool isReal)
 {
 const char *digitP;
@@ -427,8 +427,9 @@ bool zero;
         {
             reportError(lexP->compP, tokenP->pos, "the integer %s is more than %ld", textP, MAX_INTEGER);
             tokenP->intValue = 0;
+            return( false );
         }
-        return;
+        return( true );
     }
     tokenP->kind = TK_REAL;
     tokenP->realValue = strtod(textP, NULL);
@@ -444,12 +445,15 @@ bool zero;
     {
         reportError(lexP->compP, tokenP->pos, "the real number %s is too large", textP);
         tokenP->realValue = 0.0;
+        return( false );
     }
-    else if( !zero && (tokenP->realValue < MIN_REAL) )
+    if( !zero && (tokenP->realValue < MIN_REAL) )
     {
         reportError(lexP->compP, tokenP->pos, "the real number %s is too small to be told from zero", textP);
         tokenP->realValue = 0.0;
+        return( false );
     }
+    return( true );
 }
 
 // Reads a number.
@@ -616,16 +620,31 @@ bool isRight;
 // Gives the symbol the characters of the string between textP and stopP.
 // Characters it cannot hold are one error, since a letter with an accent is
 // two of them in the file.
+// Notes:
+// - A string can cross lines only with -marked.
+//   The end of a line is not a character of the string or of an inner string.
 static void
 setString(Lexer *lexP, Token *tokenP, const char *textP, const char *stopP)
 {
 char *bufferP;
+char *joinedP;
 size_t capacity;
 size_t length;
 const char *closeP;
 int value;
 bool isRight;
 
+    joinedP = arenaAlloc(&lexP->compP->arena, (size_t)(stopP - textP) + 1);
+    length = 0;
+    for( ; textP < stopP; textP++ )
+    {
+        if( (*textP != '\n') && (*textP != '\r') )
+        {
+            joinedP[length++] = *textP;
+        }
+    }
+    textP = joinedP;
+    stopP = joinedP + length;
     bufferP = NULL;
     capacity = 0;
     length = 0;
@@ -646,13 +665,7 @@ bool isRight;
             textP = closeP + 1;
             continue;
         }
-        // Only -marked lets a string cross lines, and the line's end is not
-        // a character of it.
-        if( (*textP != '\n') && (*textP != '\r') )
-        {
-            isRight &= addStringChar(&bufferP, &capacity, &length, (unsigned char)*textP);
-        }
-        textP++;
+        isRight &= addStringChar(&bufferP, &capacity, &length, (unsigned char)*textP++);
     }
     if( !isRight )
     {
@@ -706,13 +719,40 @@ const char *limitP;
     }
 }
 
+// Returns true and moves past the next word if the word is "to", which is in
+// quotes with -marked.
+// Returns false and moves past nothing if it is not.
+static bool
+matchTo(Lexer *lexP)
+{
+const char *startP;
+const char *wordP;
+int startLine;
+
+    startP = lexP->atP;
+    startLine = lexP->line;
+    skipBlanks(lexP);
+    if( !lexP->marked )
+    {
+        wordP = scanWord(lexP);
+    }
+    else
+    {
+        wordP = ((lexP->atP < lexP->endP) && (*lexP->atP == '\''))?scanMarked(lexP):NULL;
+    }
+    if( wordP && !strcasecmp(wordP, "to") )
+    {
+        return( true );
+    }
+    lexP->atP = startP;
+    lexP->line = startLine;
+    return( false );
+}
+
 // Reads a word that is not in quotes.
 static void
 scanName(Lexer *lexP, Token *tokenP)
 {
-const char *afterP;
-int afterLine;
-
     tokenP->textP = scanWord(lexP);
     tokenP->kind = TK_NAME;
     if( lexP->marked )
@@ -728,19 +768,10 @@ int afterLine;
     tokenP->kind = TK_NAME;
     // "go to" is one symbol.
     // Either word alone is a name.
-    if( !strcasecmp(tokenP->textP, "go") )
+    if( !strcasecmp(tokenP->textP, "go") && matchTo(lexP) )
     {
-        afterP = lexP->atP;
-        afterLine = lexP->line;
-        skipBlanks(lexP);
-        if( !strcasecmp(scanWord(lexP), "to") )
-        {
-            tokenP->kind = TK_GOTO;
-            tokenP->textP = "go to";
-            return;
-        }
-        lexP->atP = afterP;
-        lexP->line = afterLine;
+        tokenP->kind = TK_GOTO;
+        tokenP->textP = "go to";
     }
 }
 
@@ -761,8 +792,7 @@ const char *wordP;
     // "go to" can be one keyword in quotes or two.
     if( !strcasecmp(wordP, "go") )
     {
-        skipBlanks(lexP);
-        if( (*lexP->atP == '\'') && (wordP = scanMarked(lexP)) && !strcasecmp(wordP, "to") )
+        if( matchTo(lexP) )
         {
             tokenP->kind = TK_GOTO;
             tokenP->textP = "go to";
@@ -1080,7 +1110,10 @@ char c;
         length = 0;
         scanDigits(lexP, &bufferP, &capacity, &length);
         addChar(&bufferP, &capacity, &length, 0);
-        setNumber(lexP, &token, arenaText(&lexP->compP->arena, bufferP, length - 1), false);
+        if( !setNumber(lexP, &token, arenaText(&lexP->compP->arena, bufferP, length - 1), false) )
+        {
+            token.kind = TK_BAD;
+        }
         free(bufferP);
     }
     else if( c == ';' )
@@ -1104,7 +1137,7 @@ lexAbandon(Lexer *lexP)
     lexP->count = 0;
 }
 
-// Reads one word of the text after "end".
+// Reads one word of the text after "end", or the two words of "go to".
 // Returns its keyword, or TK_NONE.
 static TokenKind
 scanCommentWord(Lexer *lexP)
@@ -1113,14 +1146,18 @@ const char *wordP;
 
     if( !lexP->marked )
     {
-        return( findWord(reservedWords, scanWord(lexP)) );
+        wordP = scanWord(lexP);
     }
-    if( (*lexP->atP == '\'') && (wordP = scanMarked(lexP)) )
+    else
     {
-        return( findWord(reservedWords, wordP) );
+        wordP = (*lexP->atP == '\'')?scanMarked(lexP):NULL;
     }
-    lexP->atP++;
-    return( TK_NONE );
+    if( !wordP )
+    {
+        lexP->atP++;
+        return( TK_NONE );
+    }
+    return( (!strcasecmp(wordP, "go") && matchTo(lexP))?TK_GOTO:findWord(reservedWords, wordP) );
 }
 
 // Passes over the comment after an "end", up to "end", "else" or ";".

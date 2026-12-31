@@ -96,7 +96,9 @@ Symbol *symbolP;
         reportError(checkP->compP, nodeP->pos,
             "'%s' is declared in the same block as this array, the array's bounds cannot use it", nodeP->textP);
     }
-    if( symbolP->isInterrupt )
+    // An element of a READ's or WRITE's list is resolved again as an expression.
+    // The error is reported only the first time.
+    if( symbolP->isInterrupt && (nodeP->symbolP != symbolP) )
     {
         reportError(checkP->compP, nodeP->pos, "'%s' is an interrupt procedure, which only a break can call", nodeP->textP);
     }
@@ -185,8 +187,12 @@ Symbol *symbolP;
     case SYM_PROCEDURE:
         if( symbolP->type == TYPE_NONE )
         {
-            reportError(checkP->compP, nodeP->pos,
-                "'%s' is a procedure with no type, it gives no value", nodeP->textP);
+            // resolve() has reported an interrupt procedure.
+            if( !symbolP->isInterrupt )
+            {
+                reportError(checkP->compP, nodeP->pos,
+                    "'%s' is a procedure with no type, it gives no value", nodeP->textP);
+            }
             return( TYPE_ERROR );
         }
         return( callByName(checkP, nodeP) );
@@ -486,6 +492,11 @@ Node *kidP;
     {
         reportError(checkP->compP, nodeP->pos, "'%s' is %s, not a procedure", nodeP->textP,
             symbolText(checkP->compP, symbolP));
+        return( TYPE_ERROR );
+    }
+    if( symbolP->isTransfer && nodeP->kidP )
+    {
+        reportError(checkP->compP, nodeP->pos, "'%s' is a statement, it gives no value", nodeP->textP);
         return( TYPE_ERROR );
     }
     if( symbolP->isTransfer )
@@ -1116,11 +1127,23 @@ bool isWords;
     }
 }
 
+// Returns true if an element of a READ's or WRITE's list is an array's name
+// with no subscript.
+static bool
+isArrayName(Checker *checkP, const Node *nodeP)
+{
+    return( nodeP && (nodeP->kind == NODE_ITEM) && (nodeP->kidP->kind == NODE_NAME) && !nodeP->kidP->inParens
+        && (resolve(checkP, nodeP->kidP)->kind == SYM_ARRAY) );
+}
+
 // Returns the node for the form of a READ or WRITE, having checked it.
 // *restPP is its second parameter, and is left at the first element.
+// Notes:
+// - checkForm() reports a form that a file of records cannot have, except a row.
 static Node *
-checkSecond(Checker *checkP, Node **restPP)
+checkSecond(Checker *checkP, const Node *fileP, Node **restPP)
 {
+const FileFacts *factsP;
 Node *secondP;
 Node *formP;
 
@@ -1178,7 +1201,16 @@ Node *formP;
             return( formP );
         }
     }
-    reportError(checkP->compP, formP->pos, "expected a format, '/' or '*' after the file");
+    factsP = fileP->symbolP?fileP->symbolP->fileP:NULL;
+    if( !factsP || !factsP->record || (formP->kind == NODE_ROW) )
+    {
+        reportError(checkP->compP, formP->pos, "expected a format, '/' or '*' after the file");
+    }
+    if( (!factsP || factsP->record) && isArrayName(checkP, *restPP) )
+    {
+        // The "[*]" of a row is missing, and the array is not reported again.
+        *restPP = (*restPP)->nextP;
+    }
     return( formP );
 }
 
@@ -1220,7 +1252,7 @@ bool writing;
     positionP = newNode(checkP->compP, NODE_DUMMY, nodeP->pos);
     fileP = checkFile(checkP, argumentP, writing, &positionP);
     listP = newNode(checkP->compP, NODE_COMPOUND, nodeP->pos);
-    if( (formP = checkSecond(checkP, &restP)) )
+    if( (formP = checkSecond(checkP, fileP, &restP)) )
     {
         checkForm(checkP, fileP, formP);
     }
@@ -1698,8 +1730,10 @@ int position;
     {
         given = actualKind(givenP);
         wanted = wantedP->kind;
-        // A function's name can be a call of it, and so an expression.
-        if( (wanted == SYM_VARIABLE) && (given == SYM_PROCEDURE) )
+        // The name of a function with no parameters can be a call of it, so
+        // it's an expression.
+        if( (wanted == SYM_VARIABLE) && (given == SYM_PROCEDURE) && (givenP->symbolP->type != TYPE_NONE)
+            && (givenP->symbolP->parameterCount <= 0) )
         {
             given = SYM_VARIABLE;
         }
@@ -1930,6 +1964,13 @@ const Symbol *passedP;
             if( (formalP == wantedP) && (actualP->type != TYPE_ERROR) )
             {
                 passedP = passedSymbol(actualP);
+                if( passedP && (passedP->kind == SYM_PROCEDURE) && (passedP->type != TYPE_NONE)
+                    && (passedP->parameterCount == 0) )
+                {
+                    // The name of a function with no parameters is nearly always a
+                    // call of the function.
+                    return( typeText(passedP->type) );
+                }
                 if( passedP && (passedP->kind == SYM_PROCEDURE) )
                 {
                     return( (passedP->type == TYPE_NONE)?"procedure":

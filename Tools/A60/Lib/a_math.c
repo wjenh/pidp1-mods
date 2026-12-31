@@ -1,4 +1,4 @@
-// a_math.c - rounding, real powers and the standard functions of reals.
+// a_math.c - rounding, real powers, and the standard functions of reals.
 // a_linux.c and a_linux.h have Linux's forms of the functions that are left out
 // here with A_LINUX.
 
@@ -15,8 +15,8 @@
 
 #ifndef A_LINUX
 
-// Returns a real value as an integer, by the Modified Report's
-// entier(value + 0.5), C would truncate.
+// Returns a real value as an integer.
+// By the Modified Report's entier(value + 0.5), C would truncate.
 int
 a_round(double value)
 {
@@ -24,7 +24,7 @@ a_round(double value)
 }
 
 // Returns the largest integer that is not greater than the value.
-// C truncates, which is right for a value that is not negative, and the test
+// C truncates, which is correct for a value that is not negative and the test
 // of its sign needs no floating-point routine.
 int
 a_entier(double value)
@@ -185,7 +185,7 @@ int hasDigits;
     hasDigits = 0;
     for( ; *textP; textP++ )
     {
-        if( length == MAX_NUMBER )
+        if( length >= MAX_NUMBER )
         {
             return( 0 );
         }

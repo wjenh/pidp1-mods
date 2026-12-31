@@ -34,7 +34,6 @@ pidp1timing|Timing|bool||off|pdp1|reload-sticky||Append the emulator's timing to
 muldiv|CPU|bool||on|pdp1|reload||Hardware multiply and divide
 sbs16|CPU|bool||off|pdp1|reload||The 16-channel sequence break system
 lailia|CPU|bool||off|pdp1|reload||The PDP-1D lai and lia instructions, always on if core1D or all1D is on
-crospoint|CPU|bool||off|pdp1|reload||The PDP-1D 4x4 memory access crosspoint switch, always on if all1D is on
 core1D|CPU|bool||on|pdp1|reload||The core PDP-1D extensions; always on if all1D is on
 all1D|CPU|bool||off|pdp1|reload||All of the PDP-1D extensions
 

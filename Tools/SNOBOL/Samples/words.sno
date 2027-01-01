@@ -1,0 +1,20 @@
+* Counts the words of the text after END, and lists those used more than once.
+* Start line: words.sno
+* To count the words of another file: words.sno 5=FILE
+        CAPITALS = 'ABCDEFGHIJKLMNOPQRSTUVWXYZ'
+        SMALL = 'abcdefghijklmnopqrstuvwxyz'
+        WORD = BREAK(CAPITALS) SPAN(CAPITALS) . W
+        COUNT = TABLE()
+LINE    TEXT = REPLACE(INPUT,SMALL,CAPITALS)    :F(LIST)
+NEXT    TEXT WORD =                             :F(LINE)
+        TOTAL = TOTAL + 1
+        COUNT<W> = COUNT<W> + 1                 :(NEXT)
+LIST    OUTPUT = TOTAL ' WORDS'
+        PAIR = CONVERT(COUNT,'ARRAY')           :F(END)
+SHOW    I = I + 1
+        W = PAIR<I,1>                           :F(END)
+        OUTPUT = GT(PAIR<I,2>,1) PAIR<I,2> ' ' W    :(SHOW)
+END
+The program reads a line, and the pattern takes a word from the line.
+The table counts the word. When the line has no more words, the program
+reads another line.

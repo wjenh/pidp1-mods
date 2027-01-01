@@ -1,0 +1,12 @@
+* Copies a file and numbers its lines.
+* The start line names both files.
+* Start line: number.sno 10=number.sno 11=number.lst
+* Unit 11 can be any device that takes output, such as 11=ptp for the punch.
+        INPUT(.LINE,10)                         :F(NOFILE)
+        OUTPUT(.LISTED,11)                      :F(NOFILE)
+LOOP    TEXT = LINE                             :F(DONE)
+        N = N + 1
+        LISTED = DUPL(' ',4 - SIZE(N)) N '  ' TEXT      :(LOOP)
+DONE    OUTPUT = N ' LINES'                     :(END)
+NOFILE  OUTPUT = 'A FILE DID NOT OPEN'
+END

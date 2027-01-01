@@ -1,0 +1,22 @@
+* Sorts names by the last word of each, and lists them with that word first.
+* Start line: names.sno
+* It uses additions of SPITBOL.
+* They are SORT from its file, BREAKX, a choice, and a match and an assignment inside an expression.
+-INCLUDE 'sort.inc'
+        SURNAME = BREAKX(' ') . FIRST ' ' BREAK(' ') . LAST ' ' RPOS(0)
+        LINES = TABLE()
+* The key is the name turned around, or the line itself when it is one word.
+READ    LINE = TRIM(INPUT)                      :F(LIST)
+        KEY = (?(LINE ' ' ? SURNAME) LAST ', ' FIRST, LINE)
+        LINES<KEY> = LINE                       :(READ)
+LIST    SORTED = SORT(LINES)                    :F(END)
+SHOW    OUTPUT = SORTED<I = I + 1,1>            :S(SHOW)
+END
+Ralph Griswold
+James Poage
+Ivan Polonsky
+James Gimpel
+Robert Dewar
+Anthony McCann
+David Farber
+Plato

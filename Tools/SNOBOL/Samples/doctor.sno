@@ -1,0 +1,47 @@
+* Talks with you about yourself, until a line that holds only /*.
+* Start line: doctor.sno
+* Each rule has a pattern to look for and a reply.
+* A reply is an expression that is not evaluated until its rule is used, so it can hold what the pattern
+* found.
+        OUTPUT(.ASK,6,'T')
+        DATA('RULE(PATTERN,REPLY)')
+        DEFINE('TURN(S)W')
+        SWAP = TABLE()
+        SWAP<'I'> = 'YOU'
+        SWAP<'ME'> = 'YOU'
+        SWAP<'MY'> = 'YOUR'
+        SWAP<'AM'> = 'ARE'
+        SWAP<'YOU'> = 'I'
+        SWAP<'YOUR'> = 'MY'
+        SWAP<'ARE'> = 'AM'
+        OTHERS = ARRAY(3)
+        OTHERS<1> = 'PLEASE GO ON.'
+        OTHERS<2> = 'WHAT DOES THAT SUGGEST TO YOU?'
+        OTHERS<3> = 'I SEE.'
+        R = ARRAY(8)
+        R<1> = RULE(' I AM ' REM . X, *('HOW LONG HAVE YOU BEEN' TURN(X) '?'))
+        R<2> = RULE(' I FEEL ' REM . X, *('WHY DO YOU FEEL' TURN(X) '?'))
+        R<3> = RULE((' I WANT ' | ' I NEED ') REM . X, *('WHAT IF YOU NEVER GET' TURN(X) '?'))
+        R<4> = RULE(' MY ' BREAK(' ') . X, *('TELL ME MORE ABOUT YOUR ' X '.'))
+        R<5> = RULE(' BECAUSE ', *'IS THAT THE REAL REASON?')
+        R<6> = RULE(' YOU ', *'WE WERE TALKING ABOUT YOU, NOT ME.')
+        R<7> = RULE(' YES ' | ' NO ', *'WHY ARE YOU SO SURE?')
+        R<8> = RULE('', *OTHERS<N = (LT(N,3) N + 1, 1)>)
+        OUTPUT = 'WHAT IS ON YOUR MIND?'        :(LOOP)
+
+* TURN gives a phrase as the other person would say it.
+* Each word of S has a blank after it.
+TURN    S BREAK(' ') . W ' ' =                  :F(RETURN)
+        TURN = TURN ' ' (DIFFER(SWAP<W>) SWAP<W>, W) :(TURN)
+
+* Each word of the line gets one blank on both sides, and nothing else is kept but letters.
+LOOP    ASK = '* '
+        LINE = ' ' REPLACE(INPUT,&LCASE,&UCASE) ' ' :F(BYE)
+MARKS   LINE NOTANY(&UCASE ' ') = ' '           :S(MARKS)
+BLANKS  LINE '  ' = ' '                         :S(BLANKS)
+        I = 0
+NEXT    I = I + 1
+        LINE PATTERN(R<I>)                      :F(NEXT)
+        OUTPUT = EVAL(REPLY(R<I>))              :(LOOP)
+BYE     OUTPUT = 'GOODBYE.'
+END

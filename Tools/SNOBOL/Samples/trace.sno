@@ -1,0 +1,15 @@
+* Works out factorials by a function that calls itself, and traces it.
+* Start line: trace.sno
+* The variables are listed at the end, since &DUMP is 1.
+        DEFINE('FACT(N)')                       :(START)
+FACT    FACT = LE(N,1) 1                        :S(RETURN)
+        FACT = N * FACT(N - 1)                  :(RETURN)
+START   &DUMP = 1
+        &TRACE = 100
+        TRACE('FACT','FUNCTION')
+        TRACE('F','VALUE')
+        F = FACT(4)
+* FACT is no longer traced, and F still is.
+        STOPTR('FACT','FUNCTION')
+        F = FACT(13)
+END

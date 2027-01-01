@@ -1,0 +1,21 @@
+* Works out expressions such as (12+30)*2 - 7, until a line that holds only /*.
+* Start line: calc.sno
+* A pattern that refers to itself checks each expression, and EVAL works it out.
+* As in all of SNOBOL4, * comes before /, so 12/2*3 is 12/(2*3).
+        &ERRLIMIT = 10000
+        NUMBER = SPAN('0123456789')
+        FACTOR = NUMBER | '(' *EXPR ')'
+        TERM = FACTOR ARBNO(ANY('*/') FACTOR)
+        EXPR = TERM ARBNO(ANY('+-') TERM)
+        OPERATOR = BREAK('+-*/') . LEFT LEN(1) . SIGN
+LOOP    LINE = INPUT                            :F(END)
+BLANKS  LINE ' ' =                              :S(BLANKS)
+        LINE POS(0) EXPR RPOS(0)                :F(WRONG)
+* SNOBOL4 needs a blank on each side of an operator.
+        TEXT =
+SPACE   LINE OPERATOR =                         :F(LAST)
+        TEXT = TEXT LEFT ' ' SIGN ' '           :(SPACE)
+LAST    OUTPUT = '= ' EVAL(TEXT LINE)           :S(LOOP)
+        OUTPUT = 'NO ANSWER, ERROR ' &ERRTYPE   :(LOOP)
+WRONG   OUTPUT = 'NOT AN EXPRESSION'            :(LOOP)
+END

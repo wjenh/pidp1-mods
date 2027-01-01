@@ -1,0 +1,32 @@
+* Lists the words of the text after END in order, each once, by a binary tree.
+* Start line: tree.sno
+* To list the words of another file: tree.sno 5=FILE
+* DATA makes a type of object with three fields.
+* Two functions that call themselves work on the tree.
+        DATA('NODE(WORD,LESS,MORE)')
+        DEFINE('ADD(TREE,W)')
+        DEFINE('LIST(TREE)')                    :(START)
+
+* ADD returns the tree with W in it.
+* A null string is a tree with nothing in it.
+ADD     ADD = IDENT(TREE) NODE(W)               :S(RETURN)
+        ADD = TREE
+        IDENT(W,WORD(TREE))                     :S(RETURN)
+        LGT(W,WORD(TREE))                       :S(ADDMORE)
+        LESS(TREE) = ADD(LESS(TREE),W)          :(RETURN)
+ADDMORE MORE(TREE) = ADD(MORE(TREE),W)          :(RETURN)
+
+* LIST prints the words of a tree in order.
+LIST    IDENT(TREE)                             :S(RETURN)
+        LIST(LESS(TREE))
+        OUTPUT = WORD(TREE)
+        LIST(MORE(TREE))                        :(RETURN)
+
+START   WORDS = BREAK(&UCASE) SPAN(&UCASE) . W
+LINE    TEXT = REPLACE(INPUT,&LCASE,&UCASE)     :F(DONE)
+NEXT    TEXT WORDS =                            :F(LINE)
+        ROOT = ADD(ROOT,W)                      :(NEXT)
+DONE    LIST(ROOT)
+END
+The quick brown fox jumps over the lazy dog,
+and the dog sleeps.

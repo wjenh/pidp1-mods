@@ -1,0 +1,56 @@
+* Bidirectional decimal integer <-> Roman numeral converter
+* Enter either and it will print the conversion.
+* Why the 3999 limit? Because there is no standard representation over that.
+* Apparently Romans didn't need numbers any larger.
+* Showcases: TABLEs, pattern replacement, SPITBOL functions
+
+        &TRIM = 1
+
+* Build Roman-to-Integer lookup table
+        R2I = TABLE(15)
+        R2I<'M'> = 1000;  R2I<'CM'> = 900;  R2I<'D'> = 500;  R2I<'CD'> = 400
+        R2I<'C'> = 100;   R2I<'XC'> = 90;   R2I<'L'> = 50;   R2I<'XL'> = 40
+        R2I<'X'> = 10;    R2I<'IX'> = 9;    R2I<'V'> = 5;    R2I<'IV'> = 4
+        R2I<'I'> = 1
+
+* Pattern to peel off valid Roman tokens from left to right
+        RTOKEN = ('CM' | 'CD' | 'XC' | 'XL' | 'IX' | 'IV' | ANY('MDCLXVI')) . TOK
+
+* Ordered parallel strings for Integer-to-Roman conversion
+        VALS = '1000,900,500,400,100,90,50,40,10,9,5,4,1,'
+        SYMS = 'M,CM,D,CD,C,XC,L,XL,X,IX,V,IV,I,'
+        ITEM = BREAK(',') . V ','
+
+        DEFINE('TOROMAN(N)V,S,TV,TS')
+        DEFINE('TOINT(R)TOK')                           :(GO)
+
+* --- Function: Integer to Roman ---
+TOROMAN TV = VALS; TS = SYMS
+TR1     TV ITEM =                                       :F(RETURN)
+        TS BREAK(',') . S ',' =
+        V = +V
+TR2     LT(N, V)                                        :S(TR1)
+        TOROMAN = TOROMAN S
+        N = N - V                                       :(TR2)
+
+* --- Function: Roman to Integer ---
+TOINT   IDENT(R, '')                                    :S(RETURN)
+        R POS(0) RTOKEN =                               :F(FRETURN)
+        TOINT = TOINT + R2I<TOK>                        :(TOINT)
+
+GO      OUTPUT = "Enter Roman numerals or a decimal value < 4000"
+        OUTPUT = "Enter /* to end."
+* --- Main Processing Loop ---
+LOOP    LINE = REPLACE(INPUT,&LCASE,&UCASE)             :F(END)
+
+        IDENT(LINE, '')                                 :S(LOOP)
+        LINE POS(0) SPAN('0123456789') RPOS(0)          :S(DO_ROM)
+        RES = TOINT(LINE)                               :F(ERR)
+        OUTPUT = RPAD(LINE, 16) ' -> ' RES              :(LOOP)
+
+DO_ROM  GT(LINE, 3999)                                  :S(ERR)
+        LT(LINE, 1)                                     :S(ERR)
+        OUTPUT = RPAD(LINE, 16) ' -> ' TOROMAN(+LINE)   :(LOOP)
+
+ERR     OUTPUT = RPAD(LINE, 16) ' -> [Invalid Input]'  :(LOOP)
+END

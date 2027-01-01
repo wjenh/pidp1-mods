@@ -1,0 +1,76 @@
+* MARKOV.SNO - First-Order Markov Chain Text Generator
+* Showcases: Indirect referencing ($VAR), pattern scanning, PRNG
+
+        &TRIM = 1
+        &ANCHOR = 0
+
+* Simple Linear Congruential PRNG (portable across implementations)
+        SEED = 12345
+        DEFINE('RAND(MAX)')
+        DEFINE('PICK(LIST)N,I,W')                       :(INIT)
+
+* Safe for strict 18-bit signed arithmetic (max intermediate value: 4095 * 29 + 1 = 118,756 < 131,071)
+RAND    SEED = REMDR(SEED * 29 + 1, 4096)
+        RAND = REMDR(SEED / 16, MAX) + 1             :(RETURN)
+
+* Pick a random '|'-delimited word from LIST
+PICK    LIST '#' BREAK('#') . N '#' =                   :F(FRETURN)
+        I = RAND(+N)
+PK1     LIST BREAK('|') . W '|' =                       :F(FRETURN)
+        I = I - 1
+        GT(I, 0)                                        :S(PK1)
+        PICK = W                                        :(RETURN)
+
+* --- Phase 1: Train Markov Model from embedded text ---
+INIT    WCHARS = &UCASE &LCASE "'-.,!?"
+        WORDPAT = SPAN(WCHARS) . W
+        PREV = ''
+        FIRST = ''
+
+READ    LINE = INPUT                                    :F(GEN)
+        IDENT(LINE, '===END_CORPUS===')                 :S(GEN)
+SCAN    LINE WORDPAT =                                  :F(READ)
+        IDENT(FIRST, '')                                :F(LINK)
+        FIRST = W
+LINK    IDENT(PREV, '')                                 :S(NEXTW)
+
+* Dynamically create/update variable named 'M.' + PREV
+        KEY = 'M.' PREV
+        IDENT($KEY, '')                                 :F(APPEND)
+        $KEY = '#1#' W '|'                              :(NEXTW)
+
+APPEND  $KEY '#' BREAK('#') . CNT '#' =
+        CNT = CNT + 1
+        $KEY = '#' CNT '#' $KEY W '|'
+
+NEXTW   PREV = W                                        :(SCAN)
+
+* --- Phase 2: Generate New Sentences ---
+GEN     OUTPUT = '--- Generated Markov Text ---'
+        COUNT = 0
+        CUR = FIRST
+        OUTLINE = ''
+
+STEP    OUTLINE = OUTLINE CUR ' '
+        COUNT = COUNT + 1
+        GE(COUNT, 45)                                   :S(DONE)
+
+* Wrap output lines around 65 characters
+        LT(SIZE(OUTLINE), 65)                           :S(ADV)
+        OUTPUT = OUTLINE
+        OUTLINE = ''
+
+ADV     KEY = 'M.' CUR
+        CUR = PICK($KEY)                                :S(STEP)
+        CUR = FIRST                                     :(STEP)
+
+DONE    DIFFER(OUTLINE, '')                             :F(END)
+        OUTPUT = OUTLINE
+END
+SNOBOL4 is a language designed for text manipulation and pattern matching.
+Pattern matching in SNOBOL4 is far more powerful than regular expressions.
+SPITBOL is a fast compiled implementation of SNOBOL4 with useful extensions.
+Text manipulation becomes natural when patterns are first class data types.
+SNOBOL4 programs often look like magic to programmers used to modern languages.
+===END_CORPUS===
+

@@ -1,0 +1,22 @@
+* Prints the mean and the standard deviation of the numbers after END.
+* Start line: mean.sno
+* To read the numbers of another file: mean.sno 5=FILE
+* It uses real numbers, and SQRT from its file.
+-INCLUDE 'sqrt.inc'
+NEXT    X = TRIM(INPUT)                         :F(DONE)
+        X = CONVERT(X,'REAL')                   :F(WRONG)
+        N = N + 1
+        SUM = SUM + X
+        SQUARES = SQUARES + X * X               :(NEXT)
+WRONG   OUTPUT = 'NOT A NUMBER, ' X             :(NEXT)
+DONE    OUTPUT = LT(N,2) 'TWO NUMBERS ARE NEEDED' :S(END)
+        OUTPUT = N ' NUMBERS'
+        OUTPUT = 'MEAN ' SUM / N
+        OUTPUT = 'STANDARD DEVIATION ' SQRT((SQUARES - SUM * SUM / N) / (N - 1))
+END
+12
+15.5
+9.25
+twelve
+14
+10.75

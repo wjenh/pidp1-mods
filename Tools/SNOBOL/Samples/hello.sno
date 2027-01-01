@@ -1,0 +1,8 @@
+* Asks for names and greets each one, until a line that holds only /*.
+* Start line: hello.sno
+        OUTPUT(.ASK,6,'T')
+LOOP    ASK = 'NAME? '
+        NAME = INPUT                            :F(DONE)
+        OUTPUT = 'HELLO, ' NAME '.'             :(LOOP)
+DONE    OUTPUT = 'GOODBYE.'
+END

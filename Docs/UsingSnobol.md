@@ -2,11 +2,13 @@
 
 This document describes how to run SNOBOL4 programs on the pidp-1 and on Linux, and what this SNOBOL4 has.
 It is not a course in SNOBOL4.
+
 The language is version 3.11, described in *The SNOBOL4 Programming Language*, second edition, by R. E. Griswold,
 J. F. Poage and I. P. Polonsky, Prentice-Hall, 1971.
-This document calls that "the book".
+This document calls that "the book" and it is a good way to learn SNOBOL.
+It's avaiable online for free as a pdf, just search for it.
 
-Edit date 31-Dec-2026
+Edit date 1-Jan-2027
 
 ## What is **snobol**?
 
@@ -188,7 +190,7 @@ Two of its other characters take their places, both typed and printed.
 | `$` | the implies sign, upper case 4 | `#` |
 
 A goto prints as an arrow.
-A file keeps the actual characters, because the exchange is only on the typewriter.
+A file keeps the actual characters, because the replacement is only on the typewriter.
 In a start line, put quotes around a name that has a colon.
 
 - The typewriter prints `*` as its multiply sign.
@@ -213,20 +215,31 @@ A program also stops after it has executed 50,000 statements, unless it sets `&S
 ## Running on Linux
 
 ```
-snobol [-heap N] [-s] [file] [unit=file ...]
+snobol [-heap N] [-code] [-nodes] [-typewriter] [-s] [file] [unit=file ...]
 ```
 
-- `-heap N` sets the words for the program and its data, up to 65,535.
+These options are only in the Linux command:
+- `-heap N` sets the heap size for the program and its data, up to 65,534.
+  A larger number is refused.
   Without it a program has the same 23,768 words as in *snobol.rim*, and a program that runs on Linux also fits
   the PDP-1.
-- `-typewriter` exchanges characters on the console as the typewriter does.
 - `-code` lists the compiled code and does not run the program.
-- `-nodes` prints the parts of a pattern that is assigned to `OUTPUT`.
+- `-nodes` prints the parts of a pattern that are assigned to `OUTPUT` in place of the word `PATTERN`.
+- `-typewriter` replaces characters on the console as the typewriter does, see *The typewriter*.
 
-These options are given before the start line.
-^C ends the command immediately, with no message.
+The rest is the start line, the same as on the PDP-1:
+- `-s` prints the statistics of the run when the program ends, see *The statistics of a run*.
+- `file` is the file that contains the program.
+  Without it the program is read from the console, up to its `END` line.
+- `unit=file` assigns a file to a unit, such as `5=data.txt`.
 
-The exit status is the value of `&CODE`, or 1 after an error, or 2 when an option is wrong.
+The parts of the start line can be in any order, but the options that are only for the Linux command
+must come before all of them.
+`snobol -heap 40000 -s words.sno` is correct, and `snobol -s -heap 40000 words.sno` is not.
+
+^C ends the command immediately with no message.
+
+The exit status is the value of `&CODE`, 1 after an error or a wrong start line, 2 when an option is wrong.
 
 ## Writing a program
 
@@ -658,6 +671,7 @@ This prints:
 3 LINES
 ```
 
+- When the unit is left out or is 0, `INPUT` uses unit 5 and `OUTPUT` uses unit 6.
 - The third argument of `INPUT` is the longest line to read.
   The rest of a longer line is dropped.
 - The third argument of `OUTPUT` is `'A'` to add to the end of the file, or `'T'` to write no new line after each
@@ -914,8 +928,8 @@ A program with little free storage collects often and runs slowly.
 A string takes 2 words and one more for every two characters.
 A variable takes 7 words and its name.
 
-The largest statement compiles to 512 words, a program can define about 140 functions and fields,
-and the values and calls of a program that calls itself have a stack of 3,000 words.
+The largest statement compiles to 512 words, a program can define about 130 functions and fields.
+The values and calls of a program that calls itself have a stack of 3,000 words.
 
 ## Differences from the book
 

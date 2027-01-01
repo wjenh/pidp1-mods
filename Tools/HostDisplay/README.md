@@ -120,7 +120,7 @@ The library's `include` directory has copies of the ones a program needs that ar
 | `__dpy`, `__dpyi` | Draw a point on the Type 30. **c1** has these built in. |
 | `pdp1_display_open(port)` | Listens for `t30dpy` on a port. Returns 1, or 0 if the port is not available. |
 | `pdp1_display_wait(ms)` | Waits up to `ms` milliseconds for `t30dpy` to connect, or forever if `ms` is -1. Returns 1 if it is connected, 0 if it is not. |
-| `T340_LIST` | Marks a display list that a jump, save or, deposit word refers to. |
+| `T340_LIST` | Marks a display list that a jump, save, or deposit word refers to. |
 | `T340_ADDR(p)` | Returns the address of a word in that list at location p. |
 
 `<type30/type30utils.h>` has a `#pragma library` line for **c1**.
@@ -165,7 +165,7 @@ that runs the program.
 
 ## Speed
 
-Each display runs at the speed of the original, which also keeps the display synchronized with light pen.
+Each display runs at the speed of the original, which also keeps the display synchronized with the light pen.
 
 | Drawing | Time |
 |---|---|
@@ -173,7 +173,7 @@ Each display runs at the speed of the original, which also keeps the display syn
 | a Type 33 character | 78 to 189 microseconds, by its visible dots and its size |
 | a Type 340 display list | the time each of its instructions takes on the Type 340 |
 
-The Type 30 calls sleep when its not busy.
+The Type 30 calls sleep when it's not busy.
 A program that only draws on the Type 30 uses little of the processor.
 Time the program spends on other work is caught up if it is less than 5 milliseconds.
 
@@ -206,8 +206,8 @@ The Type 340 reads the program's array directly and a program can change a list 
 An array that is local to a function must not be in use by the Type 340 when the function returns.
 
 A subroutine jump, save, or deposit word has only 13 bits for its address, too few for a Linux pointer.
-An array that uses any of these refers to is declared with `T340_LIST`
-and the word's address is created with `T340_ADDR`.
+An array that uses any of these is declared with `T340_LIST` and the word's address is created with `T340_ADDR`.
+This applies to the array it jumps to also.
 
 This list draws a box and jumps back to its start.
 

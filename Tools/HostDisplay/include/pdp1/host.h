@@ -9,7 +9,7 @@
 //
 // c1 compiles these itself, and <pdp1/type30.h> describes them.
 // Here each one takes the 50 microseconds a point takes on the PDP-1, so a __dpyi never loses
-// the point before it as it could in the emlator.
+// the point before it as it could in the emulator.
 // A Type 33 character also takes its time on the PDP-1, 78 to 189 microseconds.
 //
 // The displays are shown by t30dpy as usual.

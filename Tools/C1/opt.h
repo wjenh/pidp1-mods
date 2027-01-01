@@ -214,6 +214,8 @@ extern int gOptCseStaleLoads;
 // Control: a run whose value the dead code deleted still takes part, so what
 // is left of it is reused as the value.
 extern int gOptCseDeadRuns;
+// Control: a program with no room keeps its inline double loads and stores.
+extern int gOptFloatInlineKeep;
 // The IO parking.
 // -fno-io-park clears it.
 // Its control takes a read or a write of IO between the store and a load
@@ -372,6 +374,10 @@ int optSkipReadsOnly(const char *nameP);
 // trial rewrite (loops.c) and put back when the rewrite does not pay.
 typedef struct OptSnap OptSnap;
 
+void optFloatAllow(int on);
+int optFloatAllowed(void);
+void optFloatReset(void);
+int optFloatMade(void);
 void optFunction(const char *nameP, int fn, Insn *codeP);
 void optRounds(const char *nameP, int fn, Insn *codeP);
 OptSnap *optSnapTake(Insn *codeP);

@@ -3,6 +3,6 @@
 // This only defines the current version number
 
 // Major version number now 2, complete floating point package was rewritten
-#define C1VERSION "c1 version 2.2 1-Jan-2027"
+#define C1VERSION "c1 version 2.3 1-Jan-2027"
 
 #endif

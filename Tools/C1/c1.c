@@ -184,7 +184,8 @@
 //     a volatile read in code that never runs is deleted with that code
 // 31-Dec-2026 wje/claude - rewrite of the floating point package and decimal conversion, about twice as fast now
 // 01-Jan-2027 claude - a store in the low 12 or high 6 bits of a word is a dap or dip, x = x + 1 is an idx,
-//     a loop of a known count with an __asm in it is counted by isp
+//     a loop of a known count with an __asm in it is counted by isp,
+//     a program that does not fit gives up its inline loads and stores of doubles before overlays are made
 
 #include <dirent.h>
 #include <fcntl.h>
@@ -2015,15 +2016,17 @@ int failed;
 }
 
 // Goes on with a program that has no room above bank 0, by opening bank 0 to
-// it, or by automatic overlays when it does not fit even so.
-// Returns nonzero on failure, reported.
+// it, or by what comes next when it does not fit even so (bankOpenEnd).
+// *openedP is set when bank 0 opened holds it, its room then filled.
+// Returns nonzero on failure, reported, or when bankOpenWanted is set again,
+// for the program generated smaller.
 // Notes:
 // - Only am1 knows bank 0's room, so a placement made for that is assembled
 //   first.
 //   What is placed by it is assembled too before it is accepted, since a
 //   program that does not fit bank 0 after all can still have overlays.
 static int
-placeByOpening(const char *basePathP)
+placeByOpening(const char *basePathP, int *openedP)
 {
 int highest;
 int held;
@@ -2034,6 +2037,7 @@ int held;
     {
         held = bankOpenHolds(measurePlaced(basePathP));
     }
+    *openedP = held;
     return bankOpenEnd(held);
 }
 
@@ -2051,6 +2055,7 @@ int words;
 int fs;
 int fcv;
 int fill;
+int opened;
 int map;
 int highest;
 int kept;
@@ -2087,10 +2092,14 @@ int kept;
     map = gBankMap;
     gBankMap = 0;
     failed = bankPlace(words, fs, fcv, -1);
-    if( bankOpenWanted() )
+    opened = 0;
+    while( bankOpenWanted() )
     {
-        // Bank 0's room, when that was enough, is filled already.
-        failed = placeByOpening(basePathP);
+        failed = placeByOpening(basePathP, &opened);
+    }
+    if( opened )
+    {
+        // Bank 0's room is filled already.
         fill = 0;
     }
     outP = openProgram(basePathP, &pathP, &titleP);
@@ -2156,6 +2165,43 @@ int kept;
     return failed;
 }
 
+// Writes the program in bank 0 alone and tries its assembly.
+// A child process writes it when *inChildP is then set, so this one keeps
+// the code.
+// Returns 0 when it fits, 1 when it does not assemble, or -1 on a failure,
+// reported.
+static int
+trialZero(const char *basePathP, char **titlePP, int *inChildP)
+{
+int failed;
+
+    for( ;; )
+    {
+        // When banks can follow, this process keeps the code unwritten for
+        // the placement over banks, which keeps it when it is the same
+        // (genAgainForBanks).
+        *inChildP = ( (bankOthers() > 0) || optFloatMade() );
+        if( writeProgram(basePathP, *inChildP, titlePP) )
+        {
+            return -1;
+        }
+        // Under -map the trial lists, so it measures bank 0 and the
+        // run-time as well.
+        failed = trialAssemble(basePathP, "trial.am1", gBankMap?"-l":NULL);
+        if( !failed || (bankOthers() > 0) || !optFloatMade() )
+        {
+            return ( failed?1:0 );
+        }
+        // With no other bank, the inline loads and stores of doubles are
+        // given up here, as bankPlace gives them up over several banks.
+        optFloatAllow(0);
+        if( genAgainForZero() )
+        {
+            return -1;
+        }
+    }
+}
+
 // Writes and assembles the program, in bank 0 when it fits there and nothing
 // asks for banks, else over several banks.
 // Returns nonzero on failure, reported.
@@ -2191,20 +2237,15 @@ int inChild;
     // A program already generated for several banks is too big for bank 0.
     if( !bankForced() && !gProgram.multiBank )
     {
-        // When banks can follow, the trial is written by a child, so this
-        // process keeps the code unwritten for the placement over banks,
-        // which keeps it when it is the same (genAgainForBanks).
-        // When the trial fits, it is written here again, quietly, for -map
-        // and the counts.
-        inChild = ( bankOthers() > 0 );
-        if( writeProgram(basePathP, inChild, &titleP) )
+        failed = trialZero(basePathP, &titleP, &inChild);
+        if( failed < 0 )
         {
             return 1;
         }
-        // Under -map the trial lists, so it measures bank 0 and the
-        // run-time as well.
-        if( trialAssemble(basePathP, "trial.am1", gBankMap?"-l":NULL) == 0 )
+        if( !failed )
         {
+            // A program a child wrote is written here again, quietly, for
+            // -map and the counts.
             if( inChild )
             {
                 writeQuiet(genProgram, titleP, setting("C1_RUNTIME", C1_RUNTIME_DIR));
@@ -3165,6 +3206,10 @@ int i;
     else if( strcmp(argv[i], "-fcontrol-cse-stale-loads") == 0 )
     {
         gOptCseStaleLoads = 1;
+    }
+    else if( strcmp(argv[i], "-fcontrol-float-inline-keep") == 0 )
+    {
+        gOptFloatInlineKeep = 1;
     }
     else if( strcmp(argv[i], "-fcontrol-cse-dead-runs") == 0 )
     {

@@ -1,27 +1,27 @@
 // banks.c - c1's placement over several banks.
 //
 // A program that does not fit in bank 0 or one that asks for banks with
-// #pragma bank or -spread, is generated again where its code would change
+// #pragma bank or -spread is generated again where its code would change
 // (genAgainForBanks) and placed here.
 // Each entire function goes in one bank with its frame and its jump tables
 // packed first-fit in call-graph order into banks 1 and up.
 // Each data object and string goes in the bank of most of its users when it has room.
-// A data object of SPAN_WORDS or more goes after the code, from the start
-// of the lowest empty banks, crossing from one into the next.
+// A data object of SPAN_WORDS or more goes after the code from the start
+// of the lowest empty banks crossing from one into the next.
 // A smaller one that #pragma bank pins above bank 0 has its words held in
 // its bank before the code is packed and is written after the code.
 // One that an __asm names has its words held in the bank of the function the
-// __asm is in, as that function is placed.
-// Every placement takes the lowest banks it can, so a program needs only as
+// __asm is in as that function is placed.
+// Every placement takes the lowest banks it can, a program needs only as
 // many banks as it uses.
 // Bank 0 keeps the start-up code, the run-time, and whatever is pinned there.
 // Once a first placement has been assembled and bank 0's end measured, its
-// free room takes the entire program when it fits, else the functions that
-// gain most by reaching the run-time directly, and the data they use (fillZero).
+// free room takes the entire program when it fits else the functions that
+// gain most by reaching the run-time directly and the data they use (fillZero).
 // A function moves alone or as a group with the callers and callees that
 // gain only if it is in bank 0 (fillGroup).
 // A program with no room in banks 1 and up is placed with bank 0 open to what
-// finds none above, before overlays are made for it (bankPlaceOpen).
+// finds none above before overlays are made for it (bankPlaceOpen).
 //
 // The code is the same whatever its bank.
 // A reference to a symbol in another bank, "lac g", is written
@@ -31,9 +31,9 @@
 // "lac i [020005]" (ir.c, irConstOperand).
 // A function's size is known before it is placed and its pool grows by at most one
 // word for each distinct operand that names another bank's symbol or address (poolBound).
-// The only exception, an indirect through a static word ("lac i c_p"), is
+// The only exception, an indirect through a static word ("lac i c_p") is
 // never generated for multiple banks (gen.c, pointerWordOf).
-// jda reaches only its bank, so each bank whose code reads chars has a copy of bytes.am1.
+// jda reaches only its bank so each bank whose code reads chars has a copy of bytes.am1.
 //
 // The decimal conversions, fconv.am1, reference nothing outside themselves.
 // In a program placed by this they are one unit in the lowest bank from 1 up
@@ -47,14 +47,14 @@
 // the root region of the lowest bank from 1 up with room.
 // The text overlays follow the code's in the overlay table's bank.
 //
-// The uninitialized data is zeroed, and under -restartable the initialized data restored
+// The uninitialized data is zeroed and under -restartable the initialized data restored
 // from tables of runs in bank 0, __zruns and __rruns, which the start-up code
 // walks under C1_RUNS (crt0.am1).
 //
 // A program with a home bank H (#pragma homebank, -homebank) starts in H,
 // and bank 0 is for the programs it loads.
 // Here such a program has H and bank 0 exchanged.
-// Bank 0 in this file's tables is the machine's H, and H is the machine's bank 0,
+// Bank 0 in this file's tables is the machine's H and H is the machine's bank 0,
 // so all of the above applies.
 // Every other bank is itself.
 // bankNumber makes the exchange, both ways, where a pragma's bank is read
@@ -70,6 +70,7 @@
 #include "factor.h"
 #include "frames.h"
 #include "gen.h"
+#include "opt.h"
 #include "placed.h"
 #include "sizes.h"
 #include "types.h"
@@ -6292,6 +6293,18 @@ typedef struct UnitBanks
 
 static UnitBanks gTrialUnits;
 
+// Puts the units that take a bank by themselves in none yet.
+static void
+unitBanksClear(void)
+{
+    gFcvBank = 0;
+    genSetFcvBank(0);
+    gFcvBreakBank = 0;
+    genSetFcvBreakBank(0);
+    gSgtBank = 0;
+    genSetSigTableBank(0);
+}
+
 // Keeps the units' banks as the failed trial left them.
 static void
 unitBanksKeep(void)
@@ -6533,14 +6546,137 @@ placeEnd(int failed)
     return 0;
 }
 
+// Places the program, what has no room kept for a later report when more is
+// left to try.
+// Returns nonzero when it does not fit, or on an error, reported.
+static int
+placeTrial(int more)
+{
+int failed;
+
+    // A program that declares no overlay always has more to try, the
+    // overlays c1 makes.
+    gQuietRoom = ( !ovlDeclared() || more );
+    failed = place();
+    gQuietRoom = 0;
+    return failed;
+}
+
+// Returns nonzero when the placement just made failed for want of room
+// alone.
+static int
+roomFailed(void)
+{
+    return ( gNoRoom && !gOtherFail && (gErrorCount == 0) && (gNameErrors == 0) );
+}
+
+// Places the program as it is generated, and again without inlining when
+// only that fits.
+// Returns 1 when it does not fit, or -1 when it cannot be generated.
+static int
+placeInlining(void)
+{
+int failed;
+
+    failed = placeTrial(inlineMade() || optFloatMade());
+    if( !failed && gPlan.inlineLater )
+    {
+        // It fits without inlining, so it is generated inlined after all.
+        inlineAllow(1);
+        if( genAgainForBanks() )
+        {
+            return -1;
+        }
+        failed = placeTrial(inlineMade() || optFloatMade());
+    }
+    gPlan.inlineLater = 0;
+    if( failed && roomFailed() && inlineMade() )
+    {
+        inlineAllow(0);
+        if( genAgainForBanks() )
+        {
+            return -1;
+        }
+        failed = placeTrial(optFloatMade());
+    }
+    return ( failed?1:0 );
+}
+
+// Generates the program again without the inline loads and stores of
+// doubles, which cost three times the words of the calls, and places it.
+// Returns what placeInlining does.
+static int
+placeNoFloatInline(void)
+{
+    // Inlining may fit without them, so it is tried again, the cheaper
+    // generation without it first.
+    optFloatAllow(0);
+    gPlan.inlineLater = inlineCan();
+    inlineAllow(0);
+    unitBanksClear();
+    if( genAgainForBanks() )
+    {
+        return -1;
+    }
+    return placeInlining();
+}
+
+// Goes on from a placement over several banks, failed being what
+// placeInlining returned for it.
+// opened is set when it did not fit with bank 0 opened to it either.
+// Returns nonzero on any error, reported, or when bankOpenWanted is then set.
+static int
+placeGoOn(int failed, int opened)
+{
+    // A program with no room is given bank 0's first, which costs no time.
+    // Then it gives up the inline loads and stores of doubles, and is given
+    // bank 0's room again.
+    // Overlays are last, since each is read from the drum.
+    // With no other bank to take, as under -banks 1, there is no bank 0 to
+    // open and no window for an overlay, and the trial's "no room" is
+    // reported.
+    while( (failed > 0) && (opened || roomFailed()) )
+    {
+        if( !opened && !ovlDeclared() && (bankOthers() > 0) )
+        {
+            gTrialRoomP = gRoomTextP;
+            gTrialTold = 0;
+            if( bankFillMay() && openCould() )
+            {
+                unitBanksKeep();
+                gOpenWanted = 1;
+                return 1;
+            }
+        }
+        if( !optFloatMade() )
+        {
+            if( !ovlDeclared() && (bankOthers() > 0) )
+            {
+                return placeEnd(autoPlace());
+            }
+            break;
+        }
+        failed = placeNoFloatInline();
+        opened = 0;
+    }
+    if( failed < 0 )
+    {
+        return 1;
+    }
+    if( failed && gNoRoom && (gRoomTextP[0] != '\0') && (ovlDeclared() || (bankOthers() == 0)) )
+    {
+        // The last placement was a trial, so this reports its "no room".
+        failed = place();
+    }
+    return placeEnd(failed);
+}
+
 // Places the program over several banks, for bankWrite.
 // Returns nonzero on any error, reported, or when bankOpenWanted is then set,
 // for the caller to go on by bank 0's room.
 int
 bankPlace(int bytesWords, int fsWords, int fcvWords, int zeroHighest)
 {
-int failed;
-
     // bytesWords is the size of a copy of bytes.am1 with its constants.
     // fsWords is that of the file system's library with its constants, 0
     // when the program does not reach it.
@@ -6581,12 +6717,7 @@ int failed;
     // With no other bank to take, as under -banks 1, they stay in bank 0, as
     // for a program that fits.
     gFcvWords = ( (bankOthers() > 0)?fcvWords:0 );
-    gFcvBank = 0;
-    genSetFcvBank(0);
-    gFcvBreakBank = 0;
-    genSetFcvBreakBank(0);
-    gSgtBank = 0;
-    genSetSigTableBank(0);
+    unitBanksClear();
     gNameErrors = 0;
     gZeroRoom = -1;
     gOpenWanted = 0;
@@ -6602,61 +6733,11 @@ int failed;
     // When it does not fit, the program is generated again without
     // inlining, before c1 makes overlays, whose functions an inlined body
     // would copy, and before what has no room is reported.
-    gQuietRoom = ( !ovlDeclared() || inlineMade() );
-    failed = place();
-    if( !failed && gPlan.inlineLater )
-    {
-        // It fits without inlining, so it is generated inlined after all.
-        inlineAllow(1);
-        if( genAgainForBanks() )
-        {
-            return 1;
-        }
-        failed = place();
-    }
-    gPlan.inlineLater = 0;
-    gQuietRoom = 0;
-    if( failed && gNoRoom && !gOtherFail && (gErrorCount == 0) && (gNameErrors == 0) && inlineMade() )
-    {
-        inlineAllow(0);
-        if( genAgainForBanks() )
-        {
-            return 1;
-        }
-        gQuietRoom = !ovlDeclared();
-        failed = place();
-        gQuietRoom = 0;
-    }
-    if( failed && !ovlDeclared() && gNoRoom && !gOtherFail && (gErrorCount == 0) && (gNameErrors == 0) )
-    {
-        // A window is in a bank from 1 up, so with no other bank to take, as
-        // under -banks 1, there are no overlays, and the trial's "no room" is
-        // reported.
-        if( bankOthers() == 0 )
-        {
-            return placeEnd(place());
-        }
-        gTrialRoomP = gRoomTextP;
-        gTrialTold = 0;
-        if( bankFillMay() && openCould() )
-        {
-            unitBanksKeep();
-            gOpenWanted = 1;
-            return 1;
-        }
-        failed = autoPlace();
-    }
-    else if( failed && ovlDeclared() && gNoRoom && inlineMade() )
-    {
-        // This reports the trial's "no room".
-        failed = place();
-    }
-    return placeEnd(failed);
+    return placeGoOn(placeInlining(), 0);
 }
 
-// Returns nonzero when bankPlace's first placement failed for want of room
-// alone, so that bank 0 is to be measured and opened to the program, and
-// overlays made if it still does not fit.
+// Returns nonzero when the last placement failed for want of room alone, so
+// that bank 0 is to be measured and opened to the program.
 int
 bankOpenWanted(void)
 {
@@ -6733,7 +6814,7 @@ bankOpenHolds(int highest)
 }
 
 // Ends the opening of bank 0, accepting the placement made with it when held
-// is set, else making automatic overlays.
+// is set, else going on without it (placeGoOn).
 // Returns nonzero on any error, reported.
 int
 bankOpenEnd(int held)
@@ -6745,7 +6826,7 @@ bankOpenEnd(int held)
         return ( gErrorCount > 0 );
     }
     unitBanksRestore();
-    return placeEnd(autoPlace());
+    return placeGoOn(1, 1);
 }
 
 // Reports each name in a placed __asm that is not in the block's bank, once

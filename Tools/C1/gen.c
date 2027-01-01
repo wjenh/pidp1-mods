@@ -318,6 +318,8 @@ static int gNoteOff = 0;
 static int gStaticPtrs = 0;
 // Whether inlining was allowed when genAll last ran, for genAgainForBanks.
 static int gGenAllowed = 1;
+// The same for the inline loads and stores of doubles (optFloatAllow).
+static int gGenFloatAllowed = 1;
 
 static void genExpr(Node *nP, int want);
 static void genCond(Node *nP, const char *labelP, int when);
@@ -13470,6 +13472,7 @@ int i;
     findEmptyRuns();
     progCallsReset();
     inlineReset();
+    optFloatReset();
     gStaticPtrs = 0;
     count = 0;
     for( fnP = gProgram.funcsP; fnP; fnP = fnP->nextP )
@@ -13493,6 +13496,7 @@ int i;
         }
     }
     gGenAllowed = inlineAllowed();
+    gGenFloatAllowed = optFloatAllowed();
     orderP = treeAlloc((size_t)(count + 1) * sizeof(PassAt));
     i = 0;
     for( fnP = gProgram.funcsP; fnP; fnP = fnP->nextP )
@@ -13576,7 +13580,9 @@ int same;
     // merges known by a word or so either way.
     // It is not the same when inlining has been turned on or off since, as
     // bankPlace does, unless it is now off and nothing was inlined.
+    // The inline loads and stores of doubles are turned off in the same way.
     same = ( (gGenAllowed == inlineAllowed()) || (!inlineAllowed() && !inlineMade()) );
+    same &= ( (gGenFloatAllowed == optFloatAllowed()) || (!optFloatAllowed() && !optFloatMade()) );
     if( same && (gProgram.multiBank || (gStaticPtrs == 0)) )
     {
         gProgram.multiBank = 1;

@@ -58,6 +58,7 @@ int gOptDeadIgnoreEscape = 0;
 int gOptCse = 1;
 int gOptCseStaleLoads = 0;
 int gOptCseDeadRuns = 0;
+int gOptFloatInlineKeep = 0;
 int gOptIoPark = 1;
 int gOptParkOverIo = 0;
 int gOptParkCoalesce = 1;
@@ -2280,6 +2281,42 @@ int rounds;
 // The most words a function may have with its doubles' loads and stores
 // inline, half a bank.
 #define FLOAT_INLINE_MAX 2048
+
+// Whether doubles are loaded and stored inline, and whether any was in the
+// last generation.
+static int gFloatAllowed = 1;
+static int gFloatMade = 0;
+
+// Turns the inline loads and stores of doubles on or off.
+// banks.c and c1.c turn them off for a program that does not fit with them,
+// and generate it again.
+void
+optFloatAllow(int on)
+{
+    gFloatAllowed = on;
+}
+
+// Returns nonzero while the inline loads and stores are allowed.
+int
+optFloatAllowed(void)
+{
+    return gFloatAllowed;
+}
+
+// Forgets that any was made, before the program is generated.
+void
+optFloatReset(void)
+{
+    gFloatMade = 0;
+}
+
+// Returns nonzero when giving up the inline loads and stores makes the
+// program smaller, since the last generation made some.
+int
+optFloatMade(void)
+{
+    return ( gFloatMade && !gOptFloatInlineKeep );
+}
 
 // Returns the data word of a call of one of float.am1's loads or stores,
 // or NULL.
@@ -6424,6 +6461,7 @@ optFunction(const char *nameP, int fn, Insn *codeP)
 {
 int unroll;
 int changes;
+int made;
 
     memset(gFnCounts, 0, sizeof(gFnCounts));
     gCseTemps = 0;
@@ -6477,9 +6515,11 @@ int changes;
         gFnCounts[OPT_ADD0_NEXT] += add0Next(codeP);
     }
     // After every rule that knows __fld and __fst by name.
-    if( (gGenOpt == OPT_SPEED) && gGenFloatInline )
+    if( (gGenOpt == OPT_SPEED) && gGenFloatInline && gFloatAllowed )
     {
-        gFnCounts[OPT_FLOAT_INLINE] += floatInline(codeP);
+        made = floatInline(codeP);
+        gFloatMade |= (made > 0);
+        gFnCounts[OPT_FLOAT_INLINE] += made;
     }
     cseDropTemps(codeP);
     countsRecord(nameP);

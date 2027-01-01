@@ -193,6 +193,9 @@ while true; do
         # The a60 ALGOL 60 cross-compiler
 		make -C $INSTALLDIR/Tools/A60 install
 		make -C $INSTALLDIR/Tools/A60 clean
+        # SNOBOL4
+		make -C $INSTALLDIR/Tools/SNOBOL install
+		make -C $INSTALLDIR/Tools/SNOBOL clean
         # The drum tools
 		make -C $INSTALLDIR/Tools/Drumupdater install
 		make -C $INSTALLDIR/Tools/Drumupdater clean
@@ -283,6 +286,7 @@ while true; do
 	    sudo ln -sf $INSTALLDIR/bin/am1 /usr/local/bin/am1
 	    sudo ln -sf $INSTALLDIR/bin/c1 /usr/local/bin/c1
 	    sudo ln -sf $INSTALLDIR/bin/a60 /usr/local/bin/a60
+	    sudo ln -sf $INSTALLDIR/bin/snobol /usr/local/bin/snobol
 	    sudo ln -sf $INSTALLDIR/bin/fastload /usr/local/bin/fastload
 	    sudo ln -sf $INSTALLDIR/bin/ad1 /usr/local/bin/ad1
 	    sudo ln -sf $INSTALLDIR/bin/drumupdater /usr/local/bin/drumupdater

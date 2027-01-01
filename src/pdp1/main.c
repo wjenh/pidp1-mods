@@ -817,7 +817,8 @@ ConfigurationSettingP configSettingP;
         timingEnabled = configSettingP->onOff;
     }
 
-    // The PDP-1D's memory crosspoint, off unless the config file turns it on or all1D is on.
+    // The PDP-1D's memory crosspoint, now always enabled, see comments in highSpeedChannels.c
+    // The setting is still read so this can be reenabled if desired.
     configSettingP = findConfigurationSetting(configurationP, "crosspoint");
     HSCsetCrosspoint( ((configSettingP != NULL) && configSettingP->onOff) || all1DEnabled );
 

@@ -56,7 +56,7 @@
  * 3-Oct-2026 wje properly handle pdp-1 timing in the middle of a 2 cycle instruction.
  * 7-Nov-2026 wje add hscCore.h
  * 18-Dec-2026 wje add crosspoint support, clean up the code
- * 1-Jan-2027 wje add the crosspoint emable/disable back, but it is always enabled
+ * 1-Jan-2027 wje add the crosspoint enable/disable back, but it is always enabled
 */
 
 #include <unistd.h>
@@ -171,7 +171,7 @@ static void hscSpinWait(int us);
 
 extern PDP1P pdp1P;     // from main.c
 
-// The crosspoint function is permananently enabled.
+// The crosspoint function is permanently enabled.
 // This was not a PDP-1D enhancement, but a standard feature of the Type 15 memory control.
 // Since the pidp-1 always has the Type 15, this is now a no-op.
 // Changing this back restores the original behavior.

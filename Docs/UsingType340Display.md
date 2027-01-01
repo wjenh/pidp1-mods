@@ -2,9 +2,9 @@
 
 This document describes the Type 340 display and how to use it.
 
-This is version 1.24\
-Edit date 18-Dec-2026\
-Fix various typos.
+This is version 1.25\
+Edit date 1-Jan-2027\
+Correct what sets the stop flag, what *drs* resumes, and a *vector continue* of length 0. Fix various typos.
 
 ## What is it?
 
@@ -13,7 +13,7 @@ of DEC's 18-bit computers, definitely PDP1's, 4's, 6's, 7's and 10's.
 It was also used on other computers from other companies.
 
 While it seems to have used the same CRT and deflection circuitry as the Type 30, it added vector drawing, sprites,
-character drawing both vertiaclly and horizontally, as well as point plotting and lightpen support.
+character drawing both vertically and horizontally, as well as point plotting and lightpen support.
 
 It could also drive up to 16 additional Type 343 'slave' monitors.
 These seem to have been the regular Type 30 display without any circuitry other than the analog deflection
@@ -31,7 +31,7 @@ The original lightpen for the Type 30 display required 10's of microseconds to r
 the 'hit' wasn't detected until the dpy delay of up to 45 microseconds had elapsed, totally unacceptable
 for the Type 340.
 
-Character drawing required the additon of the Type 342 Character Generator.
+Character drawing required the addition of the Type 342 Character Generator.
 It supported one or two character sets, at least one of which was field-modifiable.
 With only one character set, selecting second set mode changed the drawing of the characters from horizontal
 to vertical.
@@ -67,16 +67,26 @@ needs to, which can be never, it is autonomous.
 At any time, the 340 is in one of three states, *halted*, *running*, or *paused*.
 It is initially in the halted state.
 The original hardware did not initialize the scale or intensity, they had random values.
-This enulation initializes scale and intensity to 0, which sufficiently matches the original behavior.
+This emulation initializes scale and intensity to 0, which sufficiently matches the original behavior.
 
 When a *dla*, *display load address counter* IOT is issued it enters running state and remains in that state
 until it executes a *halt* instruction, an edge violation occurs, or a lightpen hit is seen.
 The program mode is always *parameter*, so the first word of the display list must be a valid
 parameter command.
 
-For a stop or edge violation, it enters the halt state and sets the *stop* flag which can be tested with the
+For a *halt*, it enters the halted state and sets the *stop* flag which can be tested with the
 *dss*, *display skip on stop interrupt* IOT.
-If actual interrupts have been enabled by the user program, it will also issue a break request to SBS channel 0.
+If the *halt* also specifies *interrupt*, it will also issue a break request to SBS channel 0.
+
+For an edge violation, it enters the halted state and sets the horizontal or vertical edge violation flag or both.
+These can be tested with the *dsh* and *dsv* IOTs.
+An edge violation does not set the *stop* flag.
+A program that waits for the display to halt for either reason should test all three flags with *dss dsv dsh*.
+An edge violation will also issue a break request to SBS channel 0 unless *specialinterrupt* has disabled it.
+
+Stopping the PDP-1 with the Stop switch also halts the display and sets the *stop* flag.
+No break request is issued.
+The Continue switch does not restart the display, the program must issue a *dla*.
 
 For a lightpen hit, if enabled, it enters the pause state and sets the lightpen flag which can be tested with the
 *dsp*, *display skip on light pen flag*, IOT.
@@ -96,7 +106,7 @@ subcommand.
 That command completes, then parameter mode is entered automatically.
 
 It can be tricky to keep track of all of this, so careful attention must be paid.
-For example, if no halt is encoutered, the 340 will happily keep going through main memory executing random
+For example, if no halt is encountered, the 340 will happily keep going through main memory executing random
 instructions.
 This can lead to some interesting displays.
 
@@ -127,7 +137,7 @@ Only two standard IOTs return a value, dra and drc, both in the IO register.\
 | IOT | pdp-1 opcode | input | output | notes |
 |-----|--------------|-------|--------|-------|
 | dla | 720015 | IO has program address | none | full 16 bit address, see note 1 |
-| drs | 720115 | none | none | use after lightpen hit or edge violation to resume execution |
+| drs | 720115 | none | none | resumes execution after a lightpen hit, does nothing if the display is halted |
 | dcf | 720215 | none | none | clears the lightpen, stop and edge violation flags; it neither starts nor stops the display: a running display keeps running, a halted one stays halted |
 | dra | 720016 | none | IO has current execution address | if the 340 is halted, will be the next location to execute |
 | drc | 720116 | none | IO has the last lightpen hit coordinates | see note 2 |
@@ -153,7 +163,7 @@ dsv dsh dss
 In order to match the performance of the Type 370 lightpen in the modern Linux world,
 some hidden trickery had to be done.
 The original lightpen was an immediate-response coincidence detector of an illuminated dot's coordinates.
-However, with modern raster displays the pseudo-lightpen position derived from mouse coordiates might
+However, with modern raster displays the pseudo-lightpen position derived from mouse coordinates might
 not match the actual mouse position if it is moving quickly due to delays in not only the TCP/IP stack
 but from the Linux scheduler causing significant stalls.
 
@@ -176,10 +186,10 @@ That is now identical to drc, the #define for the subcommand is kept only for ba
 A scale factor can be set via the *parameter* command.
 This can be confusing.
 
-Scaling can be speciifed as 0, 1, 2, or 3 and changes pixel spacing by a factor of 1, 2, 4, or 8.
+Scaling can be specified as 0, 1, 2, or 3 and changes pixel spacing by a factor of 1, 2, 4, or 8.
 It affects only *relative* motion.
 
-An abolute move goes to the coordinates specified.\
+An absolute move goes to the coordinates specified.\
 For drawing vectors, characters, or increments the spacing between each plotted point is increased by the scaling
 factor.
 
@@ -223,10 +233,10 @@ The character set selection automatically resets to the configuration default if
 used after a *dla*.
 
 The added *specialinterrupt* setting allows the original unmaskable light pen and
-edge violaton interrupts to be disabled.
+edge violation interrupts to be disabled.
 The original was quite inconvenient if other code was using the interrupt system.
 If disabled, a light pen hit will only set the status flag and pause execution, an edge violation
-will set the status flags and hanlt.
+will set the status flags and halt.
 
 The default setting is enabled to match the original behavior.
 It reverts to enabled on each *dla*, so a program that wants it off sets it in its own display list.
@@ -265,7 +275,7 @@ point x(100) y(500) show next(point)
 
 ## Character
 
-This is one of the special case commands that executes a string o subcommands until it sees an end
+This is one of the special case commands that executes a string of subcommands until it sees an end
 character.
 
 Using the *end* character is **mandatory** to terminate a character string!
@@ -277,7 +287,7 @@ in which case the mode reverts to *parameter*.
 One or two character sets can be enabled in the */opt/pidp-1/mods/pidp1.config* file, the option is *two340charsets*. 
 Also see the section on *Parameter*.
 
-**IMPORTANT** - these *are not* concise/fiexo characters!
+**IMPORTANT** - these *are not* concise/flexo characters!
 
 The easiest way to create a character string is to use the **am1** *type340* directive.
 See *The character sets* below for the binary character codes.
@@ -295,7 +305,7 @@ See the document *TYPE_340_Programming_Manual DECUS NO. 7-13* for details.
 
 ## Vector
 
-Draw a vector relative to the current positon.
+Draw a vector relative to the current position.
 Like *character*, it consists of a list of subcommands that will be fetched until one with the *end* flag
 is seen.
 
@@ -324,13 +334,13 @@ If interrupts are enabled, a break request will also occur.
 The current x and/or y positions will be reset to the edge of the opposite side from the violation.\
 For example, running off the right side of the screen will reset x to 0, the opposite side.
 
-But why is there an invisible vector modoe? Why not just use *point*?
+But why is there an invisible vector mode? Why not just use *point*?
 
 It's because it takes the vector operation only 1 microsecond per pixel to move, while *point* takes
 a fixed 35 microseconds.
 For short moves, vector is faster.
 
-**NOTE** A request with with a length of 0 will draw nothing, but is still a valid vector,
+**NOTE** A request with a length of 0 will draw nothing, but is still a valid vector,
 execution continues as normal.
 
 ## Vector continue
@@ -351,8 +361,9 @@ up deltay(10) right deltax(50) visible
 ```
 This will draw a vector at the same angle as the example above, but it will continue until it hits an edge.
 
-**NOTE** A request with a length of 0 will draw nothing, it will just return to *parameter* mode.
-No edge violations will occur.
+**NOTE** A request with a length of 0 will draw nothing.
+It halts the display and sets the *stop* flag, the same as a *halt*.
+No edge violation or interrupt will occur.
 
 ## Increment
 
@@ -366,7 +377,7 @@ example.
 - increment - the mode name
 - set1(x) - the first move in a word
 - set2(x) - the second move in a word
-- set3(x) - the thrid move in a word
+- set3(x) - the third move in a word
 - set4(x) - the fourth move in a word
 - incup - move up
 - incdown - move down
@@ -399,7 +410,7 @@ Examples:
     parameter next(subroutine)
     jump foo next(vector)
 
-    parameer next(subroutine)
+    parameter next(subroutine)
     save bar next(increment)
 
     parameter next(subroutine)
@@ -414,7 +425,7 @@ or a *vector continue* reaching an edge.
 When this happens, control transfers back to the location one after the original *save* and *parameter* mode is set.
 An edge violation that stops the display does not return, and a *dla* starts its program with no *save* pending.
 
-The *deposit* subcommand places a constucted command in the location it addresses which will be
+The *deposit* subcommand places a constructed command in the location it addresses which will be
 a *jump (asr) + 1*, one location past the last *save* command.
 It also clears any pending *save*.
 See the *Type 340 Programming Manual*, noted above, to see just how this makes sense.
@@ -433,6 +444,9 @@ If enabled, a lightpen hit will also immediately halt the display, but it *can* 
 If given before a new *dla*, display list execution will resume from where it left off.
 In increment mode the display stops after the move whose point was hit with the rest of that word's
 moves not yet drawn; *drs* draws them.
+In character mode the display stops after the last character of the word.
+If one of those characters runs off an edge, the display is halted and *drs* cannot resume it.
+The *drs* then sets the *stop* flag and the display must be restarted with a *dla*.
 A mandatory interrupt will also be issued, the same as for an edge violation, unless disabled with the
 nonstandard *specialinterrupt* flag.
 
@@ -531,7 +545,7 @@ Setting both x and y with visible set on both will cause a 70 usec delay!
 
 Two character sets are included.
 
-Somewhat confusingly, *upper shift* selects character set 1, while *lower shift* selects charater set 2.
+Somewhat confusingly, *upper shift* selects character set 1, while *lower shift* selects character set 2.
 
 The second is available if configured via the *two340charsets=yes* directive in the pidp-1 config file
 or it has been set in the *parameter* command.
@@ -566,7 +580,7 @@ can be used:
 | \\00 | 1 or 2 octal digits 0-7 |
 
 The characters marked with an asterisk, *, are only valid when character set 2 is in use.\
-If octal digits are given, the a character of that octal value is inserted.
+If octal digits are given, a character of that octal value is inserted.
 
 ** - newline maps to carriage return because the Type 340 treats a cr as cr-lf internally.
 

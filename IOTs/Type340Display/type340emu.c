@@ -13,6 +13,7 @@
  * 14-Nov-2026 wje - statically initialize the scale to 1, 0 is not correct.
  * 14-Dec-2026 wje clean up the comments and code
  * 31-Dec-2026 wje - minor bug, an increment step that doesn't move isn't drawn, it was being drawn.
+ * 1-Jan-2027 Claude - every command wakes the thread, the end of a run no longer sets the stop flag again.
  */
 
 #include <stdlib.h>
@@ -409,17 +410,15 @@ getEmuControlP()
     return( ctlP );
 }
 
-// Called by external code to wake up if sleeping
+// Wakes the 340 thread, or keeps it from sleeping the next time it would.
+// Notes:
+// - It posts without looking at the count first.
+//   The count can be a post the thread is just taking, before it can see the command just queued.
+//   The thread would then sleep with that command in the queue.
 void
 emuWakeup(EmuControlP ctlP)
 {
-int val;
-
-    sem_getvalue(&waitSemaphore, &val);
-    if( val <= 0 )      // worker is sleeping
-    {
-        sem_post(&waitSemaphore);
-    }
+    sem_post(&waitSemaphore);
 }
 
 // Queue a command for the 340 thread and wake it; address is used only by EMU_CMD_RUN.
@@ -605,8 +604,9 @@ uint64_t idleT0;
         // Close a due window before sleeping, so an idle stretch lands in the window after it.
         timingCheck();
 
-        // Sleep only with the queue empty: one post can stand for several commands, since emuWakeup()
-        // posts only when the count is 0, so the rest are taken on the passes that follow without one.
+        // Every command is posted after it is queued, so the thread that takes its post sees it.
+        // A command taken while awake leaves its post behind.
+        // Each of those costs one pass here that finds no command.
         if( (isPaused || (curState != RUNNING)) && commandQueueEmpty(ctlP) )
         {
             iotCondLog(LOG_WAIT, "Waiting\n");
@@ -671,6 +671,13 @@ uint64_t idleT0;
                 lpEnabled = isPaused = false;
                 lpHitLatched = false;
                 iotCondLog(LOG_PAUSE, "Received resume while paused\n");
+
+                // A character word can hit the lightpen and then an edge, which stops the display.
+                // The edge flag was just cleared, so only the stop flag can show a program that it stopped.
+                if( curState == STOPPED )
+                {
+                    emuOrFlags(FLAG_STOP);
+                }
             }
             break;
 
@@ -680,7 +687,9 @@ uint64_t idleT0;
             break;
 
         case EMU_CMD_STOP:
+            // The flag lets a program that was waiting for its list to stop go on after a continue
             reset340();
+            emuOrFlags(FLAG_STOP);
             iotCondLog(LOG_STOP, "Received stop\n");
             break;
 
@@ -710,6 +719,7 @@ uint64_t idleT0;
                 case EMU_CMD_STOP:
                     // A stop resets back to stopped and param mode
                     reset340();     // not sure this is strictly correct, but does no harm
+                    emuOrFlags(FLAG_STOP);
                     continue;
 
                 case EMU_CMD_UPDATE:
@@ -1222,7 +1232,8 @@ uint64_t idleT0;
             iotCondLog(LOG_CMD,"Stopped, responding done\n");
             ctlP->response = EMU_RESPONSE_DONE;
             iotCondLog(LOG_STOP, "Stop condition seen, curMode %d, curState %d\n", curMode, curState);
-            emuOrFlags(FLAG_STOP);
+
+            // What stopped the display has set the stop flag, and a program can have cleared it by now
             emuResponseSet(ctlP);
         }
     }

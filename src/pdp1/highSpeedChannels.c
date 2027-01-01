@@ -14,13 +14,13 @@
  * The CPU decides whether a request can be taken at all and restarts an instruction
  * that a steal interrupts.
  *
- * With the crosspoint switch the Type 15 memory controller provides, core is four groups of four banks,
+ * With the crosspoint setting on, core is four groups of four banks,
  * each on its own memory control, and each channel is on a port that accesses
  * a bank group based on the high two 16 bit address bits in its request.
  * A pass then transfers at most one word per group and per port, and a lower-priority request
  * only waits a cycle when its request is in the group a higher priority request is using.
  *
- * Every transfer accesses core in its possibly stolen cycle except in IMMEDIATE and THREADED modes
+ * Every transfer accesses core in its stolen cycle except in IMMEDIATE and THREADED modes
  * whose requester moves the data itself and only times the cycles owed by the transfer.
  * Requests can come from any thread.
  * The emulator thread never takes a lock or waits on another thread here, every field the
@@ -56,7 +56,7 @@
  * 3-Oct-2026 wje properly handle pdp-1 timing in the middle of a 2 cycle instruction.
  * 7-Nov-2026 wje add hscCore.h
  * 18-Dec-2026 wje add crosspoint support, clean up the code
- * 18-Dec-2026 wje crosspoint is always on because it was so in the hardware with > 16K of memory
+ * 1-Jan-2027 wje add the crosspoint emable/disable back, but it is always enabled
 */
 
 #include <unistd.h>
@@ -95,10 +95,8 @@
 // THe threshold where we usleep() instead of spin-wait.
 #define HSC_SPIN_LIMIT_US 20
 
-// The PDP-1D crosspoint support, actually a featue of the Type 15 memory controller
-// and a standard DEC feature.
-// It groups memory into four 4K banks each, group and hasthree channel ports and one CPU port.
-// It is essentially a 4x4 crosspoint switch.
+// The PDP-1D crosspoint support,
+// Four memory controls of four 4K banks each, three channel ports and one CPU port.
 // Channel n is on port (n-1) % 3, so channel 4 shares channel 1's port and 5 shares 2's.
 // The CPU port has the lowest priority.
 #define NUMGROUPS 4
@@ -143,6 +141,8 @@ static HSCControlP chans[] = {&chan1, &chan2, &chan3, &chan4, &chan5};
 
 // The memory controls and ports one pass has used, built up as the channels are served in
 // priority order.
+// Without crosspoint enabled everything is group 0 on port 0, so the first word
+// transferred takes the pass, as on a machine without at least 32K of memory.
 typedef struct {
     bool mayTakeCpu;            // a word can take the cycle the CPU wants in its own group
     int cpuGroup;               // the group of the CPU's next cycle
@@ -150,6 +150,10 @@ typedef struct {
     unsigned portsTaken;        // a bit per port that has transferred a word
     bool steal;                 // a transfer took the CPU's group, the CPU does not cycle
     } PassState, *PassStateP;
+
+// Emulator thread only, set by configure() through HSCsetCrosspoint().
+// Initially on, see the comments for hscSetCrosspoint() below.
+static bool crosspointOn = true;
 
 static HSCControlP getControlP(HSCChannelP chanP);
 static void completeChannel(HSCControlP ctlP);
@@ -167,10 +171,33 @@ static void hscSpinWait(int us);
 
 extern PDP1P pdp1P;     // from main.c
 
+// The crosspoint function is permananently enabled.
+// This was not a PDP-1D enhancement, but a standard feature of the Type 15 memory control.
+// Since the pidp-1 always has the Type 15, this is now a no-op.
+// Changing this back restores the original behavior.
+// Turn the crosspoint on or off, from configure() on the emulator thread.
+// Owed cycles keep their group so the setting can be changed between passes.
+void
+HSCsetCrosspoint(bool on)
+{
+    crosspointOn = true;
+}
+
+// Whether the crosspoint is on.
+// A pass the CPU loses is then a wait for its memory control,
+// not a break that restarts its instruction.
+// See the comments above.
+bool
+HSCcrosspoint(void)
+{
+    return(crosspointOn);
+}
+
 // Service routine called from the run loop on the emulator thread, once per 5us pass.
 // mayTake is false when the CPU cannot be interrupted at this point, specifically inside
 // a sequence break's entry, or after cycle 0 of a once-deferred jump.
 // Transfers and owed cycles in the CPU's group then stay due for a later pass.
+// With crosspoint on, mayTake is ignored.
 // A channel on its own port steals no break cycle from the CPU, there is nothing to hold off
 // and the CPU only waits for its memory control.
 // cpuBank is the bank the CPU's next cycle addresses, cpuNextBank().
@@ -184,7 +211,7 @@ bool lightOn;
 HSCControlP ctlP;
 PassState pass;
 
-    pass.mayTakeCpu = true;
+    pass.mayTakeCpu = (crosspointOn)?true:mayTake;
     pass.cpuGroup = groupOfBank(cpuBank);
     pass.groupsTaken = 0;
     pass.portsTaken = 0;
@@ -206,7 +233,7 @@ PassState pass;
             }
         }
 
-        serviceChannel(ctlP, i % NUMPORTS, &pass);
+        serviceChannel(ctlP, (crosspointOn)?(i % NUMPORTS):0, &pass);
 
         if( ctlP->onCount > 0 )
         {
@@ -741,10 +768,10 @@ int made;
     // due > ticksDone >= 0 here, and due <= ticksTotal, so ticksTotal is not 0.
     if( (uint64_t)ctlP->ticksDone < due )
     {
-        // With crosspoint active, ticks past this pass's own fell inside a multiply or divide or
+        // With crosspoint, ticks past this pass's own fell inside a multiply or divide or
         // while the CPU was stopped, the CPU does no memory accesses.
         // Channel transfers steal no cycles from the CPU, so they continue now.
-        if( (due - (uint64_t)ctlP->ticksDone) > 1 )
+        if( crosspointOn && ((due - (uint64_t)ctlP->ticksDone) > 1) )
         {
             made = (int)(((due - 1) * (uint64_t)ctlP->request.count) / (uint64_t)ctlP->ticksTotal);
             while( ctlP->wordsMade < made )
@@ -774,11 +801,11 @@ int made;
     }
 }
 
-// The memory control a bank is on, its group.
+// The memory control a bank is on, its group with crosspoint enabled else the single memory group, 0.
 static int
 groupOfBank(int bank)
 {
-    return( (bank / BANKS_PER_GROUP) % NUMGROUPS );
+    return( (crosspointOn)?((bank / BANKS_PER_GROUP) % NUMGROUPS):0 );
 }
 
 // The group an owed slot's cycles are taken in, the slot's own or the CPU's for HSCsteal()'s.

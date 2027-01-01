@@ -5,9 +5,9 @@ It is not a guide to C: it covers what is specific to C on the PDP-1, the comman
 compiler differs from C99, what its data types mean on an 18-bit 1's complement machine, and how a
 program uses the emulated devices.
 
-This is version 1.7 and covers c1 v1.11\
+This is version 2.2 and covers c1 v2.2\
 It is updated as needed, it is valid for later c1 versions.\
-Edit date 27-Dec-2026
+Edit date 1-Jan-2027
 
 ## What is **c1**?
 
@@ -2168,7 +2168,8 @@ static int i;
 }
 ```
 
-**What a block holds.**\
+### What a block holds
+
 Each statement is one PDP-1 word, an instruction like `lac %n` or `iot 32` or a
 number like `732132`, with an optional label before it, `again, idx %k`,
 and an optional `//` comment after it.
@@ -2186,7 +2187,8 @@ Refused, with a message naming the line of the block:
 c1 counts each bank's words one by one, and a statement that creates more than one word or none would
 make the count wrong.
 
-**Accessing C's variables.**\
+### Accessing C's variables
+
 Use `%` before the name of any variable in scope, a local, a parameter, a static, a global.
 c1 renames it to its generated am1 label, e.g., `lac %j`.\
 `%%` is an escaped `%`, as in `[4 %% 3]`, am1 `[4 % 3]`.
@@ -2206,31 +2208,36 @@ variables that are never in use at the same time share one word.
 c1 knows a block uses a variable only from its `%name`, a label written by hand can and probably will
 be wrong.
 
-**The bank.**\
+### The bank
+
 An instruction holds a 12-bit address so a variable a block names must be in the bank of
 the block's function.
 c1 generally puts a variable in the bank of the first function whose block uses it, space allowing.
-When it cannot, the `__asm` line is refused, naming the variable.
+When it cannot, the `__asm` line is refused naming the variable.
 `#pragma bank` can put the function and the variable in the same bank.
 
-**Labels.**\
+### Labels
+
 A block's labels are private to it, c1 wraps them in am1 `local` blocks.
 Two blocks can use the same label.
 Code in a block jumps only to its own labels and leaves by its last line.
 
-**AC and IO** hold nothing for the block when it starts and nothing for C when it ends.
+### AC and IO
+
+They hold nothing for the block when it starts and nothing for C when it ends.
 The block loads what it needs through `%name` references
 and saves a value for C stored in a variable, as `dac %a` does above.
 
-**What c1 leaves to you.**\
+### What c1 leaves to you
+
 c1 adds nothing after a block and at every optimization level it keeps each
 of its lines, in order, as written.
-Two things follow, and the block must handle both:
+Two things follow from this and the block must handle both:
+
 - **The overflow flag.**
   It is clear when a block starts and c1 expects it to be clear when the block ends.
-  A block that might set it via an `add`, `sub`, a `jsp`, etc. must clear it before it
-  ends.
-  `szo i spa sma`, a skip that never skips and only clears the flag, is an easy one-instruction way to do so.
+  A block that might set it via an `add`, `sub`, a `jsp`, etc. must clear it before it ends.\
+  `szo i spa sma`, a skip that never skips and only clears the flag, is an easy one-instruction way to do so.\
   Loads, stores, the logical instructions, shifts and rotates, `law`, `idx`, `isp`, `mul`, `div` and
   the IOTs never set the flag.
   ```
@@ -2249,9 +2256,39 @@ Two things follow, and the block must handle both:
   if (on) { ... }
   ```
 
+### A counted loop around a block
+
+At every level above `-O0` c1 counts a loop with one `isp` when the loop runs a number of times known at
+compile time and nothing in the loop reads the counter.
+A loop that contains an `__asm` block is counted the same way:
+```
+int i;
+
+for( i = 1; i <= 100; i++ )
+{
+    __asm("idx %y");
+}
+```
+The loop keeps its longer count and compare when any of these is true:
+- A block in the loop names the counter, as `%i`.
+- The counter's address is taken anywhere in the function, by `&i` in C or by `law %i` or `[%i]` in a block.
+- The loop has a `break`.
+- The counter is `static`, `volatile`, or not an `int`.
+- The block is the last statement in the loop and its last line can skip.
+  c1 treats every IOT, `jsp`, `jda` and `div` as a line that can skip, along with the skip instructions.
+
+A block that ends with an IOT and does not skip can end with a `nop` instead, or with the `dac` that stores
+the result.
+The loop is then counted:
+```
+__asm("iot 2232; dac %t");
+```
+The counter's variable is not updated while a counted loop runs, and has the correct final value
+after the loop if the program uses it there.
+
 ### Routines in an am1 file
 
-A routine that needs labels, tables, constants or text goes in an am1 file given on c1's command line.
+A routine that needs labels, tables, constants, or text goes in an am1 file given on c1's command line.
 A block calls the routine by its bare name.
 ```
 c1 prog.c times3.am1
@@ -2280,13 +2317,15 @@ t3t, 0
 
 c1 takes any argument ending in `.am1` as an am1 file, in any position.
 The program's name comes from the first `.c` file.
+The output *prog.am1* must not be one of the am1 files or a file one of them includes.
 All the am1 files on the command line form one unit, in command-line order, so a routine in one file
 can call a routine in another by its bare name.
 c1 reads each file with an am1 `#include` and ends it with `#uninclude`.
 A file's `#include` lines find their files in the file's directory, and the file's `#define`s do not
 reach the rest of the program.
 
-**The names a block can use.**\
+### The names a block can use
+
 A block can name the unit's global labels.
 A file's `local` labels and its `#define`s belong to the file.
 A block that names one of them gets am1's message that the symbol has no defined value.
@@ -2294,8 +2333,9 @@ A name that matches no label is left to am1 in the same way.
 A C variable with the name of a routine does not clash with the routine, since `%times3` names the
 variable and `times3` names the routine.
 
-**What a file cannot hold.**\
-c1 places the unit's words itself, so an am1 file cannot hold:
+### What a file cannot contain
+
+c1 places the unit's words itself, so an am1 file cannot have:
 - an origin, `0100/`
 - `bank`
 - `start`
@@ -2305,11 +2345,12 @@ c1 places the unit's words itself, so an am1 file cannot hold:
 
 c1 refuses each with a message naming the line of the file.
 
-**The am1 file's bank.**\
-An address in an instruction is 12 bits, so a block calls the unit only from the unit's bank.
+### The am1 file's bank
+
+An address in an instruction is 12 bits so a block calls the unit only from the unit's bank.
 c1 puts the unit in the bank of the first function it places whose block names one of the unit's labels.
-c1 puts every other function whose block names one of the unit's labels in the same bank when that bank has
-space.
+c1 puts every other function whose block names one of the unit's labels in the same bank
+when that bank has space.
 In a program with overlays made by c1, a function that names the unit stays resident when the function's
 window is in another bank, see *Overlays*.
 c1 refuses a block in any other bank that names the unit.
@@ -2317,7 +2358,8 @@ c1 refuses a block in any other bank that names the unit.
 c1 places a unit that no block names, with a warning.
 `-map` lists the unit and its words in its bank's entry.
 
-**Writing a routine.**\
+### Writing a routine
+
 The rules for a block apply to the call.
 - A block enters the routine with `jsp` from the routine's bank, so the routine stores the return
   address from AC by `dap` and returns through it, as `times3` does.
@@ -2474,6 +2516,7 @@ What is done, by kind:\
 - *Induction variables.*\
   A counter and the addresses stepped with it are rewritten so the loop steps a
   pointer, ends on an `isp` count or a single compare, and enters at its body's top.
+  A loop that contains an `__asm` block gets only the `isp` count, see *am1 inside a function*.
 - *Invariant code.*\
   A computation or a load through a pointer that does not change in the loop is
   moved before it.
@@ -2524,6 +2567,21 @@ What is done, by kind:\
   - A `long` `*` by a power of two becomes a shift.
   - A `long` `%` by a power of two is inlined.
 - *Shifts by a variable count* are a tight `isp` loop with the value in IO.
+- *Adding 1.*\
+  `x = x + 1` and `x += 1` are the same single `idx` as `++x` when x is an `int` or a pointer to a type
+  of one word.
+- *Storing part of a word.*\
+  A bit-field in the low 12 bits of a word is stored by one `dap` and a bit-field in the high 6 bits by
+  a `dip`.
+  The same stores written with masks are also a `dap` or a `dip` when the variables are `unsigned` or
+  `__word`:
+  ```
+  unsigned w, adr, op;
+
+  w = (w & 0770000) | (adr & 07777);      // dap
+  w = (w & 07777) | (op << 12);           // rotates op, then dip
+  ```
+- *Rotates of 10 to 17 places* are done as one shorter rotate in the other direction.
 - *Small rewrites.*\
   An `add`'s operands are swapped to save a store, two constant `and`s become one, a
   word's two halves stored as 0 become one `dzm`, etc.

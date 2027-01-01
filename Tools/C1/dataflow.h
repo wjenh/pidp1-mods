@@ -327,6 +327,9 @@ extern int (*gDfRunWordP)(int fn, const DfLoc *lP);
 // A control making every block dominated by the entry and itself alone, so
 // no back edge and no loop is found.
 extern int gDfDomEntryOnly;
+// A control of an __asm statement's effect by its text (gIrAsmByText), which
+// takes it as naming no word of the function.
+extern int gDfAsmNamesNone;
 // AC dead at the exit of a function returning void, above -O0, cleared by
 // -fno-void-exit.
 // Its control -fcontrol-void-exit-main takes main also, so a void main's

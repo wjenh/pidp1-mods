@@ -57,7 +57,7 @@
 // What an instruction of the IR is to the model.
 typedef enum XOp
 {
-    X_LAC, X_DAC, X_ADD, X_SUB, X_AND, X_IOR, X_XOR, X_LIO, X_DIO, X_DZM,
+    X_LAC, X_DAC, X_DAP, X_DIP, X_ADD, X_SUB, X_AND, X_IOR, X_XOR, X_LIO, X_DIO, X_DZM,
     X_IDX, X_ISP, X_SAD, X_SAS, X_MUL, X_DIV, X_LAW, X_JMP, X_JSP, X_JDA,
     X_CLA, X_CLI, X_CMA, X_CLC, X_NOP, X_HLT, X_LAI, X_LIA, X_SKIP, X_SHIFT,
     X_DATA, X_ASM, X_OVCALL, X_IOT, X_UNMODELED
@@ -508,6 +508,8 @@ static const XName gNames[] =
 {
     { "lac", X_LAC, 020, 0, 0 },
     { "dac", X_DAC, 024, 0, 0 },
+    { "dap", X_DAP, 026, 0, 0 },
+    { "dip", X_DIP, 030, 0, 0 },
     { "add", X_ADD, 040, 0, 0 },
     { "sub", X_SUB, 042, 0, 0 },
     { "and", X_AND, 002, 0, 0 },
@@ -2818,6 +2820,16 @@ int i;
         break;
     case X_DAC:
         if( writeOperand(xP, gAC) )
+        {
+            return internalError("a store into a pool literal", xP);
+        }
+        break;
+    case X_DAP:
+    case X_DIP:
+        // dap stores AC's bits 6-17, dip its bits 0-5, and the word keeps
+        // the rest (F15D).
+        m = ( (xP->op == X_DAP)?07777UL:0770000UL );
+        if( writeOperand(xP, (gAC & m) | (readOperand(xP) & ~m)) )
         {
             return internalError("a store into a pool literal", xP);
         }

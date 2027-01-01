@@ -89,6 +89,10 @@ int gOptCopyRename = 1;
 int gOptCopyRenameAnyBank = 0;
 int gOptPostStep = 1;
 int gOptPostStepAny = 0;
+int gOptPartTrim = 1;
+int gOptPartTrimLive = 0;
+int gOptPartFill = 1;
+int gOptPartFillLive = 0;
 
 #define WORD_MASK 0777777UL
 #define WORD_SIGN 0400000UL
@@ -394,7 +398,8 @@ static const char *const namesPP[OPT_RULE_COUNT] =
     "and-pair-folded", "byte-address-reused", "byte-reloaded",
     "round-dropped", "float-reload", "float-inline", "byte-reload-temp", "skip-jmp-next-deleted",
     "test-threaded", "add0-next-deleted", "copy-renamed",
-    "range-sar-zero", "post-step-moved"
+    "range-sar-zero", "post-step-moved", "part-trimmed",
+    "part-filled"
 };
 FnCounts *cP;
 long total;
@@ -5883,6 +5888,298 @@ int s;
     return changed;
 }
 
+// What dap and dip ignore.
+
+// The most instructions before a dap or a dip that are judged as one.
+#define PART_CHAIN 12
+
+// Puts in *resultP what the instruction makes of AC holding a, for a shift or
+// rotate of AC and an and, ior or xor of a pool literal.
+// Returns zero for any other.
+static int
+partStep(const Insn *iP, unsigned long a, unsigned long *resultP)
+{
+const Operand *oP;
+unsigned long k;
+
+    oP = iP->operandP;
+    if( oP && !oP->indirect && (oP->kind == OPND_SHIFT) )
+    {
+        return optShift(iP->infoP->nameP, a, (int)oP->bits, resultP);
+    }
+    return ( poolBits(iP, &k) && optLogic(iP->infoP->nameP, a, k, resultP) );
+}
+
+// Returns the left turn of AC, 0 to 17 places, that leaves the same bits of
+// the mask as sites first to last do, or -1 when none does.
+static int
+partTurn(const DfFunc *dP, int first, int last, unsigned long mask)
+{
+unsigned long imagesP[19];
+unsigned long a;
+int turn;
+int i;
+int s;
+
+    // Each instruction makes each bit from at most one bit of AC and a
+    // constant, by exclusive or, so together they are known by what they make
+    // of 0 and of each bit alone.
+    for( i = 0; i < 19; i++ )
+    {
+        imagesP[i] = ( (i < 18)?(1UL << i):0 );
+        for( s = first; s <= last; s++ )
+        {
+            if( !partStep(dP->sitesP[s].insnP, imagesP[i], &imagesP[i]) )
+            {
+                return -1;
+            }
+        }
+    }
+    for( turn = 0; turn < 18; turn++ )
+    {
+        for( i = 0; i < 19; i++ )
+        {
+            optShift("ral", ( (i < 18)?(1UL << i):0 ), turn, &a);
+            if( (a ^ imagesP[i]) & mask )
+            {
+                break;
+            }
+        }
+        if( i == 19 )
+        {
+            return turn;
+        }
+    }
+    return -1;
+}
+
+// Returns the instruction that stores the part of a word an and or an ior of
+// a pool literal clears or sets, dap or dip, or NULL when iP is neither.
+static const char *
+partFillOp(const Insn *iP)
+{
+unsigned long k;
+int sets;
+
+    if( !iP->infoP || iP->raw || !poolBits(iP, &k) )
+    {
+        return NULL;
+    }
+    sets = ( strcmp(iP->infoP->nameP, "ior") == 0 );
+    if( !sets && (strcmp(iP->infoP->nameP, "and") != 0) )
+    {
+        return NULL;
+    }
+    if( !sets )
+    {
+        k ^= WORD_MASK;
+    }
+    return ( (k == 07777UL)?"dap":((k == 0770000UL)?"dip":NULL) );
+}
+
+// Returns nonzero when the list holds a dap, a dip, or an and or ior that
+// one may replace, so a function with none builds no graph for them.
+static int
+partStores(const Insn *codeP)
+{
+const Insn *iP;
+
+    for( iP = codeP; iP; iP = iP->nextP )
+    {
+        if( iP->deleted || iP->raw || !iP->opP )
+        {
+            continue;
+        }
+        if( (strcmp(iP->opP, "dap") == 0) || (strcmp(iP->opP, "dip") == 0) || (gOptPartFill && partFillOp(iP)) )
+        {
+            return 1;
+        }
+    }
+    return 0;
+}
+
+// Rewrites lac x; and [k]; dac x, the dac at site s and AC dead after it, as
+// cla; dap x or cla; dip x, where k clears just that part, and an ior that
+// sets it with law i 0 for the cla.
+// That is a word and 15 us fewer.
+// Returns nonzero when it did.
+// Notes:
+// - With no lac, AC having the word already, the and and the dac stay,
+//   since nothing here says that the word holds what AC did.
+static int
+partFillAt(DfFunc *dP, const Insn *codeP, int s)
+{
+const char *opP;
+const char *loadOpP;
+Insn *loadP;
+Insn *maskP;
+Insn *storeP;
+char text[16];
+
+    if( (s - 2) < dP->blockSiteP[dP->sitesP[s].blockP->id] )
+    {
+        return 0;
+    }
+    loadP = dP->sitesP[s - 2].insnP;
+    maskP = dP->sitesP[s - 1].insnP;
+    storeP = dP->sitesP[s].insnP;
+    if( !smallPlain(loadP) || !smallPlain(maskP) || !smallPlain(storeP) || (strcmp(loadP->infoP->nameP, "lac") != 0) ||
+        !loadP->argP || !storeP->argP || (strcmp(loadP->argP, storeP->argP) != 0) )
+    {
+        return 0;
+    }
+    opP = partFillOp(maskP);
+    if( !opP || groupNames(codeP, loadP) || groupNames(codeP, maskP) || groupNames(codeP, storeP) )
+    {
+        return 0;
+    }
+    runsHolding(loadP);
+    runsHolding(maskP);
+    runsHolding(storeP);
+    irLoadForm(( (strcmp(maskP->infoP->nameP, "ior") == 0)?WORD_MASK:0 ), &loadOpP, text, sizeof(text));
+    emitSetInsn(loadP, loadOpP, ( text[0]?treeStrdup(text):NULL ));
+    maskP->deleted = 1;
+    emitSetInsn(storeP, opP, storeP->argP);
+    return 1;
+}
+
+// Returns the first site that surely leads to site s with no other way in
+// between.
+// A label whose jumps the range facts took away still starts a block, so the
+// walk goes on into the block above where that is the only way in.
+static int
+straightFrom(const DfFunc *dP, int s)
+{
+const Block *bP;
+const Block *pP;
+
+    for( bP = dP->sitesP[s].blockP; !bP->isEntry && !bP->setjmpRet && (bP->predCount == 1); bP = pP )
+    {
+        pP = bP->predPP[0];
+        if( (pP->id != (bP->id - 1)) || (pP->succCount != 1) || pP->isAsm )
+        {
+            break;
+        }
+    }
+    return dP->blockSiteP[bP->id];
+}
+
+// Trims the instructions before the dap or dip at site s, AC dead after it.
+// Returns nonzero when it changed any.
+static int
+partTrimAt(DfFunc *dP, const Insn *codeP, int s)
+{
+unsigned long mask;
+unsigned long a;
+char text[8];
+Insn *iP;
+int first;
+int start;
+int turn;
+int k;
+
+    mask = ( (strcmp(dP->sitesP[s].insnP->infoP->nameP, "dap") == 0)?07777UL:0770000UL );
+    start = straightFrom(dP, s);
+    for( first = s; (first > start) && ((s - first) < PART_CHAIN); first-- )
+    {
+        iP = dP->sitesP[first - 1].insnP;
+        if( !smallPlain(iP) || !partStep(iP, 0, &a) || groupNames(codeP, iP) )
+        {
+            break;
+        }
+    }
+    // The longest run that is one turn of AC or none, where that is shorter.
+    for( ; first < s; first++ )
+    {
+        turn = partTurn(dP, first, s - 1, mask);
+        if( (turn >= 0) && ((s - first) > ((turn != 0)?1:0)) )
+        {
+            break;
+        }
+    }
+    if( first == s )
+    {
+        return 0;
+    }
+    for( k = first; k < s; k++ )
+    {
+        iP = dP->sitesP[k].insnP;
+        runsHolding(iP);
+        if( (k == first) && (turn != 0) )
+        {
+            snprintf(text, sizeof(text), "%ds", ( (turn <= 9)?turn:(18 - turn) ));
+            emitSetInsn(iP, ( (turn <= 9)?"ral":"rar" ), treeStrdup(text));
+        }
+        else
+        {
+            iP->deleted = 1;
+        }
+    }
+    return 1;
+}
+
+// Deletes the masks, turns and shifts of AC that a dap or a dip after them
+// ignores, or makes them the one turn that leaves the part it stores, and
+// makes a clear or a set of a part a dap or a dip.
+// Returns the number of stores trimmed, and adds those made to *filledP.
+// Notes:
+// - AC must be dead after the store, since what was trimmed is then missing
+//   from it.
+// - An add is never passed over, since a bit above the part can carry around
+//   into it.
+// - It runs once the common subexpressions have taken what they will, since
+//   a masked value used twice is better kept whole.
+static int
+partTrim(DfFunc *dP, const Insn *codeP, long *filledP)
+{
+const DfSite *sP;
+DfWord *liveP;
+const char *opP;
+int changed;
+int b;
+int s;
+int w;
+
+    liveP = malloc((size_t)dP->words * sizeof(DfWord));
+    if( !liveP )
+    {
+        diagFatal("out of memory");
+    }
+    changed = 0;
+    for( b = 0; b < dP->flowP->count; b++ )
+    {
+        if( dP->flowP->blocksPP[b]->isAsm )
+        {
+            continue;
+        }
+        memcpy(liveP, dP->liveP->outPP[b], (size_t)dP->words * sizeof(DfWord));
+        for( s = dP->blockSiteP[b + 1] - 1; s >= dP->blockSiteP[b]; s-- )
+        {
+            sP = &dP->sitesP[s];
+            opP = ( (!sP->insnP->raw && sP->insnP->infoP)?sP->insnP->infoP->nameP:"" );
+            if( strcmp(opP, "hlt") == 0 )
+            {
+                // A halt reads everything, as the dead code takes it.
+                memset(liveP, 0xff, (size_t)dP->words * sizeof(DfWord));
+            }
+            if( gOptPartFill && (strcmp(opP, "dac") == 0) && !sP->insnP->deleted && (gOptPartFillLive || !setHas(liveP, DFL_AC)) )
+            {
+                *filledP += partFillAt(dP, codeP, s);
+            }
+            else if( gOptPartTrim && ((strcmp(opP, "dap") == 0) || (strcmp(opP, "dip") == 0)) && !sP->insnP->deleted && (gOptPartTrimLive || !setHas(liveP, DFL_AC)) )
+            {
+                changed += partTrimAt(dP, codeP, s);
+            }
+            for( w = 0; w < dP->words; w++ )
+            {
+                liveP[w] = ( (liveP[w] & ~sP->mustP[w]) | sP->readsP[w] );
+            }
+        }
+    }
+    free(liveP);
+    return changed;
+}
+
 // Runs the passes that only delete, when the rounds end at their cap, until
 // none changes anything.
 // They are the unreached blocks, the dead code, and a skip with its jmp to
@@ -5934,6 +6231,7 @@ rounds(const char *nameP, int fn, Insn *codeP, int clears)
 {
 const Flow *flowP;
 DfFunc *dP;
+long filled;
 int deleted;
 int changed;
 int round;
@@ -5953,11 +6251,12 @@ int round;
     // - Last, when clears is set, a jmp sent past a test the range facts
     //   decide (loopsThread), a zero stored by dzm (zeroDzm), under -O a
     //   copy's reads renamed (copyTemps), and an access through *p++ made
-    //   before p's step (postSteps).
+    //   before p's step (postSteps), and what a dap or dip ignores before it
+    //   trimmed (partTrim).
     // Rounds that reach the cap end with tidyAfterCap.
     // The dead code takes a flag clear, and the range facts a cla, only when
     // clears is set (deadCandidate, loopsRanges).
-    if( (gGenOpt != OPT_O0) && (gOptPropagate || gOptDeadCode || gOptConstPair || gOptAndPair || gOptByteReuse || gOptByteReload || gOptJmpNext || gOptCmaCancel || gGenRoundOnce || gOptSymOffset || gOptAddSwap || gOptCse || gLoopsRange || gLoopsInduction || gOptDzm || gOptCopyRename || gOptPostStep) )
+    if( (gGenOpt != OPT_O0) && (gOptPropagate || gOptDeadCode || gOptConstPair || gOptAndPair || gOptByteReuse || gOptByteReload || gOptJmpNext || gOptCmaCancel || gGenRoundOnce || gOptSymOffset || gOptAddSwap || gOptCse || gLoopsRange || gLoopsInduction || gOptDzm || gOptCopyRename || gOptPostStep || gOptPartTrim || gOptPartFill) )
     {
         for( round = 0; round < gOptRounds; round++ )
         {
@@ -6086,6 +6385,17 @@ int round;
                 dP = dfBuild(flowP);
                 changed = postSteps(dP, codeP);
                 gFnCounts[OPT_POST_STEP] += changed;
+                dfFree(dP);
+            }
+            if( (changed == 0) && clears && (gOptPartTrim || gOptPartFill) && partStores(codeP) )
+            {
+                dP = dfBuild(flowP);
+                dfLiveness(dP);
+                filled = 0;
+                changed = partTrim(dP, codeP, &filled);
+                gFnCounts[OPT_PART_TRIMMED] += changed;
+                gFnCounts[OPT_PART_FILLED] += filled;
+                changed += (int)filled;
                 dfFree(dP);
             }
             if( changed == 0 )

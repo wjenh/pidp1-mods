@@ -177,40 +177,14 @@
 // 18-Dec-2026 claude -  -opt-counts' "cma-canceled", -opt-rounds description added,
 //     -w, no warnings, and -size, Unix style size summary added.
 // 19-Dec-2026 wje - #pragma drumtext, general release cleanup
-// 21-Dec-2026 claude - define curses __C1_CURS_ names, fix two cases of incorrect labels being generated,
-//    a function not used creates no overlay, add #pragma banks(n), the program's bank usage limit.
-// 22-Dec-2026 claude - optimizer optimizations, some signed vs unsigned compares were missing warnings,
-//    fix a bank 0 overflow.
-// 22-Dec-2026 wje - reconcile changes make here with some made on the test machine
-// 23-Dec-2026 claude - fix a constant address in another bank reached through a pool word,
-//    add #pragma homebank(n) and -homebank,
-//    add #pragma address(bank, address), allow __asm outside a function at a given address,
-//    add #pragma console(none), a program with no console,
-//    a long times a constant power of two is a shift,
-//    -map now has a line for each of the C library's files,
-//    an integer cast to a pointer keeps all 18 bits.
-// 24-Dec-2026 wje - v1.6 release rework
-// 24-Dec-2026 wje - add #pragma sbs16, #pragma interrupt(f, n),  sbs_off() sticks on a break return
-// 25-Dec-2026 wje - v1.7 update, change to use the new sbs16 control IOT, update libs
-// 27-Dec-2026 wje - v1.8 update, the stack can span banks
-// 27-Dec-2026 claude - fix words sharing an address when an inlined function calls through a pointer
-// 27-Dec-2026 wje - v1.9 update
-// 27-Dec-2026 wje - v1.10 update, add some missing uninitialized warnings for longjmp, indirect and recursive calls
-// 27-Dec-2026 claude - a refusal names what had no room without overlays
-// 27-Dec-2026 claude - the data an __asm names has its space held in its function's bank
-// 27-Dec-2026 claude - a function whose __asm names data outside its automatic overlay's bank stays in the root
-// 27-Dec-2026 claude - the same for a function whose __asm names an am1 file's label
-// 27-Dec-2026 wje - v1.11 update
-// 30-Dec-2026 wje - v1.12 update adding env vars at the runtime command prompt
-// 30-Dec-2026 claude - an access through *p++ needs no temporary
-// 30-Dec-2026 claude - the choice to split the printf calls counts each overlay's words
-// 30-Dec-2026 claude - a short unsigned operation keeps the temporaries and IO that later code reads
+// Excess history trimmed, no longer relevant
 // 30-Dec-2022 wje - V1.13 update
 // 30-Dec-2026 claude - what is left of an unused expression is not reused as its value,
 //     an output that is an am1 file the program reads is refused,
 //     a volatile read in code that never runs is deleted with that code
-// 31-Dec-2026 wje/claude - rewrite of the floating point package, about twice as fast now
-// 31-Dec-2026 wje/claude - decimal conversion rewritten, %g 2x as fast,number read in about 60% of previous
+// 31-Dec-2026 wje/claude - rewrite of the floating point package and decimal conversion, about twice as fast now
+// 01-Jan-2027 claude - a store in the low 12 or high 6 bits of a word is a dap or dip, x = x + 1 is an idx,
+//     a loop of a known count with an __asm in it is counted by isp
 
 #include <dirent.h>
 #include <fcntl.h>
@@ -377,7 +351,9 @@ usage(void)
         "          [-fno-long-sign] [-fno-long-widemul] [-fno-rt-sect]\n"
         "          [-fno-drop-unnamed] [-fno-long-mul-pow2] [-fno-post-step]\n"
         "          [-fno-float-copy] [-fno-float-reload] [-fno-float-inline]\n"
-        "          [-fno-float-ptr]\n"
+        "          [-fno-float-ptr] [-fno-part-store] [-fno-part-trim]\n"
+        "          [-fno-part-mask] [-fno-part-fill] [-fno-plus-one]\n"
+        "          [-fno-loop-asm]\n"
         "          [-dump-tree] [-dump-ir] [-interp] [-interp-steps n]\n");
 #endif
     exit(1);
@@ -3358,6 +3334,14 @@ int i;
     {
         gOptAddrHeldStale = 1;
     }
+    else if( strcmp(argv[i], "-fno-loop-asm") == 0 )
+    {
+        gLoopsAsm = 0;
+    }
+    else if( strcmp(argv[i], "-fcontrol-loop-asm-named") == 0 )
+    {
+        gDfAsmNamesNone = 1;
+    }
     else if( strcmp(argv[i], "-fno-loop-entry") == 0 )
     {
         gLoopsEnter = 0;
@@ -3549,6 +3533,50 @@ int i;
     else if( strcmp(argv[i], "-fno-post-step") == 0 )
     {
         gOptPostStep = 0;
+    }
+    else if( strcmp(argv[i], "-fno-part-store") == 0 )
+    {
+        gGenPartStore = 0;
+    }
+    else if( strcmp(argv[i], "-fcontrol-part-store-swap") == 0 )
+    {
+        gGenPartStoreSwap = 1;
+    }
+    else if( strcmp(argv[i], "-fcontrol-part-held") == 0 )
+    {
+        gEmitPartHeld = 1;
+    }
+    else if( strcmp(argv[i], "-fno-part-trim") == 0 )
+    {
+        gOptPartTrim = 0;
+    }
+    else if( strcmp(argv[i], "-fno-part-fill") == 0 )
+    {
+        gOptPartFill = 0;
+    }
+    else if( strcmp(argv[i], "-fcontrol-part-fill-live") == 0 )
+    {
+        gOptPartFillLive = 1;
+    }
+    else if( strcmp(argv[i], "-fno-plus-one") == 0 )
+    {
+        gGenPlusOne = 0;
+    }
+    else if( strcmp(argv[i], "-fcontrol-plus-one-unsigned") == 0 )
+    {
+        gGenPlusOneUns = 1;
+    }
+    else if( strcmp(argv[i], "-fno-part-mask") == 0 )
+    {
+        gGenPartMask = 0;
+    }
+    else if( strcmp(argv[i], "-fcontrol-part-mask-int") == 0 )
+    {
+        gGenPartMaskInt = 1;
+    }
+    else if( strcmp(argv[i], "-fcontrol-part-trim-live") == 0 )
+    {
+        gOptPartTrimLive = 1;
     }
     else if( strcmp(argv[i], "-fcontrol-post-step-any") == 0 )
     {
@@ -3752,6 +3780,10 @@ int i;
     else if( strcmp(argv[i], "-fno-short-turn") == 0 )
     {
         gGenShortTurn = 0;
+    }
+    else if( strcmp(argv[i], "-fcontrol-short-turn-same") == 0 )
+    {
+        gGenShortTurnSame = 1;
     }
     else if( strcmp(argv[i], "-fcontrol-share-break") == 0 )
     {

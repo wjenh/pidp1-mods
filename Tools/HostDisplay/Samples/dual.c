@@ -2,7 +2,7 @@
 // the Type 340 with its Type 342 character generator.
 // This is a C version of the am1 FunStuff/Type340Demos/dual.am1 demo.
 //
-// The program draws every character on the Type 30, contantly redrawing them.
+// The program draws every character on the Type 30, constantly redrawing them.
 // The 340 is started once and its list then draws its text autonomously
 //
 

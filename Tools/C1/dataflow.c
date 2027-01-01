@@ -28,6 +28,8 @@
 //   back, so the caller's frame comes back unchanged.
 // - An IOT, an opaque operand and an __asm statement read everything and
 //   can write everything.
+//   While gIrAsmByText is set, an __asm statement's effect is by its text
+//   (asmEffect).
 // A volatile word, or one a break handler writes, can change, or be read,
 // between any two instructions.
 // It is live everywhere, and the value from outside the function, the
@@ -54,6 +56,7 @@ int gDfFliveFloatNone = 0;
 int gDfFliveStackThrough = 0;
 int (*gDfRunWordP)(int fn, const DfLoc *lP) = NULL;
 int gDfDomEntryOnly = 0;
+int gDfAsmNamesNone = 0;
 int gDfVoidExit = 1;
 int gDfVoidExitMain = 0;
 const DfRegion *gDfRegionP = NULL;
@@ -960,6 +963,34 @@ isSite(const Insn *iP)
     return ( iP->opP && !iP->commentP && !iP->deleted && (iP->raw || (iP->opP[0] != '\0')) );
 }
 
+// Marks as escaped each word of the function whose address an __asm
+// statement may take, for gIrAsmByText.
+static void
+asmEscapes(const DfFunc *dP, LocTable *tP)
+{
+const AsmUse *uP;
+const Insn *iP;
+int l;
+
+    for( iP = dP->flowP->codeP; iP; iP = iP->nextP )
+    {
+        for( uP = ((iP->deleted || !iP->raw)?NULL:iP->usesP); uP; uP = uP->nextP )
+        {
+            if( uP->unit || irAsmOperand(iP->opP, uP->labelP) )
+            {
+                continue;
+            }
+            for( l = DFL_WORDS; l < tP->count; l++ )
+            {
+                if( (tP->locsP[l].cls == DFC_OWN) && sameBase(tP->locsP[l].baseP, uP->labelP) )
+                {
+                    tP->locsP[l].escaped = 1;
+                }
+            }
+        }
+    }
+}
+
 // Finds every word the function's operands name, in the order first named,
 // then the frame words only address operands name.
 // It marks which of them escape and which no value fact can name.
@@ -1088,6 +1119,10 @@ int l;
                 table.locsP[l].noFact = 1;
             }
         }
+    }
+    if( gIrAsmByText )
+    {
+        asmEscapes(dP, &table);
     }
     // Other is no word a fact can name.
     // A word at a number can also be a named word.
@@ -1375,6 +1410,61 @@ int l;
     }
 }
 
+// Returns nonzero when the __asm statement of block bP names a word of the
+// object at label baseP.
+static int
+asmNames(const Block *bP, const char *baseP)
+{
+const AsmUse *uP;
+const Insn *iP;
+
+    for( iP = bP->firstP; iP && !gDfAsmNamesNone; iP = iP->nextP )
+    {
+        for( uP = ((iP->deleted || !iP->raw)?NULL:iP->usesP); uP; uP = uP->nextP )
+        {
+            if( !uP->unit && sameBase(uP->labelP, baseP) )
+            {
+                return 1;
+            }
+        }
+        if( iP == bP->lastP )
+        {
+            break;
+        }
+    }
+    return 0;
+}
+
+// Fills in what an __asm statement does by its text, for gIrAsmByText.
+// It reads and can write every word but the function's that it does not
+// name and whose address is not taken.
+// AC and IO hold nothing for it where it starts and nothing for C where it
+// ends, so it surely writes both and reads neither.
+// It reads the overflow flag, clear where it starts, and can write it.
+static void
+asmEffect(const DfFunc *dP, DfSite *sP)
+{
+const DfLoc *lP;
+int l;
+
+    setAdd(sP->readsP, DFL_OV);
+    setAdd(sP->mustP, DFL_AC);
+    setAdd(sP->mustP, DFL_IO);
+    for( l = 0; l < dP->locCount; l++ )
+    {
+        lP = &dP->locsP[l];
+        if( (lP->cls == DFC_OWN) && !lP->escaped && !asmNames(sP->blockP, lP->baseP) )
+        {
+            continue;
+        }
+        setAdd(sP->mayP, l);
+        if( l >= DFL_OTHER )
+        {
+            setAdd(sP->readsP, l);
+        }
+    }
+}
+
 // Fills in what one instruction does, by its row of the opcode table and
 // its operand, with the effects above for the calls.
 // An __asm statement reads and can write everything.
@@ -1393,6 +1483,11 @@ int l;
 
     iP = sP->insnP;
     words = dP->words;
+    if( iP->raw && gIrAsmByText )
+    {
+        asmEffect(dP, sP);
+        return;
+    }
     if( iP->raw )
     {
         setOr(sP->readsP, setsP->allP, words);
@@ -2867,6 +2962,21 @@ int n;
         else
         {
             vn = dfFactsBitsVn(dP, 0);
+        }
+        put(&n, wlP, wvP, ml, vn);
+    }
+    else if( (strcmp(opP, "dap") == 0) || (strcmp(opP, "dip") == 0) )
+    {
+        // AC keeps its value, which is not the word's.
+        if( !direct || (ml < 0) )
+        {
+            return 0;
+        }
+        vn = freshVn(stP);
+        if( !dP->locsP[ml].noFact && dfFactsBits(dP, vnOf(stP, DFL_AC), &a) && dfFactsBits(dP, vnOf(stP, ml), &b) )
+        {
+            r = ( (opP[1] == 'a')?07777UL:0770000UL );
+            vn = dfFactsBitsVn(dP, (a & r) | (b & ~r));
         }
         put(&n, wlP, wvP, ml, vn);
     }

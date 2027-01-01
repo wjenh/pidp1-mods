@@ -160,6 +160,11 @@ typedef enum OptRule
                                 // 2^n made cla (loops.c)
     OPT_POST_STEP,              // an access through *p++ made through p,
                                 // p's step after it or dropped
+    OPT_PART_TRIMMED,           // the masks and turns before a dap or dip
+                                // that it ignores, deleted or made one turn
+    OPT_PART_FILLED,            // a lac, an and or ior and a dac of one word
+                                // that clear or set a part, made cla or
+                                // law i 0 and a dap or dip
     OPT_RULE_COUNT
 } OptRule;
 
@@ -306,6 +311,21 @@ extern int gOptPostStep;
 // done or AC is needed after it.
 // -fcontrol-post-step-any sets it.
 extern int gOptPostStepAny;
+// Above -O0, the masks, turns and shifts of AC before a dap or a dip are
+// deleted, or made one turn, where the part stored is the same and AC is
+// dead after it.
+// -fno-part-trim clears it.
+extern int gOptPartTrim;
+// A test fault that trims though AC is needed after the store.
+// -fcontrol-part-trim-live sets it.
+extern int gOptPartTrimLive;
+// Above -O0, lac x; and [0770000]; dac x is made cla; dap x, and the same
+// with [07777] and with ior, where AC is dead after it.
+// -fno-part-fill clears it.
+extern int gOptPartFill;
+// A test fault that makes it though AC is needed after the store.
+// -fcontrol-part-fill-live sets it.
+extern int gOptPartFillLive;
 // Above -O0, an add [0] just before an add or a mul is deleted once the
 // rounds are done, since either makes a -0 operand +0 itself.
 // -fno-add0-next clears it.

@@ -162,6 +162,14 @@ struct DfFunc;
 extern int gIrNoRecognize;
 // Control: no edge from a call to a setjmp's return.
 extern int gIrNoSetjmpEdges;
+// While set, an __asm statement does only what its text says, as its rules
+// for the programmer have it.
+// It reads and writes the function's words it names and no other whose
+// address is not taken, AC and IO hold nothing for it, and it skips the
+// next word only where its last line may (irAsmSkips).
+// loops.c sets it while it reads a loop that holds one.
+// Every other pass takes an __asm statement to touch every word.
+extern int gIrAsmByText;
 // Control: an operand at a constant address written as it stands, whatever
 // bank it is in.
 extern int gIrAbsDirect;
@@ -193,6 +201,8 @@ void irNoteIndirect(const char *textP, const char *wordP);
 void irDecode(struct Insn *iP);
 const char *irConstOperand(const char *opP, const char *argP, int bank);
 const Operand *irRenamed(const Operand *oP, const char *textP, const char *baseP);
+int irAsmSkips(const struct Insn *firstP, const struct Insn *lastP);
+int irAsmOperand(const char *textP, const char *labelP);
 const char *irKindName(OperandKind kind);
 Flow *irBuildFlow(const char *nameP, int fn, struct Insn *firstP);
 void irDumpFunction(const Flow *flowP, const struct DfFunc *dfP);

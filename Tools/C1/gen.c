@@ -168,7 +168,14 @@ int gGenLongMulPow2 = 1;
 int gGenLongMulPow2Zero = 0;
 int gGenRtSect = 1;
 int gGenDropUnnamed = 1;
+int gGenPartStore = 1;
+int gGenPartStoreSwap = 0;
+int gGenPlusOne = 1;
+int gGenPlusOneUns = 0;
+int gGenPartMask = 1;
+int gGenPartMaskInt = 0;
 int gGenShortTurn = 1;
+int gGenShortTurnSame = 0;
 int gGenOpt = OPT_DEFAULT;
 int gGenConsole = CONS_AUTO;
 int gGenConsoleGiven = 0;
@@ -1433,17 +1440,44 @@ const char *endP;
     }
 }
 
+// Returns the rotate that turns the other way, or NULL for a shift.
+static const char *
+otherTurn(const char *opP)
+{
+static const char *const turnsPP[] = { "ral", "rar", "ril", "rir", NULL };
+int i;
+
+    for( i = 0; turnsPP[i]; i++ )
+    {
+        if( strcmp(opP, turnsPP[i]) == 0 )
+        {
+            return turnsPP[i ^ 1];
+        }
+    }
+    return NULL;
+}
+
 // Emits a shift of AC by count places, nine at most per instruction, or
 // of IO by an IO shift or rotate.
 static void
 shiftBy(const char *opP, long long count)
 {
+const char *otherP;
 char text[8];
 int step;
 
     if( count > 18 )
     {
         count = 18;
+    }
+    // A turn of 10 to 17 places is two instructions, and the turn the other
+    // way, 18 minus the count, leaves the same word in one.
+    // -O0 keeps the two.
+    if( (count > 9) && (count < 18) && (gGenOpt != OPT_O0) && gGenShortTurn && ((otherP = otherTurn(opP)) != NULL) )
+    {
+        // The control switch's deliberate fault turns the same way.
+        opP = ( gGenShortTurnSame?opP:otherP );
+        count = (18 - count);
     }
     while( count > 0 )
     {
@@ -2397,22 +2431,48 @@ fieldExtract(Member *fieldP)
     }
 }
 
-// Stores the value in AC, of the field's type, in the field, a
-// read-modify-write of the whole word that keeps its other bits.
+// Returns the one instruction that stores AC's bits of the mask in a word
+// and keeps the word's others, or NULL when there is none.
+// -O0 has none.
+static const char *
+partStoreOp(TaBits mask)
+{
+    if( !gGenPartStore || (gGenOpt == OPT_O0) )
+    {
+        return NULL;
+    }
+    mask &= 0777777;
+    if( mask == 07777 )
+    {
+        return ( gGenPartStoreSwap?"dip":"dap" );
+    }
+    if( mask == 0770000 )
+    {
+        return ( gGenPartStoreSwap?"dap":"dip" );
+    }
+    return NULL;
+}
+
+// Stores the value in AC, of the field's type, in the field, by dap or dip
+// for the word's low 12 bits or high 6, else by a read-modify-write of the
+// whole word that keeps its other bits.
 // With keep, AC is left holding the value as stored, else AC is lost.
 static void
 fieldStore(LVal *lvP)
 {
 Member *fieldP;
 const char *wordP;
+const char *opP;
 const char *tP;
 int width;
 
     fieldP = lvP->fieldP;
     width = fieldP->bitWidth;
+    opP = partStoreOp(typeFieldMask(fieldP));
     tP = NULL;
     // The value as stored, truncated to the field, with its top bit spread
     // for a signed one, is kept in a temporary first.
+    // dap and dip leave AC as it was, so they need no temporary.
     if( lvP->keep )
     {
         if( fieldSigned(fieldP) )
@@ -2426,14 +2486,26 @@ int width;
             // An 18-bit field takes every bit.
             emitOp("and", literal(((TaBits)1 << width) - 1));
         }
-        tP = tempGet();
-        emitOp("dac", tP);
+        if( !opP )
+        {
+            tP = tempGet();
+            emitOp("dac", tP);
+        }
     }
     // The rotate takes the value's low bits to the field's place, merged
     // into the word as word ^ ((word ^ bits) & mask).
     // A field of the whole word is stored as a word.
     shiftBy("ral", typeFieldShift(fieldP));
     wordP = fieldWord(lvP);
+    if( opP )
+    {
+        emitOp(opP, wordP);
+        if( lvP->keep )
+        {
+            shiftBy("rar", typeFieldShift(fieldP));
+        }
+        return;
+    }
     if( (typeFieldMask(fieldP) & 0777777) != 0777777 )
     {
         emitOp("xor", wordP);
@@ -5605,17 +5677,7 @@ const char *doneP;
         }
         else if( count > 0 )
         {
-            // A turn of more than 9 places is two instructions, and the
-            // turn the other way, 18 minus the count, is one.
-            // -O0 keeps the two.
-            if( (count > 9) && (gGenOpt != OPT_O0) && gGenShortTurn )
-            {
-                shiftBy(left?"rar":"ral", 18 - count);
-            }
-            else
-            {
-                shiftBy(left?"ral":"rar", count);
-            }
+            shiftBy(left?"ral":"rar", count);
             mask = left?((0777777ULL << count) & 0777777):(0777777ULL >> count);
             emitOp("and", literal(mask));
         }
@@ -8574,6 +8636,419 @@ int i;
     }
 }
 
+static int sameValue(const Node *aP, const Node *bP, int *readsP);
+
+// Returns nonzero when aP and bP are one lvalue, whose address is computed
+// twice to the same word.
+// Sets *readsP when computing it reads a variable, and leaves it alone
+// otherwise.
+// Notes:
+// - The word itself may be volatile, since the caller's one instruction
+//   makes the read and the write the C has.
+//   A volatile that the address is computed from is refused, since it would
+//   be read once in place of twice.
+static int
+sameLvalue(const Node *aP, const Node *bP, int *readsP)
+{
+    if( !aP || !bP || (aP->kind != bP->kind) || !aP->typeP || !bP->typeP || !typeCompatible(typeUnqualified(aP->typeP), typeUnqualified(bP->typeP)) )
+    {
+        return 0;
+    }
+    switch( (int)aP->kind )
+    {
+    case N_IDENT:
+        return ( aP->symP && (aP->symP == bP->symP) );
+    case N_MEMBER:
+        return ( (aP->memberP == bP->memberP) && sameLvalue(aP->aP, bP->aP, readsP) );
+    case N_DEREF:
+        return sameValue(aP->aP, bP->aP, readsP);
+    default:
+        return 0;
+    }
+}
+
+// Returns nonzero when aP and bP are one value, made of variables not
+// volatile, constants, addresses, conversions and one-instruction or
+// multiply operators.
+// Sets *readsP when it reads a variable.
+static int
+sameValue(const Node *aP, const Node *bP, int *readsP)
+{
+    if( !aP || !bP || (aP->kind != bP->kind) || (aP->op != bP->op) || !aP->typeP || !bP->typeP || !typeCompatible(typeUnqualified(aP->typeP), typeUnqualified(bP->typeP)) )
+    {
+        return 0;
+    }
+    switch( (int)aP->kind )
+    {
+    case N_CONST:
+        return ( (aP->bits == bP->bits) && !aP->nameP && !bP->nameP );
+    case N_IDENT:
+    case N_MEMBER:
+    case N_DEREF:
+        *readsP = 1;
+        return ( !genHasVolatile(aP) && !genHasVolatile(bP) && sameLvalue(aP, bP, readsP) );
+    case N_CONV:
+    case N_CAST:
+        if( aP->op == CV_DECAY )
+        {
+            return sameLvalue(aP->aP, bP->aP, readsP);
+        }
+        return sameValue(aP->aP, bP->aP, readsP);
+    case N_ADDR:
+        return sameLvalue(aP->aP, bP->aP, readsP);
+    case N_ADD:
+    case N_SUB:
+    case N_MUL:
+    case N_BAND:
+    case N_BOR:
+    case N_BXOR:
+    case N_SHL:
+    case N_SHR:
+        return ( sameValue(aP->aP, bP->aP, readsP) && sameValue(aP->bP, bP->bP, readsP) );
+    default:
+        return 0;
+    }
+}
+
+// Returns nonzero when idx adds 1 to a variable of the type, a plain int or
+// a pointer of scale 1.
+static int
+stepsByIdx(Type *typeP)
+{
+ValClass cls;
+
+    cls = valClass(typeP);
+    return ( (cls == VC_INT) || ((cls == VC_PTR) && (ptrScale(typeP) == 1)) || ((cls == VC_UNS) && gGenPlusOneUns) );
+}
+
+// Generates x = x + 1, x = 1 + x or x += 1 as the idx that ++x is, the
+// lvalue x already in *lvP and the new value left in AC.
+// Returns zero, with nothing generated, when nP is none of them or idx does
+// not serve.
+static int
+plusOne(Node *nP, LVal *lvP)
+{
+Type *typeP;
+Node *sumP;
+Node *oneP;
+const char *operandP;
+TaBits bits;
+int reads;
+
+    typeP = typeUnqualified(nP->aP->typeP);
+    if( !gGenPlusOne || (gGenOpt == OPT_O0) || !stepsByIdx(typeP) )
+    {
+        return 0;
+    }
+    reads = 0;
+    if( nP->kind == N_OPASSIGN )
+    {
+        // The sum is made in rhs's type, a pointer's in its own.
+        if( ((NodeKind)nP->op != N_ADD) || ((valClass(typeP) != VC_PTR) && (valClass(nP->bP->typeP) != valClass(typeP))) )
+        {
+            return 0;
+        }
+        oneP = nP->bP;
+    }
+    else
+    {
+        // A sum made unsigned or in two words wraps otherwise, and one made
+        // through a cast to another pointer steps by that one's size.
+        sumP = strip(nP->bP);
+        if( (sumP->kind != N_ADD) || (valClass(sumP->typeP) != valClass(typeP)) || !stepsByIdx(sumP->typeP) )
+        {
+            return 0;
+        }
+        if( sameLvalue(nP->aP, strip(sumP->aP), &reads) )
+        {
+            oneP = sumP->bP;
+        }
+        else if( sameLvalue(nP->aP, strip(sumP->bP), &reads) )
+        {
+            oneP = sumP->aP;
+        }
+        else
+        {
+            return 0;
+        }
+    }
+    if( !constBits(oneP, &bits) || (bits != 1) )
+    {
+        return 0;
+    }
+    operandP = lvOperand(lvP);
+    if( !operandP )
+    {
+        return 0;
+    }
+    emitOp("idx", operandP);
+    return 1;
+}
+
+// Returns nonzero when a value of class from converts to class to with its
+// 18 bits kept, as sameBits's do and a __word's to and from an int or an
+// unsigned.
+static int
+keepsWord(ValClass from, ValClass to)
+{
+    if( (from == VC_WORD) || (to == VC_WORD) )
+    {
+        return ( ((from == VC_WORD) || (from == VC_INT) || (from == VC_UNS) || (from == VC_UCHAR)) &&
+                 ((to == VC_WORD) || (to == VC_INT) || (to == VC_UNS)) );
+    }
+    return ( sameBits(from, to) || (gGenPartMaskInt && (from == VC_INT) && (to == VC_UNS)) );
+}
+
+// Returns the bits that may be 1 in a one-word expression's value, all 18
+// when nothing is known.
+static TaBits
+mayBits(Node *nP)
+{
+ValClass from;
+ValClass to;
+TaBits bits;
+long long count;
+
+    to = valClass(nP->typeP);
+    if( (to != VC_INT) && (to != VC_UNS) && (to != VC_WORD) && (to != VC_UCHAR) )
+    {
+        return 0777777;
+    }
+    switch( (int)nP->kind )
+    {
+    case N_CONST:
+        return ( nP->nameP?0777777:(nP->bits & 0777777) );
+    case N_BAND:
+        return ( mayBits(nP->aP) & mayBits(nP->bP) );
+    case N_BOR:
+    case N_BXOR:
+        return ( mayBits(nP->aP) | mayBits(nP->bP) );
+    case N_SHL:
+    case N_SHR:
+        // An int's shifts are of its sign and 17 bits.
+        if( (to == VC_INT) || (to == VC_UCHAR) || !constValue(nP->bP, &count) || (count < 0) || (count > 17) )
+        {
+            return 0777777;
+        }
+        bits = mayBits(nP->aP);
+        return ( (nP->kind == N_SHL)?((bits << count) & 0777777):(bits >> count) );
+    case N_CONV:
+    case N_CAST:
+        if( (nP->op != CV_INT) && (nP->op != CV_NONE) )
+        {
+            return 0777777;
+        }
+        from = valClass(nP->aP->typeP);
+        bits = mayBits(nP->aP);
+        if( keepsWord(from, to) || ((from == VC_INT) && (to == VC_UNS) && !(bits & 0400000)) )
+        {
+            return bits;
+        }
+        return 0777777;
+    default:
+        return ( (to == VC_UCHAR)?0777:0777777 );
+    }
+}
+
+// Returns the expression with the conversions that keep a word's bits
+// removed.
+static Node *
+stripWord(Node *nP)
+{
+    while( ((nP->kind == N_CONV) || (nP->kind == N_CAST)) && ((nP->op == CV_INT) || (nP->op == CV_NONE)) && keepsWord(valClass(nP->aP->typeP), valClass(nP->typeP)) )
+    {
+        nP = nP->aP;
+    }
+    return nP;
+}
+
+// Returns nonzero when nP is lhsP's word and'd or or'd, as kind says, with a
+// constant, in either order, and puts the constant in *bitsP.
+// Sets *readsP as sameLvalue does.
+static int
+maskOf(Node *lhsP, Node *nP, NodeKind kind, TaBits *bitsP, int *readsP)
+{
+    nP = stripWord(nP);
+    // In a plain int a -0 is made +0 before the mask, which is another word.
+    if( (nP->kind != kind) || ((valClass(nP->typeP) != VC_UNS) && (valClass(nP->typeP) != VC_WORD)) )
+    {
+        return 0;
+    }
+    return ( (constBits(nP->bP, bitsP) && sameLvalue(lhsP, stripWord(nP->aP), readsP)) ||
+             (constBits(nP->aP, bitsP) && sameLvalue(lhsP, stripWord(nP->bP), readsP)) );
+}
+
+// Generates a value whose bits of the part, a dap's or a dip's, are about to
+// be stored, and leaves out an outermost mask that passes them all, a shift
+// left by 12 places' own included.
+// The optimizer drops such a mask too, but not where the statement reads or
+// writes a volatile, and only there is it left out here, so a masked value
+// used twice stays one value elsewhere.
+static void
+genPartValue(Node *nP, TaBits part)
+{
+Node *innerP;
+Node *maskedP;
+TaBits bits;
+long long count;
+
+    if( !(gEmitFlags & INSN_KEEP) )
+    {
+        genExpr(nP, 1);
+        return;
+    }
+    for( ;; )
+    {
+        innerP = stripWord(nP);
+        // An int and'd with a mask that clears its sign converts to unsigned
+        // with its bits kept.
+        if( ((innerP->kind == N_CONV) || (innerP->kind == N_CAST)) && (innerP->op == CV_INT) && (valClass(innerP->typeP) == VC_UNS)
+            && (valClass(innerP->aP->typeP) == VC_INT) && !(mayBits(innerP->aP) & 0400000) )
+        {
+            innerP = innerP->aP;
+        }
+        if( (innerP->kind == N_SHL) && (part == 0770000) && (valClass(innerP->typeP) != VC_INT) && constValue(innerP->bP, &count) && (count == 12) )
+        {
+            genExpr(innerP->aP, 1);
+            shiftBy("ral", 12);
+            return;
+        }
+        if( innerP->kind != N_BAND )
+        {
+            break;
+        }
+        if( constBits(innerP->bP, &bits) )
+        {
+            maskedP = innerP->aP;
+        }
+        else if( constBits(innerP->aP, &bits) )
+        {
+            maskedP = innerP->bP;
+        }
+        else
+        {
+            break;
+        }
+        // An int's -0 is made +0 before its mask, so that mask stays.
+        if( ((bits & part) != part) || ((valClass(innerP->typeP) == VC_INT) && may(maskedP)) )
+        {
+            break;
+        }
+        nP = maskedP;
+    }
+    genExpr(nP, 1);
+}
+
+// Generates the store of part of a word that the C writes with masks, by dap
+// or dip, the lvalue already in *lvP:
+//   x = (x & 0770000) | y and x = (x & 07777) | y, y within the other bits
+//   x = x & K, x = x | K, x &= K and x |= K, K 0770000 or 07777, x volatile
+// Leaves the word in AC when want is set.
+// Returns zero, with nothing generated, when nP is none of them.
+// Notes:
+// - The masking is an unsigned's or a __word's.
+//   A negative int is converted by its value before the mask, which can
+//   carry into the high bits.
+// - A volatile word whose value is used keeps the merge, since dap leaves y
+//   in AC and the word would be read again.
+// - A clear or a set of a word that is not volatile is left to the
+//   optimizer, which knows whether AC is needed after it (opt.c's partFillAt).
+static int
+maskStore(Node *nP, LVal *lvP, int want)
+{
+Node *orP;
+Node *partP;
+const char *operandP;
+TaBits kept;
+TaBits part;
+ValClass cls;
+NodeKind kind;
+int fill;
+int isVolatile;
+int reads;
+
+    cls = valClass(typeUnqualified(nP->aP->typeP));
+    if( !gGenPartMask || (gGenOpt == OPT_O0) || ((cls != VC_UNS) && (cls != VC_WORD) && (cls != VC_INT)) )
+    {
+        return 0;
+    }
+    operandP = lvOperand(lvP);
+    isVolatile = genHasVolatile(nP->aP);
+    if( !operandP || (isVolatile && want) )
+    {
+        return 0;
+    }
+    partP = NULL;
+    fill = 0;
+    reads = 0;
+    if( nP->kind == N_OPASSIGN )
+    {
+        kind = (NodeKind)nP->op;
+        // An int's is left to the optimizer, since its -0 is made +0 first.
+        if( (cls == VC_INT) || ((kind != N_BAND) && (kind != N_BOR)) || !constBits(nP->bP, &kept) )
+        {
+            return 0;
+        }
+        fill = ( kind == N_BOR );
+    }
+    else if( maskOf(nP->aP, nP->bP, N_BAND, &kept, &reads) )
+    {
+        fill = 0;
+    }
+    else if( maskOf(nP->aP, nP->bP, N_BOR, &kept, &reads) )
+    {
+        fill = 1;
+    }
+    else
+    {
+        orP = stripWord(nP->bP);
+        if( (orP->kind != N_BOR) || ((valClass(orP->typeP) != VC_UNS) && (valClass(orP->typeP) != VC_WORD)) )
+        {
+            return 0;
+        }
+        if( maskOf(nP->aP, orP->aP, N_BAND, &kept, &reads) )
+        {
+            partP = orP->bP;
+        }
+        else if( maskOf(nP->aP, orP->bP, N_BAND, &kept, &reads) )
+        {
+            partP = orP->aP;
+        }
+        else
+        {
+            return 0;
+        }
+    }
+    part = ( fill?kept:(~kept & 0777777) );
+    if( !partStoreOp(part) )
+    {
+        return 0;
+    }
+    if( !partP )
+    {
+        if( !isVolatile )
+        {
+            return 0;
+        }
+        loadBits(fill?0777777:0);
+        emitOp(partStoreOp(part), operandP);
+        return 1;
+    }
+    // A y that changes a variable the address reads might change it between
+    // the address and the merge's read.
+    if( (mayBits(partP) & ~part) || (reads && hasSideEffect(partP)) )
+    {
+        return 0;
+    }
+    genPartValue(partP, part);
+    emitOp(partStoreOp(part), lvOperand(lvP));
+    if( want )
+    {
+        lvLoad(lvP);
+    }
+    return 1;
+}
+
 // Generates lhs = rhs, the value stored left in AC when want is set.
 // Otherwise a field's store may lose it.
 // The tree's rhs is already of the lhs's type.
@@ -8591,6 +9066,11 @@ long long value;
     // A constant into a char at a known byte address goes in place, with
     // no value in AC first.
     if( (lv.kind == LV_BYTE) && constValue(nP->bP, &value) && constStoreByteK(&lv, value) )
+    {
+        lvFree(&lv);
+        return;
+    }
+    if( plusOne(nP, &lv) || maskStore(nP, &lv, want) )
     {
         lvFree(&lv);
         return;
@@ -8631,6 +9111,11 @@ int mayLeft;
         return;
     }
     lv.keep = want;
+    if( plusOne(nP, &lv) || maskStore(nP, &lv, want) )
+    {
+        lvFree(&lv);
+        return;
+    }
     if( typeIsPointer(lhsTypeP) )
     {
         opTypeP = lhsTypeP;

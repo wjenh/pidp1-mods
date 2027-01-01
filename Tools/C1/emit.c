@@ -30,6 +30,7 @@
 int gEmitFacts = 1;
 int gEmitJumps = 1;
 int gEmitKeepFacts = 0;
+int gEmitPartHeld = 0;
 int gEmitNoInvert = 0;
 int gEmitIgnoreKeep = 0;
 int gEmitRegCopyFacts = 1;
@@ -1085,6 +1086,15 @@ int i;
     if( strcmp(opP, "dio") == 0 )
     {
         return factStore(fP, &fP->io, argP, keep);
+    }
+    if( (strcmp(opP, "dap") == 0) || (strcmp(opP, "dip") == 0) )
+    {
+        // Part of the word is AC's, so the word is another value and AC is
+        // as it was.
+        // The control switch's deliberate fault takes the word to be AC.
+        val = ( gEmitPartHeld?fP->ac:freshVal() );
+        factStore(fP, &val, argP, keep);
+        return 0;
     }
     if( strcmp(opP, "dzm") == 0 )
     {

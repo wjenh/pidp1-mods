@@ -151,6 +151,8 @@ typedef struct Insn
 // purpose.
 extern int gEmitFacts;          // the AC and IO facts, off under -O0
 extern int gEmitJumps;          // the skip and jump rules, off under -O0
+extern int gEmitPartHeld;       // control: a word dap or dip stored part of
+                                // taken to hold what AC does
 extern int gEmitKeepFacts;      // control: memory facts kept over a store
                                 // through a pointer
 extern int gEmitNoInvert;       // control: a skip's jmp deleted, the skip

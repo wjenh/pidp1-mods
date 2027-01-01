@@ -25,6 +25,7 @@
 int gIrNoRecognize = 0;
 int gIrNoSetjmpEdges = 0;
 int gIrAbsDirect = 0;
+int gIrAsmByText = 0;
 struct Insn *const *gIrEntriesPP = NULL;
 int gIrEntries = 0;
 int gIrDump = 0;
@@ -48,6 +49,10 @@ static const OpInfo gOps[] =
     // The memory reference group.
     { "lac",      1,  10,  M,         A,         0,                    ROLE_MEM },
     { "dac",      1,  10,  A,         M,         0,                    ROLE_MEM },
+    // dap and dip store part of AC and keep the rest of the word, so each
+    // reads the word it writes.
+    { "dap",      1,  10,  A|M,       M,         0,                    ROLE_MEM },
+    { "dip",      1,  10,  A|M,       M,         0,                    ROLE_MEM },
     { "add",      1,  10,  A|M,       A|V,       0,                    ROLE_MEM },
     { "sub",      1,  10,  A|M,       A|V,       0,                    ROLE_MEM },
     { "and",      1,  10,  A|M,       A,         0,                    ROLE_MEM },
@@ -1221,6 +1226,123 @@ Operand *nP;
     return nP;
 }
 
+// An __asm statement's text.
+
+// Returns the row of the instruction an __asm line's text starts with, and
+// puts the text after its mnemonic in *argPP.
+// A text that is a row's name as it stands, such as szo i spa sma, is that
+// row.
+// Returns NULL for a number, an IOT or any other text the table has no row
+// for, and for an operate instruction with more after its name.
+static const OpInfo *
+asmOp(const char *textP, const char **argPP)
+{
+const OpInfo *infoP;
+const char *pP;
+char op[16];
+size_t len;
+
+    while( (*textP == ' ') || (*textP == '\t') )
+    {
+        textP++;
+    }
+    *argPP = "";
+    if( (infoP = irOpInfo(textP)) != NULL )
+    {
+        return infoP;
+    }
+    for( pP = textP; nameChar((unsigned char)*pP); pP++ )
+    {
+    }
+    len = (size_t)(pP - textP);
+    if( (len == 0) || (len >= sizeof(op)) )
+    {
+        return NULL;
+    }
+    memcpy(op, textP, len);
+    op[len] = '\0';
+    while( (*pP == ' ') || (*pP == '\t') )
+    {
+        pP++;
+    }
+    *argPP = pP;
+    infoP = irOpInfo(op);
+    return ( (infoP && (infoP->role != ROLE_NONE))?infoP:NULL );
+}
+
+// Returns nonzero when the __asm statement from firstP to lastP may pass
+// over the word after it.
+// A skip, a call, an IOT and a line asmOp has no row for may, as its last
+// word.
+// A jmp to a label does not, since a block jumps only to its labels.
+// One to a place past a label or the jmp, such as jmp .+2, may.
+int
+irAsmSkips(const Insn *firstP, const Insn *lastP)
+{
+const OpInfo *infoP;
+const Insn *wordP;
+const Insn *iP;
+const char *argP;
+
+    wordP = NULL;
+    for( iP = firstP; iP; iP = iP->nextP )
+    {
+        if( iP->opP && !iP->deleted && (iP->raw == 1) )
+        {
+            wordP = iP;
+        }
+        if( iP == lastP )
+        {
+            break;
+        }
+    }
+    if( !wordP || !(infoP = asmOp(wordP->opP, &argP)) )
+    {
+        return 1;
+    }
+    if( strcmp(infoP->nameP, "jmp") == 0 )
+    {
+        return ( strchr(argP, '+') || ((argP[0] == 'i') && ((argP[1] == ' ') || (argP[1] == '\t'))) );
+    }
+    return ( (infoP->flags & (OPF_SKIP | OPF_CALL | OPF_IOT)) != 0 );
+}
+
+// Returns nonzero when an __asm line's text names labelP only as the word
+// its instruction loads, stores or goes through, labelP or labelP+n.
+// Any other use, such as law labelP or [labelP], may take its address.
+int
+irAsmOperand(const char *textP, const char *labelP)
+{
+const OpInfo *infoP;
+const char *argP;
+size_t len;
+
+    infoP = asmOp(textP, &argP);
+    if( !infoP || (infoP->role != ROLE_MEM) )
+    {
+        return 0;
+    }
+    if( (argP[0] == 'i') && ((argP[1] == ' ') || (argP[1] == '\t')) )
+    {
+        for( argP++; (*argP == ' ') || (*argP == '\t'); argP++ )
+        {
+        }
+    }
+    len = strlen(labelP);
+    if( strncmp(argP, labelP, len) != 0 )
+    {
+        return 0;
+    }
+    argP += len;
+    if( *argP == '+' )
+    {
+        for( argP++; (*argP >= '0') && (*argP <= '9'); argP++ )
+        {
+        }
+    }
+    return ( *argP == '\0' );
+}
+
 // The flow graph.
 
 // One unit of the flow is an instruction with the data words after it when
@@ -1270,6 +1392,10 @@ growArray(void *arrayP, size_t *capP, size_t count, size_t size)
 static int
 unitSkips(const Unit *uP)
 {
+    if( gIrAsmByText && uP->isAsm )
+    {
+        return irAsmSkips(uP->insnP, uP->lastP);
+    }
     return ( uP->insnP && (uP->isAsm || uP->insnP->isSkip || (uP->insnP->infoP->flags & OPF_SKIP)) );
 }
 
@@ -1709,7 +1835,7 @@ int u;
         {
             unitsP[k].leader = 1;
         }
-        if( unitJumps(&unitsP[k]) || unitSkips(&unitsP[k]) || unitNoReturn(&unitsP[k]) )
+        if( unitJumps(&unitsP[k]) || unitSkips(&unitsP[k]) || unitNoReturn(&unitsP[k]) || unitsP[k].isAsm )
         {
             if( k + 1 < units )
             {

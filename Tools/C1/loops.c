@@ -35,6 +35,8 @@
 // Each rewrite is tried, applied, tidied by the rounds, measured over the
 // function, and kept only when the level's rule takes it.
 // Otherwise the list is put back as it was.
+// A loop that holds an __asm statement gets the isp count alone, where no
+// __asm statement of the loop names the counter.
 //
 // The invariant code runs once the induction variables have nothing left.
 // A run of gen.c's that reads nothing the loop may write, and no register
@@ -88,6 +90,7 @@ int gLoopsUnsScratchAny = 0;
 int gLoopsUnsIoAny = 0;
 int gLoopsMulTwoStep = 1;
 int gLoopsEnter = 1;
+int gLoopsAsm = 1;
 int gLoopsTrade = 1;
 int gLoopsThread = 1;
 int gLoopsThreadLiveReg = 0;
@@ -1855,6 +1858,9 @@ int *copyP;
 
 #define IV_RUNS 16
 #define IV_REJECTS 512
+// What loopHolds finds in a loop.
+#define HOLDS_ASM 1
+#define HOLDS_IOT 2
 #define IV_WEIGHT 2
 #define IV_DEPTH_MAX 8
 // At the default a rewrite costing at most IV_TRADE_WORDS words more is
@@ -1948,6 +1954,8 @@ typedef struct Iv
                                 // made a stepped address's
     int ptrBound;               // N's word, -1 none
     long ptrNk;                 // N is that word plus ptrNk
+    int asmLoop;                // the loop holds an __asm statement, so an
+                                // isp count is its one rewrite
 } Iv;
 
 // The counters a trial did not take, by the head's label and the counter,
@@ -2105,31 +2113,43 @@ int s;
     return 1;
 }
 
-// Returns nonzero when the loop holds an __asm statement or an IOT, which
-// no loop rewrite touches.
+// Returns what the loop holds that keeps the loop rewrites off it, HOLDS_IOT
+// for an IOT, else HOLDS_ASM for an __asm statement, or zero for neither.
 static int
-loopUntouchable(const DfFunc *dP, const DfLoop *lP)
+loopHolds(const DfFunc *dP, const DfLoop *lP)
 {
 const Insn *iP;
+int holds;
 int i;
 int s;
 
+    holds = 0;
     for( i = 0; i < lP->blockCount; i++ )
     {
         if( dP->flowP->blocksPP[lP->blocksP[i]]->isAsm )
         {
-            return 1;
+            holds = HOLDS_ASM;
+            continue;
         }
         for( s = dP->blockSiteP[lP->blocksP[i]]; s < dP->blockSiteP[lP->blocksP[i] + 1]; s++ )
         {
             iP = dP->sitesP[s].insnP;
             if( iP->raw || !iP->infoP || (iP->infoP->flags & OPF_IOT) )
             {
-                return 1;
+                return HOLDS_IOT;
             }
         }
     }
-    return 0;
+    return holds;
+}
+
+// Returns nonzero when the loop holds an __asm statement or an IOT.
+// No loop rewrite touches such a loop but an isp count, which may go in one
+// with an __asm statement (inductionPass).
+static int
+loopUntouchable(const DfFunc *dP, const DfLoop *lP)
+{
+    return ( loopHolds(dP, lP) != 0 );
 }
 
 // Returns nonzero when block b runs on every turn of the loop, dominating
@@ -2318,7 +2338,11 @@ long k;
         {
             // A constant step is taken in its plain form only, with no flag
             // clear.
-            if( clear || (k == 0) )
+            // In a loop with an __asm statement the facts cannot drop the
+            // clear, since the statement may write any word to them.
+            // The isp count deletes the step with its clear, and the turns
+            // it needs known show that the step never overflows.
+            if( (clear && !vP->asmLoop) || (k == 0) )
             {
                 return 0;
             }
@@ -3609,6 +3633,35 @@ int s;
     countsP[OPT_LOOP_END_PTR]++;
 }
 
+// Returns the preheader's store of the counter's start, or NULL when its
+// last write of the counter is no plain store or is read there.
+static Insn *
+ivStartStore(const Iv *vP)
+{
+const DfFunc *dP;
+const DfSite *sP;
+int s;
+
+    dP = vP->dP;
+    for( s = dP->blockSiteP[vP->lP->pre + 1] - 1; s >= dP->blockSiteP[vP->lP->pre]; s-- )
+    {
+        sP = &dP->sitesP[s];
+        if( setHas(sP->mayP, vP->w) )
+        {
+            if( untouchable(sP->insnP) || sP->insnP->afterSkip || !namesWord(dP, s, vP->w) )
+            {
+                return NULL;
+            }
+            return ( ((strcmp(sP->insnP->infoP->nameP, "dac") == 0) || (strcmp(sP->insnP->infoP->nameP, "dzm") == 0))?sP->insnP:NULL );
+        }
+        if( setHas(sP->readsP, vP->w) )
+        {
+            return NULL;
+        }
+    }
+    return NULL;
+}
+
 // Applies a rewrite, every run made its stepped word (useRuns) and the end
 // test made endKind, sas on run sasRun's word or, for END_PTR, its address.
 static void
@@ -3759,7 +3812,8 @@ int s;
     // Where the preheader ends in a jmp to the head, it enters the body at
     // its top, a word and a test less, but not where -O may unroll the
     // loop, whose copies are entered by that jmp to the head.
-    enter = ( gLoopsEnter && vP->preJmpP && !((gGenOpt == OPT_SPEED) && gLoopsUnroll) );
+    // A loop with an __asm statement is entered at its test as before.
+    enter = ( gLoopsEnter && !vP->asmLoop && vP->preJmpP && !((gGenOpt == OPT_SPEED) && gLoopsUnroll) );
     if( endKind == END_ISP )
     {
         cntP = genNewTemp();
@@ -3771,6 +3825,14 @@ int s;
         preP = emitInsertAfter(preP, "dac", cntP);
         emitSetInsn(skipP, "isp", cntP);
         countsP[OPT_LOOP_END_ISP]++;
+        // The dead code keeps the counter's start where it takes an __asm
+        // statement to read every word, so its store goes here.
+        // The loop no longer reads the counter, and where it is read after
+        // the loop its last value is stored.
+        if( vP->asmLoop && (iP = ivStartStore(vP)) )
+        {
+            iP->deleted = 1;
+        }
     }
     else
     {
@@ -4070,7 +4132,7 @@ ivBetter(long words, long time, long otherWords, long otherTime)
 // for added code, the runs and the end test.
 // Returns zero when w is no counter.
 static int
-ivFind(Iv *vP, DfFunc *dP, int k, int w, Insn *codeP)
+ivFind(Iv *vP, DfFunc *dP, int k, int w, int asmLoop, Insn *codeP)
 {
 const DfLoop *lP;
 const DfLoc *wlP;
@@ -4083,6 +4145,7 @@ DfRangeState *stP;
     vP->lP = lP;
     vP->loop = k;
     vP->w = w;
+    vP->asmLoop = asmLoop;
     wlP = &dP->locsP[w];
     if( !ownWord(dP, w) || wlP->escaped || wlP->isVolatile || wlP->shared || (lP->pre < 0) )
     {
@@ -4123,7 +4186,10 @@ DfRangeState *stP;
     vP->ioLive = setHas(dP->liveP->outPP[lP->pre], DFL_IO);
     dfRangesLeave(stP);
     ivTest(vP);
-    ivRuns(vP);
+    if( !asmLoop )
+    {
+        ivRuns(vP);
+    }
     vP->removable = ( vP->testOk && ivRemovable(vP) );
     return 1;
 }
@@ -4805,12 +4871,18 @@ OptSnap *snapP;
     optSnapFree(snapP);
 }
 
-// Runs the induction variables' pass.
+// Runs the induction variables' pass over the loops with no __asm statement
+// or, with asmLoops, over those that hold one.
 // The first loop counter, innermost loops first, whose rewrite the level
 // takes is rewritten and tidied.
 // Returns nonzero when one was.
-int
-loopsInduction(const char *nameP, int fn, Insn *codeP, long *countsP)
+// Notes:
+// - A loop with an __asm statement is read by the statement's text
+//   (gIrAsmByText), and an isp count of its known turns is its one rewrite.
+// - The trials and the rounds take the statement to touch every word, as
+//   every other pass does.
+static int
+inductionPass(const char *nameP, int fn, Insn *codeP, int asmLoops, long *countsP)
 {
 const Flow *flowP;
 DfFunc *dP;
@@ -4850,8 +4922,10 @@ int r;
 int o;
 
     gTripsN = -1;
+    gIrAsmByText = asmLoops;
     flowP = irBuildFlow(nameP, fn, codeP);
     dP = dfBuild(flowP);
+    gIrAsmByText = 0;
     // No caller reads IO after a function whose result is in AC alone, nor
     // AC after one that returns nothing, so what a rewrite leaves there at
     // the exit is no result.
@@ -4904,7 +4978,7 @@ int o;
     {
         k = orderP[i];
         lP = &dP->loopsP->loopsP[k];
-        if( loopUntouchable(dP, lP) )
+        if( loopHolds(dP, lP) != ( asmLoops?HOLDS_ASM:0 ) )
         {
             continue;
         }
@@ -4912,7 +4986,7 @@ int o;
         for( w = DFL_WORDS; (w < dP->locCount) && !done; w++ )
         {
             snprintf(key, sizeof(key), "%s:%d:%s", ( labelP?labelP:"-" ), lP->head, dP->locsP[w].nameP);
-            if( rejected(key, 0) || !ivFind(&iv, dP, k, w, codeP) )
+            if( rejected(key, 0) || !ivFind(&iv, dP, k, w, asmLoops, codeP) )
             {
                 continue;
             }
@@ -4938,6 +5012,10 @@ int o;
                 useRuns = 1;
                 r = o - 2;
                 iv.keepStep = 0;
+                if( asmLoops && ((o != 1) || (iv.stepLoc >= 0) || (iv.bound >= 0)) )
+                {
+                    continue;
+                }
                 if( o == 0 )
                 {
                     if( (iv.runCount == 0) || (iv.acRestore == -2) )
@@ -5041,6 +5119,68 @@ int o;
     }
     free(orderP);
     dfFree(dP);
+    return done;
+}
+
+// Marks the word after each __asm statement that cannot skip it as no
+// skip's word, or with skipped as one again, as the rounds mark every word
+// after an __asm statement.
+static void
+asmSkipMarks(Insn *codeP, int skipped)
+{
+Insn *firstP;
+Insn *lastP;
+Insn *iP;
+
+    firstP = NULL;
+    lastP = NULL;
+    for( iP = codeP; iP; iP = iP->nextP )
+    {
+        if( iP->deleted || iP->commentP || !iP->opP )
+        {
+            continue;
+        }
+        if( iP->raw )
+        {
+            firstP = ( firstP?firstP:iP );
+            lastP = iP;
+            continue;
+        }
+        if( firstP && !irAsmSkips(firstP, lastP) )
+        {
+            iP->afterSkip = skipped;
+        }
+        firstP = NULL;
+    }
+}
+
+// Runs the induction variables' pass, first over the loops with no __asm
+// statement.
+// When it changes none of them, it goes over the loops that hold one.
+// Returns nonzero when it rewrote a counter.
+int
+loopsInduction(const char *nameP, int fn, Insn *codeP, long *countsP)
+{
+const Insn *iP;
+int done;
+
+    if( inductionPass(nameP, fn, codeP, 0, countsP) )
+    {
+        return 1;
+    }
+    for( iP = codeP; iP && (iP->deleted || !iP->raw); iP = iP->nextP )
+    {
+    }
+    if( !gLoopsAsm || !iP )
+    {
+        return 0;
+    }
+    asmSkipMarks(codeP, 0);
+    done = inductionPass(nameP, fn, codeP, 1, countsP);
+    if( !done )
+    {
+        asmSkipMarks(codeP, 1);
+    }
     return done;
 }
 
@@ -6235,7 +6375,7 @@ int c;
     }
     for( w = DFL_WORDS; w < dP->locCount; w++ )
     {
-        if( ivFind(&iv, dP, k, w, codeP) && iv.testOk && (iv.bound < 0) )
+        if( ivFind(&iv, dP, k, w, 0, codeP) && iv.testOk && (iv.bound < 0) )
         {
             *tripsP = iv.trips;
             *skipP = iv.testSkip;

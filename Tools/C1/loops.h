@@ -49,6 +49,10 @@ extern int gLoopsWordOffByOne;
 // The default enters the body at its top instead, with an isp count of
 // -(turns).
 extern int gLoopsEnter;
+// -fno-loop-asm keeps the end test of a loop that holds an __asm statement.
+// By default a known count is made an isp count there too, where no __asm
+// statement of the loop names the counter.
+extern int gLoopsAsm;
 // -fno-loop-trade has the default take no loop rewrite that costs words
 // for time.
 extern int gLoopsTrade;

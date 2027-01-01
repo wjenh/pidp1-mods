@@ -29,7 +29,7 @@
 //
 // A jump, save, or deposit word has only 13 bits for an address.
 // An array that one of them references or that has a save or deposit word in it must be a T340_LIST and
-// its address is given bt T340_ADDR.
+// its address is given by T340_ADDR.
 //
 //     static int loop[] T340_LIST = { ..., T340_NEXT(T340_SUBROUTINE), 0 };
 //

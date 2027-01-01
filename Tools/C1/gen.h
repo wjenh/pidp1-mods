@@ -941,9 +941,26 @@ extern int gGenRtSect;      // -fno-rt-sect, the console's, DCS2's, the
 extern int gGenDropUnnamed; // -fno-drop-unnamed, a function no written code
                             // names kept above -O0 also, unless inlined at
                             // every call
-extern int gGenShortTurn;   // -fno-short-turn, an unsigned's or a __word's
-                            // shift by a constant above 9 turning that way
-                            // in two instructions, not the other way in one
+extern int gGenPartStore;   // -fno-part-store, a store of a word's low 12 bits
+                            // or high 6 merged into the word above -O0 also,
+                            // not made by dap or dip
+extern int gGenPartStoreSwap; // -fcontrol-part-store-swap, dip written for
+                            // dap and dap for dip, which is wrong
+extern int gGenPlusOne;     // -fno-plus-one, x = x + 1 and x += 1 written as
+                            // an add above -O0 also, not as the idx of ++x
+extern int gGenPlusOneUns;  // -fcontrol-plus-one-unsigned, an unsigned's made
+                            // idx too, which is wrong from 0777777
+extern int gGenPartMask;    // -fno-part-mask, x = (x & 0770000) | y and its
+                            // kind merged into the word above -O0 also, not
+                            // made by dap or dip
+extern int gGenPartMaskInt; // -fcontrol-part-mask-int, a plain int's made dap
+                            // or dip too, which is wrong for a negative one
+extern int gGenShortTurn;   // -fno-short-turn, a rotate of 10 to 17 places, a
+                            // shift by a constant above 9 among them, turning
+                            // that way in two instructions, not the other way in one
+extern int gGenShortTurnSame; // -fcontrol-short-turn-same, such a rotate
+                            // turned the same way by 18 minus its count,
+                            // which is wrong
 
 // Nonzero when the expression reads or writes a volatile object, through a
 // pointer, an element or a member included.

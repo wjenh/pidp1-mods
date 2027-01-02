@@ -186,6 +186,7 @@
 // 01-Jan-2027 claude - a store in the low 12 or high 6 bits of a word is a dap or dip, x = x + 1 is an idx,
 //     a loop of a known count with an __asm in it is counted by isp,
 //     a program that does not fit gives up its inline loads and stores of doubles before overlays are made
+// 02-Jan-2027 wje - add a loop optimization
 
 #include <dirent.h>
 #include <fcntl.h>

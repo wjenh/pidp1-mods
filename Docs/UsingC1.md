@@ -5,7 +5,7 @@ It is not a guide to C: it covers what is specific to C on the PDP-1, the comman
 compiler differs from C99, what its data types mean on an 18-bit 1's complement machine, and how a
 program uses the emulated devices.
 
-This is version 2.3 and covers c1 v2.3\
+This is version 2.4 and covers c1 v2.4\
 It is updated as needed, it is valid for later c1 versions.\
 Edit date 2-Jan-2027
 
@@ -2278,7 +2278,9 @@ The loop keeps its longer count and compare when any of these is true:
 - The loop has a `break`.
 - The counter is `static`, `volatile`, or not an `int`.
 - The block is the last statement in the loop and its last line can skip.
-  c1 treats every IOT, `jsp`, `jda` and `div` as a line that can skip, along with the skip instructions.
+  c1 treats every IOT, `jsp`, `jda`, `div` and `xct` as a line that can skip, along with the skip instructions.
+  A number, and a jump past a label such as `jmp .+2`, are treated the same way.
+  The operate instructions, such as `cla`, `stf` and `clf`, never skip.
 
 A block that ends with an IOT and does not skip can end with a `nop` instead, or with the `dac` that stores
 the result.

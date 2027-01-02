@@ -1270,10 +1270,70 @@ size_t len;
     return ( (infoP && (infoP->role != ROLE_NONE))?infoP:NULL );
 }
 
+// Returns nonzero when an __asm line's text is operate instructions alone,
+// one or several on the line, such as stf 3 or cla cma.
+// They assemble to one word of the operate group, which never skips.
+// The names are all of am1's, most of which gen.c never writes and the
+// table has no row for.
+static int
+asmOperate(const char *textP)
+{
+static const char *const namesPP[] = { "cla", "cli", "cma", "cmi", "nop", "hlt", "lat", "lap", "lai", "lia", "swp", "clf", "stf", NULL };
+const char *pP;
+size_t len;
+int words;
+int flag;
+int i;
+
+    words = 0;
+    pP = textP;
+    for( ;; )
+    {
+        while( (*pP == ' ') || (*pP == '\t') )
+        {
+            pP++;
+        }
+        if( *pP == '\0' )
+        {
+            return ( words > 0 );
+        }
+        for( len = 0; nameChar((unsigned char)pP[len]); len++ )
+        {
+        }
+        for( i = 0; namesPP[i] && ((strlen(namesPP[i]) != len) || (strncmp(namesPP[i], pP, len) != 0)); i++ )
+        {
+        }
+        if( !namesPP[i] )
+        {
+            return 0;
+        }
+        flag = ( (strcmp(namesPP[i], "clf") == 0) || (strcmp(namesPP[i], "stf") == 0) );
+        pP += len;
+        if( flag )
+        {
+            // The flag's number, 1 to 6, or 7 for all of them.
+            while( (*pP == ' ') || (*pP == '\t') )
+            {
+                pP++;
+            }
+            if( (*pP < '0') || (*pP > '7') )
+            {
+                return 0;
+            }
+            pP++;
+        }
+        if( (*pP != ' ') && (*pP != '\t') && (*pP != '\0') )
+        {
+            return 0;
+        }
+        words++;
+    }
+}
+
 // Returns nonzero when the __asm statement from firstP to lastP may pass
 // over the word after it.
-// A skip, a call, an IOT and a line asmOp has no row for may, as its last
-// word.
+// A skip, a call, an IOT and a line that is neither a row's (asmOp) nor
+// operate instructions (asmOperate) may, as its last word.
 // A jmp to a label does not, since a block jumps only to its labels.
 // One to a place past a label or the jmp, such as jmp .+2, may.
 int
@@ -1296,7 +1356,15 @@ const char *argP;
             break;
         }
     }
-    if( !wordP || !(infoP = asmOp(wordP->opP, &argP)) )
+    if( !wordP )
+    {
+        return 1;
+    }
+    if( asmOperate(wordP->opP) )
+    {
+        return 0;
+    }
+    if( !(infoP = asmOp(wordP->opP, &argP)) )
     {
         return 1;
     }

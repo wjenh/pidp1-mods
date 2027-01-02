@@ -3954,8 +3954,12 @@ int i;
 // Counts every word of code and data and each pool literal and temporary
 // once.
 // With tradeP, also gives the trade's time.
+// With asmByText, for a loop that holds an __asm statement, a statement
+// passes over the next word only where its text may (gIrAsmByText).
+// Otherwise one before the isp of a count would seem to pass over it, which
+// makes an inner loop of the body and weighs it twice.
 static void
-ivMeasure(const char *nameP, int fn, Insn *codeP, long *wordsP, long *timeP, long *tradeP)
+ivMeasure(const char *nameP, int fn, Insn *codeP, int asmByText, long *wordsP, long *timeP, long *tradeP)
 {
 const Flow *flowP;
 DfFunc *dP;
@@ -3979,7 +3983,9 @@ int s;
 int i;
 int k;
 
+    gIrAsmByText = asmByText;
     flowP = irBuildFlow(nameP, fn, codeP);
+    gIrAsmByText = 0;
     dP = dfBuild(flowP);
     dfLoopsTake(dP);
     time = 0;
@@ -4843,7 +4849,7 @@ int n;
     }
     if( ok )
     {
-        ivMeasure(nameP, fn, codeP, wordsP, timeP, tradeP);
+        ivMeasure(nameP, fn, codeP, vP->asmLoop, wordsP, timeP, tradeP);
     }
     free(namesPP);
     optSnapRestore(snapP);
@@ -4866,7 +4872,7 @@ OptSnap *snapP;
     snapP = optSnapTake(codeP);
     ivApply(vP, codeP, useRuns, endKind, sasRun, countsP);
     optRounds(nameP, fn, codeP);
-    ivMeasure(nameP, fn, codeP, wordsP, timeP, tradeP);
+    ivMeasure(nameP, fn, codeP, vP->asmLoop, wordsP, timeP, tradeP);
     optSnapRestore(snapP);
     optSnapFree(snapP);
 }
@@ -4965,7 +4971,7 @@ int o;
         }
         orderP[j] = k;
     }
-    ivMeasure(nameP, fn, codeP, &baseWords, &baseTime, NULL);
+    ivMeasure(nameP, fn, codeP, asmLoops, &baseWords, &baseTime, NULL);
     memset(&region, 0, sizeof(region));
     liveDP = NULL;
     region.loop = -1;
@@ -5068,7 +5074,7 @@ int o;
                 if( !taken && !tradeP && (gGenOpt == OPT_DEFAULT) && gLoopsTrade && (words <= (baseWords + IV_TRADE_WORDS)) )
                 {
                     ivTripsFill(dP, codeP);
-                    ivMeasure(nameP, fn, codeP, &baseWords, &baseTime, &baseTrade);
+                    ivMeasure(nameP, fn, codeP, asmLoops, &baseWords, &baseTime, &baseTrade);
                     tradeP = &trade;
                     ivTrial(&iv, &region, nameP, fn, codeP, useRuns, kind, r, countsP, &words, &time, tradeP);
                 }
@@ -6189,7 +6195,7 @@ int k;
         }
         orderP[j] = k;
     }
-    ivMeasure(nameP, fn, codeP, &baseWords, &baseTime, NULL);
+    ivMeasure(nameP, fn, codeP, 0, &baseWords, &baseTime, NULL);
     memset(&best, 0, sizeof(best));
     haveBest = 0;
     bestWords = 0;
@@ -6219,7 +6225,7 @@ int k;
         snapP = optSnapTake(codeP);
         invApply(dP, runsP, &hoist, countsP);
         optRounds(nameP, fn, codeP);
-        ivMeasure(nameP, fn, codeP, &words, &time, NULL);
+        ivMeasure(nameP, fn, codeP, 0, &words, &time, NULL);
         optSnapRestore(snapP);
         optSnapFree(snapP);
         if( !ivTaken(words, time, baseWords, baseTime) )
@@ -6267,7 +6273,7 @@ int k;
             snapP = optSnapTake(codeP);
             invApply(dP, runsP, &hoist, countsP);
             optRounds(nameP, fn, codeP);
-            ivMeasure(nameP, fn, codeP, &words, &time, NULL);
+            ivMeasure(nameP, fn, codeP, 0, &words, &time, NULL);
             optSnapRestore(snapP);
             optSnapFree(snapP);
             if( !ivTaken(words, time, baseWords, baseTime) )

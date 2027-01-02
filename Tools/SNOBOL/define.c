@@ -1,8 +1,8 @@
 // define.c - DEFINE, DATA, ARRAY and TABLE, the prototypes they read, and items and fields.
 #include "snobol.h"
 
-#define PAIRS 10                // of a table, when the program does not say
 #define MOST_PAIRS 9000         // in one block, since the length of a block has a limit
+#define MOST_ADDED 160          // in a block added to a table, when the program does not say
 
 static struct text text;
 static int at;
@@ -503,7 +503,7 @@ int bounds;
     return( block );
 }
 
-// Takes a block for some pairs of a table.
+// Takes a block for some pairs of a table, which has an extension of 0 when the program did not say.
 // It allocates.
 static word
 newTable(int pairs, int extension)
@@ -589,16 +589,12 @@ int which;
         {
             return( NEGATIVE_NUMBER );
         }
-        if( pairs[which] == 0 )
-        {
-            pairs[which] = PAIRS;
-        }
         if( pairs[which] > MOST_PAIRS )
         {
             return( ERROR(TOO_LARGE) );
         }
     }
-    return( newTable((int)pairs[0], (int)pairs[1]) );
+    return( newTable((pairs[0] == 0)? PAIRS: (int)pairs[0], (int)pairs[1]) );
 }
 
 // Changes a table and a key, which are two values on the stack, to the place of the key's value.
@@ -617,6 +613,7 @@ word other;
 word head;
 word at;
 int number;
+int extension;
 int free;
 
     key = argumentP[1];
@@ -652,8 +649,23 @@ int free;
     free = PLAIN(blockP[TABLE_FREE]);
     if( free == BLOCK_END(blockP) )
     {
-        number = PLAIN(blockP[TABLE_EXTENSION]);
-        block = newTable(number, number);
+        extension = PLAIN(blockP[TABLE_EXTENSION]);
+        number = extension;
+        if( number == 0 )
+        {
+            // A key is looked for in one block after another, so each is twice the last to keep them few.
+            // The limit is there because a new block is nearly all unused.
+            number = ((free - FIRST_PAIR(blockP)) / PAIR) * 2;
+            if( number < PAIRS )
+            {
+                number = PAIRS;
+            }
+            if( number > MOST_ADDED )
+            {
+                number = MOST_ADDED;
+            }
+        }
+        block = newTable(number, extension);
         store(argumentP[0], TABLE_NEXT, block);
         argumentP[0] = block;
         free = PLAIN(BLOCK(block)[TABLE_FREE]);
@@ -845,7 +857,7 @@ int at;
     {
         return( ERROR(TOO_LARGE) );
     }
-    block = newTable(pairs, PAIRS);
+    block = newTable(pairs, 0);
     blockP = BLOCK(block);
     first = FIRST_PAIR(blockP);
     at = first + (pairs * PAIR);

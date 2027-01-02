@@ -166,7 +166,8 @@ int pairs;
         textOf(SMALL(pairs), &part);
         addText(textP, chars, &part);
         addChars(textP, chars, ",");
-        textOf(BLOCK(value)[TABLE_EXTENSION], &part);
+        pairs = PLAIN(BLOCK(value)[TABLE_EXTENSION]);
+        textOf(SMALL((pairs == 0)? PAIRS: pairs), &part);
         addText(textP, chars, &part);
         addChars(textP, chars, ")");
     }

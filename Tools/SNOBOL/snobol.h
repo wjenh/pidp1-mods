@@ -171,13 +171,14 @@ numberOf(word value)
 // When a block is full another is linked to it, so a pair never moves to another block.
 // A pair is named by its offset in the block, an integer, and a bin or its last pair has 0 for no pair.
 #define TABLE_FREE 2            // where the next pair goes
-#define TABLE_EXTENSION 3       // the pairs in the next block
+#define TABLE_EXTENSION 3       // the pairs in the next block, or 0 when the program did not say
 #define TABLE_NEXT 4            // the next block, or 0
 #define TABLE_MASK 5            // how many bins there are, less 1
 #define TABLE_BINS 6
 #define TABLE_HEADING (TABLE_BINS - BLOCK_DATA)
 #define FIRST_PAIR(blockP) (TABLE_BINS + 1 + PLAIN((blockP)[TABLE_MASK]))
 #define BLOCK_END(blockP) (BLOCK_DATA + (int)(*(blockP) & LENGTH))      // for a kind with its length in words
+#define PAIRS 10                // of a table, when the program does not say
 #define PAIR_VALUE 1
 #define PAIR_NEXT 2
 #define PAIR 3
@@ -316,6 +317,9 @@ enum root
     END_LABEL,
     RETURN_TYPE,                // &RTNTYPE
     ALPHABET,                   // &ALPHABET, once it has been asked for
+    DIGITS_KEPT,                // &DIGITS, &LCASE and &UCASE in the same way
+    LCASE_KEPT,
+    UCASE_KEPT,
     CHARACTER_SET,              // the strings whose characters match.c has in its table
     LAST_SET = CHARACTER_SET + SETS - 1,
     TYPES,                      // the types made by DATA, linked by TYPE_NEXT

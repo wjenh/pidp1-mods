@@ -14,6 +14,7 @@
 
 SRCDIR ?= .
 C1 ?= c1
+C1FLAGS = -O -size
 BINDIR ?= $(SRCDIR)/../../bin
 TAPEDIR ?= $(SRCDIR)/../../tapes
 VPATH = $(SRCDIR)
@@ -39,10 +40,10 @@ tapes: snobol.rim snobolg.rim
 
 # standard.c and larger.c name the devices of each tape.
 snobol.rim: $(SOURCES) standard.c snobol.h
-	$(C1) -I $(SRCDIR) -o snobol $(TAPESOURCES) $(SRCDIR)/standard.c
+	$(C1) $(C1FLAGS) -I $(SRCDIR) -o snobol $(TAPESOURCES) $(SRCDIR)/standard.c
 
 snobolg.rim: $(SOURCES) larger.c snobol.h
-	$(C1) -I $(SRCDIR) -o snobolg $(TAPESOURCES) $(SRCDIR)/larger.c
+	$(C1) $(C1FLAGS) -I $(SRCDIR) -o snobolg $(TAPESOURCES) $(SRCDIR)/larger.c
 
 install: all
 	cp snobol $(BINDIR)

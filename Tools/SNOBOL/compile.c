@@ -707,6 +707,8 @@ int from;
             lastAt = HERE;
             put(DO(OP_CAUGHT));
             setDistance(from + 1, lastAt);
+            // The two words that OP_CATCH left are gone when the value is there.
+            depth -= 2;
             break;
         case UNARY_KEYWORD:
             if( isVariable(AT(lastAt)) )
@@ -768,12 +770,17 @@ int rank;
 }
 
 // Makes room for two words of code at a position, before what is already there.
+// A statement that is too large keeps its code as it is, since the two words were not added to it.
 // It allocates.
 static void
 makeRoom(int from)
 {
     put(NULL_STRING);
     put(NULL_STRING);
+    if( tooLarge )
+    {
+        return;
+    }
     memmove(&AT(from + 2), &AT(from), (size_t)(HERE - from - 2) * sizeof(word));
 }
 

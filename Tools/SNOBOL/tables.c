@@ -202,6 +202,19 @@ word block;
     return( block );
 }
 
+// Returns the string of characters that a root keeps, which is made when it is first asked for.
+// A pattern used again then has the same string, by which match.c knows a set that it has ready.
+// It allocates.
+static word
+keptCharacters(int root, int first, int count)
+{
+    if( machine.root[root] == 0 )
+    {
+        machine.root[root] = charactersFrom(first, count);
+    }
+    return( machine.root[root] );
+}
+
 // Returns the value of a keyword, or UNKNOWN_KEYWORD.
 // It allocates.
 word
@@ -218,18 +231,13 @@ keywordValue(int keyword)
     switch( keyword )
     {
     case KEY_ALPHABET:
-        // It is long and often used, so it is made once.
-        if( machine.root[ALPHABET] == 0 )
-        {
-            machine.root[ALPHABET] = charactersFrom(0, CHARACTERS);
-        }
-        return( machine.root[ALPHABET] );
+        return( keptCharacters(ALPHABET, 0, CHARACTERS) );
     case KEY_DIGITS:
-        return( charactersFrom('0', 10) );
+        return( keptCharacters(DIGITS_KEPT, '0', 10) );
     case KEY_LCASE:
-        return( charactersFrom('a', 26) );
+        return( keptCharacters(LCASE_KEPT, 'a', 26) );
     case KEY_UCASE:
-        return( charactersFrom('A', 26) );
+        return( keptCharacters(UCASE_KEPT, 'A', 26) );
     case KEY_MAXINT:
         return( newInteger(LARGEST) );
     case KEY_ERRTYPE:
@@ -266,7 +274,8 @@ long number;
     if( keyword == KEY_MAXLNGTH )
     {
         // A block's length has 15 bits.
-        machine.maxLength = (number > (long)LENGTH)? (int)LENGTH: (int)number;
+        // A number below 0 must not be made an int, since one past an int's range can become a large limit.
+        machine.maxLength = (number > (long)LENGTH)? (int)LENGTH: (number < 0)? 0: (int)number;
     }
     if( keyword == KEY_STLIMIT )
     {

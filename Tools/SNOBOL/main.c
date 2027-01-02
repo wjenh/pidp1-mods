@@ -6,13 +6,16 @@
 // The program is in the file or is typed on the console when no file is given.
 // The other words give files to units, from 1 to 99, as in 5=data.txt for INPUT.
 // -s writes the statistics of the run when it ends.
-// On the host these options can come before it, for tests:
+
+// On the host these options can come before -s, but not after it:
+//     -v        prints the version and exits
 //     -heap N   gives the heap N words, up to 65534
 //     -code     lists the compiled code and does not run it
 //     -nodes    writes the nodes of a pattern assigned to OUTPUT
 //     -typewriter   exchanges characters on the console as on the PDP-1's typewriter
 //
-// 1-Jan-2027 initial version
+// 1-Jan-2027 wje initial version
+// 2-Jan-2027 wje/claude various optimizations for tables and code generation, add -v for version
 //
 
 #include <stdio.h>
@@ -20,7 +23,9 @@
 #include <string.h>
 #include "snobol.h"
 
-#define HEAP 23768              // the words the heap has on the PDP-1, in the standard build
+#define VERSION "v1.2 2-Jan-27"
+
+#define HEAP 23598              // the words the heap has on the PDP-1, in the standard build
 #define LARGEST_HEAP 65534      // all the addresses of 16 bits but 0 and 1, which are never a block's
 
 // Compiles the program and runs it, or lists its code.
@@ -52,6 +57,11 @@ long asked;
             argc--;
             argv++;
         }
+        else if( strcmp(argv[1], "-v") == 0 )
+        {
+            printf("%s\n", VERSION);
+            exit(0);
+        }
         else if( strcmp(argv[1], "-code") == 0 )
         {
             listing = 1;
@@ -66,7 +76,8 @@ long asked;
         }
         else
         {
-            fprintf(stderr, "usage: snobol [-heap N] [-code] [-nodes] [-typewriter] [-s] [file] [unit=file ...]\n");
+            fprintf(stderr,
+                "usage: snobol [-v] [-heap N] [-code] [-nodes] [-typewriter] [-s] [file] [unit=file ...]\n");
             return( 2 );
         }
         argc--;

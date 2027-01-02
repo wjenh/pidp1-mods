@@ -8,7 +8,8 @@ J. F. Poage and I. P. Polonsky, Prentice-Hall, 1971.
 This document calls that "the book" and it is a good way to learn SNOBOL.
 It's avaiable online for free as a pdf, just search for it.
 
-Edit date 1-Jan-2027
+Version 1.2\
+Edit date 2-Jan-2027
 
 ## What is **snobol**?
 
@@ -306,6 +307,7 @@ Each unit that the start line gives makes that number one less.
 | `PATTERN` | what a match looks for |
 | `ARRAY` | items found by number, in one or more dimensions, at most about 32,000 items |
 | `TABLE` | items found by any value |
+| `TABLE(N,M)` | Returns a table with room for N items, which grows by M, default 10. Without M it grows in increasing steps up to 160 |
 | `NAME` | the name of an item, a field or a keyword |
 | `CODE` | compiled statements |
 | `EXPRESSION` | an expression that is evaluated later, written `*X` |

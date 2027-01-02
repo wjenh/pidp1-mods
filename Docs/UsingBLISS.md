@@ -5,25 +5,25 @@ It does not teach BLISS.
 
 The language is described by DEC's *BLISS Language Reference Manual*, May 1987, order number AA-H275E-TK,
 referenced as *the manual* in this document.
-A copy is included in the Docs directory here.
+A copy is included in the *Tools/BLISS/Docs* directory.
 
 This document covers what is different on a PDP-1, what bliss adds, and how a program uses the emulated devices.
 
-This is version 1.0 and covers bliss v1.0\
+This is version 1.1 and covers bliss v1.0\
 Edit date 02-Jan-2027
 
 ## What is BLISS?
 
 BLISS was a language created in 1969 at Carnegie Mellon University by William A. Wulf and colleagues
 on a DEC PDP-10 computer.
-It was intended to be a high-level language to use for low-level manchine programming instead of using an assembler.
+It was intended to be a high-level language to use for low-level machine programming instead of using an assembler.
 Using a high-level language was controversial at the time because they were not particularly efficient, this
 was to counter that.
 CMU later made a PDP-11 version that was a PDP-10 hosted cross-compiler.
 
-DEC researcher Ronald F. Bender was evaluating implementation languages for DEC to use which resulted in
+DEC researcher Ronald F. Brender was evaluating implementation languages for DEC to use which resulted in
 DEC adopting BLISS for their internal projects and eventually building BLISS-16, BLISS-32, BLISS-36, and BLISS-64,
-using BLISS-64 extensivly for tools and utilities for OpenVMS.
+using BLISS-32 extensively for tools and utilities for OpenVMS.
 
 However, for a variety of reasons, including the rise of C, BLISS didn't become popular outside of DEC and eventually
 dropped out of use.
@@ -126,7 +126,7 @@ The *Samples* directory has more programs, see *The samples*.
 ```
 bliss [-o prog] [-S] [-w] [-I dir] [-O0 | -O | -Os] [-console auto|punch|tty|dcs]
       [-banks n] [-homebank n] [-stackcheck] [-map] [-size] [-interp] [-fsyntax-only] [-dump-tree]
-      [-version] [-variant n] [-direct | -nodirect] file.bli ... [file.c ...] [file.am1 ...]
+      [--version] [-variant n] [-direct | -nodirect] file.bli ... [file.c ...] [file.am1 ...]
 ```
 
 Every *.bli* file of the program is given in one command.
@@ -139,7 +139,8 @@ A file named `-` is the standard input.
 - **-S** stops after writing the C.
 - **-I dir** adds a directory to search for required files.
 - **-variant n** sets the value of `%VARIANT`, which is otherwise 0.
-- **-direct** turns the switch `DIRECT` on in each module that does not set it, see *Stores and flags as instructions*.
+- **-direct** turns the switch `DIRECT` on in each module that does not set it, see *Flags, switches, and IOTs as
+  instructions*.
 - **-nodirect** turns the switch off in every module, even one that turns it on.
 - **-w** leaves out warnings.
 - **-fsyntax-only** reports every error that bliss can find, and writes nothing.
@@ -150,7 +151,7 @@ A file named `-` is the standard input.
   are c1's, see *UsingC1.md*.
 - **-interp** is also c1's, and needs a c1 that was built for developers.
   c1 then runs the program on Linux.
-  The program stops at a console read, an `ENABLE`, or anything in *The machine* that is an instruction.
+  The program stops at a console read, an `ENABLE`, or anything in *The PDP-1* that is an instruction.
 
 The exit status is 0, 1 when the program has errors, or 2 when the command is incorrect or a file cannot be read.
 
@@ -367,7 +368,7 @@ The `-console` option selects the typewriter, the telnet connection, or the punc
 - **`TTY_PUT_INTEGER`** writes at least `len` characters, with spaces before the number.
   A longer number is written in full.
   Radix 10 has a sign.
-  Any other radix from 2 to 16 is an unsiged 18 bits, so -1 in radix 8 is `777776`.
+  Any other radix from 2 to 16 is an unsigned 18 bits, so -1 in radix 8 is `777776`.
   A radix outside 2 to 16 is taken as 10.
 - **`TTY_GET_CHAR`** returns 10, newline, at the end of a line.
 - **`TTY_GET_LINE`** does not store the end of the line or count it, an empty line gives 0.
@@ -521,7 +522,7 @@ Each of these is declared by a `BUILTIN` before it is used, e.g. `BUILTIN SETFLA
   The `;` and what is after it can be left out.
 - The brightness of a point is 4 if it is not given.
 
-### Flags, switches and IOTs as instructions
+### Flags, switches, and IOTs as instructions
 
 The switch `DIRECT` makes bliss write these as the instructions that an am1 programmer would use.
 The switch is set in the module head, by `MODULE m (DIRECT) =`, or in a block, by `SWITCHES DIRECT;` and
@@ -624,7 +625,7 @@ The `OWN` segments and the routines after it go in banks 2 and 1.
 `BANK(AUTO)` lets c1 choose again.
 The attributes `READ`, `WRITE`, `EXECUTE`, and similar do nothing.
 
-`DIRECT` and `MACHOP` name a segment in an instruction so the segment and the routine must be in the same bank.
+`MACHOP` and `MACHSKIP` name a segment in an instruction so the segment and the routine must be in the same bank.
 c1 refuses a program where it can't put them together.
 
 ### Breaks

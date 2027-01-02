@@ -1,0 +1,45 @@
+! bits.bli - the parts of an instruction, and instructions in BLISS.
+! It shows stores in parts of a word, MACHOP, and a routine in the am1 file ones.am1.
+! c1 makes a store in the address part of a word a dap, and a store in the operation part a dip,
+! at every level of optimization above -O0.
+! Compile it with bliss bits.bli ones.am1.
+MODULE bits (MAIN = start) =
+BEGIN
+REQUIRE 'TUTIO';
+BUILTIN MACHOP;
+! An am1 routine that is called by jda, and has its actual and its value in AC.
+LINKAGE
+    by_jda = JDA(REGISTER = 0);
+EXTERNAL ROUTINE
+    ones : by_jda;
+OWN
+    instruction;
+
+! Returns a word with its halves exchanged.
+ROUTINE exchanged(value) =
+    BEGIN
+    MACHOP('lac %value', 'ral 9s')
+    END;
+
+! Writes a word in octal, and how many of its bits are 1.
+ROUTINE put(value) : NOVALUE =
+    BEGIN
+    TTY_PUT_INTEGER(.value, 8, 6);
+    TTY_PUT_INTEGER(ones(.value), 10, 4);
+    TTY_PUT_QUO(' bits');
+    TTY_PUT_CRLF()
+    END;
+
+ROUTINE start : NOVALUE =
+    BEGIN
+    LOCAL address;
+    address = %O'1234';
+    instruction<12, 6> = %O'20';        ! the operation part of lac, by a dip
+    instruction<0, 12> = .address;      ! the address part, by a dap
+    put(.instruction);
+    instruction<0, 12> = .instruction<0, 12> + 1;
+    put(.instruction);
+    put(exchanged(.instruction))
+    END;
+END
+ELUDOM

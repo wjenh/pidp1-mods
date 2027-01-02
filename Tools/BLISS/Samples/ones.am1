@@ -1,0 +1,22 @@
+// ones.am1 - a routine for bits.bli.
+
+// Counts the bits of a word that are 1.
+// Entry: AC = the word.
+// Exit:  AC = the count.
+// IO is not an input and is not preserved.
+// Called via jda.
+ones, 0
+    dap onx
+    dzm onn
+    law i 22
+    dac onc
+    lio ones
+onl, spi
+    idx onn
+    ril 1s
+    isp onc
+    jmp onl
+    lac onn
+onx, jmp .
+onn, 0
+onc, 0

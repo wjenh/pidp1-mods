@@ -1,0 +1,49 @@
+! condition.req - the names of condition values.
+! REQUIRE 'condition.req' finds this file in the run-time library, unless the program has a
+! nearer file of that name.
+! Without the .req, a file condition.bli next to the program would be found first.
+!
+! A condition value is one word.
+! Bits 0 to 2 are the severity, bits 3 to 16 are the code, and bit 17 is 1 for a condition that
+! the program defines.
+! The names are those that DEC's BLISS Language Reference Manual gives for BLISS-36, whose
+! condition value has these bits as its low half.
+!
+! Each macro has %QUOTE before its name, so that an inner block can require this file again.
+
+FIELD
+    CONDIT_FIELDS =
+        SET
+        STS$V_SEVERITY = [0, 0, 3, 0],      ! the severity
+        STS$V_SUCCESS  = [0, 0, 1, 0],      ! the severity's low bit, which is 1 for success
+        STS$V_COND_ID  = [0, 3, 15, 0],     ! all but the severity
+        STS$V_MSG_NO   = [0, 3, 15, 0],     ! the same, by another name
+        STS$V_CODE     = [0, 3, 14, 0],     ! the code alone
+        STS$V_FAC_SP   = [0, 17, 1, 0],     ! the program defines the condition
+        STS$V_CUST_DEF = [0, 17, 1, 0]      ! the same, by another name
+        TES;
+
+MACRO
+    %QUOTE CONDITION_VALUE = BLOCK[1] FIELD(CONDIT_FIELDS) %;
+
+LITERAL
+    STS$K_WARNING = 0,
+    STS$K_SUCCESS = 1,
+    STS$K_ERROR   = 2,
+    STS$K_INFO    = 3,
+    STS$K_SEVERE  = 4;
+
+! The condition value with this code.
+! It is a constant if its actuals are.
+KEYWORDMACRO
+    %QUOTE STS$VALUE(SEVERITY = STS$K_SEVERE, CODE, CUST_DEF = 1) =
+        (((SEVERITY) AND 7) OR (((CODE) AND %O'37777')^3) OR (((CUST_DEF) NEQ 0)^17)) %;
+
+! True if two condition values are the same but for the severity.
+MACRO
+    %QUOTE STS$MATCH(A, B) =
+        ((((A) XOR (B)) AND %O'777770') EQL 0) %;
+
+! The condition that a handler is called with when its routine is unwound.
+EXTERNAL LITERAL
+    SS$UNW;

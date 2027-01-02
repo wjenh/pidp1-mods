@@ -1,0 +1,51 @@
+! tutio.req - terminal I/O by the calls of DEC's TUTIO package.
+! REQUIRE 'TUTIO' finds this file in the run-time library, unless the program has a nearer file
+! of that name.
+! The terminal is c1's console.
+!
+! An address is the address of a segment, which has two characters in each word.
+! A call that writes has no value.
+!
+! Each macro has %QUOTE before its name, so that an inner block can require this file again.
+
+EXTERNAL ROUTINE
+    %NAME('BlTtyPutChar') : NOVALUE,
+    %NAME('BlTtyPutCrlf') : NOVALUE,
+    %NAME('BlTtyPutAsciz') : NOVALUE,
+    %NAME('BlTtyPutMsg') : NOVALUE,
+    %NAME('BlTtyPutInteger') : NOVALUE,
+    %NAME('BlTtyGetChar'),
+    %NAME('BlTtyGetLine');
+
+MACRO
+    ! Writes a character.
+    %QUOTE TTY_PUT_CHAR(CHAR) = %NAME('BlTtyPutChar')(CHAR) %,
+
+    ! Writes a quoted string, which can be empty.
+    %QUOTE TTY_PUT_QUO(TEXT) =
+        %IF %CHARCOUNT(TEXT) NEQ 0
+        %THEN %NAME('BlTtyPutMsg')(UPLIT(%STRING(TEXT)), %CHARCOUNT(TEXT))
+        %ELSE 0
+        %FI %,
+
+    ! Ends the line.
+    ! It has no formals, so the parentheses of TTY_PUT_CRLF() are those of the routine's call.
+    %QUOTE TTY_PUT_CRLF = %NAME('BlTtyPutCrlf') %,
+
+    ! Writes the characters at an address, up to one that is 0.
+    %QUOTE TTY_PUT_ASCIZ(ADDRESS) = %NAME('BlTtyPutAsciz')(ADDRESS) %,
+
+    ! Writes LENGTH characters, starting at an address.
+    %QUOTE TTY_PUT_MSG(ADDRESS, LENGTH) = %NAME('BlTtyPutMsg')(ADDRESS, LENGTH) %,
+
+    ! Writes a number in a radix from 2 to 16, in at least LENGTH characters with spaces before it.
+    ! Radix 10 has a sign, and any other shows the 18 bits.
+    %QUOTE TTY_PUT_INTEGER(VALUE, RADIX, LENGTH) = %NAME('BlTtyPutInteger')(VALUE, RADIX, LENGTH) %,
+
+    ! Reads a character, which is 10 at the end of a line and -1 at the end of the input.
+    %QUOTE TTY_GET_CHAR = %NAME('BlTtyGetChar') %,
+
+    ! Reads a line, and stores at most LENGTH of its characters at an address.
+    ! The value is the number of characters stored, or -1 at the end of the input.
+    ! A 0 is stored after the characters if there is room.
+    %QUOTE TTY_GET_LINE(ADDRESS, LENGTH) = %NAME('BlTtyGetLine')(ADDRESS, LENGTH) %;

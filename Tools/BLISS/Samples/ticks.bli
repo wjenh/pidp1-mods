@@ -1,0 +1,44 @@
+! ticks.bli - counts the timesharing clock's ticks for five seconds.
+! It shows a routine that the break system calls.
+! The clock ticks every 32 milliseconds, so there are 31 or 32 in a second.
+MODULE ticks (MAIN = start) =
+BEGIN
+REQUIRE 'TUTIO';
+BUILTIN IOT, SBS_ON, SBS_OFF;
+! c1's functions for the clock's countdown, which is separate from its ticks.
+EXTERNAL ROUTINE
+    clk_start : NOVALUE,
+    clk_done;
+LITERAL
+    channel = 3,
+    clock_breaks = %O'2032',            ! the clock's IOT that sets its channels
+    each_tick = %O'2400' + channel;
+LINKAGE
+    on_break = INTERRUPT(channel);
+OWN
+    count : VOLATILE;                   ! a break changes it at any time
+
+ROUTINE tick : on_break NOVALUE =
+    count = .count + 1;
+
+ROUTINE start : NOVALUE =
+    BEGIN
+    LOCAL counted;
+    IOT(clock_breaks, 0, each_tick);
+    SBS_ON();
+    INCR second FROM 1 TO 5 DO
+        BEGIN
+        count = 0;
+        clk_start(1000);
+        ! A test looks at the low bit alone, so this compares the value with 0.
+        UNTIL clk_done() NEQ 0 DO 0;
+        counted = .count;
+        TTY_PUT_INTEGER(.counted, 10, 0);
+        TTY_PUT_QUO(' ticks');
+        TTY_PUT_CRLF()
+        END;
+    IOT(clock_breaks, 0, 0);
+    SBS_OFF()
+    END;
+END
+ELUDOM

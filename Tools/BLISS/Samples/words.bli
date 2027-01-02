@@ -1,0 +1,75 @@
+! words.bli - counts each word of a sentence.
+! It shows character pointers, by the CH$ functions, and a table with a STRUCTURE and FIELDs.
+MODULE words (MAIN = start) =
+BEGIN
+REQUIRE 'TUTIO';
+! c1's function that writes from a character pointer.
+EXTERNAL ROUTINE console_write;
+
+MACRO
+    sentence = 'it is what it is and it was what it was' %;
+BIND
+    text = CH$PTR(UPLIT(sentence));
+LITERAL
+    text_length = %CHARCOUNT(sentence),
+    blank = %C' ',
+    entry_size = 2,
+    entries = 20;
+
+! A table of entries of two words, where a field of entry i is table[.i, field].
+STRUCTURE
+    table[i, offset, position, size, extend; n] =
+        [n * entry_size]
+        (table + i * entry_size + offset)<position, size, extend>;
+FIELD
+    word_fields =
+        SET
+        word_start = [0, 0, 18, 0],     ! a character pointer
+        word_length = [1, 0, 9, 0],
+        word_count = [1, 9, 9, 0]
+        TES;
+OWN
+    found : table[entries] FIELD(word_fields),
+    used;
+
+! Adds 1 to the count of a word, which gets an entry if it has none.
+ROUTINE count_word(start, length) : NOVALUE =
+    BEGIN
+    LOCAL entry;
+    entry = (INCR i FROM 0 TO .used - 1 DO
+        IF CH$EQL(.length, .start, .found[.i, word_length], .found[.i, word_start], blank) THEN EXITLOOP .i);
+    IF .entry EQL -1
+    THEN
+        BEGIN
+        IF .used EQL entries THEN RETURN;
+        entry = .used;
+        used = .used + 1;
+        found[.entry, word_start] = .start;
+        found[.entry, word_length] = .length
+        END;
+    found[.entry, word_count] = .found[.entry, word_count] + 1
+    END;
+
+ROUTINE start : NOVALUE =
+    BEGIN
+    LOCAL at, left, space, length;
+    at = text;
+    left = text_length;
+    WHILE .left GTR 0 DO
+        BEGIN
+        space = CH$FIND_CH(.left, .at, blank);
+        length = (IF CH$FAIL(.space) THEN .left ELSE CH$DIFF(.space, .at));
+        IF .length NEQ 0 THEN count_word(.at, .length);
+        at = CH$PLUS(.at, .length + 1);
+        left = .left - .length - 1
+        END;
+    INCR i FROM 0 TO .used - 1 DO
+        BEGIN
+        TTY_PUT_INTEGER(.found[.i, word_count], 10, 3);
+        TTY_PUT_CHAR(blank);
+        console_write(.found[.i, word_start], .found[.i, word_length]);
+        TTY_PUT_CRLF()
+        END
+    END;
+END
+ELUDOM

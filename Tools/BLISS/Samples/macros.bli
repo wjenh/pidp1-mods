@@ -1,0 +1,56 @@
+! macros.bli - tables that macros make as the program is compiled.
+! It shows an iterative macro, whose body is repeated for each actual, and a keyword macro,
+! whose actuals have names and can be left out.
+MODULE macros (MAIN = start) =
+BEGIN
+REQUIRE 'TUTIO';
+
+MACRO
+    ! A literal for each name, from 0 up.
+    numbered[name] = name = %COUNT %,
+    ! The address of each text, with its length in the word before it.
+    counted[text] = PLIT(%CHARCOUNT(text), text) %;
+LITERAL
+    numbered(sunday, monday, tuesday, wednesday, thursday, friday, saturday);
+BIND
+    day_names = UPLIT(counted('Sunday', 'Monday', 'Tuesday', 'Wednesday', 'Thursday', 'Friday', 'Saturday')) : VECTOR;
+
+! An entry of the calendar is the day, the time in minutes, and the text.
+FIELD
+    meeting_fields =
+        SET
+        meeting_day = [0, 0, 18, 0],
+        meeting_time = [1, 0, 18, 0],
+        meeting_text = [2, 0, 18, 0]
+        TES;
+KEYWORDMACRO
+    meeting(day, hour = 9, minute = 0, about) = day, hour * 60 + minute, counted(about) %;
+LITERAL
+    meetings = 3;
+BIND
+    calendar = UPLIT(
+        meeting(day = monday, about = 'plans for the week'),
+        meeting(day = wednesday, hour = 14, minute = 30, about = 'the new drum'),
+        meeting(about = 'a game of Spacewar', day = friday, hour = 17)
+        ) : BLOCKVECTOR[meetings, 3] FIELD(meeting_fields);
+
+! Writes a text that "counted" made.
+ROUTINE put(text) : NOVALUE =
+    TTY_PUT_MSG(.text + 1, ..text);
+
+ROUTINE start : NOVALUE =
+    INCR i FROM 0 TO meetings - 1 DO
+        BEGIN
+        LOCAL time;
+        time = .calendar[.i, meeting_time];
+        put(.day_names[.calendar[.i, meeting_day]]);
+        TTY_PUT_INTEGER(.time / 60, 10, 3);
+        TTY_PUT_CHAR(%C':');
+        TTY_PUT_INTEGER(.time MOD 60 / 10, 10, 1);
+        TTY_PUT_INTEGER(.time MOD 10, 10, 1);
+        TTY_PUT_QUO(', ');
+        put(.calendar[.i, meeting_text]);
+        TTY_PUT_CRLF()
+        END;
+END
+ELUDOM

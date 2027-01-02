@@ -1,0 +1,13 @@
+! hello.bli - the first program.
+! It shows a module, the routine that MAIN names, and a call of the terminal package.
+MODULE hello (MAIN = start) =
+BEGIN
+REQUIRE 'TUTIO';
+
+ROUTINE start : NOVALUE =
+    BEGIN
+    TTY_PUT_QUO('hello, world');
+    TTY_PUT_CRLF()
+    END;
+END
+ELUDOM

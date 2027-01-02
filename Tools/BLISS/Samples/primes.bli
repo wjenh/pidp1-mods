@@ -1,0 +1,36 @@
+! primes.bli - the primes up to 1000, by the sieve of Eratosthenes.
+! It shows a BITVECTOR, which has 18 elements in a word, and a loop that has a value.
+MODULE primes (MAIN = start) =
+BEGIN
+REQUIRE 'TUTIO';
+LITERAL
+    last = 1000,
+    on_line = 12;
+OWN
+    composite : BITVECTOR[last + 1];
+
+! Returns the first prime after a number, or -1 if the sieve has no more.
+! EXITLOOP gives the loop its value, and a loop that ends by itself has the value -1.
+ROUTINE next(number) =
+    INCR i FROM .number + 1 TO last DO
+        IF NOT .composite[.i] THEN EXITLOOP .i;
+
+ROUTINE start : NOVALUE =
+    BEGIN
+    LOCAL prime, count;
+    prime = 1;
+    count = 0;
+    WHILE (prime = next(.prime)) NEQ -1 DO
+        BEGIN
+        IF .count NEQ 0 AND .count MOD on_line EQL 0 THEN TTY_PUT_CRLF();
+        TTY_PUT_INTEGER(.prime, 10, 5);
+        count = .count + 1;
+        INCR multiple FROM .prime * 2 TO last BY .prime DO composite[.multiple] = 1
+        END;
+    TTY_PUT_CRLF();
+    TTY_PUT_INTEGER(.count, 10, 0);
+    TTY_PUT_QUO(' primes');
+    TTY_PUT_CRLF()
+    END;
+END
+ELUDOM

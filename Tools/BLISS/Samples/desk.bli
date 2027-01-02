@@ -1,0 +1,141 @@
+! desk.bli - a desk calculator.
+! It reads lines such as 2 * (3 + 4) and prints the value of each.
+! An empty line ends the program.
+! Numbers are integers, and / leaves no fraction.
+! It shows how SIGNAL leaves deeply nested calls, by an ENABLE in the routine that began them.
+MODULE desk (MAIN = start) =
+BEGIN
+REQUIRE 'TUTIO';
+REQUIRE 'condition.req';
+LITERAL
+    line_length = 72,
+    not_expression = STS$VALUE(CODE = 1, SEVERITY = STS$K_ERROR),
+    zero_divide = STS$VALUE(CODE = 2, SEVERITY = STS$K_ERROR);
+OWN
+    ! Nothing is ever stored in the last character, which stays 0 to end the longest line.
+    line : VECTOR[CH$ALLOCATION(line_length + 1)],
+    next;                               ! a pointer to the first character not yet used
+FORWARD ROUTINE
+    expression;
+
+! Passes over blanks.
+! Returns the character after them, which is 0 at the end of the line.
+ROUTINE peek =
+    BEGIN
+    LOCAL char;
+    WHILE (char = CH$RCHAR(.next)) EQL %C' ' DO next = CH$PLUS(.next, 1);
+    .char
+    END;
+
+! Returns 1 and passes over the next character if it is this one, and otherwise returns 0.
+ROUTINE accept(char) =
+    IF peek() EQL .char
+    THEN
+        BEGIN
+        next = CH$PLUS(.next, 1);
+        1
+        END
+    ELSE
+        0;
+
+ROUTINE number =
+    BEGIN
+    LOCAL value, char;
+    char = peek();
+    IF .char LSS %C'0' OR .char GTR %C'9' THEN SIGNAL(not_expression);
+    value = 0;
+    WHILE (char = CH$RCHAR(.next)) GEQ %C'0' AND .char LEQ %C'9' DO
+        BEGIN
+        value = .value * 10 + .char - %C'0';
+        next = CH$PLUS(.next, 1)
+        END;
+    .value
+    END;
+
+ROUTINE primary =
+    BEGIN
+    LOCAL value;
+    IF accept(%C'-') THEN RETURN -primary();
+    IF NOT accept(%C'(') THEN RETURN number();
+    value = expression();
+    IF NOT accept(%C')') THEN SIGNAL(not_expression);
+    .value
+    END;
+
+ROUTINE term =
+    BEGIN
+    LOCAL value, divisor;
+    value = primary();
+    WHILE 1 DO
+        IF accept(%C'*')
+        THEN
+            value = .value * primary()
+        ELSE
+            BEGIN
+            IF NOT accept(%C'/') THEN RETURN .value;
+            divisor = primary();
+            IF .divisor EQL 0 THEN SIGNAL(zero_divide);
+            value = .value / .divisor
+            END
+    END;
+
+ROUTINE expression =
+    BEGIN
+    LOCAL value;
+    value = term();
+    WHILE 1 DO
+        IF accept(%C'+')
+        THEN
+            value = .value + term()
+        ELSE
+            BEGIN
+            IF NOT accept(%C'-') THEN RETURN .value;
+            value = .value - term()
+            END
+    END;
+
+! Prints what is wrong, and ends every routine down to the one with the ENABLE.
+ROUTINE handler(signal_vector, mechanism, enable_vector) =
+    BEGIN
+    MAP signal_vector : REF VECTOR;
+    SELECTONE .signal_vector[1] OF
+        SET
+        [not_expression]:
+            BEGIN
+            ! The arrow goes under the wrong character, which is past the two characters of the prompt.
+            DECR i FROM CH$DIFF(.next, CH$PTR(line)) + 2 TO 1 DO TTY_PUT_CHAR(%C' ');
+            TTY_PUT_QUO('^ what is this?');
+            TTY_PUT_CRLF();
+            SETUNWIND()
+            END;
+        [zero_divide]:
+            BEGIN
+            TTY_PUT_QUO('a division by zero');
+            TTY_PUT_CRLF();
+            SETUNWIND()
+            END
+        TES;
+    0
+    END;
+
+! Prints the value of the line, or the handler's message about the line.
+ROUTINE answer : NOVALUE =
+    BEGIN
+    LOCAL value;
+    ENABLE handler;
+    next = CH$PTR(line);
+    value = expression();
+    IF peek() NEQ 0 THEN SIGNAL(not_expression);
+    TTY_PUT_INTEGER(.value, 10, 0);
+    TTY_PUT_CRLF()
+    END;
+
+ROUTINE start : NOVALUE =
+    WHILE 1 DO
+        BEGIN
+        TTY_PUT_QUO('> ');
+        IF TTY_GET_LINE(line, line_length) LEQ 0 THEN RETURN;
+        answer()
+        END;
+END
+ELUDOM

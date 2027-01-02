@@ -1,0 +1,33 @@
+! star.bli - a star of five lines on the Type 30 display.
+! It shows a device by its BUILTIN functions.
+! The Type 30 does not keep a picture, so the star is drawn again and again.
+! Sense switch 1 ends it.
+MODULE star (MAIN = start) =
+BEGIN
+BUILTIN DPY, SENSE;
+LITERAL
+    corners = 5,
+    steps = 60;                         ! the points of each line
+! The corners in the order they are drawn, and the first one again.
+BIND
+    corner = UPLIT(0, 480, 282, -388, -457, 148, 457, 148, -282, -388, 0, 480) : BLOCKVECTOR[corners + 1, 2];
+MACRO
+    x_of = 0, 0, 18, 0 %,
+    y_of = 1, 0, 18, 0 %;
+
+ROUTINE line(begin_at, x, y) : NOVALUE =
+    BEGIN
+    MAP begin_at : REF BLOCK[2];
+    LOCAL width, height;
+    width = .x - .begin_at[x_of];
+    height = .y - .begin_at[y_of];
+    INCR i FROM 0 TO steps - 1 DO
+        DPY(.begin_at[x_of] + .width * .i / steps, .begin_at[y_of] + .height * .i / steps)
+    END;
+
+ROUTINE start : NOVALUE =
+    UNTIL SENSE(1) DO
+        INCR i FROM 0 TO corners - 1 DO
+            line(corner[.i, x_of], .corner[.i + 1, x_of], .corner[.i + 1, y_of]);
+END
+ELUDOM

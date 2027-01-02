@@ -1,0 +1,56 @@
+! queens.bli - every way to place eight queens on a chess board so that none attacks another.
+! It prints the first board, and how many there are.
+! It shows a routine that calls itself, and VECTORs.
+MODULE queens (MAIN = start) =
+BEGIN
+REQUIRE 'TUTIO';
+LITERAL size = 8;
+OWN
+    place : VECTOR[size],               ! the column of the queen in each row
+    in_column : VECTOR[size],           ! 1 for each column that has a queen
+    in_up : VECTOR[2 * size - 1],       ! the same for the diagonals, by row + column
+    in_down : VECTOR[2 * size - 1],     ! and by row - column + size - 1
+    count;
+
+ROUTINE board : NOVALUE =
+    INCR row FROM 0 TO size - 1 DO
+        BEGIN
+        INCR column FROM 0 TO size - 1 DO
+            IF .place[.row] EQL .column THEN TTY_PUT_QUO('Q ') ELSE TTY_PUT_QUO('. ');
+        TTY_PUT_CRLF()
+        END;
+
+! Places a queen in this row in every way that it can be, and in the rows after it.
+ROUTINE try(row) : NOVALUE =
+    INCR column FROM 0 TO size - 1 DO
+        BEGIN
+        BIND
+            in_this = in_column[.column],
+            up = in_up[.row + .column],
+            down = in_down[.row - .column + size - 1];
+        IF NOT (.in_this OR .up OR .down)
+        THEN
+            BEGIN
+            place[.row] = .column;
+            in_this = up = down = 1;
+            IF .row LSS size - 1
+            THEN
+                try(.row + 1)
+            ELSE
+                BEGIN
+                count = .count + 1;
+                IF .count EQL 1 THEN board()
+                END;
+            in_this = up = down = 0
+            END
+        END;
+
+ROUTINE start : NOVALUE =
+    BEGIN
+    try(0);
+    TTY_PUT_INTEGER(.count, 10, 0);
+    TTY_PUT_QUO(' boards');
+    TTY_PUT_CRLF()
+    END;
+END
+ELUDOM

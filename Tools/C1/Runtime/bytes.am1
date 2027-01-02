@@ -11,7 +11,6 @@
 // the word address in AC and the half in IO's sign, plus for the high half
 // and minus for the low.
 //
-// 16-Dec-2026 claude - comments cleaned for the release.
 
 // __ldb -- reads the char at a byte address.
 // Entry: AC = the byte address.

@@ -38,11 +38,7 @@
 //   9  a longjmp at break level, at its call.
 //      setjmp.am1 makes the check.
 //
-// 06-Dec-2026 claude - comments cleaned for the release.
-// 16-Dec-2026 claude - comments cleaned for the release.
-// 18-Dec-2026 claude - the floating codes 3, 4 and 5 listed.
-// 23-Dec-2026 claude - the home bank, the address of a data word written with its bank.
-// 24-Dec-2026 claude - #pragma sbs16.
+//
 
 #ifdef C1_HEAPFAULT
 // void __c1_heapfault(unsigned at) -- stops with fault 7.

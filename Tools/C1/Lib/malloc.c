@@ -1,12 +1,8 @@
 // malloc.c - c1's heap, malloc, calloc, realloc and free, and
-// <pdp1/heap.h>'s heap_free, over the runs of words c1 sets aside and
-// lists in __c1_hruns, which the compiler's banks.c writes.
-// It is linked only when the program reaches one of them, and only then
-// is a heap set aside.
+// <pdp1/heap.h>'s heap_free, over the runs of words c1 sets aside and lists in __c1_hruns
+// which the compiler's banks.c writes.
+// It is linked only when the program reaches one of them, and only then is a heap reserved.
 //
-// 06-Dec-2026 claude - comments cleaned for the release.
-// 07-Dec-2026 claude - function definitions and locals laid out to the standard.
-// 16-Dec-2026 claude - comments cleaned for the release.
 
 #include <stdlib.h>
 #include <errno.h>
@@ -15,8 +11,7 @@
 
 // The heap's runs, written by c1 in bank 0, each run's first word and the
 // word after its last, in address order, then 0.
-// The banks' addresses are consecutive in extend mode, so a run may cross
-// a bank's end.
+// The banks' addresses are consecutive in extend mode, so a run may cross a bank's end.
 // Unsigned, so a run viewed as Blocks is no signed word viewed otherwise,
 // which would make every signed word read through a pointer a possible -0.
 extern unsigned *__c1_hruns[];
@@ -56,8 +51,7 @@ typedef struct Block
 
 // The free list is circular and in address order, but for the one place
 // where it wraps from its highest block to its lowest, as in K&R's malloc.
-// gBase is its sentinel, of size 0, so no request takes it, and it is never
-// joined.
+// gBase is its sentinel, of size 0, so no request takes it, and it is never joined.
 // A search starts at the block after gRoveP, where the last one ended, so
 // the small pieces at the front are not searched every time.
 static Block gBase;
@@ -67,8 +61,7 @@ static Block *gRoveP;
 static int gReady;
 
 // Built with __C1_HEAP_NOJOIN, the library never joins free blocks, which
-// shows the join is what lets a large request fit after a pattern of
-// frees.
+// shows the join is what lets a large request fit after a pattern of frees.
 #ifdef __C1_HEAP_NOJOIN
 #define JOIN 0
 #else
@@ -183,8 +176,7 @@ int words;
 }
 
 // Allocates a block of at least n chars, first fit from the roving start.
-// Returns its first char, or NULL with errno ENOMEM when no free block is
-// large enough.
+// Returns its first char, or NULL with errno ENOMEM when no free block is large enough.
 void *
 malloc(size_t n)
 {
@@ -214,8 +206,7 @@ unsigned words;
             else
             {
                 // The block is taken from the head of the free block, so
-                // that realloc can grow the last block taken into what
-                // follows it.
+                // that realloc can grow the last block taken into what follows it.
                 restP = wordsPast(pP, need);
                 restP->size = (FREE | (words - need));
                 restP->nextP = pP->nextP;

@@ -3,11 +3,9 @@
 // write, __c1_conputs, which fputs and printf share.
 // getchar and fgets read through the run-time's __c1_getc, by a line the
 // library collects and edits as a Unix terminal does.
-// Backspace and DEL erase the last character, ^C interrupts, and RETURN
-// or LF ends the line.
+// Backspace and DEL erase the last character, ^C interrupts, and RETURN or LF ends the line.
 // The program then reads the line to its newline.
-// console_intr acts on a ^C read below the editor, by console_getc, as
-// readLine does.
+// console_intr acts on a ^C read below the editor, by console_getc, as readLine does.
 // On DCS2, whose echo is off, each character kept is echoed, and an
 // erasure is echoed as backspace, space, backspace.
 // The typewriter prints what is typed, so nothing is echoed there.
@@ -17,25 +15,18 @@
 // Otherwise fgets reads any stream through fgetc, in stream.c.
 //
 // In a program that names freopen, under __C1_FREOPEN, getchar, gets, puts
-// and the program's putchar follow stdin and stdout wherever freopen put
-// them.
+// and the program's putchar follow stdin and stdout wherever freopen put them.
 // c1 makes the program's putchar calls into calls of __c1_sputchar there.
-// The line editor is then __c1_congetc, which the console's descriptor
-// reads.
+// The line editor is then __c1_congetc, which the console's descriptor reads.
 // In a program that names ungetc, under __C1_UNGETC, getchar reads the
 // char pushed back on stdin first.
 // In a program that names tcsetattr or tcflush, under __C1_TERMIOS, the
 // editor follows the console's termios settings in termios.c.
-// These are character mode, echo, the signal keys and the Return's
-// mapping.
+// These are character mode, echo, the signal keys and the Return's mapping.
 // When the program's files name tcsetattr, under __C1_TERMIOS_ALL, the
 // editor follows the rest of the settings <termios.h> lists.
 // read(0) in character mode is __c1_conread.
 //
-// 06-Dec-2026 claude - comments cleaned for the release.
-// 07-Dec-2026 claude - function definitions and locals laid out to the standard.
-// 16-Dec-2026 claude - comments cleaned for the release.
-// 18-Dec-2026 claude - the console's getchar laid out to the standard.
 
 #include <stdio.h>
 #include <stdlib.h>

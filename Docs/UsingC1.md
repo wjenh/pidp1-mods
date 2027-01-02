@@ -5,9 +5,9 @@ It is not a guide to C: it covers what is specific to C on the PDP-1, the comman
 compiler differs from C99, what its data types mean on an 18-bit 1's complement machine, and how a
 program uses the emulated devices.
 
-This is version 2.2 and covers c1 v2.2\
+This is version 2.3 and covers c1 v2.3\
 It is updated as needed, it is valid for later c1 versions.\
-Edit date 1-Jan-2027
+Edit date 2-Jan-2027
 
 ## What is **c1**?
 
@@ -308,7 +308,10 @@ What this means for a program:
 - **`long`** is two words, high word first, 1's complement over 36 bits.
   Its loads, stores, and bitwise operators are inline but its arithmetic, comparisons and shifts are
   runtime calls.
-  A `long` division takes most of a millisecond and far longer for a divisor of more than 17 bits.
+  A `long` division takes most of a millisecond and about 2 ms for a divisor of more than 17 bits.
+  Under `-O0` and `-Os` such a divisor takes about 20 ms, since the faster division is 59 words longer.
+  Above `-O0`, a program that divides a `long` only by `int`s and constants up to 131071 does not get
+  the code for longer divisors, saving 86 to 200 words.
   Use `int` where 18 bits are sufficient.
 - **`char`.**
   A `char` array packs two to a word, the first char in the high half, so strings are packed

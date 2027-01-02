@@ -442,7 +442,9 @@ int c;
     {
         // acc * base + d stays within limit while acc is below cutoff, or
         // equal to it with d no more than cutdig.
-        cutoff = (limit / base);
+        // The base is divided by as a char, so c1 links no divide by more
+        // than 17 bits for it.
+        cutoff = (limit / (unsigned char)base);
         cutdig = (int)(limit - (cutoff * base));
         do
         {

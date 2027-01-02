@@ -2,19 +2,15 @@
 // A FILE is a descriptor of fd.c, and its end-of-file and error flags are
 // the descriptor's.
 // A FILE has no buffer.
-// A volume's file uses its block's buffer, and a host file under
-// ufs(buffered) uses a separate one.
-// There is one FILE per descriptor, so fopen's stream for descriptor fd is
-// gFiles[fd].
+// A volume's file uses its block's buffer, and a host file under ufs(buffered) uses a separate one.
+// There is one FILE per descriptor, so fopen's stream for descriptor fd is gFiles[fd].
 // fopen's mode is C's, "r", "w" or "a", then "+" and "b" in any order.
-// The file is text, O_TEXT, unless "b" gives O_BINARY, a host file's PDP-1
-// words as fcntl.h describes.
+// The file is text, O_TEXT, unless "b" gives O_BINARY, a host file's PDP-1 words as fcntl.h describes.
 // The device's options follow a comma and go to the driver.
 // fprintf is printf.c's, through the same formatter.
 //
 // The C89 additions below are compiled into these calls only for a
-// program that names them, so a program that does not keeps its tape
-// size.
+// program that names them, so a program that does not keeps its tape size.
 // These are:
 // - ungetc's char, held per descriptor and read before the device, under
 //   __C1_UNGETC.
@@ -27,10 +23,6 @@
 // Under __C1_NO_CONSOLE the standard streams' descriptors are not open, so a
 // call on one fails with EBADF, and "console" is no name freopen knows.
 //
-// 07-Dec-2026 claude - function definitions and locals laid out to the standard.
-// 16-Dec-2026 claude - comments cleaned for the release.
-// 18-Dec-2026 claude - fgetc's locals and fflush's ?: laid out to the standard.
-// 23-Dec-2026 claude - #pragma console(none), under __C1_NO_CONSOLE.
 
 #include <errno.h>
 #include <fcntl.h>

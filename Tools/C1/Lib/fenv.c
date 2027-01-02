@@ -1,14 +1,10 @@
-// fenv.c - <fenv.h>'s functions (C99 7.6) over __c1_fexc, the word of
-// sticky flags the floating package sets.
-// The package, Runtime/float.am1, sets them under C1_FENV, which gen.c
-// defines when this word is reached.
+// fenv.c - <fenv.h>'s functions (C99 7.6) over __c1_fexc, the word of sticky flags the floating package sets.
+// The package, Runtime/float.am1, sets them under C1_FENV, which gen.c defines when this word is reached.
 // A zeroed static, it is clear at every start, -restartable's included.
 // The environment is the flags alone.
 // The rounding is fixed, and there is no trap to hold off but -fpcheck's
 // stop, which a program cannot turn off.
 //
-// 07-Dec-2026 claude - function definitions and locals laid out to the standard.
-// 16-Dec-2026 claude - comments cleaned for the release.
 
 #include <fenv.h>
 

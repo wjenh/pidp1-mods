@@ -1,10 +1,6 @@
-// inttypes.c - <inttypes.h>'s functions on the greatest-width types
-// (C99 7.8.2).
-// intmax_t is long and uintmax_t unsigned long, so each is its <stdlib.h>
-// counterpart under C99's name.
+// inttypes.c - <inttypes.h>'s functions on the greatest-width types (C99 7.8.2).
+// intmax_t is long and uintmax_t unsigned long, so each is its <stdlib.h> counterpart under C99's name.
 //
-// 07-Dec-2026 claude - function definitions and locals laid out to the standard.
-// 16-Dec-2026 claude - comments cleaned for the release.
 
 #include <inttypes.h>
 #include <stdlib.h>

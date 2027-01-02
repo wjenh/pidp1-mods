@@ -5,8 +5,6 @@
 // A test or two costs less than a table, whose entry needs a byte load and
 // a call.
 //
-// 07-Dec-2026 claude - function definitions and locals laid out to the standard.
-// 16-Dec-2026 claude - comments cleaned for the release.
 
 #include <ctype.h>
 

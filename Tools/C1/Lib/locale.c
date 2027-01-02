@@ -3,8 +3,6 @@
 // decimal_point is ".", every other string is empty, and every char member
 // is CHAR_MAX, which C says means the value is not available.
 //
-// 07-Dec-2026 claude - function definitions and locals laid out to the standard.
-// 16-Dec-2026 claude - comments cleaned for the release.
 
 #include <locale.h>
 #include <limits.h>

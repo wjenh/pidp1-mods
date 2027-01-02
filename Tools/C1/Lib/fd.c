@@ -2,96 +2,65 @@
 // Descriptors 0, 1 and 2 are the current console.
 // In a program with #pragma console(none), under __C1_NO_CONSOLE, they are
 // not open, and neither "dcs" nor "dcs:2030", the console's line, opens.
-// The rest are opened by name on the drivers the program's #pragma device
-// names.
-// Each driver is compiled only when named, since devices.c gives the
-// library __C1_DEV_<NAME>.
-// A driver not named is never reached, and open of its name fails with
-// ENODEV.
+// The rest are opened by name on the drivers the program's #pragma device names.
+// Each driver is compiled only when named, since devices.c gives the library __C1_DEV_<NAME>.
+// A driver not named is never reached, and open of its name fails with ENODEV.
 // The drivers' IOTs are run-time functions in am1 (devio.am1, dcs.am1).
 //
 // The console's descriptors keep the console's behavior.
-// A read is getchar's edited line, a write is putchar, and closing them
-// does nothing.
+// A read is getchar's edited line, a write is putchar, and closing them does nothing.
 // The typewriter ("tty") reads each key unedited and prints through the
 // console's FIODEC table, sharing its case shift.
 // The punch ("ptp") takes every char as a frame.
-// The reader ("ptr") gives every frame as a char, skipping blank frames in
-// text mode.
+// The reader ("ptr") gives every frame as a char, skipping blank frames in text mode.
 // It reads the end of the tape once no frame has come for DC_TIMEOUT
 // milliseconds after the first.
 // A DCS2 stream ("dcs:PORT") is a server channel, the lowest free from 1
 // up, opened after one reset of DCS2 a program.
-// "dcs" and "dcs:2030" are the console's line 0, sharing its state with
-// putchar and getchar.
-// A channel keeps the console line's states, closed, listening, connected
-// and lost.
-// A lost caller reads as the end of the input, and writes fail with EPIPE
-// until devctl(fd, DC_WAIT, 0).
+// "dcs" and "dcs:2030" are the console's line 0, sharing its state with putchar and getchar.
+// A channel keeps the console line's states, closed, listening, connected and lost.
+// A lost caller reads as the end of the input, and writes fail with EPIPE until devctl(fd, DC_WAIT, 0).
 // Reading a channel takes it by roc, so the scanner's choice never matters.
 // A DCS2 stream in text mode, opened by fopen without "b", reads a line's
 // end as '\n', however the caller sends it.
 // '\n' is written as it is, and DCS2's telnet mode sends it as CR LF.
 // A CR written alone goes as CR NUL.
 //
-// The raw drum ("drum", "drum:F-L") and the raw microtape ("microtape:U")
-// bypass the file system.
+// The raw drum ("drum", "drum:F-L") and the raw microtape ("microtape:U") bypass the file system.
 // They have no directory, no blocks on the drum and no buffer.
-// The words move straight between the device and the program's array, two
-// chars a word.
-// A count or a position in chars that is odd, or a buffer at an odd byte
-// address, is refused (EINVAL).
+// The words move straight between the device and the program's array, two chars a word.
+// A count or a position in chars that is odd, or a buffer at an odd byte address, is refused (EINVAL).
 // A tape moves only whole blocks of 0400 words, so on a tape a count that
-// is not whole blocks, or a position not at a block's start, is refused
-// too.
+// is not whole blocks, or a position not at a block's start, is refused too.
 // A position is kept as a block of 0400 words and a word within it, since
-// a drum of 131072 words or a tape of 147456 has more words than an int
-// counts.
-// devctl's DC_SEEKBLOCK reaches any block, and lseek, whose off_t is a
-// long, reaches any char.
+// a drum of 131072 words or a tape of 147456 has more words than an int counts.
+// devctl's DC_SEEKBLOCK reaches any block, and lseek, whose off_t is a long, reaches any char.
 // The range's word w of its track k is drum track F + k's word w.
-// The drum driver refuses tracks holding the program's overlays (EACCES),
-// read from am1's table at run time.
+// The drum driver refuses tracks holding the program's overlays (EACCES), read from am1's table at run time.
 //
 // The IBM 1301 disk ("disk:M" for module M entire, "disk:M:F-L" for its
 // tracks F to L) is a raw device too, with positions in chars, two a word.
-// Its tracks move whole through one track buffer, and whole records move
-// straight to the program's array.
-// Its section below says how.
+// Its tracks move whole through one track buffer, and whole records move directly to the program's array.
 //
 // Files on a volume ("drum:F-L:NAME", "drum:F:NAME", "microtape:U:NAME",
 // and the disk's "disk:M:F-L:NAME" and "disk:M:F:NAME") go through the file
 // system's library, Am1Includes' FILESYSTEM, named by #pragma device(fs).
 // c1 places that library outside bank 0.
-// Their section below says how.
 //
-// The line printer ("lpt", "lpt:PATH") is write only, one descriptor at a
-// time.
-// A line of up to 120 chars is gathered in the printer's buffer and
-// printed at '\n'.
-// Its section below says how.
+// The line printer ("lpt", "lpt:PATH") is write only, one descriptor at a time.
+// A line of up to 120 chars is gathered in the printer's buffer and printed at '\n'.
 //
 // A file of the Linux host ("ufs:PATH", or with #pragma device(ufs) any
 // name that is no device's) goes through IOT 40.
-// Its reads are buffered, and its writes too under
-// #pragma device(ufs(buffered)).
+// Its reads are buffered, and its writes too under #pragma device(ufs(buffered)).
 // Under O_BINARY it holds PDP-1 words.
-// Its section below says how.
 //
-// fgetc and fgets take a host or volume file's chars straight from its
-// buffer through a read window.
-// fputc and fputs put them there through a write window.
-// Their section below says how.
+// fgetc and fgets take a host or volume file's chars directly from its buffer through a read window.
+// fputc and fputs put them through a write window.
 //
 // Every descriptor the program opened is closed at each of its ends, since
 // the start-up code and __fault call __c1_closeall.
 //
-// 06-Dec-2026 claude - comments cleaned for the release.
-// 07-Dec-2026 claude - function definitions and locals laid out to the standard.
-// 16-Dec-2026 claude - comments cleaned for the release.
-// 18-Dec-2026 claude - __c1_fdputs laid out to the standard.
-// 23-Dec-2026 claude - the raw drum's and tape's seek works in ints, so it links no long.am1.
-// 23-Dec-2026 claude - #pragma console(none), under __C1_NO_CONSOLE.
 
 #include <errno.h>
 #include <fcntl.h>

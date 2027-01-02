@@ -20,9 +20,6 @@
 // divides only.
 // mktime and gmtime use the day counts.
 //
-// 07-Dec-2026 claude - function definitions and locals laid out to the standard.
-// 16-Dec-2026 claude - comments cleaned for the release.
-// 19-Dec-2026 claude - comments cleaned for the release.
 
 #include <time.h>
 #include <stddef.h>
@@ -63,10 +60,11 @@ static char *gMonthNames[12] =
 };
 
 // Returns a / b rounded toward minus infinity, for b above 0.
+// b is an int, so c1 links no divide by more than 17 bits for it.
 // It makes one division, since a / and a % would each be a call.
 // A negative a's -a - 1 is 0 or more.
 static long
-floorDiv(long a, long b)
+floorDiv(long a, int b)
 {
     if( a < 0L )
     {
@@ -77,7 +75,7 @@ floorDiv(long a, long b)
 
 // Returns a modulo b, from 0 to b - 1, for b above 0.
 static long
-floorMod(long a, long b)
+floorMod(long a, int b)
 {
     return (a - (floorDiv(a, b) * b));
 }
@@ -104,7 +102,7 @@ unsigned doe;
     // this one, up to 145731, fit an unsigned.
     // The day of the year is added as an int, since a clock's day 0 of
     // March makes it -1.
-    era = (floorDiv(y, 400L));
+    era = (floorDiv(y, 400));
     yoe = (unsigned)(y - (era * 400L));
     doe = ((365 * yoe) + (yoe / 4) - (yoe / 100));
     return ((era * 146097L) + doe + ((((153 * m) + 2) / 5) + d - 1) - 719468L);
@@ -541,7 +539,7 @@ int hms;
         // The quotient's remainder from it by a multiply, not a second
         // division.
         secs = ((tmP->tm_hour * 3600L) + (tmP->tm_min * 60L) + tmP->tm_sec);
-        carry = floorDiv(secs, 86400L);
+        carry = floorDiv(secs, 86400);
         secs = (secs - (carry * 86400L));
     }
     days = (daysFrom(year, month + 1, 1) + (tmP->tm_mday - 1L) + carry);
@@ -570,11 +568,11 @@ int month;
     // A month outside 0 to 11 carries into the year, and the seconds of
     // the hour, minute and second fields into the days, each quotient's
     // remainder from it by a multiply, not a second division.
-    carry = floorDiv(tmP->tm_mon, 12L);
+    carry = floorDiv(tmP->tm_mon, 12);
     year = (tmP->tm_year + 1900L + carry);
     month = (int)(tmP->tm_mon - (carry * 12L));
     secs = ((tmP->tm_hour * 3600L) + (tmP->tm_min * 60L) + tmP->tm_sec);
-    carry = floorDiv(secs, 86400L);
+    carry = floorDiv(secs, 86400);
     days = (daysFrom(year, month + 1, 1) + (tmP->tm_mday - 1L) + carry);
     secs = (secs - (carry * 86400L));
     if( (days < DAYS_MIN) || (days > DAYS_MAX) )
@@ -673,7 +671,7 @@ centuryOf(long year, int *restP)
 {
 long hundreds;
 
-    hundreds = floorDiv(year, 100L);
+    hundreds = floorDiv(year, 100);
     *restP = (int)(year - (hundreds * 100L));
     return (int)hundreds;
 }
@@ -722,9 +720,9 @@ isoWeeks(long year)
 long p;
 long q;
 
-    p = floorMod(year + floorDiv(year, 4L) - floorDiv(year, 100L) + floorDiv(year, 400L), 7L);
+    p = floorMod(year + floorDiv(year, 4) - floorDiv(year, 100) + floorDiv(year, 400), 7);
     year = (year - 1);
-    q = floorMod(year + floorDiv(year, 4L) - floorDiv(year, 100L) + floorDiv(year, 400L), 7L);
+    q = floorMod(year + floorDiv(year, 4) - floorDiv(year, 100) + floorDiv(year, 400), 7);
     if( (p == 4) || (q == 3) )
     {
         return 53;

@@ -41,9 +41,7 @@
 // C1_CONGETC holds the read, C1_CONPUNCH, C1_CONTTY and C1_CONWHICH the
 // calls of those names, C1_CONWRC console_write, and C1_CONRUN the
 // library's runs (__c1_conrun).
-// 16-Dec-2026 claude - comments cleaned for the release.
-// 19-Dec-2026 claude - comments cleaned for the release.
-// 23-Dec-2026 claude - the home bank, the address of a data word written with its bank.
+//
 
 // int putchar(int c) -- writes c on the console.
 // Entry: c in __putchar_p1.

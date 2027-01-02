@@ -9,11 +9,8 @@
 // A body's call of its name is therefore its rotate, by its count not
 // constant, and becomes a call of the routine for its width.
 // A routine's rotate by 1 or 9 is one instruction, inline.
-// A right turn is passed to its routine as the left turn by minus its
-// count.
+// A right turn is passed to its routine as the left turn by minus its count.
 //
-// 07-Dec-2026 claude - function definitions and locals laid out to the standard.
-// 16-Dec-2026 claude - comments cleaned for the release.
 
 #include <pdp1/rotate.h>
 

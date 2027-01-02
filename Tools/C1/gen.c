@@ -159,6 +159,8 @@ int gGenLmodPow2 = 1;
 int gGenLmodPow2And = 0;
 int gGenLdivShare = 1;
 int gGenLdivShareStale = 0;
+int gGenLdivShort = 1;
+int gGenLdivShortAll = 0;
 int gGenLongSect = 1;
 int gGenLongIo = 1;
 int gGenFloatFb = 1;
@@ -3236,6 +3238,58 @@ int k;
     return 1;
 }
 
+// Returns nonzero when the divisor of a two-word division is known to be
+// within 17 bits, as a literal or a one-word value widened.
+// An int made an unsigned long is not, since a negative one is near 2^36.
+static int
+shortDivisor(Node *bP, int isUns)
+{
+long long value;
+ValClass cls;
+
+    if( !gGenLdivShort || (gGenOpt == OPT_O0) )
+    {
+        return 0;
+    }
+    // The control switch's deliberate fault takes any divisor.
+    if( gGenLdivShortAll )
+    {
+        return 1;
+    }
+    if( constValue(bP, &value) )
+    {
+        return ( (value >= (isUns?0:-0377777)) && (value <= 0377777) );
+    }
+    bP = strip(bP);
+    if( ((bP->kind != N_CONV) && (bP->kind != N_CAST)) || (bP->op != CV_INT) || !bP->aP )
+    {
+        return 0;
+    }
+    cls = valClass(bP->aP->typeP);
+    return ( (cls == VC_UCHAR) || (!isUns && ((cls == VC_INT) || (cls == VC_SCHAR))) );
+}
+
+// Returns long.am1's entry for a / b, or a % b when isMod, on two words.
+// The entries for a short divisor do not bring in the divide by more than
+// 17 bits.
+static const char *
+longDivEntry(int isMod, int isUns, Node *bP)
+{
+    if( shortDivisor(bP, isUns) )
+    {
+        if( isUns )
+        {
+            return ( isMod?"__lumods":"__ludivs" );
+        }
+        return ( isMod?"__lmods":"__ldivs" );
+    }
+    if( isUns )
+    {
+        return ( isMod?"__lumod":"__ludiv" );
+    }
+    return ( isMod?"__lmod":"__ldiv" );
+}
+
 // Sets AC and IO to a op b, the operator of a binary node or of a compound
 // assignment, in the two-word type typeP, an unsigned long's modulo 2^36.
 // A / or % shares the call of the other on the same operands (ldivShared).
@@ -3282,14 +3336,7 @@ Insn *callP;
         {
             break;
         }
-        if( isUnsigned )
-        {
-            longCallTo((kind == N_DIV)?"__ludiv":"__lumod", aP, bP, 1);
-        }
-        else
-        {
-            longCallTo((kind == N_DIV)?"__ldiv":"__lmod", aP, bP, 1);
-        }
+        longCallTo(longDivEntry((kind == N_MOD), isUnsigned, bP), aP, bP, 1);
         callP = emitLast();
         emitOp("jsp", "__fdiv");
         gProgram.needFault = 1;
@@ -4943,6 +4990,7 @@ const char *tP;
 // __ludiv and __lumod leave the remainder in __lb and __lb1, the quotient
 // in __ls and __ls1.
 // __lmod leaves no quotient, so a / sharing it makes its call __ldiv.
+// The entries for a short divisor, __ldivs and the others, do the same.
 typedef struct LdivShare
 {
     int valid;
@@ -5073,7 +5121,7 @@ Insn *iP;
         return 1;
     }
     iP = gLdivShare.callP;
-    iP->argP = treeStrdup("__ldiv");
+    iP->argP = treeStrdup(longDivEntry(0, 0, bP));
     irDecode(iP);
     qP = blockOf(2, "a long quotient kept");
     iP = divInsert(gLdivShare.afterP, "dac", qP);
@@ -14244,6 +14292,10 @@ static const SectEntry gLongEntries[] =
     { "__lmul", "C1_LMUL" },
     { "__ldiv", "C1_LDIV" },
     { "__lmod", "C1_LMOD" },
+    { "__ludivs", "C1_LUDIVS" },
+    { "__lumods", "C1_LUMODS" },
+    { "__ldivs", "C1_LDIVS" },
+    { "__lmods", "C1_LMODS" },
     { NULL, NULL }
 };
 
@@ -14978,6 +15030,12 @@ DataInfo *dP;
     if( gProgram.needLong && (gGenOpt == OPT_SPEED) )
     {
         fprintf(outP, "#define C1_LSHIFT9\n");
+    }
+    // long.am1's faster divide by more than 17 bits, whose words -O0 and -Os
+    // do without.
+    if( gProgram.needLong && ((gGenOpt == OPT_DEFAULT) || (gGenOpt == OPT_SPEED)) )
+    {
+        fprintf(outP, "#define C1_LDVFAST\n");
     }
     // long.am1's entries the code calls, above -O0.
     if( gProgram.needLong && (gGenOpt != OPT_O0) && gGenLongSect )

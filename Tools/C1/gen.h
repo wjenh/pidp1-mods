@@ -918,6 +918,10 @@ extern int gGenLdivShare;   // -fno-ldiv-share, a long's / and % of the
                             // same operands each calling long.am1
 extern int gGenLdivShareStale;  // a test fault, the two sharing one call
                                 // across a store to the dividend or divisor
+extern int gGenLdivShort;   // -fno-ldiv-short, a long division by a divisor
+                            // within 17 bits calling the general entry
+extern int gGenLdivShortAll;    // a test fault, every divisor taken as
+                                // within 17 bits
 extern int gGenLongSect;    // -fno-long-sect, long.am1 assembled whole
                             // above -O0 also
 extern int gGenLongIo;      // -fno-long-io, a long.am1 call storing a's

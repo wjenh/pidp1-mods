@@ -341,7 +341,7 @@ usage(void)
         "          [-fno-negzero-own] [-fno-invload] [-fno-byte-const]\n"
         "          [-fno-and-pair] [-fno-byte-reuse] [-fno-byte-reload]\n"
         "          [-fno-byte-reload-temp] [-fno-round-once] [-fno-float-sign]\n"
-        "          [-fno-varshift] [-fno-jmpnext] [-fno-lmod-pow2]\n"
+        "          [-fno-varshift] [-fno-jmpnext] [-fno-lmod-pow2] [-fno-ldiv-short]\n"
         "          [-fno-ldiv-share] [-spread] [-fno-bank0-fill] [-fno-fill-groups]\n"
         "          [-fno-thread-test] [-fno-negzero-conv] [-fno-negzero-member]\n"
         "          [-fno-negzero-sign] [-fno-add0-next] [-fno-copy-rename]\n"
@@ -3522,6 +3522,14 @@ int i;
     else if( strcmp(argv[i], "-fno-ldiv-share") == 0 )
     {
         gGenLdivShare = 0;
+    }
+    else if( strcmp(argv[i], "-fno-ldiv-short") == 0 )
+    {
+        gGenLdivShort = 0;
+    }
+    else if( strcmp(argv[i], "-fcontrol-ldiv-short-all") == 0 )
+    {
+        gGenLdivShortAll = 1;
     }
     else if( strcmp(argv[i], "-fno-long-sect") == 0 )
     {

@@ -98,11 +98,6 @@
 //       It is called after the clock's start and before main, so every
 //       start-up step above has run.
 //
-// 06-Dec-2026 claude - comments cleaned for the release.
-// 16-Dec-2026 claude - comments cleaned for the release.
-// 19-Dec-2026 claude - comments cleaned for the release.
-// 23-Dec-2026 claude - the home bank, the address of a data word written with its bank.
-// 24-Dec-2026 claude - sbs_off() in a handler, and #pragma sbs16.
 
 // __start -- starts the program, at 0100.
 // Never returns.

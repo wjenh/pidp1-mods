@@ -68,12 +68,6 @@
 // breaks in on the bridge or on __brk does no harm.
 // Each channel leaves by a separate jmp i 4n + 1 in the bridge.
 //
-// 16-Dec-2026 claude - comments cleaned for the release.
-// 23-Dec-2026 claude - the home bank, with a bridge to __brk in bank 0.
-// 24-Dec-2026 claude - sbs_off() in a handler, and #pragma sbs16, with a
-// home bank too.
-// 25-Dec-2026 claude - the sixteen-channel system by the clock's setSbsMode.
-// 25-Dec-2026 claude - comments cleaned for the release.
 
 #ifdef C1_HOMEBANK
 // The bridge's first word in bank 0, over the read-in loader's words, which

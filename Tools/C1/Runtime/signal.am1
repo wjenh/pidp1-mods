@@ -33,9 +33,6 @@
 // The alarm's wait saves a console read's return word only when that read
 // is assembled, under console.am1's C1_CONGETC or dcs.am1's C1_DCSGET.
 //
-// 16-Dec-2026 claude - comments cleaned for the release.
-// 19-Dec-2026 claude - comments cleaned for the release.
-// 23-Dec-2026 claude - the home bank, the address of a data word written with its bank.
 
 #ifdef C1_SIGNAL
 // __sigfpe -- raises SIGFPE, for __fdiv and __fret.

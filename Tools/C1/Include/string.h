@@ -1,11 +1,10 @@
-/* string.h - c1's string functions, in C over byte addresses.
-   The mem functions count chars, as C requires, so a count of n is n
-   halves of a word, not n words.
-   The locale is always "C", so strcoll compares as strcmp does and
-   strxfrm copies.
-   strerror's text for each errno value is in the library's data only
-   when a program reaches strerror or perror.
-*/
+// string.h - c1's string functions, in C over byte addresses.
+// The mem functions count chars, as C requires, so a count of n is n
+// halves of a word, not n words.
+// The locale is always "C", so strcoll compares as strcmp does and strxfrm copies.
+// strerror's text for each errno value is in the library's data only
+// when a program reaches strerror or perror.
+//
 
 #ifndef _C1_STRING_H
 #define _C1_STRING_H

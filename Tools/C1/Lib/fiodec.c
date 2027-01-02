@@ -1,12 +1,7 @@
 // fiodec.c - <pdp1/fiodec.h>, FIODEC blocks, three 6-bit codes a word, the
-// first in the top bits, packed from C strings and read back, and written
-// to the console.
-// A block is laid out as the compiler's fiodec.c lays out a __fiodec
-// literal.
+// first in the top bits, packed from C strings and read back, and written to the console.
+// A block is laid out as the compiler's fiodec.c lays out a __fiodec literal.
 //
-// 07-Dec-2026 claude - function definitions and locals laid out to the standard.
-// 16-Dec-2026 claude - comments cleaned for the release.
-// 23-Dec-2026 claude - #pragma console(none), under __C1_NO_CONSOLE.
 
 #include <pdp1/console.h>
 #include <pdp1/fiodec.h>

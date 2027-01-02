@@ -1,57 +1,47 @@
-/* termios.h - the console's terminal settings, POSIX's interface.
-   tcgetattr and tcsetattr act on a descriptor open on the console, 0, 1
-   and 2 at the start, all of them sharing the one console's settings.
-   Any other descriptor gives -1 with errno ENOTTY.
-   The settings start as c1's line editor has them at every start, a
-   restart included, so a program that sets nothing reads lines as the
-   line editor does.
-   At the start these settings hold:
-       ICANON, ECHO, ECHOE, ECHOK, ISIG, IEXTEN, ICRNL, OPOST, ONLCR, CS8
-       and CREAD are set.
-       VINTR is ^C, VERASE is DEL, VMIN is 1 and VTIME is 0.
-       BS also erases while VERASE is DEL.
-       Every other key is off, _POSIX_VDISABLE.
-       The speed is B9600.
-
-   These settings act:
-     ICANON cleared selects character mode.
-       A read returns after VMIN chars, VTIME, in tenths of a second,
-       timing it as POSIX gives its four cases.
-       The erase and kill keys are data.
-     ECHO cleared echoes nothing.
-       ECHONL echoes a line's end even then.
-       ECHOE cleared echoes the erase key itself, not BS, space, BS.
-       ECHOK echoes a line's end after the kill key.
-     ISIG makes VINTR raise SIGINT, VQUIT SIGQUIT and VSUSP SIGTSTP.
-       With ISIG cleared these keys are data.
-       NOFLSH keeps the line collected at such a signal.
-     VERASE, VKILL, VWERASE under IEXTEN, VEOF and VEOL act in canonical
-       mode.
-       VEOF at a line's start is the end of input.
-     ICRNL, IGNCR and ISTRIP act on each char read.
-       A Return reaches the program as a CR, so it reads as '\n' under
-       ICRNL and as '\r' without it.
-       DCS2 turns a caller's CR LF and CR NUL into one char, and the
-       typewriter's carriage return is one char.
-   Every other setting is kept, tcgetattr giving back what tcsetattr was
-   given, and changes nothing.
-   These are c_oflag, c_cflag and the speeds, flow control (IXON, IXOFF,
-   VSTART, VSTOP) and INLCR.
-   DCS2's telnet framing sends every LF as CR LF, no line has a speed, and
-   no char arrives as a LF.
-   On the typewriter the echo is the hardware's, which no setting hides.
-   The punch has no input.
-   tcdrain, tcflow and tcsendbreak do nothing, since console output is
-   never held.
-   tcflush and TCSAFLUSH drop the input collected and waiting.
-   The four flag fields' constants are unsigned, as tcflag_t is, so the
-   usual t.c_lflag &= ~(ICANON | ECHO) clears just those bits.
-   The complement of an int, a negative number, would be converted to
-   unsigned by its value, which on a ones' complement machine is its bits
-   plus 1.
-
-   16-Dec-2026 claude - comments cleaned for the release.
-*/
+// termios.h - the console's terminal settings, POSIX's interface.
+// tcgetattr and tcsetattr act on a descriptor open on the console, 0, 1
+// and 2 at the start, all of them sharing the one console's settings.
+// Any other descriptor gives -1 with errno ENOTTY.
+// The settings start as c1's line editor has them at every start, a
+// restart included, so a program that sets nothing reads lines as the line editor does.
+// At the start these settings hold:
+//     ICANON, ECHO, ECHOE, ECHOK, ISIG, IEXTEN, ICRNL, OPOST, ONLCR, CS8
+//     and CREAD are set.
+//     VINTR is ^C, VERASE is DEL, VMIN is 1 and VTIME is 0.
+//     BS also erases while VERASE is DEL.
+//     Every other key is off, _POSIX_VDISABLE.
+//     The speed is B9600.
+// These settings act:
+//   ICANON cleared selects character mode.
+//     A read returns after VMIN chars, VTIME, in tenths of a second,
+//     timing it as POSIX gives its four cases.
+//     The erase and kill keys are data.
+//   ECHO cleared echoes nothing.
+//     ECHONL echoes a line's end even then.
+//     ECHOE cleared echoes the erase key itself, not BS, space, BS.
+//     ECHOK echoes a line's end after the kill key.
+//   ISIG makes VINTR raise SIGINT, VQUIT SIGQUIT and VSUSP SIGTSTP.
+//     With ISIG cleared these keys are data.
+//     NOFLSH keeps the line collected at such a signal.
+//   VERASE, VKILL, VWERASE under IEXTEN, VEOF and VEOL act in canonical mode.
+//     VEOF at a line's start is the end of input.
+//   ICRNL, IGNCR and ISTRIP act on each char read.
+//     A Return reaches the program as a CR, so it reads as '\n' under
+//     ICRNL and as '\r' without it.
+//     DCS2 turns a caller's CR LF and CR NUL into one char, and the
+//     typewriter's carriage return is one char.
+// Every other setting is kept, tcgetattr giving back what tcsetattr was given, and changes nothing.
+// These are c_oflag, c_cflag and the speeds, flow control (IXON, IXOFF, VSTART, VSTOP) and INLCR.
+// DCS2's telnet framing sends every LF as CR LF, no line has a speed, and no char arrives as a LF.
+// On the typewriter the echo is the hardware's, which no setting hides.
+// The punch has no input.
+// tcdrain, tcflow and tcsendbreak do nothing, since console output is never held.
+// tcflush and TCSAFLUSH drop the input collected and waiting.
+// The four flag fields' constants are unsigned, as tcflag_t is, so the
+// usual t.c_lflag &= ~(ICANON | ECHO) clears just those bits.
+// The complement of an int, a negative number, would be converted to
+// unsigned by its value, which on a ones' complement machine is its bits plus 1.
+//
 
 #ifndef _C1_TERMIOS_H
 #define _C1_TERMIOS_H
@@ -74,7 +64,7 @@ struct termios
     speed_t c_ospeed;
 };
 
-/* c_cc's entries */
+// c_cc's entries
 #define VINTR 0
 #define VQUIT 1
 #define VERASE 2
@@ -93,7 +83,7 @@ struct termios
 #define VLNEXT 15
 #define VEOL2 16
 
-/* c_iflag */
+// c_iflag
 #define IGNBRK 01u
 #define BRKINT 02u
 #define IGNPAR 04u
@@ -110,7 +100,7 @@ struct termios
 #define IMAXBEL 020000u
 #define IUTF8 040000u
 
-/* c_oflag */
+// c_oflag
 #define OPOST 01u
 #define OLCUC 02u
 #define ONLCR 04u
@@ -143,7 +133,7 @@ struct termios
 #define FF0 0u
 #define FF1 0100000u
 
-/* c_cflag */
+// c_cflag
 #define CSIZE 060u
 #define CS5 0u
 #define CS6 020u
@@ -156,7 +146,7 @@ struct termios
 #define HUPCL 02000u
 #define CLOCAL 04000u
 
-/* c_lflag */
+// c_lflag
 #define ISIG 01u
 #define ICANON 02u
 #define XCASE 04u
@@ -173,7 +163,7 @@ struct termios
 #define PENDIN 040000u
 #define IEXTEN 0100000u
 
-/* the speeds */
+// the speeds
 #define B0 0
 #define B50 01
 #define B75 02
@@ -194,24 +184,24 @@ struct termios
 #define B115200 010002
 #define B230400 010003
 
-/* tcsetattr's when */
+// tcsetattr's when
 #define TCSANOW 0
 #define TCSADRAIN 1
 #define TCSAFLUSH 2
 
-/* tcflush's queue */
+// tcflush's queue
 #define TCIFLUSH 0
 #define TCOFLUSH 1
 #define TCIOFLUSH 2
 
-/* tcflow's action */
+// tcflow's action
 #define TCOOFF 0
 #define TCOON 1
 #define TCIOFF 2
 #define TCION 3
 
-/* the settings at every start, for the library, which keeps the
-   console's as their difference from these */
+// the settings at every start, for the library, which keeps the
+// console's as their difference from these
 #define __C1_TIO_IFLAG ICRNL
 #define __C1_TIO_OFLAG (OPOST | ONLCR)
 #define __C1_TIO_CFLAG (CS8 | CREAD)

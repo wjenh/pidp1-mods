@@ -7,10 +7,16 @@
 // does not write inline.
 // The unsigned routines are under C1_ULONG, __lrem under C1_LREM, and the
 // shifts' 9-place loops under C1_LSHIFT9 (-O).
+// The faster divide by more than 17 bits is under C1_LDVFAST (the default
+// and -O).
 // Above -O0 c1 also defines C1_LSECT and, for each entry its code calls,
 // the entry's name, such as C1_LADD for __ladd.
 // Only those entries and the routines and words they reach are then
 // assembled.
+// A division's entry has a second name, such as __ldivs for __ldiv, which c1
+// calls when the divisor is known to be within 17 bits.
+// The divide by more than 17 bits is assembled only when a first name is
+// called.
 // The names of the shared parts are derived from them below.
 // Without C1_LSECT (-O0, -fno-long-sect) every name is defined, and the
 // entire file is assembled.
@@ -40,12 +46,11 @@
 // The product is therefore put together from 17-bit pieces, and a 36-bit
 // number is divided by a word divisor 17 bits at a time.
 // A divisor of more than 17 bits gives a quotient of at most 19 bits,
-// found bit by bit.
+// estimated from the divisor's top 17 bits and then corrected under
+// C1_LDVFAST, and otherwise found bit by bit.
 // The multiply and the divide are each one core over unsigned numbers,
 // which the signed routines call on the magnitudes.
-// 16-Dec-2026 claude - comments cleaned for the release.
-
-// The sections' names, defined once though the break level pastes a second
+// The sections' names, defined once though the break level, pastes a second
 // copy of this file.
 #ifndef C1_LDEFS
 #define C1_LDEFS
@@ -69,6 +74,23 @@
 #define C1_LSHR
 #define C1_LMUL
 #define C1_LDIV
+#define C1_LMOD
+#endif
+// C1_LDVB, the divide by more than 17 bits, is taken before a second name
+// defines its entry's section.
+#if defined(C1_LUDIV) || defined(C1_LUMOD) || defined(C1_LDIV) || defined(C1_LMOD)
+#define C1_LDVB
+#endif
+#if defined(C1_LUDIVS) && !defined(C1_LUDIV)
+#define C1_LUDIV
+#endif
+#if defined(C1_LUMODS) && !defined(C1_LUMOD)
+#define C1_LUMOD
+#endif
+#if defined(C1_LDIVS) && !defined(C1_LDIV)
+#define C1_LDIV
+#endif
+#if defined(C1_LMODS) && !defined(C1_LMOD)
 #define C1_LMOD
 #endif
 // The shared parts, each defined when an entry that reaches it is, in the
@@ -125,7 +147,7 @@
 #if defined(C1_LDV) || defined(C1_LUV)
 #define C1_LDU
 #endif
-#if defined(C1_LUADD) || defined(C1_LUSB) || defined(C1_LU) || defined(C1_LMU) || defined(C1_LDU)
+#if defined(C1_LUADD) || defined(C1_LUSB) || defined(C1_LU) || defined(C1_LMU) || defined(C1_LDVB)
 #define C1_LUAD
 #endif
 #if defined(C1_LAD) || defined(C1_LUAD)
@@ -415,8 +437,11 @@ __lumul,
 // Both leave the quotient in __ls and __ls1 and the remainder in __lb and
 // __lb1, which c1 loads for the other of the two operators of the same
 // operands.
+// __ludivs and __lumods are the same entries, for a divisor known to be
+// within 17 bits.
 // Called via jsp, from any bank.
 #ifdef C1_LUDIV
+__ludivs,
 __ludiv,
     dac __lr
 #ifdef C1_LIO
@@ -426,6 +451,7 @@ __ludiv,
     jmp __luv
 #endif
 #ifdef C1_LUMOD
+__lumods,
 __lumod,
     dac __lr
 #ifdef C1_LIO
@@ -676,8 +702,11 @@ __lmul,
 // Skip:  each returns past the word after its jsp, as div skips.
 //        A divisor of 0 or -0 returns to that word, which is the caller's
 //        jsp __fdiv.
+// __ldivs and __lmods are the same entries, for a divisor known to be
+// within 17 bits.
 // Called via jsp, from any bank.
 #ifdef C1_LDIV
+__ldivs,
 __ldiv,
     dac __lr
 #ifdef C1_LIO
@@ -687,6 +716,7 @@ __ldiv,
     jmp __ldv
 #endif
 #ifdef C1_LMOD
+__lmods,
 __lmod,
     dac __lr
 #ifdef C1_LIO
@@ -986,6 +1016,8 @@ __lmu,
 // __ldu -- divides __la by __lb, unsigned, each a 36-bit number.
 // Exit:  the quotient in __ls, the remainder in __lb.
 //        __la is not preserved.
+// Notes:
+// - Without C1_LDVB the divisor must be within 17 bits.
 // Skip:  returns to the word after its jsp when the divisor is 0, and
 //        otherwise past it.
 // AC and IO are not preserved.
@@ -998,12 +1030,16 @@ __ldu,
     jmp i __ldur
     idx __ldur
     // A divisor of 17 bits takes three steps of div.
+#ifdef C1_LDVB
     lac __lb
     sza
     jmp __ldvb
+#endif
     lac __lb1
+#ifdef C1_LDVB
     spa
     jmp __ldvb
+#endif
     dac __ldw
     // a's 17-bit pieces d1 and d0, as __lmu takes them.
     // d2, bits 34 and 35, is taken doubled in the first step.
@@ -1063,6 +1099,172 @@ __ldu,
     dac __lb1
     jmp i __ldur
 
+#ifdef C1_LDVB
+#ifdef C1_LDVFAST
+    // A divisor of more than 17 bits gives a quotient below 2^19.
+    // v is b's top 17 bits, b shifted right by s, which is 1 to 19.
+    // x is a shifted right by s.
+    // x / v is then the quotient, or a little more.
+    // With q and r the quotient and remainder of x / v, and al and bl the
+    // s bits shifted out of a and b, a - q * b is r * 2^s + al - q * bl.
+    // While that is negative q is too large, by 4 at most.
+    //
+    // m is b's high word with every place below its top 1 filled.
+    // s is one more than the number of ones in m.
+__ldvb,
+    lac __lb1
+    dac __ldnb1
+    lac __lb
+    dac __ldnb
+__ldvt,
+    dac __ldx
+    sar 1s
+    ior __ldx
+    sas __ldx               // skip once m is filled
+    jmp __ldvt
+    // A shift's count is the number of ones in its low 9 bits.
+    // Each half of m is therefore the count of a shift, here scr.
+    and [0777]
+    ior [0677000]
+    dac __ldn
+    lac __ldx
+    rar 9s
+    and [0777]
+    ior [0677000]
+    dac __ldt
+    // The mask of the low s bits.
+    lio __ldx
+    lac [0400000]
+    rcl 1s
+    dac __ldq
+    dio __ldq1
+    // v, by one place and then m's.
+    lac __lb
+    lio __lb1
+    rcr 1s
+    and [0377777]
+    xct __ldn
+    xct __ldt
+    dio __ldw
+    // bl's low 17 bits go in __ld2 and the two above them in __ldbt.
+    lac __lb1
+    and __ldq1
+    lia
+    lac __lb
+    and __ldq
+    rcl 1s
+    dac __ldbt
+    rir 1s
+    dio __ld2
+    // x, then x / v by two steps of div, in the form used above.
+    // The quotient is q1 * 2^17 + q0, q1 two bits.
+    lac __la
+    lio __la1
+    rcr 1s
+    and [0377777]
+    xct __ldn
+    xct __ldt
+    rcl 1s
+    dio __ldr1
+    lia
+    cla
+    rcl 1s
+    div __ldw
+    nop
+    dac __ld1
+    lai
+    lio __ldr1
+    div __ldw
+    nop
+    dac __ld0
+    // __la = r * 2^s + al, with r in IO.
+    // The two scr become rcl.
+    lac __ldn
+    xor [014000]
+    dac __ldn
+    lac __ldt
+    xor [014000]
+    dac __ldt
+    lac __la
+    and __ldq
+    dac __la
+    lac __la1
+    and __ldq1
+    dac __la1
+    cla
+    rcl 1s
+    xct __ldn
+    xct __ldt
+    ior __la
+    dac __la
+    lai
+    ior __la1
+    dac __la1
+    // q * bl, below 2^20.
+    // q1 is 0 unless bl is two bits, and bl's top two bits are 0 unless q
+    // is two bits.
+    // The two cross products are therefore a few bits, and either is 0.
+    // mul leaves twice the product.
+    lac __ld1
+    mul __ld2
+    dio __ldr1
+    lac __ld0
+    mul __ldbt
+    lai
+    add __ldr1
+    sar 1s
+    dac __ldr1
+    lac __ld0
+    mul __ld2
+    add __ldr1
+    scr 1s
+    // It is subtracted as ~(q * bl) + 1.
+    cma
+    dac __lb
+    lai
+    cma
+    dac __lb1
+    law 1
+    dac __wc
+    // A carry out says the remainder is not negative.
+__ldvs,
+    jsp __luad
+    lac __wc
+    sza                     // skip if it is negative
+    jmp __ldvn
+    // q = q - 1, and b is added to the remainder.
+    law i 1
+    add __ld0
+    sma                     // skip if q0 was 0
+    jmp __ldvq
+    law i 1
+    add __ld1
+    dac __ld1
+    lac [0377777]
+__ldvq,
+    dac __ld0
+    lac __ls
+    dac __la
+    lac __ls1
+    dac __la1
+    lac __ldnb
+    dac __lb
+    lac __ldnb1
+    dac __lb1
+    jmp __ldvs
+__ldvn,
+    lac __ls
+    dac __lb
+    lac __ls1
+    dac __lb1
+    lio __ld0
+    ril 1s
+    lac __ld1
+    rcr 1s
+    dac __ls
+    dio __ls1
+    jmp i __ldur
+#else
     // A divisor of more than 17 bits gives a quotient below 2^19.
     // The remainder r starts as a's high word and takes a's low word's bits
     // one at a time.
@@ -1149,6 +1351,8 @@ __ldvs,
     ior __ldbt
     dac __ldr1
     jmp __ldvt
+#endif
+#endif
 #endif
 
 // __lwad -- sets __ws to __wx + __wy + __wc as unsigned 18-bit numbers,
@@ -1241,6 +1445,7 @@ __ld0, 0
 __ld1, 0
 __ld2, 0
 __ldr, 0
+#ifdef C1_LDVB
 __ldr1, 0
 __ldx, 0
 __ldq, 0
@@ -1248,9 +1453,12 @@ __ldt, 0
 __ldn, 0
 __ldnb, 0
 __ldnb1, 0
+#endif
 __ldur, 0
+#ifdef C1_LDVB
 __ldq1, 0
 __ldbt, 0
+#endif
 #endif
 #ifdef C1_LMU
 __lmr, 0

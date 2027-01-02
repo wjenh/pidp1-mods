@@ -6,8 +6,6 @@
 // It is written a piece at a time with fputs and fputc rather than
 // fprintf, so a program that asserts pays for no formatter.
 //
-// 07-Dec-2026 claude - function definitions and locals laid out to the standard.
-// 16-Dec-2026 claude - comments cleaned for the release.
 
 #include <stdio.h>
 #include <stdlib.h>

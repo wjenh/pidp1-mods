@@ -6,15 +6,11 @@
 // stdio.c's line editor and fd.c's read act on the settings.
 // The settings exist only in a program that names tcsetattr or tcflush,
 // for which c1 defines __C1_TERMIOS.
-// Without those calls the settings never change, and tcgetattr gives the
-// default.
+// Without those calls the settings never change, and tcgetattr gives the default.
 // The console's descriptors are 0, 1 and 2, which fd.c keeps open on the
 // console at all times.
 // Any other open descriptor is not a terminal.
 //
-// 14-Dec-2026 claude - initial version
-// 16-Dec-2026 claude - comments cleaned for the release.
-// 23-Dec-2026 claude - #pragma console(none), under __C1_NO_CONSOLE.
 
 #include <termios.h>
 #include <errno.h>

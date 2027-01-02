@@ -276,8 +276,10 @@ int wcut;
         // acc * base + d stays within limit while acc is below cutoff, or
         // equal to it with d no more than cutdig.
         any = 1;
-        cutoff = (limit / base);
-        cutdig = (int)(limit % base);
+        // The base is divided by as a char, so c1 links no divide by more
+        // than 17 bits for it.
+        cutoff = (limit / (unsigned char)base);
+        cutdig = (int)(limit % (unsigned char)base);
         do
         {
             if( over || (acc > cutoff) || ((acc == cutoff) && (d > cutdig)) )

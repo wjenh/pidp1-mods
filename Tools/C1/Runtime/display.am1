@@ -25,9 +25,6 @@
 // and __fault call __t340end at every end, which starts the 340 on a halt
 // word and so stops any list still running.
 //
-// 06-Dec-2026 claude - comments cleaned for the release.
-// 16-Dec-2026 claude - comments cleaned for the release.
-// 23-Dec-2026 claude - the home bank, the address of a data word written with its bank.
 
 #ifdef C1_PENAP
 // void pen_aperture(int diameter) -- sets the pen's aperture by the Type

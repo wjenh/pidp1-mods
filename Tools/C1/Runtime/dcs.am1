@@ -43,9 +43,6 @@
 // C1_DCSGET holds the read, C1_CONDCS console_dcs, and C1_CONAUTO
 // console_auto.
 //
-// 06-Dec-2026 claude - comments cleaned for the release.
-// 16-Dec-2026 claude - comments cleaned for the release.
-// 19-Dec-2026 claude - comments cleaned for the release.
 
 #include <DCS/dcs2defs.ah>
 

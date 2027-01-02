@@ -3,8 +3,6 @@
 // The words are packed as am1's type340 directive packs them, by am1's
 // asciiToType340 and type340Shift.
 //
-// 07-Dec-2026 claude - function definitions and locals laid out to the standard.
-// 16-Dec-2026 claude - comments cleaned for the release.
 
 #include <pdp1/type340.h>
 

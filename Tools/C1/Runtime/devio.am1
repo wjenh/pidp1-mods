@@ -18,12 +18,7 @@
 //   C1_DISKIO  the IBM 1301 disk's commands through the 7631 and the 131D
 //              channel
 // Needs bank 0 and extend mode on, and uses the PDP-1D's lai.
-// 16-Dec-2026 claude - comments cleaned for the release.
-// 18-Dec-2026 claude - FS_DEVDISK taken from fs.ah alone.
-// 19-Dec-2026 claude - comments cleaned for the release.
-// 23-Dec-2026 claude - the home bank, the address of a data word written with its bank.
-// 24-Dec-2026 claude - a transfer under #pragma sbs16 drops no waiting break.
-// 25-Dec-2026 claude - comments cleaned for the release.
+//
 
 // DV_SBS_RESTORE(save) -- turns breaks on again after a transfer when save,
 // FS_SBS_OFF's word, says they were on.

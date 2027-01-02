@@ -1,12 +1,9 @@
-// signal.c - <signal.h>'s functions over __c1_sigdisp, each signal's
-// disposition.
+// signal.c - <signal.h>'s functions over __c1_sigdisp, each signal's disposition.
 // Runtime/signal.am1's dispatch reads it by its full address, C1_SIGDISP,
 // which gen.c defines when the program reaches signal.
 // The dispositions are zeroed statics, so every one is SIG_DFL at every
 // start, -restartable's included.
 //
-// 07-Dec-2026 claude - function definitions and locals laid out to the standard.
-// 16-Dec-2026 claude - comments cleaned for the release.
 
 #include <signal.h>
 #include <errno.h>

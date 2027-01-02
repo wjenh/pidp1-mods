@@ -3,8 +3,6 @@
 // the IOT's wait, so the program computes while the pen moves.
 // A command given while the plotter is busy would be lost.
 //
-// 07-Dec-2026 claude - function definitions and locals laid out to the standard.
-// 16-Dec-2026 claude - comments cleaned for the release.
 
 #include <pdp1/plotter.h>
 

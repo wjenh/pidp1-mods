@@ -39,9 +39,6 @@
 // The line and the pointers are uninitialized statics, so each start, a
 // restart without reloading included, reads and splits a separate line.
 //
-// 07-Dec-2026 claude - function definitions and locals laid out to the standard.
-// 16-Dec-2026 claude - comments cleaned for the release.
-// 30-Dec-2026 claude - the line's words that set getenv's values.
 
 #ifdef __C1_ARGS_MAIN
 

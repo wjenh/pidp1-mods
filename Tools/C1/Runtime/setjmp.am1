@@ -16,7 +16,6 @@
 // setjmp's return, so nothing a longjmp returns to has been given to
 // another word.
 //
-// 16-Dec-2026 claude - comments cleaned for the release.
 
 // int __setjmp(int *env) -- saves the call's state in env.
 // Entry: env's word address in ____setjmp_p1.

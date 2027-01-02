@@ -1,23 +1,17 @@
-/* inttypes.h - c1's format macros for <stdint.h>'s types, and its four
-   functions on the greatest-width types (C99 7.8).
-   Only the types <stdint.h> gives have macros, the least and fast types
-   of 8, 16 and 32 bits, intmax_t and intptr_t.
-   There are no exact-width types and no 64-bit ones, and the wide forms
-   wcstoimax and wcstoumax are left out with the wide headers.
-
-   A PRI macro is the conversion printf takes for an argument of its
-   type after the default promotions, so a char's is the int's.
-   An SCN macro is the conversion scanf stores its type through, hh for a
-   char, none for an int or unsigned, l for a long, j for the greatest
-   width.
-   A value past the type's range saturates there.
-
-   imaxabs and imaxdiv are labs and ldiv on intmax_t, which is long.
-   strtoimax and strtoumax are strtol and strtoul, the same range errors
-   included.
-
-   16-Dec-2026 claude - comments cleaned for the release.
-*/
+// inttypes.h - c1's format macros for <stdint.h>'s types, and its four
+// functions on the greatest-width types (C99 7.8).
+// Only the types <stdint.h> gives have macros, the least and fast types
+// of 8, 16 and 32 bits, intmax_t and intptr_t.
+// There are no exact-width types and no 64-bit ones, and the wide forms
+// wcstoimax and wcstoumax are left out with the wide headers.
+// A PRI macro is the conversion printf takes for an argument of its
+// type after the default promotions, so a char's is the int's.
+// An SCN macro is the conversion scanf stores its type through, hh for a
+// char, none for an int or unsigned, l for a long, j for the greatest width.
+// A value past the type's range saturates there.
+// imaxabs and imaxdiv are labs and ldiv on intmax_t, which is long.
+// strtoimax and strtoumax are strtol and strtoul, the same range errors included.
+//
 
 #ifndef _C1_INTTYPES_H
 #define _C1_INTTYPES_H
